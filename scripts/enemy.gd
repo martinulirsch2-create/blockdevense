@@ -14,7 +14,7 @@ const FxLib := preload("res://scripts/fx.gd")
 const STATS := {
 	"orc": {"hp": 60.0, "speed": 3.2, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Ork"},
 	"dwarf": {"hp": 100.0, "speed": 2.4, "damage": 12.0, "height": 1.65, "radius": 0.45, "scale": 1.1, "scene": "res://assets/models/dwarf.glb", "name": "Zwerg"},
-	"cultist": {"hp": 45.0, "speed": 2.6, "damage": 9.0, "height": 1.9, "radius": 0.4, "scale": 1.45, "scene": "res://assets/models/mage.glb", "name": "Magier", "ranged": true, "blood": Color(0.4, 0.02, 0.05)},
+	"cultist": {"hp": 45.0, "speed": 2.6, "damage": 9.0, "height": 1.9, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/cultist.glb", "name": "Magier", "ranged": true, "blood": Color(0.4, 0.02, 0.05)},
 	"orc_archer": {"hp": 50.0, "speed": 3.0, "damage": 10.0, "height": 1.7, "radius": 0.45, "scale": 1.0, "scene": "res://assets/models/orc_archer.glb", "name": "Ork-Bogenschütze", "ranged": true, "range": 18.0},
 	"skeleton": {"hp": 75.0, "speed": 2.9, "damage": 11.0, "height": 1.85, "radius": 0.4, "scale": 1.05, "scene": "res://assets/models/skeleton.glb", "name": "Skelettkrieger", "blood": Color(0.8, 0.77, 0.65)},
 	"troll": {"hp": 260.0, "speed": 2.1, "damage": 24.0, "height": 2.8, "radius": 0.7, "scale": 1.0, "scene": "res://assets/models/troll.glb", "name": "Höhlentroll", "reach": 2.3, "heavy": true, "blood": Color(0.25, 0.3, 0.15)},
@@ -393,7 +393,7 @@ func _new_wander_goal() -> void:
 
 ## Magier: lila Kugel auf das Ziel schießen.
 func _cast(target: Node3D) -> void:
-	AnimUtil.once(anim, "attack")
+	AnimUtil.once(anim, "cast" if anim and anim.has_animation("cast") else "attack")   # Magier reckt den Stab
 	if kind == "orc_archer":
 		_shoot_arrow(target)
 		return
