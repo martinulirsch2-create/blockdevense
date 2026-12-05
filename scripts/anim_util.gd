@@ -42,3 +42,23 @@ static func once(ap: AnimationPlayer, anim: String) -> void:
 	if ap and ap.has_animation(anim):
 		ap.play(anim, 0.1)
 		ap.speed_scale = 1.0
+
+
+## Werkzeug-/Waffenmodell (assets/models/items) so hinstellen, dass die Griffstelle `grip`
+## im Ursprung liegt: erst um `tilt` (Z-Achse) aufrichten, dann um `yaw` (Y-Achse) drehen.
+## `tint` färbt das Modell ein (z. B. dunkler für Steinwerkzeuge).
+static func item_model(name: String, grip: Vector3, tilt: float, yaw: float, size: float, tint := Color.WHITE, shadows := true) -> Node3D:
+	var m: Node3D = load("res://assets/models/items/%s.glb" % name).instantiate()
+	var b := Basis(Vector3.UP, yaw) * Basis(Vector3.BACK, tilt) * Basis.from_scale(Vector3.ONE * size)
+	m.transform = Transform3D(b, -(b * grip))
+	for mi in m.find_children("*", "MeshInstance3D", true, false):
+		if not shadows:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if tint != Color.WHITE:
+			for s in mi.mesh.get_surface_count():
+				var mat = mi.mesh.surface_get_material(s)
+				if mat is BaseMaterial3D:
+					mat = mat.duplicate()
+					mat.albedo_color = mat.albedo_color * tint
+					mi.set_surface_override_material(s, mat)
+	return m

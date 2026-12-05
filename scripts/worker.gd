@@ -722,8 +722,8 @@ func _make_tools() -> void:
 	att.add_child(tool_holder)
 	var wood := Color(0.42, 0.28, 0.14)
 	var stone := Color(0.5, 0.5, 0.52)
-	tools["wood"] = _tool([[Vector3(0.04, 0.6, 0.04), wood, Vector3(0, 0.2, 0)], [Vector3(0.05, 0.12, 0.18), stone, Vector3(0, 0.45, 0.07)]])
-	tools["stone"] = _tool([[Vector3(0.04, 0.6, 0.04), wood, Vector3(0, 0.2, 0)], [Vector3(0.05, 0.06, 0.38), stone, Vector3(0, 0.47, 0)]])
+	tools["wood"] = _item_tool("axe", Vector3(0.06, 0.12, 0), 0.0, 0.62)
+	tools["stone"] = _item_tool("pickaxe", Vector3(-0.38, 0.07, 0), 0.76, 0.6)
 	tools["farm"] = _tool([[Vector3(0.035, 0.7, 0.035), wood, Vector3(0, 0.25, 0)], [Vector3(0.14, 0.1, 0.025), stone, Vector3(0, 0.57, 0.06)]])
 	tools["ballista"] = Node3D.new()
 	tool_holder.add_child(tools["ballista"])
@@ -776,6 +776,14 @@ func _part(size: Vector3, col: Color, pos: Vector3) -> MeshInstance3D:
 	mi.mesh = bm
 	mi.position = pos
 	return mi
+
+
+## Werkzeug aus assets/models/items an die Hand (Stiel entlang +Y, Kopf nach vorn).
+func _item_tool(item: String, grip: Vector3, tilt: float, size: float) -> Node3D:
+	var n := Node3D.new()
+	n.add_child(AnimUtil.item_model(item, grip, tilt, PI / 2, size))
+	tool_holder.add_child(n)
+	return n
 
 
 func _tool(parts: Array) -> Node3D:
@@ -940,9 +948,8 @@ func _refresh_gear() -> void:
 		sw.name = "Sword"
 		sw.position = Vector3(-0.22, 0.85, 0.05)
 		sw.rotation.x = 0.3
-		var blade := Color(0.8, 0.82, 0.88) if gear.weapon == "iron_sword" else Color(0.6, 0.45, 0.25)
-		sw.add_child(_part(Vector3(0.04, 0.55, 0.08), blade, Vector3(0, -0.2, 0)))
-		sw.add_child(_part(Vector3(0.05, 0.05, 0.2), Color(0.35, 0.25, 0.12), Vector3(0, 0.08, 0)))
+		var tint := Color.WHITE if gear.weapon == "iron_sword" else Color(0.84, 0.62, 0.35)
+		sw.add_child(AnimUtil.item_model("sword", Vector3(-0.44, 0.08, 0), 1.075 + PI, PI / 2, 0.6, tint))
 		gear_vis.add_child(sw)
 
 

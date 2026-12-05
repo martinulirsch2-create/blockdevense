@@ -28,6 +28,7 @@ var sword: Node3D
 var bow: Node3D
 var tools := {}   # Gegenstands-ID -> Modell vor der Kamera
 var manning: Node = null   # bemanntes Armbrustgeschütz
+const AnimUtil := preload("res://scripts/anim_util.gd")
 const IRON := Color(0.72, 0.74, 0.78)
 const ARROW_DAMAGE := 22.0
 const BOW_COST := 6.0
@@ -116,13 +117,7 @@ func _make_axe() -> void:
 	bow.position = Vector3(0.3, -0.25, -0.55)
 	bow.rotation = Vector3(0, 0.1, 0.25)
 	cam.add_child(bow)
-	for i in 7:
-		var a := lerpf(-0.9, 0.9, i / 6.0)
-		var seg := _box(Vector3(0.03, 0.15, 0.03), Color(0.45, 0.3, 0.14), Vector3(0, sin(a) * 0.45, -cos(a) * 0.12 + 0.12))
-		seg.rotation.x = -a * 0.6
-		bow.add_child(seg)
-	bow.add_child(_box(Vector3(0.006, 0.7, 0.006), Color(0.9, 0.88, 0.8), Vector3(0, 0, 0.14)))
-	bow.add_child(_box(Vector3(0.015, 0.015, 0.5), Color(0.6, 0.45, 0.25), Vector3(0, 0, -0.05)))   # eingelegter Pfeil
+	bow.add_child(AnimUtil.item_model("bow", Vector3(0, 0.3, 0), 1.05, -PI / 2, 0.8, Color.WHITE, false))
 	_add_arm(bow, Vector3.ZERO, Vector3(0.62, -0.75, 0.05))
 	hand = _tool_root()
 	_on_hotbar_changed()
@@ -215,9 +210,7 @@ func _animate_legs(delta: float) -> void:
 
 func _axe_model(head: Color) -> Node3D:
 	var n := _tool_root()
-	n.add_child(_box(Vector3(0.045, 0.6, 0.045), Color(0.42, 0.28, 0.14), Vector3(0, 0.2, 0)))
-	n.add_child(_box(Vector3(0.06, 0.14, 0.2), head, Vector3(0, 0.45, -0.08)))
-	n.add_child(_box(Vector3(0.07, 0.05, 0.07), Color(0.6, 0.5, 0.3), Vector3(0, 0.45, 0)))
+	n.add_child(AnimUtil.item_model("axe", Vector3(0.06, 0.12, 0), 0.0, -PI / 2, 0.62, _tint(head), false))
 	return n
 
 
@@ -248,22 +241,19 @@ func _shovel_model() -> Node3D:
 
 func _pick_model(head: Color) -> Node3D:
 	var n := _tool_root()
-	n.add_child(_box(Vector3(0.045, 0.62, 0.045), Color(0.42, 0.28, 0.14), Vector3(0, 0.2, 0)))
-	n.add_child(_box(Vector3(0.05, 0.07, 0.42), head, Vector3(0, 0.48, 0)))
-	for z in [-0.24, 0.24]:
-		var tip := _box(Vector3(0.035, 0.05, 0.1), head.lightened(0.1), Vector3(0, 0.46, z))
-		tip.rotation.x = 0.35 if z < 0 else -0.35
-		n.add_child(tip)
-	n.add_child(_box(Vector3(0.07, 0.06, 0.07), Color(0.6, 0.5, 0.3), Vector3(0, 0.47, 0)))
+	n.add_child(AnimUtil.item_model("pickaxe", Vector3(-0.38, 0.07, 0), 0.76, -PI / 2, 0.6, _tint(head), false))
 	return n
 
 
-func _sword_model(blade: Color, guard: Color) -> Node3D:
+func _sword_model(blade: Color, _guard: Color) -> Node3D:
 	var n := _tool_root()
-	n.add_child(_box(Vector3(0.04, 0.16, 0.04), Color(0.3, 0.2, 0.1), Vector3(0, 0.0, 0)))
-	n.add_child(_box(Vector3(0.05, 0.04, 0.2), guard, Vector3(0, 0.09, 0)))
-	n.add_child(_box(Vector3(0.03, 0.62, 0.08), blade, Vector3(0, 0.42, 0)))
+	n.add_child(AnimUtil.item_model("sword", Vector3(-0.44, 0.08, 0), 1.075, -0.7, 0.68, _tint(blade), false))
 	return n
+
+
+## Eisen bleibt wie im Modell, Stein/Holz etwas dunkler bzw. bräunlicher.
+func _tint(c: Color) -> Color:
+	return Color.WHITE if c == IRON else Color(c.r, c.g, c.b) * 1.35
 
 
 func _box(size: Vector3, color: Color, pos: Vector3) -> MeshInstance3D:
