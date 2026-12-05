@@ -2105,7 +2105,12 @@ var boss_bar: Control
 
 ## Lebensbalken des Ork-Häuptlings, solange er lebt.
 func _draw_boss_bar() -> void:
-	var bosses := get_tree().get_nodes_in_group("bosses")
+	var pl = get_parent().get("player")
+	# Burg-Häuptling nur zeigen, wenn man ihm nahe kommt oder er einen jagt
+	var bosses := []
+	for b in get_tree().get_nodes_in_group("bosses"):
+		if not b.guard or b.alerted or (pl and b.global_position.distance_to(pl.global_position) < 30.0):
+			bosses.append(b)
 	if bosses.is_empty():
 		return
 	var b = bosses[0]

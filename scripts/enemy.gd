@@ -576,7 +576,8 @@ func _poison(target: Node) -> void:
 		FxLib.burst(target, target.global_position + Vector3.UP * 1.2, Color(0.4, 0.8, 0.1), 6, 1.5, 0.05)
 
 
-func take_damage(amount: float) -> void:
+## trap: Schaden aus einer Falle (kein Wegstoßen, kein Verfolgen des Spielers).
+func take_damage(amount: float, trap := false) -> void:
 	if hp <= 0:
 		return
 	hp -= amount
@@ -589,9 +590,9 @@ func take_damage(amount: float) -> void:
 		FxLib.flash(model)
 		FxLib.burst(self, chest, STATS[kind].get("blood", Color(0.45, 0.03, 0.02)), 16 if hp > 0 else 40, 3.5 if hp > 0 else 5.0)
 		_damage_number(amount, chest)
-	if guard:
+	if guard and not trap:
 		alerted = true   # angegriffen: verfolgt den Spieler
-	if player and amount >= 1.0:
+	if player and amount >= 1.0 and not trap:
 		provoked = 6.0
 		var push := (global_position - player.global_position)
 		push.y = 0
@@ -600,7 +601,8 @@ func take_damage(amount: float) -> void:
 			force *= 1.6
 		elif STATS[kind].get("heavy", false):
 			force *= 0.25   # ein Troll lässt sich kaum wegstoßen
-		knock = push.normalized() * force
+		if not sentry:   # Schützen auf Posten werden nicht heruntergestoßen
+			knock = push.normalized() * force
 		if is_on_floor():
 			velocity.y = 3.0
 	if hp <= 0:
@@ -640,7 +642,7 @@ func _loop(n: String, sp := 1.0) -> void:
 
 
 ## Normale Orks tragen eine Holzkeule in der rechten Hand.
-const CLUB_XF := Vector3(PI / 2, 0, 0)   # Drehung der Keule im Handknochen
+const CLUB_XF := Vector3(-PI / 2, 0, 0)   # Drehung der Keule im Handknochen
 
 
 func _give_club(m: Node3D) -> void:

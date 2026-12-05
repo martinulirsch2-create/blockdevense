@@ -24,6 +24,7 @@ const StructureScript := preload("res://scripts/structure.gd")
 const BallistaScript := preload("res://scripts/ballista.gd")
 const Inv := preload("res://scripts/inv.gd")
 const ChestScript := preload("res://scripts/chest.gd")
+const SpikeTrapScript := preload("res://scripts/spike_trap.gd")
 const CropScript := preload("res://scripts/crop.gd")
 const MerchantScript := preload("res://scripts/merchant.gd")
 const WorkerScript := preload("res://scripts/worker.gd")
@@ -174,7 +175,8 @@ var sky_mat: ProceduralSkyMaterial
 var ruins: Array = []
 var caves: Array = []   # Burgen (hießen früher Kristallhöhlen)
 var camps: Array = []   # Feindlager mit Holzpalisade
-const CAMP_RING := 8.0  # Radius der Palisade
+const CAMP_RING := 8.0  # Größe des Lagers (Abstand für Einebnen usw.)
+const CAMP_HALF := 7    # halbe Seitenlänge der viereckigen Palisade
 const PITCH_R := 2.7
 var pitch_spots: Array = []   # Pechquellen: [{"center": Vector2i, "found": bool}]
 ## Höhlen wie in Minecraft: ein rauer, unzerstörbarer Gang, der mit 45° nach unten führt
@@ -735,8 +737,8 @@ func _make_heights() -> void:
 					h = r.h
 				elif rd < 23:
 					h = lerpf(r.h, h, (rd - 17) / 6.0)
-			for r in camps:   # Feindlager: runde ebene Fläche
-				var rd := Vector2(x + 0.5 - r.center.x, z + 0.5 - r.center.y).length()
+			for r in camps:   # Feindlager: ebene Fläche
+				var rd := maxf(absf(x + 0.5 - r.center.x - 0.5), absf(z + 0.5 - r.center.y - 0.5))
 				if rd < CAMP_RING + 2:
 					h = r.h
 				elif rd < CAMP_RING + 6:
@@ -1647,7 +1649,7 @@ func _near_site(x: float, z: float) -> bool:
 		if maxf(absf(x - c.center.x), absf(z - c.center.y)) < 20:
 			return true
 	for c in camps:
-		if Vector2(x - c.center.x, z - c.center.y).length() < CAMP_RING + 3:
+		if maxf(absf(x - c.center.x), absf(z - c.center.y)) < CAMP_RING + 3:
 			return true
 	for p in pitch_spots:
 		if Vector2(x - p.center.x, z - p.center.y).length() < 6:
@@ -2394,20 +2396,21 @@ func _make_caves() -> void:
 			var w: Vector2i = to_world.call(b.x, b.z)
 			blocks[Vector3i(w.x, h + b.y, w.y)] = [_grey(w.x, b.y, w.y, 0.1 + local[b]), Tex.STONE]
 		_build_blocks(blocks, "Burg%d" % (ci + 1))
-		# Spitzpfähle vor der Mauer (außer vor dem Tor)
-		var stake_mat := _part_mat_plain(Color(0.42, 0.29, 0.16))
+		# Spitzpfähle vor der Mauer (außer vor dem Tor): verletzen und bremsen, brechen mit der Zeit
 		for side in 4:
 			for i in range(-13, 14, 2):
-				var lp := Vector2(i, 14.5)
+				var lp := Vector2(i, 14.0)
 				if side == 0 and absi(i) <= 3:
 					continue
 				for r in side:
 					lp = Vector2(-lp.y, lp.x)
-				var pos: Vector3 = wpos.call(lp.x, 0.55, lp.y)
-				var stake := _mesh_box(Vector3(0.16, 1.5, 0.16), stake_mat, pos)
-				var out := Vector3(pos.x - cx - 0.5, 0, pos.z - cz - 0.5).normalized()
-				stake.basis = Basis(Vector3.UP, atan2(out.x, out.z)) * Basis(Vector3.RIGHT, 0.6)
-				add_child(stake)
+				var pos: Vector3 = wpos.call(lp.x, 0.0, lp.y)
+				var trap := Node3D.new()
+				trap.set_script(SpikeTrapScript)
+				trap.position = pos
+				trap.rotation.y = side * -PI / 2 + k * -PI / 2
+				trap.add_child(make_visual("spikes"))
+				add_child(trap)
 		# Licht: Feuerschalen am Tor, Fackeln im Hof, Halle
 		for p in [Vector2(-2.5, 14.0), Vector2(2.5, 14.0)]:
 			_torch_light(wpos.call(p.x, 0.2, p.y))
@@ -2447,60 +2450,66 @@ func _make_camps() -> void:
 		var c := Vector2(camp.center) + Vector2(0.5, 0.5)
 		var h: int = camp.h
 		var gate_a := atan2(-c.y, -c.x)   # Tor zeigt zum Lager
-		var blocks := {}
+		var cc: Vector2i = camp.center
+		var gd := Vector2i(signi(-cc.x), 0) if absi(cc.x) >= absi(cc.y) else Vector2i(0, signi(-cc.y))
+		gate_a = atan2(gd.y, gd.x)
+		var R := CAMP_HALF
+		var ring := {}
+		for dx in range(-R, R + 1):
+			for dz in range(-R, R + 1):
+				if maxi(absi(dx), absi(dz)) != R:
+					continue
+				var d := Vector2i(dx, dz)
+				var along: int = dz if gd.x != 0 else dx   # Lage entlang der Torseite
+				if (d.x * gd.x + d.y * gd.y) == R and absi(along) <= 1:
+					continue   # Tor
+				ring[cc + d] = true
 		var logs := StaticBody3D.new()
 		logs.name = "Feindlager%d" % (ci + 1)
 		add_child(logs)
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var n := 110
-		for i in n:
-			var a := TAU * i / n
-			if absf(angle_difference(a, gate_a)) < 0.2:
-				continue   # Tor
-			var p := c + Vector2(cos(a), sin(a)) * CAMP_RING
-			var tall := 2.3 + fposmod(sin(i * 12.9898) * 43758.5453, 1.0) * 0.6
-			var o := Vector3(p.x - 0.22, h, p.y - 0.22)
-			var col := _grey(i, 0, ci, 0.1)
-			var s2 := Vector3(0.44, tall, 0.44)
-			var pts := [o, o + Vector3(s2.x, 0, 0), o + Vector3(s2.x, 0, s2.z), o + Vector3(0, 0, s2.z)]
-			var up := Vector3(0, tall, 0)
-			_quad(st, pts[1], pts[1] + up, pts[2] + up, pts[2], Vector3.RIGHT, col, Tex.BARK)
-			_quad(st, pts[3], pts[3] + up, pts[0] + up, pts[0], Vector3.LEFT, col, Tex.BARK)
-			_quad(st, pts[2], pts[2] + up, pts[3] + up, pts[3], Vector3.BACK, col.darkened(0.1), Tex.BARK)
-			_quad(st, pts[0], pts[0] + up, pts[1] + up, pts[1], Vector3.FORWARD, col.darkened(0.1), Tex.BARK)
-			var tip := o + Vector3(0.22, tall + 0.35, 0.22)   # angespitzt
-			for f in 4:
-				var e0: Vector3 = pts[f] + up
-				var e1: Vector3 = pts[(f + 1) % 4] + up
-				var nrm := (e1 - e0).cross(tip - e0).normalized()
-				st.set_normal(nrm)
-				st.set_color(col)
-				st.set_uv(Vector2(0, 0))
-				st.add_vertex(e0)
-				st.set_uv(Vector2(0, 0))
-				st.add_vertex(tip)
-				st.set_uv(Vector2(0, 0))
-				st.add_vertex(e1)
+		var col: Color = Game.BLUEPRINTS.palisade.color
+		for q: Vector2i in ring:
+			var arms := []
+			for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				if ring.has(q + d):
+					arms.append(d)
+			var base := Vector3(q.x + 0.5, h, q.y + 0.5)
+			var posts := [Vector3.ZERO]
+			for d in arms:
+				posts.append(Vector3(d.x, 0, d.y) * 0.33)
+			for pp in posts:
+				logs.add_child(_part_cyl(0.16, 0.16, 1.75, col, base + pp + Vector3(0, 0.875, 0)))
+				logs.add_child(_part_cyl(0.0, 0.16, 0.3, col.lightened(0.15), base + pp + Vector3(0, 1.9, 0)))
+			var inner := (Vector2(cc) - Vector2(q)).normalized() * 0.17
+			for d in arms:
+				var dv := Vector3(d.x, 0, d.y)
+				var size := Vector3(absf(dv.x) * 0.5 + 0.12 * absf(dv.z), 0.12, absf(dv.z) * 0.5 + 0.12 * absf(dv.x))
+				for y in [1.2, 0.5]:
+					logs.add_child(_part_box(size, col.darkened(0.3), base + dv * 0.25 + Vector3(inner.x, y, inner.y)))
 			var cs := CollisionShape3D.new()
 			var box := BoxShape3D.new()
-			box.size = Vector3(0.5, tall, 0.5)
+			box.size = Vector3(1, 2, 1)
 			cs.shape = box
-			cs.position = Vector3(p.x, h + tall / 2.0, p.y)
+			cs.position = base + Vector3.UP
 			logs.add_child(cs)
-		var mi := MeshInstance3D.new()
-		mi.mesh = st.commit()
-		mi.material_override = _block_material()
-		logs.add_child(mi)
-		# Wachpodest neben dem Tor (Holz, 3 hoch) mit Schütze
-		var tp := c + Vector2(cos(gate_a + 0.55), sin(gate_a + 0.55)) * (CAMP_RING - 1.8)
-		var tq := Vector2i(floori(tp.x), floori(tp.y))
-		for dx in 2:
-			for dz in 2:
-				for y in 3:
-					blocks[Vector3i(tq.x + dx, h + y, tq.y + dz)] = [_grey(tq.x + dx, y, tq.y + dz, 0.15), Tex.BARK]
-		_build_blocks(blocks, "Wachpodest%d" % (ci + 1))
-		_guard_at("orc_archer", Vector3(tq.x + 1.0, h + 3.3, tq.y + 1.0), true)
+		# Bogentürme (wie der baubare) mit Ork-Schützen, die oben stehen bleiben
+		var side := Vector2i(-gd.y, gd.x)
+		var towers := [cc + gd * (R - 1) + side * 3, cc + gd * (R - 1) - side * 3]
+		if camp.guards.size() >= 11:
+			towers += [cc - gd * (R - 1) + side * (R - 1), cc - gd * (R - 1) - side * (R - 1)]
+		for tq: Vector2i in towers:
+			var tw := StaticBody3D.new()
+			tw.position = Vector3(tq.x + 0.5, h, tq.y + 0.5)
+			tw.add_child(make_visual("archer_tower"))
+			var tcs := CollisionShape3D.new()
+			var tbox := BoxShape3D.new()
+			tbox.size = Vector3(1.4, 2.28, 1.4)
+			tcs.shape = tbox
+			tcs.position.y = 1.14
+			tw.add_child(tcs)
+			tw.rotation.y = atan2(float(-gd.x), float(-gd.y))   # offene Seite zur Lagermitte
+			add_child(tw)
+			_guard_at("orc_archer", Vector3(tq.x + 0.5, h + 2.35, tq.y + 0.5), true)
 		# Zelte
 		for t in 3:
 			var a := gate_a + PI + (t - 1) * 1.15
@@ -2510,9 +2519,9 @@ func _make_camps() -> void:
 			tent.rotation.y = -a + PI / 2
 			var mat := _part_mat_plain(cloth[t % cloth.size()])
 			for sgn in [-1, 1]:
-				var side := _mesh_box(Vector3(0.06, 2.0, 2.6), mat, Vector3(sgn * 0.62, 0.8, 0))
-				side.rotation.z = sgn * 0.62
-				tent.add_child(side)
+				var cloth_side := _mesh_box(Vector3(0.06, 2.0, 2.6), mat, Vector3(sgn * 0.62, 0.8, 0))
+				cloth_side.rotation.z = sgn * 0.62
+				tent.add_child(cloth_side)
 			tent.add_child(_mesh_box(Vector3(0.12, 1.75, 0.12), _part_mat_plain(Color(0.35, 0.24, 0.12)), Vector3(0, 0.87, 1.25)))
 			add_child(tent)
 		# Lagerfeuer in der Mitte
@@ -3409,9 +3418,11 @@ func make_visual(id: String, ghost := false) -> Node3D:
 				for pz in [-0.25, 0.25]:
 					root.add_child(_part_cyl(0.0, 0.05, 0.35, Color(0.55, 0.42, 0.25), Vector3(px, 0.17, pz)))
 		"spikes":
-			for i in 4:
-				var s := _part_cyl(0.0, 0.06, 0.8, col, Vector3(-0.3 + i * 0.2, 0.3, 0))
-				s.rotation.x = 0.5 if i % 2 == 0 else -0.5
+			for i in 6:
+				var row := -1.0 if i % 2 == 0 else 1.0
+				var s := _part_cyl(0.0, 0.06, 0.85, col, Vector3(-0.32 + (i / 2) * 0.32, 0.32, row * 0.12))
+				s.rotation.x = 0.5 * row
+				s.rotation.z = 0.12 * (i % 3 - 1)
 				root.add_child(s)
 			root.add_child(_part_box(Vector3(1.0, 0.1, 0.15), col.darkened(0.3), Vector3(0, 0.08, 0)))
 		"workbench":

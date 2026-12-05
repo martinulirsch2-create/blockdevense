@@ -5,11 +5,14 @@ extends StaticBody3D
 
 signal destroyed(s: Node)
 
+const Spikes := preload("res://scripts/spikes.gd")
+
 var id := ""
 var hp := 50.0
 var max_hp := 50.0
 var cells: Array[Vector3i] = []
 var spike_area: Area3D
+var spike_inside := {}   # Gegner, die gerade in den Spitzpfählen stecken
 var door: Node3D   # Torflügel (nur beim Tor)
 var door_open := 0.0
 var inv = null        # Lager: Inventar mit Plätzen (inv.gd)
@@ -33,6 +36,7 @@ func _physics_process(delta: float) -> void:
 		_update_pitch_nose(delta)
 	if spike_area == null:
 		return
+	var now := {}
 	for b in spike_area.get_overlapping_bodies():
 		if b.is_in_group("enemies") and b.hp > 0:
 			if id == "pit_trap":
@@ -40,8 +44,18 @@ func _physics_process(delta: float) -> void:
 				b.take_damage(5.0 * delta)
 				take_damage(1.5 * delta)
 			else:
-				b.take_damage(15.0 * delta)
-				take_damage(2.0 * delta)
+				# Spitzpfähle: Stich beim Hineinlaufen, drinnen bluten und kaum vorwärts.
+				# Jeder neue Gegner bricht Pfähle ab; nach USES Gegnern sind sie hin.
+				var k: int = b.get_instance_id()
+				now[k] = true
+				b.slowed = maxf(b.slowed, 0.3)
+				b.take_damage(Spikes.BLEED * delta, true)
+				if not spike_inside.has(k):
+					Spikes.strike(self, b)
+					take_damage(max_hp / Spikes.USES)
+					if hp <= 0:
+						return
+	spike_inside = now
 
 
 ## Tor schwingt auf, wenn Spieler, Arbeiter oder Bewohner davorstehen.
@@ -215,6 +229,8 @@ func take_damage(amount: float) -> void:
 		Sfx.play("hit_wood", global_position + Vector3.UP * 0.8, -6.0, 0.12, 0.2)
 	if hp <= 0:
 		Sfx.play("break", global_position + Vector3.UP * 0.8, 0.0)
+		if id == "spikes":
+			Spikes.shatter(self)
 		if inv != null:   # Inhalt fällt nicht weg: kommt zum Spieler zurück
 			for k in inv.contents():
 				Game.add_item(k, inv.contents()[k])
@@ -224,6 +240,8 @@ func take_damage(amount: float) -> void:
 
 ## Beschädigt: dunkler werden (Material gehört nur diesem Bauwerk)
 func _shade() -> void:
+	if id == "spikes":
+		Spikes.update_phase(self, hp / max_hp)
 	var k := clampf(hp / max_hp, 0.35, 1.0)
 	for c in find_children("*", "MeshInstance3D", true, false):
 		if c.material_override is StandardMaterial3D:
