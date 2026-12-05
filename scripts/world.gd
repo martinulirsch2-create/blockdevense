@@ -36,8 +36,8 @@ const C_MOSS := Color(0.28, 0.38, 0.2)
 const C_BARK := Color(0.3, 0.2, 0.11)
 const C_LEAF := Color(0.18, 0.4, 0.14)
 # Texturatlas: Kacheln nebeneinander, je TILE_PX Pixel. 0 = weiß (nur Vertexfarbe).
-enum Tex { PLAIN, GRASS_TOP, GRASS_SIDE, DIRT, STONE, LEAVES, BARK, IRON_ORE }
-const TILES := 8
+enum Tex { PLAIN, GRASS_TOP, GRASS_SIDE, DIRT, STONE, LEAVES, BARK, IRON_ORE, CAVE_STONE, GRAVEL }
+const TILES := 10
 const TILE_PX := 16
 var block_mat: StandardMaterial3D
 # Wolken: blockige Haufen hoch oben, ziehen langsam vorbei
@@ -199,6 +199,7 @@ func _make_environment() -> void:
 	sky.sky_material = sm
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_color = Color(0.55, 0.55, 0.55)
 	env.ambient_light_energy = 0.45
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.fog_enabled = true
@@ -238,7 +239,9 @@ func _update_daylight() -> void:
 	var horizon := Color(0.05, 0.06, 0.13).lerp(Color(0.75, 0.8, 0.85), day)
 	sky_mat.sky_horizon_color = horizon.lerp(Color(0.95, 0.5, 0.3), dusk * 0.7)
 	sky_mat.ground_horizon_color = Color(0.04, 0.04, 0.05).lerp(Color(0.5, 0.5, 0.45), day)
-	env.ambient_light_energy = lerpf(0.12, 0.45, day)
+	# in der Höhle kaum Himmelslicht: dunkel und grau statt bläulich
+	env.ambient_light_energy = lerpf(0.12, 0.45, day) * (1.0 - 0.7 * cave_dim)
+	env.ambient_light_sky_contribution = 1.0 - 0.85 * cave_dim
 	env.fog_light_color = Color(0.04, 0.05, 0.1).lerp(Color(0.7, 0.75, 0.8), day)
 	is_night = day < 0.3
 	if cloud_mat:
@@ -394,6 +397,12 @@ func _make_heights() -> void:
 ## Gang planen: Schritt für Schritt vorwärts und eine Stufe tiefer, alle 2-4 Schritte
 ## links oder rechts abbiegen, stellenweise doppelt breit. Der Gang darf sich selbst
 ## nicht berühren. Gibt {} zurück, wenn es nicht passt (dann neuer Versuch).
+## Raue Decke: 0, 1 oder 2 Blöcke höher.
+func _rough(p1: float, p2: float) -> int:
+	var r := rng.randf()
+	return 2 if r < p2 else (1 if r < p1 else 0)
+
+
 func _gen_mine(start: Vector2i, dir: Vector2i) -> Dictionary:
 	var cells := {}
 	var index := {}
@@ -414,12 +423,12 @@ func _gen_mine(start: Vector2i, dir: Vector2i) -> Dictionary:
 		var last := step == MINE_STEPS
 		path.append(p)
 		index[p] = step
-		cells[p] = Vector2i(-depth, -depth + 3 + (1 if rng.randf() < 0.35 else 0))
+		cells[p] = Vector2i(-depth, -depth + 3 + _rough(0.45, 0.2))
 		if step > 1 and not last and rng.randf() < 0.45:   # rau: stellenweise breiter
 			var q: Vector2i = p + Vector2i(-d.y, d.x) * (1 if rng.randf() < 0.5 else -1)
 			if not index.has(q) and not near_old.call(q, step):
 				index[q] = step
-				cells[q] = Vector2i(-depth, -depth + 3)
+				cells[q] = Vector2i(-depth, -depth + 3 + _rough(0.3, 0.0))
 		if last:
 			break
 		run += 1
@@ -440,7 +449,7 @@ func _gen_mine(start: Vector2i, dir: Vector2i) -> Dictionary:
 			hall.append(q)
 	for q in hall:
 		index[q] = MINE_STEPS + 1
-		cells[q] = Vector2i(floor_rel, floor_rel + 5 + (1 if rng.randf() < 0.3 else 0))
+		cells[q] = Vector2i(floor_rel, floor_rel + 4 + _rough(0.6, 0.3))
 	path.append(c)
 	# Umgebung: Abstand jeder Zelle zur Höhle (bis 8), damit der Boden darüber eben ist
 	var zone := {}
@@ -529,10 +538,18 @@ func route(from: Vector3, to: Vector3) -> Vector3:
 
 
 ## Umgebung des Spielers auf der Karte aufdecken und Höhlen dort als entdeckt markieren.
+var cave_dim := 0.0   # 0 = draußen, 1 = tief in der Höhle
+
+
 func _discover_mines() -> void:
 	if player == null:
 		return
 	var pp: Vector3 = player.global_position
+	var im := in_mine(pp)
+	var want := 0.0 if im.is_empty() else clampf((im.h0 - pp.y) / 5.0, 0.0, 1.0)
+	if absf(want - cave_dim) > 0.01:
+		cave_dim = move_toward(cave_dim, want, get_process_delta_time() * 1.5)
+		_update_daylight()
 	if Vector2(pp.x - last_reveal.x, pp.z - last_reveal.z).length() > 3.0:
 		last_reveal = pp
 		reveal(floori(pp.x), floori(pp.z), REVEAL_R)
@@ -615,6 +632,23 @@ func _block_tex(y: int, top: int) -> int:
 	return Tex.DIRT
 
 
+## Höhlenwand: meist grauer Stein, dazwischen Flecken aus Erde und Kies (in Klumpen).
+func _cave_tex(x: int, y: int, z: int) -> int:
+	var k := fposmod(sin(floori(x / 2.0) * 31.7 + floori(y / 2.0) * 17.3 + floori(z / 2.0) * 57.1) * 43758.5453, 1.0)
+	if k < 0.1:
+		return Tex.DIRT
+	if k < 0.17:
+		return Tex.GRAVEL
+	return Tex.CAVE_STONE
+
+
+## Wand-/Bodenkachel: im Höhlenbereich (unter der Erdschicht) Höhlenstein, sonst normal.
+func _side_tex(x: int, y: int, z: int, top: int, mm: Dictionary) -> int:
+	if not mm.is_empty() and y < mm.h0 - 3:
+		return _cave_tex(x, y, z)
+	return _block_tex(y, top)
+
+
 ## Helligkeitsvariation für texturierte Blöcke (Farbe kommt aus der Textur).
 func _grey(x: int, y: int, z: int, dark := 0.0) -> Color:
 	return _shade(Color.WHITE, x, y, z).darkened(dark)
@@ -674,17 +708,24 @@ func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
 		for x in range(x0, x0 + CHUNK):
 			var h := h_at(x, z)
 			var mm := mine_at(x, z)
-			var top_tex := Tex.STONE if not mm.is_empty() and h < mm.h0 - 1 else Tex.GRASS_TOP   # Höhlenboden aus Stein
-			_quad(st, Vector3(x, h, z), Vector3(x + 1, h, z), Vector3(x + 1, h, z + 1), Vector3(x, h, z + 1), Vector3.UP, _grey(x, h, z), top_tex)
+			var cave: bool = not mm.is_empty() and h < mm.h0 - 1
+			var top_tex := _cave_tex(x, h, z) if cave else Tex.GRASS_TOP   # Höhlenboden aus Stein
+			_quad(st, Vector3(x, h, z), Vector3(x + 1, h, z), Vector3(x + 1, h, z + 1), Vector3(x, h, z + 1), Vector3.UP, _grey(x, h, z, 0.25 if cave else 0.0), top_tex)
+			if mm.is_empty():   # Nachbarzellen einer Höhle zählen für die Wandfarbe mit
+				for nb in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					mm = mine_at(x + nb.x, z + nb.y)
+					if not mm.is_empty():
+						break
+			var wd := 0.2 if not mm.is_empty() else 0.0   # Höhlenwände etwas dunkler
 			# Seitenflächen nur wo der Nachbar niedriger ist
 			for y in range(h_at(x + 1, z), h):
-				_quad(st, Vector3(x + 1, y, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y + 1, z + 1), Vector3(x + 1, y, z + 1), Vector3.RIGHT, _grey(x, y, z, 0.1), _block_tex(y, h))
+				_quad(st, Vector3(x + 1, y, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y + 1, z + 1), Vector3(x + 1, y, z + 1), Vector3.RIGHT, _grey(x, y, z, 0.1 + wd), _side_tex(x, y, z, h, mm))
 			for y in range(h_at(x - 1, z), h):
-				_quad(st, Vector3(x, y, z + 1), Vector3(x, y + 1, z + 1), Vector3(x, y + 1, z), Vector3(x, y, z), Vector3.LEFT, _grey(x, y, z, 0.1), _block_tex(y, h))
+				_quad(st, Vector3(x, y, z + 1), Vector3(x, y + 1, z + 1), Vector3(x, y + 1, z), Vector3(x, y, z), Vector3.LEFT, _grey(x, y, z, 0.1 + wd), _side_tex(x, y, z, h, mm))
 			for y in range(h_at(x, z + 1), h):
-				_quad(st, Vector3(x + 1, y, z + 1), Vector3(x + 1, y + 1, z + 1), Vector3(x, y + 1, z + 1), Vector3(x, y, z + 1), Vector3.BACK, _grey(x, y, z, 0.2), _block_tex(y, h))
+				_quad(st, Vector3(x + 1, y, z + 1), Vector3(x + 1, y + 1, z + 1), Vector3(x, y + 1, z + 1), Vector3(x, y, z + 1), Vector3.BACK, _grey(x, y, z, 0.2 + wd), _side_tex(x, y, z, h, mm))
 			for y in range(h_at(x, z - 1), h):
-				_quad(st, Vector3(x, y, z), Vector3(x, y + 1, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y, z), Vector3.FORWARD, _grey(x, y, z, 0.2), _block_tex(y, h))
+				_quad(st, Vector3(x, y, z), Vector3(x, y + 1, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y, z), Vector3.FORWARD, _grey(x, y, z, 0.2 + wd), _side_tex(x, y, z, h, mm))
 	var mesh := st.commit()
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
@@ -756,6 +797,20 @@ func _make_atlas() -> ImageTexture:
 						var oy := (py + (px / 6) * 3) % 6
 						if (ox == 2 or ox == 3) and (oy == 2 or oy == 3) or n > 0.9:
 							c = Color(0.72, 0.42, 0.25).darkened(n * 0.3)
+					Tex.CAVE_STONE:
+						# Höhlenstein wie in Minecraft: grobes graues Rauschen, keine Fugen
+						var blob := 0.5 + 0.5 * sin(px * 1.7 + py * 0.9) * cos(py * 1.3 - px * 0.6)
+						c = Color(0.5, 0.5, 0.5).darkened(n * 0.18 + blob * 0.12)
+						if n > 0.9:
+							c = Color(0.62, 0.62, 0.62)
+						elif n < 0.07:
+							c = Color(0.3, 0.3, 0.31)
+					Tex.GRAVEL:
+						c = Color(0.48, 0.45, 0.43).darkened(n * 0.35)
+						if n > 0.8:
+							c = Color(0.62, 0.58, 0.55).darkened(n * 0.1)
+						elif n < 0.15:
+							c = Color(0.25, 0.24, 0.24)
 					Tex.BARK:
 						var stripe := 0.25 if px % 4 == 0 else 0.0
 						c = C_BARK.lightened(0.1).darkened(n * 0.2 + stripe)
@@ -1298,8 +1353,8 @@ func _make_mine(mine: Dictionary, index: int) -> void:
 		for y in range(ceil_y, h0):
 			# oberste Schicht Gras, darunter Erde, dann rauer Stein
 			var top := Tex.GRASS_TOP if y == h0 - 1 else -1
-			var tex := Tex.GRASS_SIDE if y == h0 - 1 else (Tex.DIRT if y >= h0 - 3 else Tex.STONE)
-			_cube(st, Vector3(q.x, y, q.y), _grey(q.x, y, q.y, 0.05), 1.0, tex, top)
+			var tex := Tex.GRASS_SIDE if y == h0 - 1 else (Tex.DIRT if y >= h0 - 3 else _cave_tex(q.x, y, q.y))
+			_cube(st, Vector3(q.x, y, q.y), _grey(q.x, y, q.y, 0.05 if y >= h0 - 3 else 0.25), 1.0, tex, top)
 		var cs := CollisionShape3D.new()
 		var box := BoxShape3D.new()
 		box.size = Vector3(1, h0 - ceil_y, 1)
