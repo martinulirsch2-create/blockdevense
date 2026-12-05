@@ -43,6 +43,8 @@ var bow_string: Node3D
 var bow_arrow: Node3D
 var work_t := 0.0
 var stuck_t := 0.0
+var unstick := Vector3.ZERO   # kurzer Schritt zur Seite, wenn er festhängt
+var unstick_t := 0.0
 var ignore := {}        # Ziele, an die er nicht herankam: id -> Zeit bis wieder erlaubt
 var gravity := 25.0
 var model: Node3D
@@ -512,6 +514,9 @@ func _physics_process(delta: float) -> void:
 	# festgefahren? Weg neu planen, notfalls Ziel für eine Weile meiden
 	if moving and Vector2(get_real_velocity().x, get_real_velocity().z).length() < 0.4 and absf(get_real_velocity().y) < 0.5:
 		stuck_t += delta
+		if stuck_t > 0.8 and unstick_t <= 0.0:   # seitlich ausweichen
+			unstick = global_transform.basis.x * (1.0 if randf() < 0.5 else -1.0)
+			unstick_t = 0.6
 		if stuck_t > 1.5 and path_t > clock + 0.5:
 			path_t = clock   # neu planen
 		if stuck_t > 6.0:
@@ -580,6 +585,19 @@ func _steer(wp: Vector3, delta: float) -> void:
 		velocity.z = dir.z * spd * k
 		rotation.y = lerp_angle(rotation.y, atan2(dir.x, dir.z), 8 * delta)
 		moving = true
+		# anderen Arbeitern ausweichen statt sie vor sich herzuschieben
+		for o in get_tree().get_nodes_in_group("workers"):
+			if o != self:
+				var dv: Vector3 = global_position - o.global_position
+				dv.y = 0
+				var l := dv.length()
+				if l < 0.8 and l > 0.01:
+					velocity.x += dv.x / l * (0.8 - l) * 3.0
+					velocity.z += dv.z / l * (0.8 - l) * 3.0
+		if unstick_t > 0.0:
+			unstick_t -= delta
+			velocity.x += unstick.x * spd
+			velocity.z += unstick.z * spd
 	else:
 		velocity.x = 0
 		velocity.z = 0

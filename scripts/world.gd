@@ -1039,7 +1039,7 @@ func find_path(from: Vector3, to: Vector3, reach := 1.2) -> Array:
 	var best_d := INF
 	var found := false
 	var iters := 0
-	while not open_c.is_empty() and iters < 9000:
+	while not open_c.is_empty() and iters < 14000:
 		iters += 1
 		# kleinster f-Wert aus dem Haufen
 		var cur: Vector2i = open_c[0]
@@ -1080,17 +1080,44 @@ func find_path(from: Vector3, to: Vector3, reach := 1.2) -> Array:
 	while c != start:
 		cells.push_front(c)
 		c = came[key.call(c)]
+	# Weg glätten: vom letzten Punkt so weit wie möglich geradeaus (freie Sicht, gleiche Höhe)
 	var pts: Array = []
-	for i in cells.size():
-		var q: Vector2i = cells[i]
-		# gerade Strecken auf gleicher Höhe zusammenfassen
-		if i > 0 and i < cells.size() - 1:
-			var a: Vector2i = cells[i - 1]
-			var b: Vector2i = cells[i + 1]
-			if q - a == b - q and hts[key.call(a)] == hts[key.call(q)] and hts[key.call(b)] == hts[key.call(q)]:
-				continue
+	var anchor := Vector2(from.x, from.z)
+	var ah: int = sh
+	var i := 0
+	while i < cells.size():
+		var j := i
+		while j + 1 < cells.size() and j - i < 24 and hts[key.call(cells[j + 1])] == ah and hts[key.call(cells[j])] == ah \
+				and _nav_clear(anchor, Vector2(cells[j + 1]) + Vector2(0.5, 0.5), ah, false):
+			j += 1
+		var q: Vector2i = cells[j]
 		pts.append(Vector3(q.x + 0.5, hts[key.call(q)], q.y + 0.5))
+		anchor = Vector2(q) + Vector2(0.5, 0.5)
+		ah = hts[key.call(q)]
+		i = j + 1
 	return pts
+
+
+## Gerade Linie von a nach b frei begehbar auf Höhe h? (prüft auch etwas Breite links und rechts)
+func _nav_clear(a: Vector2, b: Vector2, h: int, enemy: bool) -> bool:
+	var d := b - a
+	var l := d.length()
+	if l < 0.01:
+		return true
+	var side := Vector2(-d.y, d.x) / l * 0.3
+	var n := ceili(l / 0.3)
+	for s in n + 1:
+		var p := a + d * (float(s) / n)
+		for o in [Vector2.ZERO, side, -side]:
+			var q: Vector2 = p + o
+			var c := Vector2i(floori(q.x), floori(q.y))
+			if enemy:
+				var col := _enemy_col(c)
+				if col[0] != h or col[1] != null:
+					return false
+			elif nav_h(c) != h:
+				return false
+	return true
 
 
 # ---------------------------------------------------------------- Wegfindung der Gegner
@@ -1138,7 +1165,7 @@ func enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float) -> 
 	var best := start
 	var best_d := INF
 	var iters := 0
-	while not open_c.is_empty() and iters < 6000:
+	while not open_c.is_empty() and iters < 9000:
 		iters += 1
 		var cur: Vector2i = open_c[0]
 		var last_c: Vector2i = open_c.pop_back()
@@ -1185,14 +1212,20 @@ func enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float) -> 
 		c = came[key.call(c)]
 	var pts: Array = []
 	var walls: Array = []
-	for i in cells.size():
-		var q: Vector2i = cells[i]
-		var w = _enemy_col(q)[1]
-		if w == null and i > 0 and i < cells.size() - 1:   # gerade Strecken zusammenfassen
-			if q - cells[i - 1] == cells[i + 1] - q and _enemy_col(cells[i + 1])[1] == null:
-				continue
+	var anchor := Vector2(from.x, from.z)
+	var ah: int = hts[key.call(start)]
+	var i := 0
+	while i < cells.size():
+		var j := i
+		while j + 1 < cells.size() and j - i < 24 and _enemy_col(cells[j])[1] == null and hts[key.call(cells[j + 1])] == ah \
+				and hts[key.call(cells[j])] == ah and _nav_clear(anchor, Vector2(cells[j + 1]) + Vector2(0.5, 0.5), ah, true):
+			j += 1
+		var q: Vector2i = cells[j]
 		pts.append(Vector3(q.x + 0.5, hts[key.call(q)], q.y + 0.5))
-		walls.append(w)
+		walls.append(_enemy_col(q)[1])
+		anchor = Vector2(q) + Vector2(0.5, 0.5)
+		ah = hts[key.call(q)]
+		i = j + 1
 	return {"pts": pts, "walls": walls}
 
 

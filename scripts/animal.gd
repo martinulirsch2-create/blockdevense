@@ -13,6 +13,7 @@ var gravity := 25.0
 var goal := Vector3.ZERO
 var wait := 0.0
 var flee_t := 0.0
+var wall_t := 0.0   # wie lange es schon gegen ein Hindernis läuft
 var flee_from := Vector3.ZERO
 var body: Node3D
 var anim: AnimationPlayer
@@ -85,6 +86,15 @@ func _physics_process(delta: float) -> void:
 		rotation.y = lerp_angle(rotation.y, atan2(dir.x, dir.z), 8 * delta)
 		if is_on_floor() and is_on_wall():
 			velocity.y = 8.2 if kind == "rabbit" else 7.5   # über Stufen springen (Hase: einen ganzen Block)
+		# hängt es an einem Baum oder einer Mauer fest: andere Richtung nehmen
+		wall_t = wall_t + delta if is_on_wall() else 0.0
+		if wall_t > 0.5:
+			wall_t = 0.0
+			var turn := randf_range(1.4, 2.4) * (1.0 if randf() < 0.5 else -1.0)
+			if flee_t > 0.0:
+				flee_from = global_position - dir.rotated(Vector3.UP, turn * 0.6) * 3.0
+			else:
+				goal = global_position + dir.rotated(Vector3.UP, turn) * randf_range(3.0, 6.0)
 	else:
 		velocity.x = 0
 		velocity.z = 0

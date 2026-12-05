@@ -82,6 +82,8 @@ var path_t := 0.0
 var path_target: Node3D = null
 var wall_goal: Node = null    # Bauwerk auf dem Weg, das zerschlagen wird
 var stuck_t := 0.0
+var unstick := Vector3.ZERO   # kurzer Schritt zur Seite, wenn er festhängt
+var unstick_t := 0.0
 ## Ork-Häuptling: Feuerbälle aus dem Stab
 var fire_cd := 4.0
 
@@ -346,12 +348,31 @@ func _physics_process(delta: float) -> void:
 		velocity.x += knock.x
 		velocity.z += knock.z
 	knock = knock.move_toward(Vector3.ZERO, 18.0 * delta)
+	if moving:
+		# nicht ineinanderlaufen: Abstand zu anderen Gegnern halten
+		var push := Vector3.ZERO
+		for o in get_tree().get_nodes_in_group("enemies"):
+			if o != self:
+				var dv: Vector3 = global_position - o.global_position
+				dv.y = 0
+				var l := dv.length()
+				if l < 0.9 and l > 0.01:
+					push += dv / l * (0.9 - l)
+		velocity.x += push.x * 3.0
+		velocity.z += push.z * 3.0
+		if unstick_t > 0.0:
+			unstick_t -= delta
+			velocity.x += unstick.x * walk_speed
+			velocity.z += unstick.z * walk_speed
 	move_and_slide()
 	# Blockiert? Bauwerk merken, sonst über Geländestufen springen.
 	var real := get_real_velocity()
 	if moving and Vector2(real.x, real.z).length() < walk_speed * 0.3:
 		stuck_t += delta
-		if stuck_t > 3.0:   # Weg passt nicht mehr: neu planen
+		if stuck_t > 0.8 and blocker == null and unstick_t <= 0.0:   # seitlich ausweichen
+			unstick = global_transform.basis.x * (1.0 if randf() < 0.5 else -1.0)
+			unstick_t = 0.6
+		if stuck_t > 1.5:   # Weg passt nicht mehr: neu planen
 			path_t = 0.0
 	else:
 		stuck_t = 0.0
@@ -831,7 +852,7 @@ func _path_goal(delta: float, target: Node3D, reach: float) -> Vector3:
 		path_target = target
 		path_pts.clear()
 		path_walls.clear()
-		if flat < 55.0 and flat > reach + 1.0:
+		if flat > reach + 1.0:
 			var r: Dictionary = w.enemy_path(global_position, target.global_position, maxf(reach - 0.3, 0.8), speed * 1.2 / maxf(damage, 1.0))
 			path_pts = r.pts
 			path_walls = r.walls
