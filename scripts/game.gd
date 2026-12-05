@@ -57,6 +57,8 @@ const ITEM_NAMES := {
 	"copper_bar": "Kupferbarren",
 	"fur_vest": "Fellweste",
 	"fur_boots": "Fellstiefel",
+	"pitch": "Pech",
+	"fire_arrow": "Brandpfeile",
 }
 ## Essbares: Heilung beim Essen (Linksklick mit dem Essen in der Hand)
 const EDIBLE := {"carrot": 6.0, "potato": 4.0, "baked_potato": 15.0, "bread": 25.0, "fish": 2.0, "cooked_fish": 20.0, "meat": 3.0, "cooked_meat": 25.0}
@@ -68,7 +70,7 @@ const FOOD_ITEMS := ["fish", "cooked_fish", "meat", "cooked_meat", "potato", "ba
 ## Werkzeuge/Waffen: einzeln in der Hotbar, ohne Stückzahl
 ## Rohstoffe (gibt der Alles-Knopf je 100 Mal)
 const RESOURCES := ["wood", "stone", "stick", "pebble", "iron", "copper_ore", "dirt", "arrow", "stone_ball",
-	"wheat", "potato", "carrot", "sapling", "seed_wheat", "seed_potato", "seed_carrot", "fish", "meat", "hide", "copper_bar"]
+	"wheat", "potato", "carrot", "sapling", "seed_wheat", "seed_potato", "seed_carrot", "fish", "meat", "hide", "copper_bar", "pitch", "fire_arrow"]
 ## Ausrüstung für Arbeiter: welche Gegenstände in welchen Platz passen
 ## (4 Rüstungsplätze, ein Werkzeug, eine Waffe)
 const GEAR := {
@@ -152,6 +154,8 @@ const BLUEPRINTS := {
 	"fur_boots": {"name": "Fellstiefel", "cat": "Rüstung", "cost": {"hide": 2}, "item": "fur_boots", "bench": true},
 	"well": {"name": "Brunnen (Wasser zum Trinken)", "cat": "Nahrung", "cost": {"stone": 12, "wood": 4}, "hp": 400.0, "color": Color(0.5, 0.5, 0.52)},
 	"water_barrel": {"name": "Wasserfass (Regen füllt es)", "cat": "Nahrung", "cost": {"wood": 6}, "hp": 120.0, "color": Color(0.5, 0.34, 0.17)},
+	"fire_arrows": {"name": "Brandpfeile (5 Stück, setzen Gegner in Brand)", "cat": "Waffen", "cost": {"arrow": 5, "pitch": 1}, "item": "fire_arrow", "amount": 5, "bench": true},
+	"pitch_nose": {"name": "Pechnase (gießt brennendes Pech, auf Mauern)", "cat": "Verteidigung", "cost": {"wood": 6, "iron": 2, "pitch": 2}, "hp": 200.0, "color": Color(0.42, 0.29, 0.15)},
 	"watchtower": {"name": "Wachturm mit Glocke (warnt vor Wellen)", "cat": "Verteidigung", "cost": {"wood": 14, "stone": 4}, "hp": 300.0, "color": Color(0.5, 0.34, 0.17)},
 }
 const CATEGORIES := ["Blöcke", "Verteidigung", "Licht", "Handwerk", "Werkzeug", "Waffen", "Rüstung", "Nahrung"]

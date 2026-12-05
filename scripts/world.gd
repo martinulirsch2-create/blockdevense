@@ -136,6 +136,7 @@ var env: Environment
 var sky_mat: ProceduralSkyMaterial
 var ruins: Array = []
 var caves: Array = []
+var pitch_spots: Array = []   # Pechquellen: [{"center": Vector2i, "found": bool}]
 ## Höhlen wie in Minecraft: ein rauer, unzerstörbarer Gang, der mit 45° nach unten führt
 ## und dabei mal links, mal rechts abbiegt; ganz unten eine Halle mit einer Steinquelle
 ## aus Blöcken, die nie leer werden. Je Höhle: path = Mittellinie (Zellen, oben -> unten,
@@ -178,6 +179,7 @@ func _ready() -> void:
 	world_seed = rng.seed
 	print("Welt-Seed: ", rng.seed)
 	_plan_ruins()
+	_plan_pitch()
 	_make_environment()
 	_make_clouds()
 	_make_heights()
@@ -186,6 +188,7 @@ func _ready() -> void:
 		for c in dig_log:
 			heights[(c.x + HALF) + (c.y + HALF) * SIZE] = dig_log[c]
 		dug = save.get("dug", {})
+	_flatten_pitch()
 	_make_terrain()
 	_make_lakes()
 	_make_trees_and_rocks()
@@ -199,6 +202,7 @@ func _ready() -> void:
 	_make_player()
 	_make_ruins()   # nach dem Spieler: Wächter brauchen ihn als Ziel
 	_make_caves()
+	_make_pitch_pits()
 	for i in mines.size():
 		_make_mine(mines[i], i)
 	pause_menu = CanvasLayer.new()
@@ -403,6 +407,8 @@ func save_game(auto := false) -> bool:
 			e.slots = s.inv.slots.duplicate(true)
 		if s.has_meta("water"):
 			e.water = s.get_meta("water")
+		if s.has_meta("pitch"):
+			e.pitch = s.get_meta("pitch")
 		sts.append(e)
 	d.structures = sts
 	var crops := []
@@ -469,6 +475,8 @@ func _load_rest(d: Dictionary) -> void:
 			s.inv.changed.emit()
 		if e.has("water"):
 			s.set_barrel(e.water)
+		if e.has("pitch"):
+			s.set_meta("pitch", e.pitch)
 	for e in d.get("farmland", []):
 		_make_plot(e.cell)
 		if e.has("item"):
@@ -577,6 +585,18 @@ func _plan_ruins() -> void:
 
 
 ## Zufälliger Punkt im Ring rmin..rmax, mit Abstand zu Ruinen, Höhlen und Seen.
+## Pechquellen: 3 Stück ganz weit draußen. Eigener Zufall, damit der Rest der Welt gleich bleibt.
+func _plan_pitch() -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = world_seed + 4711
+	pitch_spots = []
+	var a0 := r.randf() * TAU
+	for i in 3:
+		var a := a0 + i * TAU / 3.0 + r.randf_range(-0.4, 0.4)
+		var d := r.randf_range(150.0, 185.0)
+		pitch_spots.append({"center": Vector2i(roundi(cos(a) * d), roundi(sin(a) * d)), "found": false, "a": a, "d": d})
+
+
 func _free_spot(rmin: float, rmax: float, gap: float) -> Vector2:
 	var best := Vector2.ZERO
 	for t in 200:
@@ -1133,6 +1153,10 @@ func _discover_mines() -> void:
 		if not m.discovered and _found(pp, mine_door(m), 7.0):
 			m.discovered = true
 			Game.announce("%s gefunden! Auf der Karte (M) kannst du Arbeiter dorthin schicken." % m.name)
+	for ps in pitch_spots:
+		if not ps.found and _found(pp, Vector3(ps.center.x + 0.5, h_at(ps.center.x, ps.center.y), ps.center.y + 0.5), 12.0):
+			ps.found = true
+			Game.notify("Pechquelle auf der Karte eingetragen")
 	for c in caves:
 		var door := Vector3(c.center.x + 0.5, c.h, c.center.y + 0.5)
 		if not c.get("found", false) and _found(pp, door, 11.0):
@@ -1444,6 +1468,9 @@ func _near_site(x: float, z: float) -> bool:
 			return true
 	for c in caves:
 		if Vector2(x - c.center.x, z - c.center.y).length() < 15:
+			return true
+	for p in pitch_spots:
+		if Vector2(x - p.center.x, z - p.center.y).length() < 6:
 			return true
 	return false
 
@@ -1948,6 +1975,44 @@ func _make_ruins() -> void:
 			var e = _spawn_enemy(r.guards[i], pos)
 			e.guard = true
 			e.home = Vector3(cx + 0.5, h, cz + 0.5)   # Ruinenmitte: dort wandern sie herum
+
+
+## Pechquellen bauen. Liegt eine im Wasser oder in Höhlen/Ruinen, rückt sie ein Stück weiter.
+func _flatten_pitch() -> void:
+	for ps in pitch_spots:
+		var c: Vector2i = ps.center
+		for k in 14:   # nicht in Ruinen, Höhlen oder Bergwerken
+			var bad: bool = _near_ruin(c.x, c.y, 12)
+			for m in mines:
+				if m.zone.has(c):
+					bad = true
+			for cv in caves:
+				if Vector2(c).distance_to(Vector2(cv.center)) < 16:
+					bad = true
+			for l in lakes:
+				if Vector2(c).distance_to(Vector2(l.center)) < l.r + 5:
+					bad = true
+			if not bad:
+				break
+			var a: float = ps.a + (k + 1) * 0.12 * (1 if k % 2 == 0 else -1)
+			c = Vector2i(roundi(cos(a) * ps.d), roundi(sin(a) * ps.d))
+		ps.center = c
+		var h := h_at(c.x, c.y)
+		for dx in range(-3, 4):
+			for dz in range(-3, 4):
+				var x := c.x + dx
+				var z := c.y + dz
+				if x >= -HALF and x < HALF and z >= -HALF and z < HALF:
+					heights[(x + HALF) + (z + HALF) * SIZE] = h
+
+
+## Pechquellen bauen (Boden ist schon eingeebnet). Im Wasser: keine Quelle.
+func _make_pitch_pits() -> void:
+	for ps in pitch_spots:
+		var c: Vector2i = ps.center
+		if water_level(c.x, c.y) > -INF:
+			continue
+		preload("res://scripts/pitch.gd").make_pit(self, Vector3(c.x + 0.5, h_at(c.x, c.y), c.y + 0.5))
 
 
 # ---------------------------------------------------------------- Höhlen
@@ -3052,6 +3117,18 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			khead.add_child(ring)
 			khead.add_child(_part_box(Vector3(0.22, 0.22, 0.25), iron, Vector3(0, 0, 0.5)))
 			root.add_child(khead)
+		"pitch_nose":
+			# Holzgestell mit Eisenkessel, Ausguss nach vorn (+z), darunter glimmende Kohlen
+			for x in [-0.35, 0.35]:
+				for z in [-0.35, 0.35]:
+					root.add_child(_part_box(Vector3(0.1, 0.7, 0.1), col, Vector3(x, 0.35, z)))
+			root.add_child(_part_box(Vector3(0.85, 0.08, 0.85), col.darkened(0.2), Vector3(0, 0.12, 0)))
+			root.add_child(_part_cyl(0.32, 0.24, 0.42, Color(0.22, 0.22, 0.24), Vector3(0, 0.55, 0)))
+			root.add_child(_part_cyl(0.28, 0.28, 0.02, Color(0.03, 0.025, 0.02), Vector3(0, 0.765, 0)))
+			var spout := _part_box(Vector3(0.14, 0.08, 0.55), Color(0.22, 0.22, 0.24), Vector3(0, 0.7, 0.45))
+			spout.rotation.x = 0.35
+			root.add_child(spout)
+			root.add_child(_part_box(Vector3(0.3, 0.06, 0.3), Color(0.9, 0.35, 0.08), Vector3(0, 0.2, 0)))
 		"torch":
 			root.add_child(_part_box(Vector3(0.1, 1.2, 0.1), col.darkened(0.5), Vector3(0, 0.6, 0)))
 			root.add_child(_part_box(Vector3(0.16, 0.16, 0.16), Color(1, 0.7, 0.2), Vector3(0, 1.25, 0)))
@@ -3153,6 +3230,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		"ladder":
 			box.size = Vector3(0.9, 1.0, 0.25)
 			s.collision_layer = 2   # man geht hindurch; klettern übernimmt der Spieler selbst
+		"pitch_nose":
+			box.size = Vector3(0.9, 0.8, 0.9)
 		"spikes", "torch", "pit_trap":
 			box.size = Vector3(0.9, 0.8, 0.9)
 			s.collision_layer = 2   # nicht im Weg, aber abreißbar
@@ -3190,6 +3269,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 			s.set_meta("water", 4)
 	if id == "watchtower":
 		s.add_to_group("watchtowers")
+	if id == "pitch_nose":
+		s.set_meta("pitch", 2)   # die Baukosten-Ladung steckt schon drin
 	if id == "oven":
 		s.add_to_group("ovens")
 		var fire := OmniLight3D.new()

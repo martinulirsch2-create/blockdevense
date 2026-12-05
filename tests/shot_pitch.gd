@@ -1,0 +1,83 @@
+extends Node
+## Sichtbarer Test: Pechquelle weit draußen, Pech schöpfen, Pechnase gießt auf einen Ork,
+## Brandpfeil setzt einen Ork in Brand. SHOT_DIR = Zielordner.
+
+var dir := ""
+
+
+func _ready() -> void:
+	dir = OS.get_environment("SHOT_DIR")
+	var main: Node3D = load("res://main.tscn").instantiate()
+	add_child(main)
+	await get_tree().process_frame
+	main.hour = 12.0
+	main.trickle_timer = 9999.0
+	for e in get_tree().get_nodes_in_group("enemies"):
+		e.free()
+	var pits := get_tree().get_nodes_in_group("pitch_pits")
+	print("TEST pits ", pits.size(), " dist ", pits.map(func(p): return int(Vector2(p.global_position.x, p.global_position.z).length())))
+	var pit: Node3D = pits[0]
+	var p = main.player
+	p.set_physics_process(false)
+	var c: Vector3 = pit.global_position
+	var out := Vector3(c.x, 0, c.z).normalized()
+	p.global_position = c - out * 4.0 + Vector3.UP
+	p.cam.global_position = c - out * 5.5 + Vector3.UP * 2.6
+	p.cam.look_at(c + Vector3.UP * 0.2)
+	await get_tree().create_timer(1.0).timeout
+	_shot("pit")
+	pit.interact(p)
+	pit.interact(p)
+	print("TEST pitch=", Game.count("pitch"), " charges=", pit.charges, " bp=", "pitch_nose" in Game.blueprints, "fire_arrows" in Game.blueprints)
+	# Pechnase neben der Quelle, Ork läuft darunter
+	var side := Vector3(-out.z, 0, out.x)
+	var nc: Vector3 = c + side * 5.0
+	var cell := Vector3i(floori(nc.x), main.h_at(floori(nc.x), floori(nc.z)), floori(nc.z))
+	main.place_structure("stone_wall", cell, 0)
+	main.place_structure("pitch_nose", cell + Vector3i(0, 2, 0), 0)
+	var nose: Node3D = null
+	for s in get_tree().get_nodes_in_group("structures"):
+		if s.id == "pitch_nose":
+			nose = s
+	Game.add_item("pitch", 5)
+	nose.interact(p)
+	print("TEST nose pitch=", nose.get_meta("pitch"))
+	var ep: Vector3 = Vector3(cell) + Vector3(0.5, 0, 0.5) + side * 2.0
+	ep.y = main.h_at(floori(ep.x), floori(ep.z)) + 0.1
+	var orc = main._spawn_enemy("orc", ep)
+	orc.set_physics_process(false)
+	var hp0: float = orc.hp
+	p.cam.global_position = Vector3(cell) + side * 2.0 - out * 7.0 + Vector3.UP * 4.0
+	p.cam.look_at(Vector3(cell) + side * 1.2 + Vector3.UP * 1.0)
+	await get_tree().create_timer(0.55).timeout
+	_shot("pour")
+	await get_tree().create_timer(0.8).timeout
+	_shot("puddle")
+	print("TEST orc hp ", int(hp0), " -> ", int(orc.hp), " burning=", orc.get_node_or_null("Burning") != null, " nose pitch=", nose.get_meta("pitch"))
+	# Brandpfeil
+	var o2: Vector3 = ep + side * 5.0
+	o2.y = main.h_at(floori(o2.x), floori(o2.z)) + 0.1
+	var orc2 = main._spawn_enemy("orc", o2)
+	orc2.set_physics_process(false)
+	await get_tree().process_frame
+	var pr := Area3D.new()
+	pr.set_script(preload("res://scripts/projectile.gd"))
+	pr.hit_enemies = true
+	main.add_child(pr)
+	var to: Vector3 = orc2.global_position + Vector3.UP * 1.0
+	pr.setup(to - out * 6.0 + Vector3.UP * 0.6, to, 30.0, 10.0, Color(0.6, 0.45, 0.25), 0.06, false)
+	pr.make_burning()
+	await get_tree().create_timer(0.6).timeout
+	p.cam.global_position = orc2.global_position - out * 4.0 + Vector3.UP * 2.0
+	p.cam.look_at(orc2.global_position + Vector3.UP)
+	await get_tree().create_timer(0.3).timeout
+	_shot("fire_arrow")
+	print("TEST orc2 burning=", orc2.get_node_or_null("Burning") != null, " hp ", int(orc2.hp))
+	print("TEST sounds ", Sfx.sounds.size(), " mood ", Sfx.mood)
+	print("TEST DONE")
+	get_tree().quit()
+
+
+func _shot(name: String) -> void:
+	if dir != "":
+		get_viewport().get_texture().get_image().save_png(dir + "/" + name + ".png")

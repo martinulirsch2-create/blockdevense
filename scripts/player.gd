@@ -502,13 +502,14 @@ func _try_dig() -> bool:
 func _shoot() -> void:
 	if Game.count("bow") <= 0 or attack_cd > 0 or stamina < BOW_COST:
 		return
-	if Game.count("arrow") <= 0:
+	var fire := Game.count("fire_arrow") > 0   # Brandpfeile werden zuerst verschossen
+	if not fire and Game.count("arrow") <= 0:
 		Game.notify("Keine Pfeile – stelle welche im Baumenü her (F)")
 		attack_cd = 0.5
 		return
 	attack_cd = 0.7
 	_use_stamina(BOW_COST)
-	Game.remove_items({"arrow": 1})
+	Game.remove_items({"fire_arrow" if fire else "arrow": 1})
 	Sfx.play("bow", global_position + Vector3.UP, -4.0)
 	var fwd := -cam.global_transform.basis.z
 	var from := cam.global_position + fwd * 0.6
@@ -517,6 +518,8 @@ func _shoot() -> void:
 	p.hit_enemies = true
 	get_tree().current_scene.add_child(p)
 	p.setup(from, from + fwd * 50.0, 38.0, ARROW_DAMAGE * (1.0 + Game.skill_frac("archery")), Color(0.6, 0.45, 0.25), 0.06, false)
+	if fire:
+		p.make_burning()
 	Game.add_xp("archery", 0.5)
 	var tw := create_tween()
 	tw.tween_property(bow, "position:z", -0.45, 0.06)

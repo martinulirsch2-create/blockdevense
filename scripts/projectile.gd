@@ -13,6 +13,7 @@ var source: Node = null    # Schütze/Geschütz: wird nicht getroffen
 var fall := 0.0            # > 0: Flugbahn im Bogen (Katapult, Kanone)
 var splash := 0.0          # > 0: Flächenschaden in diesem Radius
 var spin: Node3D = null
+var burn := 0.0            # > 0: Brandpfeil, setzt das Ziel in Brand (Schaden pro Sekunde)
 
 
 ## glow = false: Pfeil (länglich, ohne Licht), sonst leuchtende Kugel.
@@ -90,6 +91,19 @@ func _physics_process(delta: float) -> void:
 		queue_free()
 
 
+## Brandpfeil: Flämmchen und Licht an der Spitze, das Ziel fängt Feuer.
+func make_burning() -> void:
+	burn = 6.0
+	var fl := preload("res://scripts/fireball.gd")._particles(30, 0.35, 0.22, [Color(1, 0.8, 0.3, 0.95), Color(1, 0.4, 0.05, 0.8), Color(0.2, 0.05, 0.02, 0.0)], false)
+	fl.gravity = Vector3(0, 2.0, 0)
+	add_child(fl)
+	var l := OmniLight3D.new()
+	l.light_color = Color(1, 0.55, 0.15)
+	l.omni_range = 3.5
+	l.light_energy = 1.5
+	add_child(l)
+
+
 func _on_body(b: Node) -> void:
 	if b == source:
 		return
@@ -120,6 +134,8 @@ func _on_body(b: Node) -> void:
 					Game.notify("Kopftreffer! ×1,5")
 			else:
 				n.take_damage(damage)
+			if burn > 0.0 and is_instance_valid(n) and n.is_in_group("enemies") and n.hp > 0:
+				preload("res://scripts/pitch.gd").ignite(n, burn, 5.0)
 	FxLib.burst(self, global_position, color, 14, 3.0, 0.06)
 	queue_free()
 

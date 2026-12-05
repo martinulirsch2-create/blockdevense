@@ -29,6 +29,8 @@ func _physics_process(delta: float) -> void:
 			fire.light_energy = maxf(0.0, fire.light_energy - delta * 0.8)
 	if door:
 		_update_door(delta)
+	if id == "pitch_nose":
+		_update_pitch_nose(delta)
 	if spike_area == null:
 		return
 	for b in spike_area.get_overlapping_bodies():
@@ -71,6 +73,8 @@ func get_prompt() -> String:
 		return "[E] Wasser trinken"
 	if id == "water_barrel":
 		return "[E] Trinken (Fass: %d/%d)" % [get_meta("water", 0), BARREL_MAX]
+	if id == "pitch_nose":
+		return "[E] Pech einfüllen  (Pechnase: %d/%d)" % [get_meta("pitch", 0), NOSE_MAX]
 	if id == "workbench":
 		return "[E] Werkbank benutzen" + ("  (beschädigt %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
 	if hp >= max_hp - 0.5:
@@ -94,6 +98,16 @@ func interact(p: Node) -> void:
 	if id == "well":
 		p._drink()
 		return
+	if id == "pitch_nose" and (hp >= max_hp - 0.5 or get_meta("pitch", 0) < NOSE_MAX and Game.count("pitch") > 0):
+		var n := mini(NOSE_MAX - int(get_meta("pitch", 0)), Game.count("pitch"))
+		if n <= 0:
+			Game.notify("Die Pechnase ist voll." if get_meta("pitch", 0) >= NOSE_MAX else "Kein Pech dabei – schöpfe es an einer Pechquelle weit draußen.")
+			return
+		Game.remove_items({"pitch": n})
+		set_meta("pitch", get_meta("pitch", 0) + n)
+		Sfx.play("pitch_pour", global_position, -6.0)
+		Game.notify("%d Pech eingefüllt (%d/%d)" % [n, get_meta("pitch"), NOSE_MAX])
+		return
 	if id == "water_barrel":
 		if get_meta("water", 0) <= 0:
 			Game.notify("Das Fass ist leer – Regen füllt es wieder.")
@@ -113,6 +127,61 @@ func interact(p: Node) -> void:
 
 
 const BARREL_MAX := 10
+const NOSE_MAX := 6         # Pechnase: so viele Güsse passen hinein
+const NOSE_REACH := 3.5     # so weit (waagerecht) reicht der Guss
+var pour_cd := 0.0
+
+
+## Pechnase: steht ein Gegner darunter oder nah davor, wird brennendes Pech gegossen.
+func _update_pitch_nose(delta: float) -> void:
+	pour_cd -= delta
+	if pour_cd > 0.0 or get_meta("pitch", 0) <= 0:
+		return
+	pour_cd = 0.3
+	var best: Node3D = null
+	var bd := NOSE_REACH
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.hp <= 0:
+			continue
+		var d: Vector3 = e.global_position - global_position
+		var flat := Vector2(d.x, d.z).length()
+		if flat < bd and d.y < 1.0 and d.y > -9.0:
+			bd = flat
+			best = e
+	if best:
+		_pour(best)
+
+
+func _pour(e: Node3D) -> void:
+	pour_cd = 6.0
+	set_meta("pitch", get_meta("pitch") - 1)
+	var from := global_position + Vector3.UP * 0.7
+	var to := e.global_position
+	Sfx.play("pitch_pour", from, 0.0, 0.05, 0.0)
+	# Pechstrahl: dunkle Tropfen fallen vom Kessel zum Ziel
+	var fx := preload("res://scripts/fireball.gd")._particles(50, 0.5, 0.18, [Color(0.08, 0.06, 0.04, 1), Color(0.6, 0.2, 0.05, 0.9), Color(0.05, 0.04, 0.03, 0)], false)
+	fx.one_shot = true
+	fx.explosiveness = 0.2
+	fx.gravity = Vector3(0, -14.0, 0)
+	var v := to - from
+	fx.direction = Vector3(v.x, 0.5, v.z).normalized()
+	fx.spread = 12.0
+	fx.initial_velocity_min = Vector2(v.x, v.z).length() * 1.2
+	fx.initial_velocity_max = Vector2(v.x, v.z).length() * 1.6 + 0.5
+	get_parent().add_child(fx)
+	fx.global_position = from
+	fx.emitting = true
+	get_tree().create_timer(1.5).timeout.connect(fx.queue_free)
+	await get_tree().create_timer(0.35).timeout
+	if not is_inside_tree():
+		return
+	var Pitch := preload("res://scripts/pitch.gd")
+	Pitch.puddle(get_parent(), to)
+	Sfx.play("ignite", to, 0.0)
+	for n in get_tree().get_nodes_in_group("enemies"):
+		if n.hp > 0 and n.global_position.distance_to(to) < 2.0:
+			n.take_damage(22.0)
+			Pitch.ignite(n, 6.0, 5.0)
 
 
 ## Wasserfass: Füllstand setzen (Wasseroberfläche wandert mit).

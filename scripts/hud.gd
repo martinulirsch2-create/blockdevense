@@ -732,6 +732,12 @@ func _draw_map() -> void:
 			var cp := _world_to_map(Vector2(c.center))
 			_sym_cave(v, cp, Color(0.7, 0.45, 1.0), false)
 			v.draw_string(font, cp + Vector2(12, 5), "Kristallhöhle", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.9, 0.8, 1.0))
+	for ps in world.pitch_spots:
+		if ps.found or world.is_explored(ps.center.x, ps.center.y):
+			var pp := _world_to_map(Vector2(ps.center))
+			v.draw_circle(pp, 6.0, Color(0.05, 0.04, 0.03))
+			v.draw_arc(pp, 6.0, 0, TAU, 16, Color(1, 0.55, 0.15), 1.5)
+			v.draw_string(font, pp + Vector2(10, 5), "Pechquelle", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 0.8, 0.55))
 	# Teiche (erkundet): Bauern legen dort Felder an
 	for i in world.lakes.size():
 		var l: Dictionary = world.lakes[i]
