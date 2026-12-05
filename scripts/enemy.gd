@@ -1,5 +1,5 @@
 extends CharacterBody3D
-## Gegner: Ork, Zwerg, Kultist (schießt lila Kugeln), Skelettkrieger
+## Gegner: Ork, Zwerg, Magier (schießt lila Kugeln), Skelettkrieger
 ## (zerfällt in Einzelteile), Riesenratte, Höhlentroll (zäh, schlägt hart),
 ## Schattenwolf (schnell, im Rudel), Riesenspinne (Gift) und Schattengeist
 ## (raubt Ausdauer).
@@ -25,7 +25,7 @@ const STATS := {
 	"ram": {"hp": 140.0, "speed": 2.4, "damage": 22.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Rammbock", "ram": true, "reach": 2.7},
 	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.75, "radius": 0.33, "scale": 1.0, "scene": "res://assets/models/rat.glb", "name": "Riesenratte", "reach": 1.3},
 }
-const CAST_RANGE := 12.0       # Kultisten zaubern aus dieser Entfernung
+const CAST_RANGE := 12.0       # Magier zaubern aus dieser Entfernung
 const GIVE_UP := 45.0          # so weit weg verlieren ausgelöste Wächter den Spieler
 const SKELETON_PARTS := [      # Knochen, in die ein Skelett zerfällt: [Knochen, Endknochen, Dicke]
 	["head", "", 0.1], ["spine01", "neck01", 0.11], ["spine04", "spine02", 0.03], ["spine05", "", 0.08],
@@ -63,6 +63,7 @@ var enraged := false
 ## Schattengeist: macht sich ab und zu für kurze Zeit fast unsichtbar.
 const CLOAK_TIME := 3.5
 const CLOAK_ALPHA := 0.07
+const CLOAK_WARN := 0.7    # so lange flimmert er vorher
 var cloak_cd := 0.0
 var cloak_t := 0.0
 var cloak_alpha := 1.0
@@ -167,6 +168,18 @@ func _update_cloak(delta: float, target: Node3D) -> void:
 		cloak_cd = randf_range(9.0, 14.0)
 		preload("res://scripts/fx.gd").burst(get_parent(), global_position + Vector3.UP * 1.2, Color(0.5, 0.95, 0.85), 14, 2.0, 0.05)
 	var want := CLOAK_ALPHA if cloak_t > 0.0 else 1.0
+	# Vorwarnung: kurz vor dem Verschwinden und vor dem Auftauchen flimmert er
+	var near := target != null and global_position.distance_to(target.global_position) < 22.0
+	var flick := 0.0
+	if cloak_t > 0.0 and cloak_t < CLOAK_WARN:
+		flick = 0.3
+	elif cloak_t <= 0.0 and cloak_cd < CLOAK_WARN and near:
+		flick = -0.45
+	if flick != 0.0:
+		var wob := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 1000.0 * 38.0)
+		cloak_alpha = clampf(want + flick * wob, CLOAK_ALPHA, 1.0)
+		_apply_cloak()
+		return
 	if is_equal_approx(cloak_alpha, want):
 		return
 	cloak_alpha = move_toward(cloak_alpha, want, delta * 3.0)
@@ -378,7 +391,7 @@ func _new_wander_goal() -> void:
 	wander_time = 0.0
 
 
-## Kultist: lila Kugel auf das Ziel schießen.
+## Magier: lila Kugel auf das Ziel schießen.
 func _cast(target: Node3D) -> void:
 	AnimUtil.once(anim, "attack")
 	if kind == "orc_archer":
@@ -794,22 +807,49 @@ func _path_goal(delta: float, target: Node3D, reach: float) -> Vector3:
 	return Vector3.INF
 
 
-## Ork-Häuptling: Stab nach vorn recken, dann Feuerball (manchmal drei im Fächer).
+## Ork-Häuptling: Stab nach vorn recken, Spitze glüht auf, dann Feuerball (selten drei im Fächer).
+const WINDUP := 0.7
 func _fire(target: Node3D) -> void:
 	AnimUtil.once(anim, "cast")
-	await get_tree().create_timer(0.5).timeout
+	# Vorwarnung: die Stabspitze glüht auf, bevor der Feuerball kommt
+	var glow := OmniLight3D.new()
+	glow.light_color = Color(1, 0.5, 0.1)
+	glow.omni_range = 4.0
+	var orb := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.25
+	sm.height = 0.5
+	var gm := StandardMaterial3D.new()
+	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gm.albedo_color = Color(1, 0.45, 0.05, 0.7)
+	sm.material = gm
+	orb.mesh = sm
+	glow.add_child(orb)
+	get_parent().add_child(glow)
+	var t := 0.0
+	while t < WINDUP:
+		await get_tree().process_frame
+		if hp <= 0 or not is_instance_valid(glow):
+			break
+		t += get_process_delta_time()
+		var k := t / WINDUP
+		glow.global_position = _staff_tip()
+		glow.light_energy = 3.0 * k + sin(t * 40.0) * 0.4
+		orb.scale = Vector3.ONE * (0.2 + 0.8 * k) * (1.0 + sin(t * 30.0) * 0.1)
+	glow.queue_free()
 	if hp <= 0 or not is_instance_valid(target):
 		return
 	var tip := _staff_tip()
 	var aim := target.global_position + Vector3.UP * 1.0
-	var n := 3 if randi() % 3 == 0 else 1
+	var n := 3 if randi() % 5 == 0 else 1   # selten ein Fächer aus drei
 	for i in n:
 		var side := global_basis.x * (float(i) - float(n - 1) / 2.0) * 2.2
 		var fb := Area3D.new()
 		fb.set_script(preload("res://scripts/fireball.gd"))
 		fb.source = self
 		get_parent().add_child(fb)
-		fb.setup(tip, aim + side, 15.0, damage * 0.8)
+		fb.setup(tip, aim + side, 15.0, damage * (0.8 if n == 1 else 0.5))
 
 
 ## Spitze des Feuerstabs (linke Hand, Stab zeigt nach oben vorn).

@@ -75,7 +75,7 @@ const BOY_QUESTS := [
 		"thanks": "Spitzer Stein, fest an den Stiel geschnürt! Bau sie an einer Werkbank. Aus Felsen holst du damit manchmal sogar Eisen.",
 	},
 	{
-		"intro": "Die Kultisten schießen aus der Ferne. Wir sollten zurückschießen! Bring mir 6 Holz und 5 Stöcke.",
+		"intro": "Die Magier schießen aus der Ferne. Wir sollten zurückschießen! Bring mir 6 Holz und 5 Stöcke.",
 		"need": {"wood": 6, "stick": 5},
 		"reward": {"blueprint": ["bow", "arrows"]},
 		"thanks": "So baut man einen Bogen und Pfeile! Den Bogen an der Werkbank, Pfeile kannst du überall schnitzen.",
@@ -815,6 +815,7 @@ const WALK_TOP := ["rampart", "stone_wall", "stone_block", "wood_block", "dirt_b
 const NAV_PASS := ["gate", "spikes", "torch", "pit_trap", "ladder", "storage", "ammo_box"]
 var nav_cache := {}    # Vector2i -> Standhöhe (oder NAV_BLOCK)
 var nav_obst := {}     # Vector2i -> true (Bäume, Felsen, Leute)
+var nav_people := {}   # Vector2i -> true: nur Leute (für Gegner kein Hindernis, sie wollen ja zu ihnen)
 var nav_obst_t := -100.0
 
 
@@ -824,20 +825,26 @@ func _nav_obstacles() -> void:
 		return
 	nav_obst_t = now
 	nav_obst.clear()
+	nav_people.clear()
 	nav_cache.clear()
 	enemy_nav.clear()
 	for g in ["harvest_wood", "harvest_stone", "inhabitants"]:
 		for n in get_tree().get_nodes_in_group(g):
 			if n is Node3D and (not "hp" in n or n.hp > 0):
-				nav_obst[Vector2i(floori(n.global_position.x), floori(n.global_position.z))] = true
+				var c := Vector2i(floori(n.global_position.x), floori(n.global_position.z))
+				if g == "inhabitants" and not nav_obst.has(c):
+					nav_people[c] = true
+				nav_obst[c] = true
 	for c in [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 0)]:   # Lagerfeuer
 		nav_obst[c] = true
+		nav_people.erase(c)
 	var merchant := get_node_or_null("Haendler")
 	if merchant:
 		var mp: Vector3 = merchant.global_position
 		for dx in [-1, 0]:
 			for dz in [-1, 0]:
 				nav_obst[Vector2i(floori(mp.x) + dx, floori(mp.z) + dz)] = true
+				nav_people.erase(Vector2i(floori(mp.x) + dx, floori(mp.z) + dz))
 
 
 ## Standhöhe einer Säule (Boden oder Oberkante begehbarer Bauwerke), NAV_BLOCK = nicht begehbar.
@@ -985,7 +992,7 @@ func _enemy_col(c: Vector2i) -> Array:
 	if enemy_nav.has(c):
 		return enemy_nav[c]
 	var out := [NAV_BLOCK, null]
-	if c.x >= -HALF and c.x < HALF and c.y >= -HALF and c.y < HALF and not nav_obst.has(c):
+	if c.x >= -HALF and c.x < HALF and c.y >= -HALF and c.y < HALF and (not nav_obst.has(c) or nav_people.has(c)):
 		var h := h_at(c.x, c.y)
 		out = [h, null]
 		var top := h
@@ -3554,7 +3561,7 @@ func _update_waves(delta: float) -> void:
 ## Gegner der Welle n: die Zusammensetzung wächst mit jeder Welle.
 func _wave_kinds(n: int) -> Array:
 	var kinds := []
-	# langsam: Welle 1 = 4 Orks + 1 Ratte, Skelette ab 2, Kultisten ab 2, Zwerge ab 3
+	# langsam: Welle 1 = 4 Orks + 1 Ratte, Skelette ab 2, Magier ab 2, Zwerge ab 3
 	for i in 3 + n:
 		kinds.append("orc")
 	for i in 1 + int(n / 2.0):
@@ -3598,7 +3605,7 @@ const WAVE_NAMES := [["chief", "Häuptlingswelle"], ["troll", "Trollwelle"], ["w
 	["spider", "Spinnenwelle"], ["dwarf", "Zwergenwelle"], ["wolf", "Wolfswelle"], ["orc", "Orkwelle"]]
 
 const FOCUS_NAMES := {"skeleton": "Skelettwelle", "wolf": "Wolfswelle", "spider": "Spinnenwelle", "wraith": "Geisterwelle",
-	"dwarf": "Zwergenwelle", "troll": "Trollwelle", "cultist": "Kultistenwelle", "orc_archer": "Bogenschützenwelle"}
+	"dwarf": "Zwergenwelle", "troll": "Trollwelle", "cultist": "Magierwelle", "orc_archer": "Bogenschützenwelle"}
 
 
 func wave_name(n: int) -> String:

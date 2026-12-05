@@ -1,5 +1,5 @@
 extends Area3D
-## Lila Zauberkugel der Kultisten (oder ein anderes Geschoss).
+## Lila Zauberkugel der Magier (oder ein anderes Geschoss).
 ## Fliegt geradeaus, trifft Spieler, Bewohner und Bauwerke, zerplatzt an Gelände.
 
 const FxLib := preload("res://scripts/fx.gd")
