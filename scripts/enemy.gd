@@ -1,5 +1,5 @@
 extends CharacterBody3D
-## Gegner: Ork, Zwerg, Magier (schießt lila Kugeln), Skelettkrieger
+## Gegner: Ork, Zwerg, Kultist (schießt lila Kugeln), Skelettkrieger
 ## (zerfällt in Einzelteile), Riesenratte, Höhlentroll (zäh, schlägt hart),
 ## Schattenwolf (schnell, im Rudel), Riesenspinne (Gift) und Schattengeist
 ## (raubt Ausdauer).
@@ -14,7 +14,7 @@ const FxLib := preload("res://scripts/fx.gd")
 const STATS := {
 	"orc": {"hp": 60.0, "speed": 3.2, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Ork"},
 	"dwarf": {"hp": 100.0, "speed": 2.4, "damage": 12.0, "height": 1.65, "radius": 0.45, "scale": 1.1, "scene": "res://assets/models/dwarf.glb", "name": "Zwerg"},
-	"cultist": {"hp": 45.0, "speed": 2.6, "damage": 9.0, "height": 1.9, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/cultist.glb", "name": "Magier", "ranged": true, "blood": Color(0.4, 0.02, 0.05)},
+	"cultist": {"hp": 45.0, "speed": 2.6, "damage": 9.0, "height": 1.9, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/cultist.glb", "name": "Kultist", "ranged": true, "blood": Color(0.4, 0.02, 0.05)},
 	"orc_archer": {"hp": 50.0, "speed": 3.0, "damage": 10.0, "height": 1.7, "radius": 0.45, "scale": 1.0, "scene": "res://assets/models/orc_archer.glb", "name": "Ork-Bogenschütze", "ranged": true, "range": 18.0},
 	"skeleton": {"hp": 75.0, "speed": 2.9, "damage": 11.0, "height": 1.85, "radius": 0.4, "scale": 1.05, "scene": "res://assets/models/skeleton.glb", "name": "Skelettkrieger", "blood": Color(0.8, 0.77, 0.65)},
 	"troll": {"hp": 260.0, "speed": 2.1, "damage": 24.0, "height": 2.8, "radius": 0.7, "scale": 1.0, "scene": "res://assets/models/troll.glb", "name": "Höhlentroll", "reach": 2.3, "heavy": true, "blood": Color(0.25, 0.3, 0.15)},
@@ -25,7 +25,7 @@ const STATS := {
 	"ram": {"hp": 140.0, "speed": 2.4, "damage": 22.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Rammbock", "ram": true, "reach": 2.7},
 	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.75, "radius": 0.33, "scale": 1.0, "scene": "res://assets/models/rat.glb", "name": "Riesenratte", "reach": 1.3},
 }
-const CAST_RANGE := 12.0       # Magier zaubern aus dieser Entfernung
+const CAST_RANGE := 12.0       # Kultisten zaubern aus dieser Entfernung
 const GIVE_UP := 45.0          # so weit weg verlieren ausgelöste Wächter den Spieler
 const SKELETON_PARTS := [      # Knochen, in die ein Skelett zerfällt: [Knochen, Endknochen, Dicke]
 	["head", "", 0.1], ["spine01", "neck01", 0.11], ["spine04", "spine02", 0.03], ["spine05", "", 0.08],
@@ -391,9 +391,9 @@ func _new_wander_goal() -> void:
 	wander_time = 0.0
 
 
-## Magier: lila Kugel auf das Ziel schießen.
+## Kultist: lila Kugel auf das Ziel schießen.
 func _cast(target: Node3D) -> void:
-	AnimUtil.once(anim, "cast" if anim and anim.has_animation("cast") else "attack")   # Magier reckt den Stab
+	AnimUtil.once(anim, "cast" if anim and anim.has_animation("cast") else "attack")   # Kultist reckt den Stab
 	if kind == "orc_archer":
 		_shoot_arrow(target)
 		return

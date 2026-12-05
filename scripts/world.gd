@@ -75,7 +75,7 @@ const BOY_QUESTS := [
 		"thanks": "Spitzer Stein, fest an den Stiel geschnürt! Bau sie an einer Werkbank. Aus Felsen holst du damit manchmal sogar Eisen.",
 	},
 	{
-		"intro": "Die Magier schießen aus der Ferne. Wir sollten zurückschießen! Bring mir 6 Holz und 5 Stöcke.",
+		"intro": "Die Kultisten schießen aus der Ferne. Wir sollten zurückschießen! Bring mir 6 Holz und 5 Stöcke.",
 		"need": {"wood": 6, "stick": 5},
 		"reward": {"blueprint": ["bow", "arrows"]},
 		"thanks": "So baut man einen Bogen und Pfeile! Den Bogen an der Werkbank, Pfeile kannst du überall schnitzen.",
@@ -3561,7 +3561,7 @@ func _update_waves(delta: float) -> void:
 ## Gegner der Welle n: die Zusammensetzung wächst mit jeder Welle.
 func _wave_kinds(n: int) -> Array:
 	var kinds := []
-	# langsam: Welle 1 = 4 Orks + 1 Ratte, Skelette ab 2, Magier ab 2, Zwerge ab 3
+	# langsam: Welle 1 = 4 Orks + 1 Ratte, Skelette ab 2, Kultisten ab 2, Zwerge ab 3
 	for i in 3 + n:
 		kinds.append("orc")
 	for i in 1 + int(n / 2.0):
@@ -3605,7 +3605,7 @@ const WAVE_NAMES := [["chief", "Häuptlingswelle"], ["troll", "Trollwelle"], ["w
 	["spider", "Spinnenwelle"], ["dwarf", "Zwergenwelle"], ["wolf", "Wolfswelle"], ["orc", "Orkwelle"]]
 
 const FOCUS_NAMES := {"skeleton": "Skelettwelle", "wolf": "Wolfswelle", "spider": "Spinnenwelle", "wraith": "Geisterwelle",
-	"dwarf": "Zwergenwelle", "troll": "Trollwelle", "cultist": "Magierwelle", "orc_archer": "Bogenschützenwelle"}
+	"dwarf": "Zwergenwelle", "troll": "Trollwelle", "cultist": "Kultistenwelle", "orc_archer": "Bogenschützenwelle"}
 
 
 func wave_name(n: int) -> String:

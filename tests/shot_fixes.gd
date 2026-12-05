@@ -1,5 +1,5 @@
 extends Node
-## Sichtbarer Test: Magier mit Stab, Glühen am Häuptlingsstab vor dem Feuerball,
+## Sichtbarer Test: Kultist mit Stab, Glühen am Häuptlingsstab vor dem Feuerball,
 ## Flimmern des Schattengeists vor dem Verschwinden. SHOT_DIR = Zielordner.
 
 var dir := ""

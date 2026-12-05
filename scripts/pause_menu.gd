@@ -4,7 +4,7 @@ extends CanvasLayer
 const UI := preload("res://scripts/ui_style.gd")
 
 var root: Control
-const ENEMY_NAMES := {"orc": "Ork", "orc_archer": "Ork-Bogenschütze", "dwarf": "Zwerg", "cultist": "Magier", "skeleton": "Skelett",
+const ENEMY_NAMES := {"orc": "Ork", "orc_archer": "Ork-Bogenschütze", "dwarf": "Zwerg", "cultist": "Kultist", "skeleton": "Skelett",
 	"troll": "Troll", "wolf": "Wolf", "spider": "Spinne", "wraith": "Geist", "rat": "Ratte", "ram": "Rammbock", "chief": "Häuptling (Boss)"}
 
 
