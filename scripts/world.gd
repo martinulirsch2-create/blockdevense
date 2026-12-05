@@ -36,8 +36,8 @@ const C_MOSS := Color(0.28, 0.38, 0.2)
 const C_BARK := Color(0.3, 0.2, 0.11)
 const C_LEAF := Color(0.18, 0.4, 0.14)
 # Texturatlas: Kacheln nebeneinander, je TILE_PX Pixel. 0 = weiß (nur Vertexfarbe).
-enum Tex { PLAIN, GRASS_TOP, GRASS_SIDE, DIRT, STONE, LEAVES, BARK, IRON_ORE, CAVE_STONE, GRAVEL }
-const TILES := 10
+enum Tex { PLAIN, GRASS_TOP, GRASS_SIDE, DIRT, STONE, LEAVES, BARK, IRON_ORE, CAVE_STONE, GRAVEL, COPPER_ORE }
+const TILES := 11
 const TILE_PX := 16
 var block_mat: StandardMaterial3D
 # Wolken: blockige Haufen hoch oben, ziehen langsam vorbei
@@ -312,7 +312,7 @@ func _plan_ruins() -> void:
 	# Seen
 	for i in 7:
 		var spot := _free_spot(28.0, 185.0, 24.0)
-		lakes.append({"center": spot, "r": rng.randf_range(5.5, 10.0)})
+		lakes.append({"center": spot, "r": rng.randf_range(5.5, 10.0), "name": "Teich %d" % (i + 1)})
 
 
 ## Zufälliger Punkt im Ring rmin..rmax, mit Abstand zu Ruinen, Höhlen und Seen.
@@ -797,6 +797,15 @@ func _make_atlas() -> ImageTexture:
 						var oy := (py + (px / 6) * 3) % 6
 						if (ox == 2 or ox == 3) and (oy == 2 or oy == 3) or n > 0.9:
 							c = Color(0.72, 0.42, 0.25).darkened(n * 0.3)
+					Tex.COPPER_ORE:
+						c = C_STONE.darkened(0.1 + n * 0.2)
+						# orange Kupferflecken mit grünlicher Patina
+						var cx2 := (px + 1) % 5
+						var cy2 := (py + (px / 5) * 2) % 5
+						if (cx2 <= 1 and cy2 <= 1) or n > 0.92:
+							c = Color(0.85, 0.5, 0.25).darkened(n * 0.25)
+						elif n < 0.06:
+							c = Color(0.35, 0.65, 0.5)
 					Tex.CAVE_STONE:
 						# Höhlenstein wie in Minecraft: grobes graues Rauschen, keine Fugen
 						var blob := 0.5 + 0.5 * sin(px * 1.7 + py * 0.9) * cos(py * 1.3 - px * 0.6)
@@ -930,7 +939,7 @@ func spawn_tree(x: int, z: int) -> StaticBody3D:
 var farmland := {}     # Vector2i -> Ackerfeld (Node3D)
 var planted := {}      # Vector2i -> gesätes Gemüse auf diesem Acker
 var till_marks := {}   # Vector2i -> geplanter Acker eines Bauern
-const MAX_PLOTS := 30  # so viele Äcker legen Bauern höchstens an
+const MAX_PLOTS := 40  # so viele Äcker legen Bauern höchstens an
 
 
 ## Freier, ebener Grasboden ohne Wasser, Bauwerk, Baum oder Stein?
@@ -941,7 +950,7 @@ func _ground_free(cx: int, cz: int, clearance := 0.9) -> bool:
 	if Vector2(cx + 0.5, cz + 0.5).length() < 2.5:
 		return false   # nicht am Lagerfeuer
 	var c := Vector2(cx + 0.5, cz + 0.5)
-	for g in ["harvest_wood", "harvest_stone", "harvest_iron", "saplings"]:
+	for g in ["harvest_wood", "harvest_stone", "harvest_iron", "harvest_copper_ore", "saplings"]:
 		for t in get_tree().get_nodes_in_group(g):
 			if g != "saplings" and t.hp <= 0:
 				continue
@@ -951,7 +960,34 @@ func _ground_free(cx: int, cz: int, clearance := 0.9) -> bool:
 
 
 func can_till(cx: int, cz: int) -> bool:
-	return not farmland.has(Vector2i(cx, cz)) and _ground_free(cx, cz)
+	return not farmland.has(Vector2i(cx, cz)) and _ground_free(cx, cz) and near_water(cx, cz) >= 0
+
+
+const WATER_REACH := 4.0   # so weit vom Teichufer dürfen Felder liegen (wie in Minecraft)
+
+
+## Index des Teichs, an dessen Ufer (bis WATER_REACH Blöcke) diese Zelle liegt, sonst -1.
+func near_water(cx: int, cz: int) -> int:
+	var c := Vector2(cx + 0.5, cz + 0.5)
+	for i in lakes.size():
+		if c.distance_to(Vector2(lakes[i].center)) < lakes[i].r + WATER_REACH:
+			return i
+	return -1
+
+
+## Nächster erkundeter Teich (für Bauern ohne zugewiesenen Teich), sonst -1.
+func nearest_explored_lake(from: Vector3) -> int:
+	var best := -1
+	var best_d := INF
+	for i in lakes.size():
+		var l: Dictionary = lakes[i]
+		if not is_explored(floori(l.center.x), floori(l.center.y)):
+			continue
+		var d := Vector2(from.x, from.z).distance_to(Vector2(l.center))
+		if d < best_d:
+			best_d = d
+			best = i
+	return best
 
 
 ## Hacke: Acker auf dem Feld unter p anlegen.
@@ -985,21 +1021,25 @@ func empty_plots() -> Array:
 
 ## Wo ein Bauer den nächsten Acker anlegen soll: neben einem vorhandenen,
 ## sonst ein neues Feld in Lagernähe. Vector2i(99999, 0) = kein Platz.
-func next_plot_cell() -> Vector2i:
+func next_plot_cell(lake := 0) -> Vector2i:
 	var none := Vector2i(99999, 0)
-	if farmland.size() + till_marks.size() >= MAX_PLOTS:
+	if lake < 0 or lake >= lakes.size() or farmland.size() + till_marks.size() >= MAX_PLOTS:
 		return none
+	var l: Dictionary = lakes[lake]
 	var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 	for cell in farmland:
+		if near_water(cell.x, cell.y) != lake:
+			continue
 		for d in dirs:
 			var n: Vector2i = cell + d
-			if not till_marks.has(n) and can_till(n.x, n.y):
+			if not till_marks.has(n) and can_till(n.x, n.y) and near_water(n.x, n.y) == lake:
 				return n
-	for i in 40:
+	# neues Feld am Ufer dieses Teichs
+	for i in 60:
 		var a := randf() * TAU
-		var r := randf_range(CAMP_FLAT + 2.0, CAMP_FLAT + 8.0)
-		var n := Vector2i(floori(cos(a) * r), floori(sin(a) * r))
-		if not till_marks.has(n) and can_till(n.x, n.y):
+		var r := randf_range(l.r + 0.5, l.r + WATER_REACH - 0.5)
+		var n := Vector2i(floori(l.center.x + cos(a) * r), floori(l.center.y + sin(a) * r))
+		if not till_marks.has(n) and can_till(n.x, n.y) and near_water(n.x, n.y) == lake:
 			return n
 	return none
 
@@ -1077,7 +1117,7 @@ func _make_trees_and_rocks() -> void:
 		base.resize(rng.randi_range(2, 4))
 		for c: Vector2i in base:
 			var gh := h_at(x + c.x, z + c.y)
-			var low := _rock_cube(mat, x + c.x, gh, z + c.y)
+			var low := _rock_cube(mat, x + c.x, gh, z + c.y, false, rng.randf() < 0.12)   # manchmal Kupfererz
 			if rng.randf() < 0.45:
 				low.set_meta("above", _rock_cube(mat, x + c.x, gh + 1, z + c.y))
 		rocks += 1
@@ -1153,12 +1193,15 @@ func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], 
 
 
 ## Ein abbaubarer Stein- oder Eisenerzwürfel mit genau passender Hitbox.
-func _rock_cube(mat: Material, x: int, y: int, z: int, ore := false) -> StaticBody3D:
+func _rock_cube(mat: Material, x: int, y: int, z: int, ore := false, copper := false) -> StaticBody3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_cube(st, Vector3(-0.5, 0, -0.5), _grey(x, y, z), 1.0, Tex.IRON_ORE if ore else Tex.STONE)
+	_cube(st, Vector3(-0.5, 0, -0.5), _grey(x, y, z), 1.0, Tex.COPPER_ORE if copper else (Tex.IRON_ORE if ore else Tex.STONE))
 	var b: StaticBody3D
-	if ore:   # 6 Schläge, insgesamt 2 Eisen
+	if copper:   # 5 Schläge, insgesamt 3 Kupfererz
+		b = _make_harvestable(st, mat, Vector3(x + 0.5, y, z + 0.5), Vector3(1, 1, 1), "copper_ore", 5, 1)
+		b.every = 2
+	elif ore:   # 6 Schläge, insgesamt 2 Eisen
 		b = _make_harvestable(st, mat, Vector3(x + 0.5, y, z + 0.5), Vector3(1, 1, 1), "iron", 6, 1)
 		b.every = 3
 	else:     # 4 Schläge, insgesamt 2 Stein

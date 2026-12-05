@@ -303,6 +303,8 @@ func _unhandled_input(e: InputEvent) -> void:
 	if Game.ui_open:
 		if e is InputEventKey and e.pressed and e.physical_keycode == KEY_ESCAPE:
 			hud.close_menus()
+		elif e.is_action_pressed("interact") and hud.bench_mode and hud.build_panel.visible:
+			hud.close_menus()   # E schließt die Werkbank wieder
 		return
 	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		rotate_y(-e.relative.x * SENS)
@@ -427,7 +429,13 @@ func _plant(seed: String) -> void:
 ## (dann schlägt die Hacke ganz normal zu).
 func _try_till() -> bool:
 	var p := _ground_point()
-	if p == Vector3.INF or not world.till(p):
+	if p == Vector3.INF:
+		return false
+	if world.near_water(floori(p.x), floori(p.z)) < 0 and world.water_level(p.x, p.z) == -INF:
+		Game.notify("Felder brauchen Wasser: nur bis 4 Blöcke neben einem Teich.")
+		attack_cd = 0.4
+		return true
+	if not world.till(p):
 		return false
 	attack_cd = 0.4
 	_use_stamina(SWING_COST * 0.5)
@@ -553,6 +561,8 @@ func _eat(item: String) -> void:
 func take_damage(amount: float, from := Vector3.INF) -> void:
 	if Game.count("armor") > 0:
 		amount *= 0.65   # Eisenrüstung
+	elif Game.count("copper_armor") > 0:
+		amount *= 0.8    # Kupferrüstung
 	hp -= amount
 	if from != Vector3.INF:
 		var push := global_position - from

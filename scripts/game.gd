@@ -18,6 +18,9 @@ const ITEM_NAMES := {
 	"wood": "Holz",
 	"stone": "Stein",
 	"iron": "Eisen",
+	"copper_ore": "Kupfererz",
+	"copper_armor": "Kupferrüstung",
+	"axe": "Holzaxt",
 	"pickaxe": "Steinspitzhacke",
 	"bow": "Bogen",
 	"sword": "Holzschwert",
@@ -43,6 +46,16 @@ const ITEM_NAMES := {
 ## Essbares: Heilung beim Essen (Linksklick mit dem Essen in der Hand)
 const EDIBLE := {"carrot": 6.0, "potato": 4.0, "baked_potato": 15.0, "bread": 25.0}
 ## Werkzeuge/Waffen: einzeln in der Hotbar, ohne Stückzahl
+## Rohstoffe (gibt der Alles-Knopf je 100 Mal)
+const RESOURCES := ["wood", "stone", "stick", "pebble", "iron", "copper_ore", "dirt", "arrow", "stone_ball",
+	"wheat", "potato", "carrot", "sapling", "seed_wheat", "seed_potato", "seed_carrot"]
+## Ausrüstung für Arbeiter: welche Gegenstände in welchen Platz passen
+const GEAR := {
+	"tool": ["hoe", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "shovel"],
+	"weapon": ["sword", "iron_sword"],
+	"armor": ["copper_armor", "armor"],
+}
+const GEAR_NAMES := {"tool": "Werkzeug", "weapon": "Waffe", "armor": "Rüstung"}
 const TOOLS := ["axe", "pickaxe", "bow", "sword", "iron_axe", "iron_pickaxe", "iron_sword", "hoe", "shovel"]
 
 ## Alle Baupläne. Sichtbar im Baumenü erst, wenn freigeschaltet.
@@ -69,6 +82,7 @@ const BLUEPRINTS := {
 	"iron_pickaxe": {"name": "Eisenspitzhacke", "cat": "Werkzeug", "cost": {"iron": 3, "stick": 2}, "item": "iron_pickaxe", "bench": true},
 	"iron_sword": {"name": "Eisenschwert", "cat": "Waffen", "cost": {"iron": 5, "wood": 1}, "item": "iron_sword", "bench": true},
 	"armor": {"name": "Eisenrüstung", "cat": "Rüstung", "cost": {"iron": 8}, "item": "armor", "bench": true},
+	"copper_armor": {"name": "Kupferrüstung", "cat": "Rüstung", "cost": {"copper_ore": 6}, "item": "copper_armor", "bench": true},
 	"ballista": {"name": "Armbrustgeschütz", "cat": "Verteidigung", "cost": {"wood": 8, "iron": 3, "stick": 4}, "hp": 220.0, "color": Color(0.45, 0.3, 0.15)},
 	"archer_tower": {"name": "Bogenturm", "cat": "Verteidigung", "cost": {"wood": 12, "stick": 6}, "hp": 260.0, "color": Color(0.5, 0.34, 0.17)},
 	"crossbow_tower": {"name": "Armbrustturm", "cat": "Verteidigung", "cost": {"wood": 16, "stone": 6, "iron": 2, "stick": 4}, "hp": 320.0, "color": Color(0.45, 0.3, 0.15)},
@@ -292,7 +306,7 @@ func slot_name(id: String) -> String:
 # ------------------------------------------------------------ Baupläne
 ## Diese Baupläne bekommt man zusammen mit einem anderen dazu.
 const BLUEPRINT_EXTRAS := {
-	"workbench": ["sticks", "pebbles", "shovel", "dirt_block"],
+	"workbench": ["sticks", "pebbles", "shovel", "dirt_block", "hoe", "copper_armor"],
 	"palisade": ["gate", "archer_tower"],
 	"spikes": ["pit_trap"],
 	"stone_block": ["stone_wall", "rampart", "ladder"],

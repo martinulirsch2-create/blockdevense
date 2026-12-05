@@ -22,6 +22,10 @@ var stats := {"accuracy": 5, "speed": 5, "wood": 5, "stone": 5, "farm": 5}
 var job := "wood"
 var target: Node3D = null
 var manning: Node = null
+## Ausrüstung: je ein Gegenstand aus Game.GEAR (leer = "")
+var gear := {"tool": "", "weapon": "", "armor": ""}
+var fight_cd := 0.0
+var gear_vis: Node3D
 var bow_node: Node3D
 var bow_string: Node3D
 var bow_arrow: Node3D
@@ -109,6 +113,7 @@ func is_alive() -> bool:
 func take_damage(amount: float) -> void:
 	if hp <= 0:
 		return
+	amount *= {"": 1.0, "copper_armor": 0.75, "armor": 0.6}.get(gear.armor, 1.0)   # Rüstung schützt
 	hp -= amount
 	_update_label()
 	FxLib.burst(self, global_position + Vector3.UP * 1.1, Color(0.8, 0.1, 0.1), 5, 1.5, 0.05)
@@ -151,7 +156,13 @@ func activity() -> String:
 	if delivering:
 		return "bringt %s zum %s" % [_carry_text(), "Lager" if _storage() else "Lagerfeuer (kein Lager gebaut!)"]
 	if target == null:
+		if job == "farm" and gear.tool != "hoe":
+			return "sucht Arbeit (ohne Hacke keine neuen Felder)"
+		if job == "farm" and farm_lake() < 0:
+			return "sucht Arbeit (noch kein Teich erkundet)"
 		return "sucht Arbeit" if job != "ballista" else "wartet auf ein freies Geschütz"
+	if job == "farm" and target.is_in_group("till_marks"):
+		return "legt ein Feld am %s an" % get_parent().lakes[farm_lake()].name if farm_lake() >= 0 else "legt ein Feld an"
 	var t := {"wood": "fällt Bäume", "stone": "haut Stein" + ((" in " + get_parent().mines[target.get_meta("mine")].name) if target.is_in_group("mine_veins") else ""), "farm": "bestellt die Felder", "ballista": "geht zum Geschütz"}
 	var s: String = t[job]
 	if not carry.is_empty():
@@ -171,6 +182,8 @@ func set_area(a: Dictionary) -> void:
 	area = a
 	if a.has("mine") and job != "stone":
 		set_job("stone", true)
+	elif a.has("lake") and job != "farm":
+		set_job("farm", true)
 	_drop_target()
 	target = null
 
@@ -179,7 +192,7 @@ func set_area(a: Dictionary) -> void:
 func set_job(j: String, quiet := false) -> void:
 	_release()
 	_drop_target()
-	if area.has("mine") and j != "stone":
+	if (area.has("mine") and j != "stone") or (area.has("lake") and j != "farm"):
 		area = {}
 	job = j
 	target = null
@@ -188,8 +201,8 @@ func set_job(j: String, quiet := false) -> void:
 		return
 	var s := stats
 	var extra := ""
-	if job == "farm" and Game.count("hoe") <= 0:
-		extra = " Ohne Hacke im Lager kann ich nur ernten."
+	if job == "farm" and gear.tool != "hoe":
+		extra = " Gib mir eine Hacke (Arbeiterübersicht G), dann lege ich Felder an einem Teich an."
 	elif job == "wood":
 		extra = " Für jeden Baum pflanze ich einen Setzling nach, wenn wir welche haben."
 	Game.say("%s: Jawohl, ich bin jetzt %s.%s (Genauigkeit %d · Tempo %d · Holz %d · Stein %d · Anbau %d)" % [worker_name, JOB_NAMES[job], extra, s.accuracy, s.speed, s.wood, s.stone, s.farm])
@@ -210,6 +223,7 @@ func _physics_process(delta: float) -> void:
 			_update_label()
 	if not is_on_floor():
 		velocity.y -= gravity * delta
+	_fight(delta)
 	if manning:
 		if not is_instance_valid(manning) or manning.operator != self:
 			manning = null
@@ -413,6 +427,77 @@ func _refresh_bundle() -> void:
 	bundle.visible = n > 0
 
 
+## Passendes Werkzeug aus der Ausrüstung (Axt fürs Holz, Spitzhacke für Stein), sonst "".
+func _job_tool() -> String:
+	if job == "wood" and gear.tool in ["axe", "iron_axe"]:
+		return gear.tool
+	if job == "stone" and gear.tool in ["pickaxe", "iron_pickaxe"]:
+		return gear.tool
+	return ""
+
+
+## Ausrüstungsplatz durchschalten: nächster passender Gegenstand aus dem Lager (oder leer).
+## Der alte Gegenstand kommt zurück ins Lager. Gibt den neuen zurück.
+func cycle_gear(slot: String) -> String:
+	var options: Array = [""] + Game.GEAR[slot]
+	var cur: String = gear[slot]
+	var i := options.find(cur)
+	for k in range(1, options.size() + 1):
+		var cand: String = options[(i + k) % options.size()]
+		if cand == "" or Game.count(cand) > 0:
+			if cur != "":
+				Game.add_item(cur, 1)
+			if cand != "":
+				Game.remove_items({cand: 1})
+			gear[slot] = cand
+			break
+	_refresh_gear()
+	_drop_target()
+	target = null
+	return gear[slot]
+
+
+## Mit Waffe wehrt sich der Arbeiter gegen Gegner in Reichweite.
+func _fight(delta: float) -> void:
+	fight_cd -= delta
+	if gear.weapon == "" or fight_cd > 0.0:
+		return
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.hp > 0 and e.global_position.distance_to(global_position) < 2.0:
+			fight_cd = 0.9
+			e.take_damage(20.0 if gear.weapon == "iron_sword" else 11.0)
+			FxLib.burst(e, e.global_position + Vector3.UP * 1.0, Color(0.9, 0.9, 0.85), 5, 1.5, 0.04)
+			if gear_vis and gear_vis.get_node_or_null("Sword"):
+				var sw: Node3D = gear_vis.get_node("Sword")
+				var tw := create_tween()
+				tw.tween_property(sw, "rotation:x", -1.2, 0.1)
+				tw.tween_property(sw, "rotation:x", 0.3, 0.3)
+			return
+
+
+## Sichtbare Ausrüstung: Brustpanzer und Schwert am Gürtel.
+func _refresh_gear() -> void:
+	if gear_vis == null:
+		gear_vis = Node3D.new()
+		add_child(gear_vis)
+	for c in gear_vis.get_children():
+		c.queue_free()
+	if gear.armor != "":
+		var col := Color(0.8, 0.48, 0.25) if gear.armor == "copper_armor" else Color(0.7, 0.72, 0.76)
+		gear_vis.add_child(_part(Vector3(0.38, 0.42, 0.3), col, Vector3(0, 1.12, 0.05)))
+		for sx in [-1, 1]:   # Schulterstücke
+			gear_vis.add_child(_part(Vector3(0.14, 0.08, 0.2), col.darkened(0.15), Vector3(sx * 0.2, 1.34, 0.0)))
+	if gear.weapon != "":
+		var sw := Node3D.new()
+		sw.name = "Sword"
+		sw.position = Vector3(-0.22, 0.85, 0.05)
+		sw.rotation.x = 0.3
+		var blade := Color(0.8, 0.82, 0.88) if gear.weapon == "iron_sword" else Color(0.6, 0.45, 0.25)
+		sw.add_child(_part(Vector3(0.04, 0.55, 0.08), blade, Vector3(0, -0.2, 0)))
+		sw.add_child(_part(Vector3(0.05, 0.05, 0.2), Color(0.35, 0.25, 0.12), Vector3(0, 0.08, 0)))
+		gear_vis.add_child(sw)
+
+
 ## Schütze am Geschütz: zum Ziel drehen; am Bogenturm Bogen spannen und loslassen,
 ## an Armbrüsten und Kanonen die Hände am Geschütz und beim Nachladen kurbeln.
 func _shoot_pose(delta: float) -> void:
@@ -467,7 +552,19 @@ func _best_seed() -> String:
 
 
 func _can_sow() -> bool:
-	return Game.count("hoe") > 0 and _best_seed() != ""
+	return _best_seed() != ""
+
+
+## Neue Felder anlegen geht nur mit Hacke – und nur am Teich.
+func _can_till() -> bool:
+	return gear.tool == "hoe" and _can_sow()
+
+
+## Teich, an dem dieser Bauer Felder anlegt: zugewiesen oder der nächste erkundete.
+func farm_lake() -> int:
+	if area.has("lake"):
+		return area.lake
+	return get_parent().nearest_explored_lake(Vector3.ZERO)
 
 
 func _target_ok() -> bool:
@@ -479,7 +576,7 @@ func _target_ok() -> bool:
 				return target.ripe
 			if target.is_in_group("farmland"):
 				return _can_sow() and not get_parent().planted.has(target.get_meta("cell"))
-			return target.is_in_group("till_marks") and _can_sow()
+			return target.is_in_group("till_marks") and _can_till()
 		"ballista":
 			return target.is_in_group("ballistas") and (target.operator == null or target.operator == self)
 		_:
@@ -522,7 +619,8 @@ func _find_target() -> Node3D:
 				t = _nearest(world.empty_plots())
 				if t:
 					return t
-				var cell: Vector2i = world.next_plot_cell()
+			if _can_till():
+				var cell: Vector2i = world.next_plot_cell(farm_lake())
 				if cell.x != 99999:
 					var mark := Node3D.new()
 					mark.add_to_group("till_marks")
@@ -569,10 +667,11 @@ func _work(delta: float) -> void:
 				target = null
 		_:
 			var skill: int = stats[job]
-			work_t += delta * (0.25 + skill * 0.08)
+			var tool := _job_tool()
+			work_t += delta * (0.25 + skill * 0.08) * (1.0 if tool == "" else (1.8 if tool.begins_with("iron") else 1.4))
 			if work_t >= 1.0:
 				work_t = 0.0
-				target.chop("axe" if job == "wood" else "pickaxe", true, carry)
+				target.chop(tool if tool != "" else ("axe" if job == "wood" else "pickaxe"), true, carry)
 				# Setzlinge gibt es gleich, die braucht er zum Nachpflanzen
 				if carry.has("sapling"):
 					Game.add_item("sapling", carry["sapling"])

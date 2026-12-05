@@ -56,12 +56,18 @@ func repair_cost() -> Dictionary:
 
 
 func get_prompt() -> String:
+	if id == "workbench":
+		return "[E] Werkbank benutzen" + ("  (beschädigt %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
 	if hp >= max_hp - 0.5:
 		return ""
 	return "[E] Reparieren (%d %%) – %s" % [int(hp / max_hp * 100.0), Game.cost_text(repair_cost())]
 
 
-func interact(_p: Node) -> void:
+func interact(p: Node) -> void:
+	if id == "workbench":
+		if p.get("hud"):
+			p.hud.open_workbench()
+		return
 	if hp >= max_hp - 0.5:
 		return
 	var cost := repair_cost()

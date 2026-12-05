@@ -25,7 +25,7 @@ func _ready() -> void:
 	col.add_child(UI.label("Pause", 40, Color(1, 0.85, 0.5)))
 	col.add_child(UI.button("Zurück", close))
 	col.add_child(UI.button("Spiel verlassen", _leave))
-	var cheat := UI.button("Alles freischalten + 10000 Gold", _unlock_all)
+	var cheat := UI.button("Alles freischalten + 10000 Gold + 100 von allem", _unlock_all)
 	cheat.add_theme_font_size_override("font_size", 18)
 	col.add_child(cheat)
 	root.visible = false
@@ -66,8 +66,13 @@ func _unlock_all() -> void:
 	if not Game.has_axe:
 		Game.give_axe()
 	Game.add_money(10000)
+	for id in Game.RESOURCES:   # von jedem Rohstoff 100 Stück
+		Game.add_item(id, 100)
+	for slot in Game.GEAR:   # und je 5 Ausrüstungsteile für die Arbeiter
+		for id in Game.GEAR[slot]:
+			Game.add_item(id, 5)
 	var world := get_parent()
 	if world.has_method("_spawn_merchant") and world.get_node_or_null("Haendler") == null:
 		world._spawn_merchant()
-	Game.announce("Alles freigeschaltet: alle Baupläne und 10000 Gold")
+	Game.announce("Alles freigeschaltet: alle Baupläne, 10000 Gold und 100 von jedem Rohstoff")
 	close()

@@ -226,11 +226,17 @@ func _make_inventory() -> void:
 	_label("Ziehen oder Shift+Klick: zwischen Inventar und Hotbar verschieben · Tab / Esc: schließen", 14, v).modulate.a = 0.6
 
 
+var bench_mode := false   # true: Werkbank-Menü (E an der Werkbank), nur Werkbank-Rezepte
+var build_title: Label
+var build_hint: Label
+
+
 func _make_build_menu() -> void:
 	build_panel = _panel(640, 460)
 	var v := VBoxContainer.new()
 	build_panel.add_child(v)
 	var title := _label("Baumenü", 26, v)
+	build_title = title
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 14)
@@ -245,7 +251,8 @@ func _make_build_menu() -> void:
 	build_list = VBoxContainer.new()
 	build_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(build_list)
-	_label("⚒ = nur an der Werkbank · R dreht beim Bauen · F / Esc: schließen", 14, v).modulate.a = 0.6
+	build_hint = _label("", 14, v)
+	build_hint.modulate.a = 0.6
 
 
 # ------------------------------------------------------------ Menüs
@@ -259,12 +266,30 @@ func toggle_inventory() -> void:
 
 
 func toggle_build_menu() -> void:
-	var show := not build_panel.visible
+	var show := not build_panel.visible or bench_mode
 	close_menus()
 	if show:
-		build_panel.show()
-		_refresh_build()
-		Game.set_ui_open(true)
+		_open_build(false)
+
+
+## Werkbank (E): zeigt nur, was man an der Werkbank herstellen kann.
+func open_workbench() -> void:
+	close_menus()
+	_open_build(true)
+
+
+func _open_build(bench: bool) -> void:
+	bench_mode = bench
+	build_title.text = "Werkbank" if bench else "Baumenü"
+	build_hint.text = "Werkzeuge, Waffen, Rüstung und Munition · E / Esc: schließen" if bench else "Werkbank-Rezepte siehst du mit E an der Werkbank · R dreht beim Bauen · F / Esc: schließen"
+	build_panel.show()
+	_refresh_build()
+	Game.set_ui_open(true)
+
+
+## Gehört der Bauplan in das gerade offene Menü (Baumenü oder Werkbank)?
+func _in_menu(bp: Dictionary) -> bool:
+	return bp.get("bench", false) == bench_mode
 
 
 func close_menus() -> void:
@@ -331,7 +356,7 @@ func toggle_map() -> void:
 		map_info = _label("", 14, side)
 		map_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		map_info.custom_minimum_size.x = 280
-		var help := _label("Linksklick: Einsatzkreis setzen (Holz/Stein)\nMausrad: Kreis größer/kleiner\nKlick auf eine Höhle: Arbeiter dorthin schicken\nRechtsklick: Gebiet aufheben\nM/Esc: schließen", 13, side)
+		var help := _label("Linksklick: Einsatzkreis setzen (Holz/Stein)\nMausrad: Kreis größer/kleiner\nKlick auf Höhle/Teich: Arbeiter dorthin schicken\nRechtsklick: Gebiet aufheben\nM/Esc: schließen", 13, side)
 		help.modulate.a = 0.65
 	if map_tex == null:
 		map_tex = ImageTexture.create_from_image(_map_image(world))
@@ -420,6 +445,8 @@ func _map_update_info() -> void:
 		where = "Kreis (%d m)" % int(a.r)
 	elif a.has("mine"):
 		where = get_parent().mines[a.mine].name
+	elif a.has("lake"):
+		where = get_parent().lakes[a.lake].name
 	map_info.text = "%s (%s)\nGebiet: %s\n%s" % [map_sel.worker_name, map_sel.JOB_NAMES[map_sel.job], where, map_sel.activity()]
 
 
@@ -447,6 +474,32 @@ func _sym_ruin(v: Control, p: Vector2) -> void:
 	for col in [[-7, 12], [-1, 7], [5, 10]]:
 		v.draw_rect(Rect2(p + Vector2(col[0], 7 - col[1]), Vector2(4, col[1])), stone)
 		v.draw_rect(Rect2(p + Vector2(col[0], 7 - col[1]), Vector2(4, col[1])), Color(0.25, 0.25, 0.25), false, 1.0)
+
+
+## Teich: blaue Wasserfläche mit Wellen und Schilf.
+func _sym_pond(v: Control, p: Vector2, hover: bool) -> void:
+	var s := 1.25 if hover else 1.0
+	var pts := PackedVector2Array()
+	for i in 12:
+		var a := i * TAU / 12.0
+		pts.append(p + Vector2(cos(a) * 11.0, sin(a) * 7.0 + (1.0 if i % 3 == 0 else 0.0)) * s)
+	v.draw_colored_polygon(pts, Color(0.25, 0.5, 0.85))
+	v.draw_polyline(pts + PackedVector2Array([pts[0]]), Color(0.75, 0.9, 1.0), 1.5)
+	for wy in [-2.0, 2.5]:
+		v.draw_arc(p + Vector2(-3, wy) * s, 2.5 * s, PI * 1.1, PI * 1.9, 5, Color(0.85, 0.95, 1.0), 1.2)
+		v.draw_arc(p + Vector2(2, wy) * s, 2.5 * s, PI * 1.1, PI * 1.9, 5, Color(0.85, 0.95, 1.0), 1.2)
+	for rx in [8.0, 10.0]:   # Schilf am Rand
+		v.draw_line(p + Vector2(rx, 4) * s, p + Vector2(rx + 1, -6) * s, Color(0.3, 0.6, 0.25), 1.5)
+
+
+## Teich unter dem Mauszeiger (nur erkundete), sonst -1.
+func _map_lake_at(mp: Vector2) -> int:
+	var lakes: Array = get_parent().lakes
+	for i in lakes.size():
+		var l: Dictionary = lakes[i]
+		if get_parent().is_explored(floori(l.center.x), floori(l.center.y)) and _world_to_map(Vector2(l.center)).distance_to(mp) < 12.0:
+			return i
+	return -1
 
 
 ## Felshügel mit dunklem Höhleneingang; accent färbt den Rand (hell = Steinquelle, lila = Kristallhöhle).
@@ -494,16 +547,20 @@ func _map_input(e: InputEvent) -> void:
 			Game.notify("%s arbeitet wieder frei um das Lager" % map_sel.worker_name)
 		elif e.button_index == MOUSE_BUTTON_LEFT:
 			var mi := _map_mine_at(e.position)
+			var li := _map_lake_at(e.position)
 			if mi >= 0:
 				map_sel.set_area({"mine": mi})
 				Game.notify("%s geht in %s" % [map_sel.worker_name, get_parent().mines[mi].name])
+			elif li >= 0:
+				map_sel.set_area({"lake": li})
+				Game.notify("%s legt jetzt Felder am %s an%s" % [map_sel.worker_name, get_parent().lakes[li].name, "" if map_sel.gear.tool == "hoe" else " (braucht noch eine Hacke!)"])
 			elif not _map_explored(e.position):
 				Game.notify("Dieses Gebiet hast du noch nicht erkundet.")
 			elif map_sel.job in ["wood", "stone"]:
 				map_sel.set_area({"circle": _map_to_world(e.position), "r": map_radius})
 				Game.notify("%s: neues Einsatzgebiet" % map_sel.worker_name)
 			else:
-				Game.notify("Kreise gibt es für Holzfäller und Steinhauer – oder klick auf eine Höhle")
+				Game.notify("Kreise gibt es für Holzfäller und Steinhauer – oder klick auf eine Höhle oder einen Teich")
 		_map_worker_buttons()
 	map_view.queue_redraw()
 
@@ -539,6 +596,13 @@ func _draw_map() -> void:
 			var cp := _world_to_map(Vector2(c.center))
 			_sym_cave(v, cp, Color(0.7, 0.45, 1.0), false)
 			v.draw_string(font, cp + Vector2(12, 5), "Kristallhöhle", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.9, 0.8, 1.0))
+	# Teiche (erkundet): Bauern legen dort Felder an
+	for i in world.lakes.size():
+		var l: Dictionary = world.lakes[i]
+		if world.is_explored(floori(l.center.x), floori(l.center.y)):
+			var lp := _world_to_map(Vector2(l.center))
+			_sym_pond(v, lp, lp.distance_to(map_mouse) < 12.0)
+			v.draw_string(font, lp + Vector2(13, 5), l.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.8, 0.92, 1.0))
 	# Höhlen mit Steinquelle (nur entdeckte): anklickbar
 	for i in world.mines.size():
 		var m: Dictionary = world.mines[i]
@@ -558,6 +622,8 @@ func _draw_map() -> void:
 			v.draw_arc(cp, w.area.r * k, 0, TAU, 48, Color(col, 0.95 if sel else 0.45), 2.0 if sel else 1.0)
 		elif w.area.has("mine") and sel:
 			v.draw_dashed_line(wp, _world_to_map(_mine_flat(world.mines[w.area.mine])), Color(col, 0.9), 2.0, 5.0)
+		elif w.area.has("lake") and sel:
+			v.draw_dashed_line(wp, _world_to_map(Vector2(world.lakes[w.area.lake].center)), Color(col, 0.9), 2.0, 5.0)
 	for w in get_tree().get_nodes_in_group("workers"):
 		var wp := _world_to_map(Vector2(w.global_position.x, w.global_position.z))
 		var sel: bool = w == map_sel
@@ -574,7 +640,7 @@ func _draw_map() -> void:
 		var r := Vector2(-f.y, f.x)
 		v.draw_colored_polygon(PackedVector2Array([pp + f * 8, pp - f * 5 + r * 5, pp - f * 5 - r * 5]), Color.WHITE)
 	# Vorschau des Kreises am Mauszeiger
-	if map_mouse.x >= 0 and map_sel and is_instance_valid(map_sel) and map_sel.job in ["wood", "stone"] and _map_mine_at(map_mouse) < 0:
+	if map_mouse.x >= 0 and map_sel and is_instance_valid(map_sel) and map_sel.job in ["wood", "stone"] and _map_mine_at(map_mouse) < 0 and _map_lake_at(map_mouse) < 0:
 		v.draw_arc(map_mouse, map_radius * k, 0, TAU, 48, Color(1, 1, 1, 0.7), 1.5)
 
 
@@ -610,7 +676,7 @@ func toggle_workers() -> void:
 		workers_list.add_theme_constant_override("separation", 8)
 		workers_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		scroll.add_child(workers_list)
-		_label("Klick auf einen Beruf weist ihn zu · Holz- und Steinarbeiter bringen ihren Ertrag ins Lager · G/Esc: schließen", 13, v).modulate.a = 0.6
+		_label("Klick auf einen Beruf weist ihn zu · Ausrüstung: Hacke für Bauern, Axt/Spitzhacke schneller, Schwert wehrt Gegner ab, Rüstung schützt · G/Esc: schließen", 13, v).modulate.a = 0.6
 	_build_worker_rows()
 	workers_panel.show()
 	Game.set_ui_open(true)
@@ -643,6 +709,26 @@ func _build_worker_rows() -> void:
 		_label("Genauigkeit %d · Tempo %d · Holz %d · Stein %d · Anbau %d" % [s.accuracy, s.speed, s.wood, s.stone, s.farm], 13, info).modulate.a = 0.75
 		var act := _label("", 15, info)
 		act.add_theme_color_override("font_color", Color(0.75, 0.9, 0.65))
+		# Ausrüstung: Klick schaltet durch, was im Lager liegt
+		var gear_row := HBoxContainer.new()
+		gear_row.add_theme_constant_override("separation", 6)
+		info.add_child(gear_row)
+		var gear_btns := {}
+		for slot in ["tool", "weapon", "armor"]:
+			var gb := Button.new()
+			gb.focus_mode = Control.FOCUS_NONE
+			gb.custom_minimum_size = Vector2(150, 30)
+			gb.add_theme_font_size_override("font_size", 13)
+			gb.tooltip_text = "Klick: nächstes passendes Teil aus dem Lager anlegen (oder ablegen)"
+			var wk = w
+			var sl: String = slot
+			gb.pressed.connect(func():
+				if is_instance_valid(wk) and wk.is_alive():
+					var got: String = wk.cycle_gear(sl)
+					Game.notify("%s: %s %s" % [wk.worker_name, Game.GEAR_NAMES[sl], Game.item_name(got) if got != "" else "abgelegt"])
+				_update_worker_rows())
+			gear_row.add_child(gb)
+			gear_btns[slot] = gb
 		var btns := {}
 		for jb in JOB_BUTTONS:
 			var b := Button.new()
@@ -658,7 +744,7 @@ func _build_worker_rows() -> void:
 				_update_worker_rows())
 			h.add_child(b)
 			btns[job_id] = b
-		worker_rows[w] = {"activity": act, "buttons": btns, "hp": hp_l}
+		worker_rows[w] = {"activity": act, "buttons": btns, "hp": hp_l, "gear": gear_btns}
 	_update_worker_rows()
 
 
@@ -677,6 +763,9 @@ func _update_worker_rows() -> void:
 		r.hp.text = "  ♥ %d/%d" % [ceili(w.hp), int(w.MAX_HP)]
 		for j in r.buttons:
 			r.buttons[j].set_pressed_no_signal(j == w.job)
+		for slot in r.gear:
+			var it: String = w.gear[slot]
+			r.gear[slot].text = "%s: %s" % [Game.GEAR_NAMES[slot], Game.item_name(it) if it != "" else "–"]
 	var parts := []
 	for jb in JOB_BUTTONS:
 		parts.append("%s: %d" % [jb[1], counts.get(jb[0], 0)])
@@ -897,11 +986,19 @@ func _draw_icon(c: Control, id: String) -> void:
 			c.draw_line(Vector2(10, 38), Vector2(42, 6), Color(0.8, 0.82, 0.88), 6)
 			c.draw_line(Vector2(8, 30), Vector2(18, 40), Color(0.6, 0.5, 0.2), 4)
 			c.draw_line(Vector2(5, 43), Vector2(12, 36), Color(0.3, 0.2, 0.1), 4)
-		"armor":
+		"armor", "copper_armor":
+			var ac := Color(0.68, 0.7, 0.75) if id == "armor" else Color(0.82, 0.5, 0.26)
 			var pl := PackedVector2Array([Vector2(10, 8), Vector2(18, 4), Vector2(24, 9), Vector2(30, 4), Vector2(38, 8), Vector2(42, 18), Vector2(36, 20), Vector2(36, 42), Vector2(12, 42), Vector2(12, 20), Vector2(6, 18)])
-			c.draw_colored_polygon(pl, Color(0.68, 0.7, 0.75))
-			c.draw_polyline(pl + PackedVector2Array([pl[0]]), Color(0.35, 0.36, 0.4), 2)
-			c.draw_line(Vector2(24, 12), Vector2(24, 40), Color(0.5, 0.52, 0.56), 2)
+			c.draw_colored_polygon(pl, ac)
+			c.draw_polyline(pl + PackedVector2Array([pl[0]]), ac.darkened(0.5), 2)
+			c.draw_line(Vector2(24, 12), Vector2(24, 40), ac.darkened(0.25), 2)
+		"copper_ore":
+			var cpts := PackedVector2Array([Vector2(6, 38), Vector2(12, 14), Vector2(28, 6), Vector2(42, 18), Vector2(40, 40)])
+			c.draw_colored_polygon(cpts, Color(0.47, 0.47, 0.5))
+			c.draw_polyline(cpts + PackedVector2Array([cpts[0]]), Color(0.28, 0.28, 0.3), 2)
+			for pt in [Vector2(18, 20), Vector2(30, 16), Vector2(24, 30), Vector2(34, 32)]:
+				c.draw_circle(pt, 4, Color(0.88, 0.52, 0.25))
+			c.draw_circle(Vector2(15, 32), 2.5, Color(0.35, 0.65, 0.5))
 		"archer_tower":
 			for x in [12, 36]:
 				c.draw_line(Vector2(x, 46), Vector2(x, 28), Color(0.4, 0.27, 0.13), 4)
@@ -1038,7 +1135,7 @@ func _draw_icon(c: Control, id: String) -> void:
 
 func _craft(id: String) -> void:
 	var p = get_tree().get_first_node_in_group("player")
-	var near: bool = p != null and p.world != null and p.world.near_workbench(p.global_position)
+	var near: bool = bench_mode or (p != null and p.world != null and p.world.near_workbench(p.global_position))
 	var err := Game.craft(id, near)
 	Game.notify(err if err != "" else "Hergestellt: " + Game.BLUEPRINTS[id].name)
 	_refresh_build()
@@ -1101,7 +1198,7 @@ func _refresh_build() -> void:
 	var known := []
 	for c in Game.CATEGORIES:
 		for id in Game.blueprints:
-			if Game.BLUEPRINTS[id].cat == c:
+			if Game.BLUEPRINTS[id].cat == c and _in_menu(Game.BLUEPRINTS[id]):
 				known.append(c)
 				break
 	if not known.has(build_cat) and not known.is_empty():
@@ -1137,13 +1234,13 @@ func _refresh_build() -> void:
 	info.modulate.a = 0.7
 	for id in Game.blueprints:
 		var bp: Dictionary = Game.BLUEPRINTS[id]
-		if bp.cat != build_cat:
+		if bp.cat != build_cat or not _in_menu(bp):
 			continue
 		found += 1
 		grid.add_child(_build_tile(id, bp, info))
 	build_list.add_child(info)
 	if found == 0:
-		var l := _label("Du kennst noch keine Baupläne.\nErkunde Ruinen oder bring dem alten Mann, was er verlangt.", 16, build_list)
+		var l := _label("Du kennst noch keine Werkbank-Rezepte." if bench_mode else "Du kennst noch keine Baupläne.\nErkunde Ruinen oder bring dem alten Mann, was er verlangt.", 16, build_list)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.modulate.a = 0.75
 

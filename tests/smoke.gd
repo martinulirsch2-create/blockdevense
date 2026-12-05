@@ -155,12 +155,15 @@ func _ready() -> void:
 	print("TEST ate carrot hp=", player.hp, " carrots=", Game.count("carrot"))
 	# Samen und Säen, Wälder und Wiesen
 	var seed_id: String = "seed_" + crops[0].item
-	var free_spot := Vector3(player.global_position.x + 2.5, 0, player.global_position.z)
-	free_spot.y = main.h_at(floori(free_spot.x), floori(free_spot.z))
+	var dry_spot := Vector3(player.global_position.x + 2.5, 0, player.global_position.z)
+	dry_spot.y = main.h_at(floori(dry_spot.x), floori(dry_spot.z))
+	var dry_till: bool = main.till(dry_spot)   # weit weg vom Wasser: kein Feld
+	var pc: Vector2i = main.next_plot_cell(0)   # Feld am Ufer von Teich 1
+	var free_spot := Vector3(pc.x + 0.5, main.h_at(pc.x, pc.y), pc.y + 0.5)
 	var n_crops := get_tree().get_nodes_in_group("crops").size()
 	var bare: bool = main.plant_crop(crops[0].item, free_spot)   # ohne Acker: geht nicht
 	var tilled: bool = main.till(free_spot)
-	print("TEST bare_plant=", bare, " tilled=", tilled)
+	print("TEST bare_plant=", bare, " tilled=", tilled, " dry_till=", dry_till, " copper=", get_tree().get_nodes_in_group("harvest_copper_ore").size())
 	print("TEST seeds=", Game.count(seed_id), " planted=", main.plant_crop(crops[0].item, free_spot), " in_water=", main.plant_crop("wheat", Vector3(main.lakes[0].center.x, main.lakes[0].h, main.lakes[0].center.y)))
 	await get_tree().process_frame
 	var newest = get_tree().get_nodes_in_group("crops")[-1]
