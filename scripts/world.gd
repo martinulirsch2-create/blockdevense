@@ -9,6 +9,7 @@ const FAR := 140.0          # Bäume und Felsen weiter weg werden nicht gezeichn
 const HALF := SIZE / 2
 const CAMP_H := 4           # Bodenhöhe am Lager
 const CAMP_FLAT := 9.0      # Radius der flachen Lagerfläche
+const SAFE_ZONE := 7       # Schutzzone ums Lager: Zellen -7..6 in x und z, dort darf nichts gebaut werden
 const TRICKLE_MIN := 70.0      # dazwischen kommen ständig ein paar Gegner
 const TRICKLE_MAX := 120.0
 const TRICKLE_CAP := 3
@@ -103,7 +104,7 @@ const OLD_MAN_QUESTS := [
 		"intro": "Bring mir 8 Holz, und ich zeige dir, wie man eine Palisade errichtet.",
 		"need": {"wood": 8},
 		"reward": {"blueprint": "palisade"},
-		"thanks": "Spitze Pfähle, tief in die Erde, dicht an dicht. Das hält die Orks auf. Mit R kannst du sie drehen.",
+		"thanks": "Spitze Pfähle, tief in die Erde, dicht an dicht. Das hält die Orks auf. Mit R kannst du sie drehen. Und baue ein Holztor ein: dich und deine Leute lässt es durch, die Gegner nicht.",
 	},
 	{
 		"intro": "Wer Werkzeug will, braucht eine Werkbank. Bring mir 10 Holz und 4 Stein, dann verrate ich dir, wie man eine zimmert.",
@@ -160,6 +161,7 @@ func _ready() -> void:
 	_make_meadows()
 	_make_pickups()
 	_make_camp()
+	_make_safe_zone_marker()
 	_make_player()
 	_make_ruins()   # nach dem Spieler: Wächter brauchen ihn als Ziel
 	_make_caves()
@@ -1153,6 +1155,40 @@ func _make_camp() -> void:
 	boy.done_text = "Mehr Aufgaben habe ich gerade nicht. Pass auf uns auf!"
 
 
+## Rand der Schutzzone: flache Steine am Boden und vier Eckpfosten mit Wimpel.
+## Innerhalb darf nichts gebaut werden, damit Bewohner, Händler und neue Arbeiter frei bleiben.
+func _make_safe_zone_marker() -> void:
+	var zone := Node3D.new()
+	zone.name = "SafeZone"
+	add_child(zone)
+	var e := float(SAFE_ZONE)
+	var slab := BoxMesh.new()
+	slab.size = Vector3(0.62, 0.08, 0.3)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.78, 0.76, 0.7)
+	mat.roughness = 1.0
+	slab.material = mat
+	for i in range(-SAFE_ZONE, SAFE_ZONE):
+		var t := i + 0.5
+		for p in [Vector2(t, -e), Vector2(t, e), Vector2(-e, t), Vector2(e, t)]:
+			var cx := clampi(floori(p.x), -SAFE_ZONE, SAFE_ZONE - 1)
+			var cz := clampi(floori(p.y), -SAFE_ZONE, SAFE_ZONE - 1)
+			var mi := MeshInstance3D.new()
+			mi.mesh = slab
+			mi.position = Vector3(p.x, h_at(cx, cz) + 0.03, p.y)
+			if absf(p.x) == e:
+				mi.rotation.y = PI / 2
+			zone.add_child(mi)
+	for sx in [-1, 1]:
+		for sz in [-1, 1]:
+			var cx := -SAFE_ZONE if sx < 0 else SAFE_ZONE - 1
+			var cz := -SAFE_ZONE if sz < 0 else SAFE_ZONE - 1
+			var base := Vector3(sx * e, h_at(cx, cz), sz * e)
+			zone.add_child(_part_box(Vector3(0.12, 1.6, 0.12), Color(0.45, 0.32, 0.18), base + Vector3(0, 0.8, 0)))
+			var flag := _part_box(Vector3(0.45, 0.28, 0.03), Color(0.85, 0.82, 0.3), base + Vector3(0.24, 1.42, 0))
+			zone.add_child(flag)
+
+
 ## Der seltsame Händler taucht am Lager auf (nach dem letzten Auftrag des alten Mannes).
 func _spawn_merchant() -> void:
 	if has_node("Haendler"):
@@ -1252,7 +1288,7 @@ func _make_player() -> void:
 # ---------------------------------------------------------------- Bauen
 func _cells_for(id: String, cell: Vector3i) -> Array[Vector3i]:
 	var cells: Array[Vector3i] = [cell]
-	if id == "palisade":
+	if id in ["palisade", "stone_wall", "gate"]:
 		cells.append(cell + Vector3i.UP)
 	elif id == "crossbow_tower":
 		cells.append(cell + Vector3i.UP)
@@ -1260,14 +1296,21 @@ func _cells_for(id: String, cell: Vector3i) -> Array[Vector3i]:
 	return cells
 
 
+## Liegt die Zelle in der Schutzzone am Lager (Bewohner, Händler, neue Arbeiter)?
+func in_safe_zone(cell: Vector3i) -> bool:
+	return cell.x >= -SAFE_ZONE and cell.x < SAFE_ZONE and cell.z >= -SAFE_ZONE and cell.z < SAFE_ZONE
+
+
 func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
+	if in_safe_zone(cell):
+		return false
 	var pc := Vector3i(floori(player_pos.x), floori(player_pos.y + 0.1), floori(player_pos.z))
 	for c in _cells_for(id, cell):
 		if structures.has(c) or c.y < h_at(c.x, c.z):
 			return false
 		if c == pc or c == pc + Vector3i.UP:
 			return false
-	if id in ["palisade", "spikes", "torch"]:
+	if id in ["palisade", "spikes", "torch", "gate", "pit_trap"]:
 		# braucht festen Boden darunter
 		var below := cell + Vector3i.DOWN
 		if below.y >= h_at(cell.x, cell.z) and not structures.has(below):
@@ -1290,6 +1333,45 @@ func make_visual(id: String, ghost := false) -> Node3D:
 				root.add_child(_part_cyl(0.0, 0.16, 0.3, col.lightened(0.15), Vector3(x, 1.9, 0)))
 			root.add_child(_part_box(Vector3(1.0, 0.12, 0.12), col.darkened(0.3), Vector3(0, 1.2, 0.17)))
 			root.add_child(_part_box(Vector3(1.0, 0.12, 0.12), col.darkened(0.3), Vector3(0, 0.5, 0.17)))
+		"stone_wall":
+			# zwei Steinlagen mit versetzten Fugen, oben Zinnen
+			for y in 4:
+				var off := 0.25 if y % 2 == 0 else 0.0
+				for i in 4:
+					var x := -1.0 + off + i * 0.5
+					var x0 := maxf(x, -0.5)
+					var x1 := minf(x + 0.5, 0.5)
+					if x1 - x0 < 0.05:
+						continue
+					var shade := col.darkened(0.06 * ((i + y) % 3))
+					root.add_child(_part_box(Vector3(x1 - x0 - 0.03, 0.4, 1.0), shade, Vector3((x0 + x1) / 2, 0.2 + y * 0.42, 0)))
+			root.add_child(_part_box(Vector3(1.0, 1.7, 0.94), col.darkened(0.35), Vector3(0, 0.85, 0)))   # Mörtel dahinter
+			for i in 2:
+				root.add_child(_part_box(Vector3(0.36, 0.3, 1.0), col.lightened(0.05), Vector3(-0.27 + i * 0.54, 1.85, 0)))
+		"gate":
+			# zwei Pfosten, dazwischen ein Torflügel, der sich für Freunde öffnet
+			for sx in [-1, 1]:
+				root.add_child(_part_box(Vector3(0.16, 2.1, 0.3), col.darkened(0.3), Vector3(sx * 0.46, 1.05, 0)))
+			root.add_child(_part_box(Vector3(1.08, 0.16, 0.3), col.darkened(0.3), Vector3(0, 2.05, 0)))
+			var door := Node3D.new()
+			door.name = "Door"
+			door.position = Vector3(-0.38, 0, 0)   # Angel am linken Pfosten
+			for i in 4:
+				door.add_child(_part_box(Vector3(0.18, 1.85, 0.1), col.darkened(0.08 * (i % 2)), Vector3(0.1 + i * 0.19, 0.95, 0)))
+			for y in [0.4, 1.5]:
+				door.add_child(_part_box(Vector3(0.78, 0.1, 0.13), Color(0.22, 0.22, 0.24), Vector3(0.38, y, 0)))   # Eisenbänder
+			door.add_child(_part_box(Vector3(0.08, 0.08, 0.16), Color(0.22, 0.22, 0.24), Vector3(0.62, 0.95, 0)))   # Griff
+			root.add_child(door)
+		"pit_trap":
+			# Grube mit Pfählen, dünn mit Ästen abgedeckt
+			root.add_child(_part_box(Vector3(0.96, 0.04, 0.96), Color(0.1, 0.07, 0.05), Vector3(0, 0.02, 0)))
+			for i in 4:
+				var b := _part_box(Vector3(1.0, 0.05, 0.08), col.lightened(0.1), Vector3(0, 0.06, -0.36 + i * 0.24))
+				b.rotation.y = 0.25 if i % 2 == 0 else -0.2
+				root.add_child(b)
+			for px in [-0.25, 0.25]:
+				for pz in [-0.25, 0.25]:
+					root.add_child(_part_cyl(0.0, 0.05, 0.35, Color(0.55, 0.42, 0.25), Vector3(px, 0.17, pz)))
 		"spikes":
 			for i in 4:
 				var s := _part_cyl(0.0, 0.06, 0.8, col, Vector3(-0.3 + i * 0.2, 0.3, 0))
@@ -1470,11 +1552,16 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 	match id:
 		"palisade":
 			box.size = Vector3(1, 2, 0.5)
+		"stone_wall":
+			box.size = Vector3(1, 2, 1)
+		"gate":
+			box.size = Vector3(1, 2.1, 0.4)
+			s.collision_layer = 8   # nur Gegner prallen ab, Spieler und Arbeiter gehen durch
 		"ballista", "catapult", "cannon":
 			box.size = Vector3(1.0, 1.1, 1.0)
 		"crossbow_tower":
 			box.size = Vector3(1.0, 3.1, 1.0)
-		"spikes", "torch":
+		"spikes", "torch", "pit_trap":
 			box.size = Vector3(0.9, 0.8, 0.9)
 			s.collision_layer = 2   # nicht im Weg, aber abreißbar
 		_:
@@ -1484,8 +1571,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 	s.add_child(cs)
 	if rot >= 0:
 		s.rotation.y = rot * PI / 2
-	elif id == "palisade":
-		# Palisade quer zur Blickrichtung des Spielers stellen
+	elif id in ["palisade", "gate"]:
+		# Palisade/Tor quer zur Blickrichtung des Spielers stellen
 		var d: Vector3 = player.global_position - s.position
 		if absf(d.x) > absf(d.z):
 			s.rotation.y = PI / 2
@@ -1493,7 +1580,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		# Palisaden werden in Weltrichtung aus "Armen" gebaut (gerade, Ecke, T)
 		s.set_meta("axis", 1 if is_equal_approx(absf(sin(s.rotation.y)), 1.0) else 0)
 		s.rotation.y = 0
-	if id == "spikes":
+	if id in ["spikes", "pit_trap"]:
 		var area := Area3D.new()
 		area.collision_layer = 0
 		area.collision_mask = 4

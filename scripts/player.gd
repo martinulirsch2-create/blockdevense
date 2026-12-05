@@ -47,6 +47,18 @@ var tired_jump := false  # Sprung ohne Ausdauer: niedrig und träge
 var shake := 0.0
 var knock := Vector3.ZERO   # Rückstoß durch Treffer, klingt ab
 var build_rot := 0   # Drehung des Bauplans in 90°-Schritten (R)
+# Eigener Körper: Arme vor der Kamera, Beine sieht man beim Runterschauen
+const SKIN := Color(0.72, 0.5, 0.36)
+const SHIRT := Color(0.36, 0.42, 0.25)
+const PANTS := Color(0.32, 0.24, 0.16)
+const BOOTS := Color(0.2, 0.14, 0.09)
+var skin_mat: StandardMaterial3D
+var sleeve_mat: StandardMaterial3D
+var hand: Node3D   # leere Hand (kein Werkzeug ausgewählt)
+var body: Node3D
+var legs: Array[Node3D] = []
+var walk_phase := 0.0
+var walk_amount := 0.0
 
 
 func _ready() -> void:
@@ -67,10 +79,13 @@ func _ready() -> void:
 	cam.current = true
 	ray = RayCast3D.new()
 	ray.target_position = Vector3(0, 0, -BUILD_REACH)
-	ray.collision_mask = 1 | 2 | 4
+	ray.collision_mask = 1 | 2 | 4 | 8   # 8 = Tore
 	ray.add_exception(self)
 	cam.add_child(ray)
+	skin_mat = _mat(SKIN)
+	sleeve_mat = _mat(SHIRT)
 	_make_axe()
+	_make_body()
 	Game.hotbar_changed.connect(_on_hotbar_changed)
 	Game.inventory_changed.connect(_on_hotbar_changed)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -102,17 +117,94 @@ func _make_axe() -> void:
 		bow.add_child(seg)
 	bow.add_child(_box(Vector3(0.006, 0.7, 0.006), Color(0.9, 0.88, 0.8), Vector3(0, 0, 0.14)))
 	bow.add_child(_box(Vector3(0.015, 0.015, 0.5), Color(0.6, 0.45, 0.25), Vector3(0, 0, -0.05)))   # eingelegter Pfeil
+	_add_arm(bow, Vector3.ZERO, Vector3(0.62, -0.75, 0.05))
+	hand = _tool_root()
 	_on_hotbar_changed()
 
 
 func _tool_root() -> Node3D:
 	var n := Node3D.new()
-	n.position = Vector3(0.42, -0.45, -0.6)
+	n.position = Vector3(0.42, -0.38, -0.6)
 	n.rotation = Vector3(0.2, 0.3, 0.15)
 	n.scale = Vector3.ONE * 0.8
 	n.visible = false
 	cam.add_child(n)
+	_add_arm(n, Vector3(0, 0.1, 0), Vector3(0.6, -0.85, -0.05))
 	return n
+
+
+func _mat(col: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = 1.0
+	m.metallic_specular = 0.1
+	return m
+
+
+## Arm vom Schultergelenk (unten rechts, knapp hinter der Kamera) bis zur Hand.
+## grip: Griffstelle im Werkzeug, shoulder: Schulter in Kamera-Koordinaten.
+## Der Arm hängt am Werkzeug und schwingt mit.
+func _add_arm(parent: Node3D, grip_local: Vector3, shoulder: Vector3) -> void:
+	var arm := Node3D.new()
+	var dir := parent.transform * grip_local - shoulder
+	var length := dir.length()
+	var cam_xf := Transform3D(Basis.looking_at(dir.normalized(), Vector3.UP), shoulder)
+	arm.transform = parent.transform.affine_inverse() * cam_xf
+	for part in [[0.0, 0.7, sleeve_mat, 0.13], [0.7, 0.94, skin_mat, 0.11]]:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		var a: float = part[0]
+		var b: float = part[1]
+		bm.size = Vector3(part[3], part[3], length * (b - a))
+		bm.material = part[2]
+		mi.mesh = bm
+		mi.position = Vector3(0, 0, -length * (a + b) / 2.0)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		arm.add_child(mi)
+	var fist := MeshInstance3D.new()
+	var fm := BoxMesh.new()
+	fm.size = Vector3(0.13, 0.13, 0.13)
+	fm.material = skin_mat
+	fist.mesh = fm
+	fist.position = Vector3(0, 0, -length)
+	fist.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	arm.add_child(fist)
+	parent.add_child(arm)
+
+
+## Rumpf, Beine und (nur als Schatten) Kopf und Arme des Spielers.
+func _make_body() -> void:
+	body = Node3D.new()
+	body.name = "Body"
+	add_child(body)
+	var torso := _box(Vector3(0.44, 0.62, 0.26), SHIRT, Vector3(0, 1.08, 0.1))
+	torso.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY   # würde beim Runterschauen die Sicht verdecken
+	body.add_child(torso)
+	for sx in [-1, 1]:
+		var hip := Node3D.new()
+		hip.position = Vector3(sx * 0.12, 0.78, -0.02)
+		hip.add_child(_box(Vector3(0.19, 0.62, 0.19), PANTS, Vector3(0, -0.31, 0)))
+		hip.add_child(_box(Vector3(0.2, 0.08, 0.2), Color(0.25, 0.17, 0.1), Vector3(0, -0.04, 0)))   # Gürtel
+		hip.add_child(_box(Vector3(0.21, 0.18, 0.3), BOOTS, Vector3(0, -0.69, -0.05)))
+		body.add_child(hip)
+		legs.append(hip)
+		var arm := _box(Vector3(0.14, 0.62, 0.14), SHIRT, Vector3(sx * 0.3, 1.07, 0.1))
+		arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		body.add_child(arm)
+	var head := _box(Vector3(0.32, 0.34, 0.32), SKIN, Vector3(0, 1.58, 0.1))
+	head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	body.add_child(head)
+
+
+## Beine schwingen beim Laufen.
+func _animate_legs(delta: float) -> void:
+	var flat := Vector2(velocity.x, velocity.z).length()
+	var moving := flat > 0.5 and is_on_floor()
+	walk_amount = move_toward(walk_amount, 1.0 if moving else 0.0, delta * 5.0)
+	walk_phase += delta * flat * 1.9
+	var swing := sin(walk_phase) * 0.6 * walk_amount
+	legs[0].rotation.x = swing
+	legs[1].rotation.x = -swing
 
 
 func _axe_model(head: Color) -> Node3D:
@@ -168,6 +260,11 @@ func _on_hotbar_changed() -> void:
 	for id in tools:
 		tools[id].visible = item == id and (Game.has_axe if id == "axe" else Game.count(id) > 0)
 	bow.visible = item == "bow" and Game.count("bow") > 0
+	var holding := bow.visible
+	for id in tools:
+		holding = holding or tools[id].visible
+	hand.visible = not holding and manning == null
+	sleeve_mat.albedo_color = Color(0.55, 0.57, 0.6) if Game.count("armor") > 0 else SHIRT
 	# Nur Bauwerke haben eine Bauvorschau (Gegenstände wie Bogen nicht)
 	var bp := item if Game.BLUEPRINTS.has(item) and not Game.BLUEPRINTS[item].has("item") else ""
 	if bp != ghost_id:
@@ -248,6 +345,13 @@ func _attack() -> void:
 	if item == "hoe" and Game.count("hoe") > 0 and attack_cd <= 0 and _try_till():
 		return
 	var tool_node: Node3D = tools[item] if tools.has(item) and tools[item].visible else null
+	if tool_node == null and hand.visible and attack_cd <= 0:
+		# leere Hand: nur ausholen (macht keinen Schaden)
+		attack_cd = 0.35
+		var pt := create_tween()
+		pt.tween_property(hand, "position:z", -0.85, 0.08)
+		pt.tween_property(hand, "position:z", -0.6, 0.18)
+		return
 	if tool_node == null or attack_cd > 0 or stamina < SWING_COST:
 		return
 	attack_cd = 0.45
@@ -341,6 +445,8 @@ func _shoot() -> void:
 
 func _place() -> void:
 	if not ghost_ok:
+		if ghost.visible and world.in_safe_zone(ghost_cell):
+			Game.notify("Schutzzone am Lager: hier darf nichts gebaut werden.")
 		return
 	var cost: Dictionary = Game.BLUEPRINTS[ghost_id].cost
 	if not Game.has_items(cost):
@@ -424,6 +530,7 @@ func man(b: Node) -> void:
 	for t in tools.values():
 		t.visible = false
 	bow.visible = false
+	hand.visible = false
 	Game.notify("Geschütz bemannt – Linksklick schießt, E verlässt")
 
 
@@ -472,6 +579,7 @@ func _physics_process(delta: float) -> void:
 	velocity.z = v.z + knock.z
 	knock = knock.move_toward(Vector3.ZERO, 16.0 * delta)
 	move_and_slide()
+	_animate_legs(delta)
 	if global_position.y < -20:
 		global_position = SPAWN
 		velocity = Vector3.ZERO

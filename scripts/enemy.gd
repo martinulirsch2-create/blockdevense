@@ -35,6 +35,7 @@ const SKELETON_PARTS := [      # Knochen, in die ein Skelett zerfällt: [Knochen
 var kind := "orc"
 var hp := 60.0
 var speed := 3.0
+var slowed := 0.0   # >0: steckt in einer Fallgrube fest (langsamer)
 var damage := 8.0
 var gravity := 25.0
 var attack_cd := 0.0
@@ -77,7 +78,7 @@ func setup(k: String, the_player: Node3D) -> void:
 	cs.position.y = s.height / 2
 	add_child(cs)
 	collision_layer = 4
-	collision_mask = 1 | 4
+	collision_mask = 1 | 4 | 8   # 8 = Tore (nur für Gegner zu)
 	label = Label3D.new()
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.font_size = 40
@@ -163,11 +164,12 @@ func _pick_target() -> Node3D:
 func _physics_process(delta: float) -> void:
 	attack_cd -= delta
 	provoked -= delta
+	slowed -= delta
 	if not is_on_floor():
 		velocity.y -= gravity * delta
 	var target := _pick_target()
 	var goal := target.global_position if target else home
-	var walk_speed := speed
+	var walk_speed := speed * (0.3 if slowed > 0.0 else 1.0)
 	var reach: float = STATS[kind].get("reach", 1.6) if target else 1.0
 	var ranged: bool = STATS[kind].get("ranged", false)
 	if ranged and target:

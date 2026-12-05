@@ -30,10 +30,30 @@ func _ready() -> void:
 	print("TEST wood_after_chop=", Game.count("wood"))
 	# Bauen
 	Game.put_in_hotbar("wood_block")
-	var cell := Vector3i(4, main.h_at(4, 4), 4)
+	var cell := Vector3i(10, main.h_at(10, 4), 4)
 	print("TEST can_place=", main.can_place("wood_block", cell, player.global_position))
 	main.place_structure("wood_block", cell)
 	print("TEST structures=", main.structures.size())
+	# Verteidigung: Schutzzone, Mauer, Tor, Fallgrube, Reparieren
+	print("TEST safe_zone blocks=", not main.can_place("stone_wall", Vector3i(3, main.h_at(3, 3), 3), player.global_position), " outside_ok=", main.can_place("stone_wall", Vector3i(12, main.h_at(12, -2), -2), player.global_position))
+	var dz := -2
+	main.place_structure("stone_wall", Vector3i(12, main.h_at(12, dz), dz), 0)
+	main.place_structure("gate", Vector3i(12, main.h_at(12, dz + 1), dz + 1), 1)
+	var pit_cell := Vector3i(14, main.h_at(14, dz + 4), dz + 4)
+	main.place_structure("pit_trap", pit_cell, 0)
+	var wall = main.structures[Vector3i(12, main.h_at(12, dz), dz)]
+	var gate = main.structures[Vector3i(12, main.h_at(12, dz + 1), dz + 1)]
+	print("TEST wall cells=", wall.cells.size(), " gate_layer=", gate.collision_layer, " gate_door=", gate.door != null)
+	wall.take_damage(300)
+	Game.add_item("stone", 5)
+	var dmg_prompt: String = wall.get_prompt()
+	wall.interact(player)
+	print("TEST repair prompt='", dmg_prompt, "' hp=", wall.hp, "/", wall.max_hp)
+	var trapped = main._spawn_enemy("orc", Vector3(pit_cell) + Vector3(0.5, 0.6, 0.5))
+	trapped.set_meta("test", true)
+	await get_tree().create_timer(0.5).timeout
+	print("TEST pit slowed=", trapped.slowed > 0.0, " orc_hp=", trapped.hp)
+	trapped.take_damage(9999)
 	# Truhe
 	for c in main.get_children():
 		if c.has_method("interact") and "loot" in c:

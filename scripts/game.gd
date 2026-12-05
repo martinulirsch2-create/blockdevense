@@ -48,6 +48,9 @@ const BLUEPRINTS := {
 	"stone_block": {"name": "Steinblock", "cat": "Blöcke", "cost": {"stone": 2}, "hp": 220.0, "color": Color(0.5, 0.5, 0.52)},
 	"palisade": {"name": "Holzpalisade", "cat": "Verteidigung", "cost": {"wood": 4}, "hp": 150.0, "color": Color(0.45, 0.3, 0.15)},
 	"spikes": {"name": "Spitzpfähle", "cat": "Verteidigung", "cost": {"wood": 3}, "hp": 60.0, "color": Color(0.5, 0.35, 0.18)},
+	"stone_wall": {"name": "Steinmauer", "cat": "Verteidigung", "cost": {"stone": 6}, "hp": 650.0, "color": Color(0.52, 0.52, 0.54)},
+	"gate": {"name": "Holztor (nur für Freunde offen)", "cat": "Verteidigung", "cost": {"wood": 6, "iron": 1}, "hp": 260.0, "color": Color(0.5, 0.34, 0.17)},
+	"pit_trap": {"name": "Fallgrube (bremst Gegner)", "cat": "Verteidigung", "cost": {"wood": 2, "stick": 3}, "hp": 90.0, "color": Color(0.32, 0.22, 0.12)},
 	"torch": {"name": "Fackel", "cat": "Licht", "cost": {"wood": 1, "stick": 1}, "hp": 20.0, "color": Color(0.9, 0.6, 0.2)},
 	"workbench": {"name": "Werkbank", "cat": "Handwerk", "cost": {"wood": 6, "stone": 2}, "hp": 120.0, "color": Color(0.5, 0.34, 0.18)},
 	# Gegenstände: werden hergestellt statt gebaut ("item"); "bench" = nur an einer Werkbank
@@ -275,16 +278,32 @@ func slot_name(id: String) -> String:
 
 
 # ------------------------------------------------------------ Baupläne
+## Diese Baupläne bekommt man zusammen mit einem anderen dazu.
+const BLUEPRINT_EXTRAS := {
+	"workbench": ["sticks", "pebbles"],
+	"palisade": ["gate"],
+	"spikes": ["pit_trap"],
+	"stone_block": ["stone_wall"],
+}
+
+
 func unlock_blueprint(id: String) -> bool:
 	if id != "" and id not in blueprints:
 		blueprints.append(id)
-		if id == "workbench":   # Werkbank bringt die Grundrezepte gleich mit
-			for extra in ["sticks", "pebbles"]:
-				if extra not in blueprints:
-					blueprints.append(extra)
+		for extra in BLUEPRINT_EXTRAS.get(id, []):   # z. B. Werkbank bringt die Grundrezepte gleich mit
+			if extra not in blueprints:
+				blueprints.append(extra)
 		inventory_changed.emit()
 		return true
 	return false
+
+
+## Name des Bauplans samt der Pläne, die man dazubekommt ("Holzpalisade + Holztor").
+func blueprint_title(id: String) -> String:
+	var names := [BLUEPRINTS[id].name]
+	for extra in BLUEPRINT_EXTRAS.get(id, []):
+		names.append(BLUEPRINTS[extra].name)
+	return " + ".join(PackedStringArray(names))
 
 
 # ------------------------------------------------------------ Aufträge & Status

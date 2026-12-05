@@ -26,7 +26,7 @@ func interact(_player: Node) -> void:
 	for l in lines:
 		Game.notify(l)
 	if blueprint != "" and Game.unlock_blueprint(blueprint):
-		Game.announce("Bauplan gefunden: %s\n(F: Baumenü)" % Game.BLUEPRINTS[blueprint].name)
+		Game.announce("Bauplan gefunden: %s\n(F: Baumenü)" % Game.blueprint_title(blueprint))
 	else:
 		Game.announce("Truhe geplündert!")
 	if lid:
