@@ -155,6 +155,7 @@ var water_mat: StandardMaterial3D
 var structures: Dictionary = {}   # Vector3i -> Bauwerk
 # Wellen
 var wave := 0
+var next_wave_angle := -1.0   # Richtung der nächsten Welle (der Wachturm verrät sie)
 var wave_alive := 0
 var trickle_timer := 90.0
 var trickle_alive := 0
@@ -164,17 +165,32 @@ var pause_menu: CanvasLayer
 
 
 func _ready() -> void:
-	rng.randomize()   # jede Partie eine neue, prozedural erzeugte Welt
+	var save := {}
+	if Game.load_pending:   # "Spiel fortsetzen": gleiche Welt aus dem gespeicherten Seed
+		Game.load_pending = false
+		save = Game.read_save()
+	if save.is_empty():
+		rng.randomize()   # jede Partie eine neue, prozedural erzeugte Welt
+	else:
+		rng.seed = save.seed
+	world_seed = rng.seed
 	print("Welt-Seed: ", rng.seed)
 	_plan_ruins()
 	_make_environment()
 	_make_clouds()
 	_make_heights()
+	if not save.is_empty():   # abgegrabene Erde wieder abtragen, bevor das Gelände gebaut wird
+		dig_log = save.get("dig_log", {})
+		for c in dig_log:
+			heights[(c.x + HALF) + (c.y + HALF) * SIZE] = dig_log[c]
+		dug = save.get("dug", {})
 	_make_terrain()
 	_make_lakes()
 	_make_trees_and_rocks()
 	_make_meadows()
 	_make_pickups()
+	for i in ANIMAL_COUNT:
+		_spawn_animal()
 	_make_camp()
 	_make_safe_zone_marker()
 	_make_plots()
@@ -186,6 +202,8 @@ func _ready() -> void:
 	pause_menu = CanvasLayer.new()
 	pause_menu.set_script(preload("res://scripts/pause_menu.gd"))
 	add_child(pause_menu)
+	if not save.is_empty():
+		_load_rest(save)
 
 
 # ---------------------------------------------------------------- Umgebung
@@ -241,14 +259,245 @@ func _update_daylight() -> void:
 	var horizon := Color(0.05, 0.06, 0.13).lerp(Color(0.75, 0.8, 0.85), day)
 	sky_mat.sky_horizon_color = horizon.lerp(Color(0.95, 0.5, 0.3), dusk * 0.7)
 	sky_mat.ground_horizon_color = Color(0.04, 0.04, 0.05).lerp(Color(0.5, 0.5, 0.45), day)
+	if cloud_mat:
+		cloud_mat.albedo_color = Color(0.16, 0.18, 0.26).lerp(Color.WHITE, day).lerp(Color(1, 0.7, 0.55), dusk * 0.5)
 	# in der Höhle kaum Himmelslicht: dunkel und grau statt bläulich
 	env.ambient_light_energy = lerpf(0.12, 0.45, day) * (1.0 - 0.7 * cave_dim)
 	env.ambient_light_sky_contribution = 1.0 - 0.85 * cave_dim
 	env.fog_light_color = Color(0.04, 0.05, 0.1).lerp(Color(0.7, 0.75, 0.8), day)
-	is_night = day < 0.3
+	# Wetter: Regen und Sturm verdunkeln und vergrauen den Himmel
+	var wk := weather_k
+	var gloom := wk * lerpf(0.5, 0.8, weather_storm_k)
+	sun.light_energy *= 1.0 - gloom
+	env.ambient_light_energy *= 1.0 - gloom * 0.7
+	env.ambient_light_energy += flash * 2.5
+	var grey := Color(0.06, 0.07, 0.09).lerp(Color(0.42, 0.44, 0.48), day).lerp(Color(0.2, 0.21, 0.25), weather_storm_k * day)
+	sky_mat.sky_top_color = sky_mat.sky_top_color.lerp(grey * 0.85, wk * 0.9)
+	sky_mat.sky_horizon_color = sky_mat.sky_horizon_color.lerp(grey, wk * 0.85)
 	if cloud_mat:
-		cloud_mat.albedo_color = Color(0.16, 0.18, 0.26).lerp(Color.WHITE, day).lerp(Color(1, 0.7, 0.55), dusk * 0.5)
+		cloud_mat.albedo_color = cloud_mat.albedo_color.lerp(grey * 1.1, wk * 0.8)
+	env.fog_density = 0.006 + 0.012 * wk
+	is_night = day < 0.3
 	Game.clock_text = "Tag %d · %02d:%02d%s" % [day_count, int(hour), int(fmod(hour, 1.0) * 60.0), "  ☾" if is_night else ""]
+
+
+# ---------------------------------------------------------------- Wetter
+## Klar, Regen oder Sturm; wechselt alle paar Minuten. Regen lässt Pflanzen
+## schneller wachsen und füllt Wasserfässer, Sturm ist dunkel und blitzt.
+var weather := "clear"
+var weather_t := 200.0
+var weather_k := 0.0        # 0 = klar ... 1 = voller Regen (weich überblendet)
+var weather_storm_k := 0.0
+var flash := 0.0
+var flash_t := 8.0
+var barrel_t := 0.0
+var rain: GPUParticles3D
+
+
+func set_weather(w: String) -> void:
+	if w == weather:
+		return
+	weather = w
+	match w:
+		"rain":
+			Game.notify("Es regnet – Pflanzen wachsen schneller.")
+		"storm":
+			Game.notify("Ein Sturm zieht auf!")
+		_:
+			Game.notify("Es klart auf.")
+
+
+func _make_rain() -> void:
+	rain = GPUParticles3D.new()
+	rain.amount = 1800
+	rain.lifetime = 1.1
+	rain.visibility_aabb = AABB(Vector3(-25, -25, -25), Vector3(50, 50, 50))
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(16, 1, 16)
+	pm.direction = Vector3(0.1, -1, 0)
+	pm.spread = 3.0
+	pm.initial_velocity_min = 22.0
+	pm.initial_velocity_max = 26.0
+	pm.gravity = Vector3(0, -10, 0)
+	rain.process_material = pm
+	var drop := BoxMesh.new()
+	drop.size = Vector3(0.035, 0.7, 0.035)
+	var dm := StandardMaterial3D.new()
+	dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dm.albedo_color = Color(0.62, 0.68, 0.8, 0.6)
+	drop.material = dm
+	rain.draw_pass_1 = drop
+	rain.emitting = false
+	add_child(rain)
+
+
+func _update_weather(delta: float) -> void:
+	weather_t -= delta
+	if weather_t <= 0.0:
+		var r := rng.randf()
+		if weather == "clear":
+			set_weather("storm" if r < 0.25 else ("rain" if r < 0.7 else "clear"))
+		else:
+			set_weather("clear" if r < 0.65 else ("rain" if weather == "storm" else "storm"))
+		weather_t = rng.randf_range(150.0, 260.0) if weather == "clear" else rng.randf_range(80.0, 160.0)
+	var wet := 0.0 if weather == "clear" else 1.0
+	weather_k = move_toward(weather_k, wet, delta * 0.1)
+	weather_storm_k = move_toward(weather_storm_k, 1.0 if weather == "storm" else 0.0, delta * 0.1)
+	Game.growth_mult = 1.0 + weather_k * 1.5
+	if rain == null:
+		_make_rain()
+	rain.emitting = weather_k > 0.3
+	rain.amount_ratio = clampf(weather_k * (1.0 + weather_storm_k), 0.05, 1.0) if rain.emitting else 0.0
+	var p := get_tree().get_first_node_in_group("player") as Node3D
+	if p:
+		rain.global_position = p.global_position + Vector3(0, 16, 0)
+	(rain.process_material as ParticleProcessMaterial).direction = Vector3(0.1 + 0.5 * weather_storm_k, -1, 0)
+	# Blitze im Sturm
+	flash = maxf(0.0, flash - delta * 4.0)
+	if weather_storm_k > 0.7:
+		flash_t -= delta
+		if flash_t <= 0.0:
+			flash_t = rng.randf_range(5.0, 14.0)
+			flash = 1.0
+			get_tree().create_timer(0.18).timeout.connect(func(): flash = 0.8)
+	# Regen füllt die Wasserfässer
+	if weather_k > 0.5:
+		barrel_t -= delta
+		if barrel_t <= 0.0:
+			barrel_t = 12.0
+			for s in get_tree().get_nodes_in_group("water_sources"):
+				if s.has_meta("water") and s.get_meta("water") < s.BARREL_MAX:
+					s.set_barrel(s.get_meta("water") + 1)
+
+
+# ---------------------------------------------------------------- Spielstand
+var world_seed := 0
+var dig_log := {}   # Zelle -> neue Höhe (abgegrabene Erde)
+
+
+## Alles Wichtige in user://save.dat schreiben: Welt-Seed, Zeit, Gelände, Bauwerke,
+## Äcker, Arbeiter, Spieler. Gegner, Ruinen und Bäume entstehen beim Laden neu.
+func save_game(auto := false) -> bool:
+	if game_over or player == null:
+		return false
+	var d := {"version": 1, "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "weather": weather,
+		"dig_log": dig_log, "dug": dug, "fog": fog, "game": Game.save_state(),
+		"player": {"pos": player.global_position, "rot": player.rotation.y, "hp": player.hp},
+		"merchant": has_node("Haendler")}
+	d.mines = mines.map(func(m): return m.discovered)
+	var npcs := {}
+	for n in get_tree().get_nodes_in_group("inhabitants"):
+		npcs[n.npc_name] = {"stage": n.stage, "talked": n.talked, "hp": n.hp}
+	d.npcs = npcs
+	var sts := []
+	for s in get_children():
+		if not s.is_in_group("structures") or s.hp <= 0 or s.cells.is_empty():
+			continue
+		var e := {"id": s.id, "cell": s.cells[0], "hp": s.hp, "level": s.level}
+		e.rot = s.get_meta("axis", 0) if s.id == "palisade" else posmod(roundi(s.rotation.y / (PI / 2)), 4)
+		if s.inv:
+			e.slots = s.inv.slots.duplicate(true)
+		if s.has_meta("water"):
+			e.water = s.get_meta("water")
+		sts.append(e)
+	d.structures = sts
+	var crops := []
+	for c in farmland:
+		var e := {"cell": c}
+		var p = planted.get(c)
+		if p and is_instance_valid(p):
+			e.item = p.item
+			e.ripe = p.ripe
+			e.left = p.grow_left
+		crops.append(e)
+	d.farmland = crops
+	var ws := []
+	for w in get_tree().get_nodes_in_group("workers"):
+		if not w.is_alive():
+			continue
+		ws.append({"name": w.worker_name, "stats": w.stats.duplicate(), "job": w.job, "area": w.area.duplicate(),
+			"gear": w.gear.duplicate(), "bag": w.bag.slots.duplicate(true), "hp": w.hp, "pos": w.global_position,
+			"idle": w.idle_spot, "hunger": w.hunger, "xp": w.xp.duplicate()})
+	d.workers = ws
+	var ok := Game.write_save(d)
+	if ok:
+		Game.notify("Automatisch gespeichert." if auto else "Spiel gespeichert.")
+	return ok
+
+
+## Nach dem Erzeugen der Welt: Bauwerke, Arbeiter und Spieler wiederherstellen.
+func _load_rest(d: Dictionary) -> void:
+	Game.load_state(d.get("game", {}))
+	hour = d.get("hour", 8.0)
+	day_count = d.get("day", 1)
+	wave = d.get("wave", 0)
+	weather = d.get("weather", "clear")
+	weather_k = 0.0 if weather == "clear" else 1.0
+	for c in dug:
+		_remove_grass(c)
+	var f: PackedByteArray = d.get("fog", PackedByteArray())
+	if f.size() == fog.size():
+		fog = f
+	var md: Array = d.get("mines", [])
+	for i in mini(md.size(), mines.size()):
+		mines[i].discovered = md[i]
+	if d.get("merchant", false):
+		_spawn_merchant(true)
+	var npcs: Dictionary = d.get("npcs", {})
+	for n in get_tree().get_nodes_in_group("inhabitants"):
+		if npcs.has(n.npc_name):
+			n.stage = npcs[n.npc_name].stage
+			n.talked = npcs[n.npc_name].talked
+			n.hp = npcs[n.npc_name].hp
+			if n.has_method("_update_label"):
+				n._update_label()
+	for e in d.get("structures", []):
+		place_structure(e.id, e.cell, e.rot)
+		var s = structures.get(e.cell)
+		if s == null:
+			continue
+		s.hp = e.hp
+		if s.id == "storage" and e.level > 1:
+			s.level = e.level
+			s.inv.resize(STORAGE_LEVELS[s.level - 1])
+		if e.has("slots") and s.inv:
+			s.inv.slots = e.slots
+			s.inv.changed.emit()
+		if e.has("water"):
+			s.set_barrel(e.water)
+	for e in d.get("farmland", []):
+		_make_plot(e.cell)
+		if e.has("item"):
+			var h := h_at(e.cell.x, e.cell.y)
+			if plant_crop(e.item, Vector3(e.cell.x + 0.5, h, e.cell.y + 0.5)):
+				var c = planted[e.cell]
+				c.grow_left = e.left
+				if e.ripe:
+					c._regrow()
+	for e in d.get("workers", []):
+		var w = spawn_worker(e.name, e.stats, true)
+		w.idle_spot = e.idle
+		w.global_position = e.pos + Vector3.UP * 0.2
+		w.hp = e.hp
+		w.hunger = e.hunger
+		w.xp = e.xp
+		w.bag.slots = e.bag
+		w.set_job(e.job, true)
+		if not e.area.is_empty():
+			w.set_area(e.area)
+		w.gear = e.gear   # erst nach dem Beruf: sonst legt set_job das Werkzeug ab
+		w._refresh_gear()
+		w._update_label()
+	var p: Dictionary = d.get("player", {})
+	if p.has("pos"):
+		player.global_position = p.pos + Vector3.UP * 0.2
+		player.rotation.y = p.rot
+		player.hp = p.hp
+		Game.player_hp = p.hp
+	_update_daylight()
+	Game.announce("Spielstand geladen – Tag %d" % day_count)
 
 
 func _advance_time(delta: float) -> void:
@@ -260,9 +509,13 @@ func _advance_time(delta: float) -> void:
 			_start_wave()   # Punkt Mitternacht: große Welle
 	if before < 20.0 and hour >= 20.0:
 		Game.announce("Die Nacht bricht herein... Mehr Gegner streifen umher!")
+	if before < 22.0 and hour >= 22.0 and not game_over and Game.has_axe:
+		_ring_bell()
 	if before < 6.0 and hour >= 6.0:
 		day_count += 1
 		Game.announce("Tag %d bricht an" % day_count)
+		if not game_over and Game.has_axe and get_tree().current_scene == self:
+			save_game(true)   # Morgens wird automatisch gespeichert (nicht in Tests)
 	_update_daylight()
 
 
@@ -276,7 +529,7 @@ func _plan_ruins() -> void:
 	]
 	var a0 := rng.randf() * TAU
 	var order := [0, 1, 2]
-	order.shuffle()
+	_shuffle(order)
 	for i in ruins.size():
 		var r: Dictionary = ruins[i]
 		r.angle = a0 + order[i] * TAU / 3.0 + rng.randf_range(-0.5, 0.5)
@@ -345,6 +598,15 @@ func water_level(x: float, z: float) -> float:
 
 func _noise_h(noise: FastNoiseLite, x: float, z: float) -> float:
 	return 4.0 + noise.get_noise_2d(x, z) * 6.0
+
+
+## Mischen mit dem Welt-Zufall, damit ein geladener Spielstand dieselbe Welt bekommt.
+func _shuffle(arr: Array) -> void:
+	for i in range(arr.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp = arr[i]
+		arr[i] = arr[j]
+		arr[j] = tmp
 
 
 func _make_heights() -> void:
@@ -889,6 +1151,7 @@ func dig(x: int, z: int) -> String:
 			continue
 		return "Da steht etwas drauf."
 	heights[(x + HALF) + (z + HALF) * SIZE] = h - 1
+	dig_log[Vector2i(x, z)] = h - 1
 	# oberste Schicht war Gras (noch nie gegraben, keine Steinhöhe): Gras verschwindet
 	var had_tufts := _remove_grass(Vector2i(x, z))
 	last_dig_grass = had_tufts or not dug.has(Vector2i(x, z))
@@ -1261,6 +1524,13 @@ func till(p: Vector3) -> bool:
 	if absf(p.y - h_at(cx, cz)) > 0.3 or not can_till(cx, cz):
 		return false
 	var cell := Vector2i(cx, cz)
+	_make_plot(cell)
+	return true
+
+
+func _make_plot(cell: Vector2i) -> void:
+	var cx := cell.x
+	var cz := cell.y
 	var plot := Node3D.new()
 	plot.position = Vector3(cx + 0.5, h_at(cx, cz), cz + 0.5)
 	plot.add_to_group("farmland")
@@ -1271,7 +1541,6 @@ func till(p: Vector3) -> bool:
 	add_child(plot)
 	farmland[cell] = plot
 	preload("res://scripts/fx.gd").burst(self, plot.position + Vector3.UP * 0.2, Color(0.35, 0.24, 0.12), 8, 2.0, 0.05)
-	return true
 
 
 ## Äcker ohne Pflanze.
@@ -1377,7 +1646,7 @@ func _make_trees_and_rocks() -> void:
 			continue
 		# unten 2-4 Würfel im 2x2-Feld, oben 0-2 Würfel auf vorhandenen unteren
 		var base := [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 0)]
-		base.shuffle()
+		_shuffle(base)
 		base.resize(rng.randi_range(2, 4))
 		for c: Vector2i in base:
 			var gh := h_at(x + c.x, z + c.y)
@@ -1807,6 +2076,30 @@ func _mesh_box(size: Vector3, mat: Material, pos: Vector3) -> MeshInstance3D:
 
 
 # ---------------------------------------------------------------- Sammelobjekte
+# ---------------------------------------------------------------- Wild (Rehe, Hasen)
+const AnimalScript := preload("res://scripts/animal.gd")
+const ANIMAL_COUNT := 36
+var animal_t := 0.0
+
+
+## Ein Tier auf freier Wiese, weit genug vom Lager.
+func _spawn_animal() -> void:
+	for tries in 40:
+		var a := rng.randf() * TAU
+		var r := rng.randf_range(25.0, HALF - 10.0)
+		var x := floori(cos(a) * r)
+		var z := floori(sin(a) * r)
+		if water_level(x + 0.5, z + 0.5) > -INF or _near_site(x + 0.5, z + 0.5) or _near_ruin(x + 0.5, z + 0.5, 10):
+			continue
+		var an := CharacterBody3D.new()
+		an.set_script(AnimalScript)
+		an.setup("deer" if rng.randf() < 0.45 else "rabbit")
+		an.position = Vector3(x + 0.5, h_at(x, z) + 0.3, z + 0.5)
+		an.rotation.y = rng.randf() * TAU
+		add_child(an)
+		return
+
+
 func _make_pickups() -> void:
 	var stick_mesh := CylinderMesh.new()
 	stick_mesh.top_radius = 0.035
@@ -1922,7 +2215,7 @@ func _make_safe_zone_marker() -> void:
 
 
 ## Der seltsame Händler taucht am Lager auf (nach dem letzten Auftrag des alten Mannes).
-func _spawn_merchant() -> void:
+func _spawn_merchant(quiet := false) -> void:
 	if has_node("Haendler"):
 		return
 	var m := StaticBody3D.new()
@@ -1933,13 +2226,15 @@ func _spawn_merchant() -> void:
 	add_child(m)
 	preload("res://scripts/fx.gd").burst(self, m.position + Vector3.UP, Color(0.8, 0.65, 0.4), 40, 3.0, 0.08)
 	Game.unlock_blueprint("storage")
-	for bp in ["food_storage", "oven", "fishing_rod", "cooked_fish"]:
+	for bp in ["food_storage", "oven", "fishing_rod", "cooked_fish", "cooked_meat", "copper_bar", "well"]:
 		Game.unlock_blueprint(bp)
+	if quiet:
+		return
 	Game.announce("Ein Sklavenhändler hat am Lager seinen Stand aufgebaut – er verkauft Arbeiter!
 Neue Baupläne: Werkstofflager, Lebensmittellager, Ofen und Angel")
 
 
-func spawn_worker(wname: String, wstats: Dictionary) -> Node:
+func spawn_worker(wname: String, wstats: Dictionary, quiet := false) -> Node:
 	var w := CharacterBody3D.new()
 	w.set_script(WorkerScript)
 	w.worker_name = wname
@@ -1950,7 +2245,8 @@ func spawn_worker(wname: String, wstats: Dictionary) -> Node:
 	w.idle_spot = free_idle_spot()
 	w.position = w.idle_spot + Vector3.UP * 0.3
 	add_child(w)
-	Game.announce("%s wartet jetzt am Lagerfeuer auf Arbeit (G)" % wname)
+	if not quiet:
+		Game.announce("%s wartet jetzt am Lagerfeuer auf Arbeit (G)" % wname)
 	return w
 
 
@@ -2050,7 +2346,7 @@ func _cells_for(id: String, cell: Vector3i) -> Array[Vector3i]:
 	var cells: Array[Vector3i] = [cell]
 	if id in ["palisade", "stone_wall", "gate"]:
 		cells.append(cell + Vector3i.UP)
-	elif id in ["crossbow_tower", "archer_tower"]:
+	elif id in ["crossbow_tower", "archer_tower", "watchtower"]:
 		cells.append(cell + Vector3i.UP)
 		cells.append(cell + Vector3i.UP * 2)
 	elif id == "rampart":
@@ -2405,6 +2701,43 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			if ghost:
 				for px in [-0.9, 0.9]:
 					root.add_child(_part_box(Vector3(0.1, 1.3, 1.9), col.darkened(0.3), Vector3(px, 0.65, 0)))
+		"well":
+			# runder Brunnen: Steinring, Wasser, zwei Pfosten mit Dach und Eimer
+			for i in 8:
+				var a := i * TAU / 8.0
+				var b := _part_box(Vector3(0.36, 0.7, 0.16), col.darkened(0.05 * (i % 2)), Vector3(cos(a) * 0.4, 0.35, sin(a) * 0.4))
+				b.rotation.y = -a + PI / 2
+				root.add_child(b)
+			var wtr := _part_cyl(0.36, 0.36, 0.04, Color(0.2, 0.45, 0.75), Vector3(0, 0.55, 0))
+			root.add_child(wtr)
+			for sx in [-0.45, 0.45]:
+				root.add_child(_part_box(Vector3(0.08, 1.5, 0.08), Color(0.42, 0.28, 0.14), Vector3(sx, 0.95, 0)))
+			root.add_child(_part_box(Vector3(1.05, 0.06, 0.06), Color(0.42, 0.28, 0.14), Vector3(0, 1.45, 0)))
+			var rf2 := _part_box(Vector3(1.2, 0.05, 0.9), Color(0.55, 0.25, 0.15), Vector3(0, 1.72, 0))
+			root.add_child(rf2)
+			root.add_child(_part_box(Vector3(0.16, 0.18, 0.16), Color(0.45, 0.3, 0.15), Vector3(0, 1.05, 0)))
+		"water_barrel":
+			root.add_child(_part_cyl(0.3, 0.3, 0.85, col, Vector3(0, 0.425, 0)))
+			for y in [0.15, 0.7]:
+				root.add_child(_part_cyl(0.31, 0.31, 0.05, Color(0.3, 0.3, 0.32), Vector3(0, y, 0)))
+			var surf := _part_cyl(0.27, 0.27, 0.02, Color(0.2, 0.45, 0.75), Vector3(0, 0.84, 0))
+			surf.name = "Water"
+			root.add_child(surf)
+		"watchtower":
+			# hoher Holzturm mit Plattform, Dach und Glocke
+			for px in [-0.4, 0.4]:
+				for pz in [-0.4, 0.4]:
+					root.add_child(_part_box(Vector3(0.12, 3.2, 0.12), col.darkened(0.3), Vector3(px, 1.6, pz)))
+			for y in [0.9, 1.9]:
+				var x1 := _part_box(Vector3(1.0, 0.07, 0.07), col, Vector3(0, y, 0.4))
+				x1.rotation.z = 0.6
+				root.add_child(x1)
+			root.add_child(_part_box(Vector3(1.1, 0.1, 1.1), col, Vector3(0, 2.4, 0)))
+			var rf3 := _part_cyl(0.0, 0.85, 0.7, Color(0.55, 0.25, 0.15), Vector3(0, 3.55, 0))
+			root.add_child(rf3)
+			var bell := _part_cyl(0.08, 0.2, 0.28, Color(0.8, 0.62, 0.2), Vector3(0, 2.95, 0))
+			bell.name = "Bell"
+			root.add_child(bell)
 		"food_storage":
 			# Vorratsregal: Rückwand, zwei Böden, Pfosten, kleines Dach (Ware setzt refresh_store)
 			root.add_child(_part_box(Vector3(0.96, 1.5, 0.06), col.darkened(0.2), Vector3(0, 0.75, -0.27)))
@@ -2690,6 +3023,12 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 			box.size = Vector3(0.75, 0.5, 0.65)
 		"food_storage":
 			box.size = Vector3(1, 1.6, 0.6)
+		"well":
+			box.size = Vector3(1, 1.0, 1)
+		"water_barrel":
+			box.size = Vector3(0.7, 0.9, 0.7)
+		"watchtower":
+			box.size = Vector3(1, 3.0, 1)
 		"oven":
 			box.size = Vector3(1, 1.3, 1)
 		"ladder":
@@ -2726,6 +3065,12 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		area.add_child(acs)
 		s.add_child(area)
 		s.spike_area = area
+	if id in ["well", "water_barrel"]:
+		s.add_to_group("water_sources")
+		if id == "water_barrel":
+			s.set_meta("water", 4)
+	if id == "watchtower":
+		s.add_to_group("watchtowers")
 	if id == "oven":
 		s.add_to_group("ovens")
 		var fire := OmniLight3D.new()
@@ -3007,8 +3352,14 @@ func _process(delta: float) -> void:
 	if fire_light:
 		fire_light.light_energy = 2.3 + sin(t * 11.0) * 0.25 + sin(t * 23.0) * 0.15
 	_advance_time(delta)
+	_update_weather(delta)
 	_update_waves(delta)
 	_swim_fish(delta)
+	animal_t -= delta
+	if animal_t <= 0.0:   # erlegtes Wild wächst langsam nach
+		animal_t = 30.0
+		if get_tree().get_nodes_in_group("animals").size() < ANIMAL_COUNT:
+			_spawn_animal()
 	_discover_mines()
 	for c in clouds:
 		c.position.x += CLOUD_SPEED * delta
@@ -3112,13 +3463,52 @@ func _start_wave() -> void:
 		kinds.append("wraith")
 	for i in int((wave - 2) / 2.0):         # Höhlentrolle ab Welle 4
 		kinds.append("troll")
-	Game.announce("Mitternacht! Welle %d greift das Lager an!" % wave)
-	var a0 := rng.randf() * TAU
+	for i in int((wave - 1) / 2.0):         # Rammböcke ab Welle 3: gehen auf Tore und Mauern
+		kinds.append("ram")
+	var boss := wave % 5 == 0
+	if boss:   # alle 5 Wellen führt ein Trollhäuptling an
+		kinds.append("chief")
+	Game.announce("Mitternacht! Welle %d greift das Lager an!%s" % [wave, "
+Ein TROLLHÄUPTLING führt sie an!" if boss else ""])
+	var a0 := next_angle()
+	next_wave_angle = -1.0
+	Game.wave_dir = Vector3.INF
 	for kind in kinds:
 		var pos := _edge_pos(a0 + rng.randf_range(-0.7, 0.7))
 		var e = _spawn_enemy(kind, pos)
 		e.killed.connect(_on_wave_enemy_killed)
 		wave_alive += 1
+
+
+## Richtung der nächsten Welle (einmal ausgewürfelt, damit der Wachturm sie vorher kennt).
+func next_angle() -> float:
+	if next_wave_angle < 0.0:
+		next_wave_angle = rng.randf() * TAU
+	return next_wave_angle
+
+
+const DIR_NAMES := ["Norden", "Nordosten", "Osten", "Südosten", "Süden", "Südwesten", "Westen", "Nordwesten"]
+
+
+## Wachturm: zwei Stunden vor Mitternacht läutet die Glocke und verrät die Richtung.
+func _ring_bell() -> void:
+	var towers := get_tree().get_nodes_in_group("watchtowers")
+	if towers.is_empty():
+		return
+	var a := next_angle()
+	var p := Vector3(cos(a), 0, sin(a)) * 70.0
+	Game.wave_dir = p
+	var deg := fposmod(rad_to_deg(atan2(p.x, -p.z)), 360.0)
+	var dn: String = DIR_NAMES[int(round(deg / 45.0)) % 8]
+	Game.announce("Die Glocke läutet!
+Welle %d kommt um Mitternacht aus dem %s." % [wave + 1, dn])
+	for t in towers:
+		var b: Node3D = t.get_node_or_null("Bell")
+		if b:
+			var tw := t.create_tween().set_loops(6)
+			tw.tween_property(b, "rotation:z", 0.5, 0.18)
+			tw.tween_property(b, "rotation:z", -0.5, 0.36)
+			tw.tween_property(b, "rotation:z", 0.0, 0.18)
 
 
 func _on_wave_enemy_killed(_e: Node) -> void:

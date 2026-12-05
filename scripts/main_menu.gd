@@ -32,7 +32,11 @@ func _ready() -> void:
 	var gap := Control.new()
 	gap.custom_minimum_size.y = 30
 	col.add_child(gap)
-	for b in [UI.button("Spiel starten", _start), UI.button("Beenden", _quit)]:
+	var buttons := []
+	if Game.has_save():
+		buttons.append(UI.button("Spiel fortsetzen", _continue))
+	buttons += [UI.button("Neues Spiel" if Game.has_save() else "Spiel starten", _start), UI.button("Beenden", _quit)]
+	for b in buttons:
 		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		col.add_child(b)
 	var hint := UI.label("WASD laufen · Maus umsehen · E sprechen · F bauen · Esc Pause · F11 Vollbild", 16, Color(0.9, 0.9, 0.85, 0.8))
@@ -74,6 +78,12 @@ func _draw() -> void:
 
 func _start() -> void:
 	Game.reset()
+	get_tree().change_scene_to_file("res://main.tscn")
+
+
+func _continue() -> void:
+	Game.reset()
+	Game.load_pending = true
 	get_tree().change_scene_to_file("res://main.tscn")
 
 

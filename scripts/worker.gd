@@ -69,6 +69,76 @@ var moving := false
 var restock_t := 0.0
 var ammo_check_t := 0.0
 var _at_work := false   # steht am Arbeitsplatz (Ufer, Ofen)
+var hunger := 100.0      # 100 = satt; hungrige Arbeiter werden langsam
+var eat_check := 0.0
+var xp := {}             # Übung je Wert: steigt der Wert um 1, wenn genug beisammen ist
+const HUNGER_RATE := 100.0 / 1200.0   # in 20 Minuten hungrig
+
+
+## Satt = etwas schneller, hungrig = langsamer (Laufen und Arbeiten).
+func hunger_mult() -> float:
+	if hunger <= 0.0:
+		return 0.55
+	if hunger < 25.0:
+		return 0.8
+	if hunger > 70.0:
+		return 1.1
+	return 1.0
+
+
+## Leveln durch Tun: jede getane Arbeit übt den passenden Wert (bis 10).
+func _train(stat: String, amount := 1.0) -> void:
+	if not stats.has(stat) or stats[stat] >= 10:
+		return
+	xp[stat] = xp.get(stat, 0.0) + amount
+	var need: float = 15.0 + stats[stat] * 10.0
+	if xp[stat] >= need:
+		xp[stat] -= need
+		stats[stat] += 1
+		Game.notify("%s wird besser: %s %d" % [worker_name, {"accuracy": "Genauigkeit", "speed": "Tempo", "wood": "Holz", "stone": "Stein", "farm": "Anbau", "fish": "Angeln", "cook": "Kochen"}.get(stat, stat), stats[stat]])
+
+
+## Hungrig? Essen holen: aus dem Lebensmittellager (das Nahrhafteste zuerst), sonst aus dem Vorrat am Feuer.
+func _want_food() -> bool:
+	if hunger >= 35.0 or not errand.is_empty() or clock < eat_check:
+		return false
+	eat_check = clock + 5.0
+	var foods: Array = Game.EDIBLE.keys()
+	foods.sort_custom(func(a, b): return Game.NUTRITION.get(a, 0.0) > Game.NUTRITION.get(b, 0.0))
+	var fs := _food_store()
+	for f in foods:
+		if fs and fs.inv.count(f) > 0:
+			errand = {"kind": "eat", "from": fs, "to": null, "id": f, "n": 1, "stage": 0}
+			return true
+	for f in foods:
+		if Game.count(f) > 0:
+			errand = {"kind": "eat", "from": "camp", "to": null, "id": f, "n": 1, "stage": 0}
+			return true
+	return false
+
+
+func _eat_errand(delta: float) -> void:
+	var from = errand.from
+	if not (from is String) and not is_instance_valid(from):
+		errand = {}
+		return
+	var spot: Vector3 = Vector3(0, get_parent().CAMP_H, 0) if from is String else from.global_position
+	if not _go(spot, 1.9 if from is String else 1.7, delta):
+		return
+	var id: String = errand.id
+	var ok := false
+	if from is String:
+		if Game.count(id) > 0:
+			Game.remove_items({id: 1})
+			ok = true
+	else:
+		ok = from.inv.take(id, 1) == 1
+	if ok:
+		hunger = minf(100.0, hunger + Game.NUTRITION.get(id, 10.0) * 1.3)
+		hp = minf(MAX_HP, hp + Game.EDIBLE.get(id, 5.0))
+		_update_label()
+		Game.notify("%s isst %s" % [worker_name, Game.item_name(id)])
+	errand = {}
 
 
 func _ready() -> void:
@@ -185,6 +255,8 @@ func activity() -> String:
 	if hp <= 0:
 		return "gefallen"
 	if not errand.is_empty():
+		if errand.get("kind") == "eat":
+			return "geht essen"
 		if errand.get("kind") == "ammo":
 			return "füllt Munitionskiste auf"
 		return "holt %s" % Game.item_name(errand.id)
@@ -308,10 +380,16 @@ func _physics_process(delta: float) -> void:
 			_update_label()
 	if not is_on_floor():
 		velocity.y -= gravity * delta
+	hunger = maxf(0.0, hunger - HUNGER_RATE * delta)
 	_fight(delta)
 	if manning:
 		if not is_instance_valid(manning) or manning.operator != self:
 			manning = null
+		elif hunger < 25.0 and manning._nearest_enemy() == null and _want_food():
+			var mt := manning
+			_release()
+			global_position = mt.exit_pos()
+			target = null
 		else:
 			global_position = manning.seat()
 			velocity = Vector3.ZERO
@@ -324,7 +402,11 @@ func _physics_process(delta: float) -> void:
 		pose.aim = 0.0
 	var world := get_parent()
 	moving = false
-	if not errand.is_empty():
+	if errand.is_empty() and job != "" and not delivering:
+		_want_food()
+	if errand.get("kind") == "eat":
+		_eat_errand(delta)
+	elif not errand.is_empty():
 		_do_errand(delta)
 	elif delivering:
 		var store := _drop_store()
@@ -351,7 +433,7 @@ func _physics_process(delta: float) -> void:
 			if _at_work:
 				var look: Vector3 = target.get_meta("look") if target.has_meta("look") else tp
 				rotation.y = lerp_angle(rotation.y, atan2(look.x - global_position.x, look.z - global_position.z), 8 * delta)
-				_work(delta)
+				_work(delta * hunger_mult())
 		elif errand.is_empty():
 			_go(idle_spot, 0.2, delta, 1.0)   # nichts zu tun: zurück ans Feuer
 	move_and_slide()
@@ -411,7 +493,8 @@ func _steer(wp: Vector3, delta: float) -> void:
 	var to := wp - global_position
 	to.y = 0
 	var d := to.length()
-	var spd: float = 2.2 + stats.speed * 0.25
+	var spd: float = (2.2 + stats.speed * 0.25) * hunger_mult()
+	_train("speed", delta * 0.04)
 	var climbing := false
 	var lad: Node = get_parent().ladder_at(global_position)
 	if lad and wp.y > lad.cells[0].y + 0.5 and wp.y > global_position.y - 0.4:
@@ -446,8 +529,9 @@ func _food_store() -> Node3D:
 
 ## Wohin er seine Last bringt: Angler und Koch ins Lebensmittellager, sonst ins Werkstofflager.
 func _drop_store() -> Node3D:
-	if job in ["fish", "cook"] and _food_store():
-		return _food_store()
+	var fs := _food_store()
+	if fs and job in ["fish", "cook", "farm"] and carry.keys().all(func(k): return fs.inv.accepts(k)):
+		return fs   # Essen ins Lebensmittellager
 	return _storage()
 
 
@@ -1063,6 +1147,7 @@ func _work(delta: float) -> void:
 			work_t += delta * (0.1 + stats.fish * 0.025)
 			if work_t >= 1.0:
 				work_t = 0.0
+				_train(job)
 				var look: Vector3 = target.get_meta("look")
 				FxLib.burst(get_parent(), look + Vector3.UP * 0.1, Color(0.7, 0.85, 1.0), 8, 1.5, 0.05)
 				if randf() < 0.75:   # nicht jeder Biss hängt
@@ -1081,6 +1166,7 @@ func _work(delta: float) -> void:
 			work_t += delta * (0.12 + stats.cook * 0.03)
 			if work_t >= 1.0:
 				work_t = 0.0
+				_train(job)
 				var raw := _raw_in_bag()
 				if raw != "":
 					var r: Array = Game.COOK[raw]
@@ -1100,6 +1186,7 @@ func _work(delta: float) -> void:
 			work_t += delta * (0.25 + stats.farm * 0.08)
 			if work_t >= 1.0:
 				work_t = 0.0
+				_train(job)
 				var world := get_parent()
 				if target.is_in_group("crops"):
 					var got := {}
@@ -1126,6 +1213,7 @@ func _work(delta: float) -> void:
 			work_t += delta * (0.25 + skill * 0.08) * (1.0 if tool == "" else (1.8 if tool.begins_with("iron") else 1.4))
 			if work_t >= 1.0:
 				work_t = 0.0
+				_train(job)
 				target.chop(tool if tool != "" else ("axe" if job == "wood" else "pickaxe"), true, carry)
 				# Setzlinge kommen in die Tasche, die braucht er zum Nachpflanzen
 				if carry.has("sapling"):

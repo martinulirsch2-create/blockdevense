@@ -66,7 +66,11 @@ func get_prompt() -> String:
 	if inv != null:
 		return "[E] %s öffnen  (%d %% voll)" % [Game.BLUEPRINTS[id].name.get_slice(" (", 0), int(inv.fill() * 100.0)]
 	if id == "oven":
-		return "[E] Am Ofen kochen"
+		return "[E] Am Ofen kochen / schmelzen"
+	if id == "well":
+		return "[E] Wasser trinken"
+	if id == "water_barrel":
+		return "[E] Trinken (Fass: %d/%d)" % [get_meta("water", 0), BARREL_MAX]
 	if id == "workbench":
 		return "[E] Werkbank benutzen" + ("  (beschädigt %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
 	if hp >= max_hp - 0.5:
@@ -87,6 +91,15 @@ func interact(p: Node) -> void:
 		if p.get("hud"):
 			p.hud.open_oven()
 		return
+	if id == "well":
+		p._drink()
+		return
+	if id == "water_barrel":
+		if get_meta("water", 0) <= 0:
+			Game.notify("Das Fass ist leer – Regen füllt es wieder.")
+		elif p._drink():
+			set_barrel(get_meta("water", 0) - 1)
+		return
 	if hp >= max_hp - 0.5:
 		return
 	var cost := repair_cost()
@@ -97,6 +110,18 @@ func interact(p: Node) -> void:
 	hp = max_hp
 	_shade()
 	Game.notify("%s repariert" % Game.BLUEPRINTS[id].name)
+
+
+const BARREL_MAX := 10
+
+
+## Wasserfass: Füllstand setzen (Wasseroberfläche wandert mit).
+func set_barrel(n: int) -> void:
+	set_meta("water", clampi(n, 0, BARREL_MAX))
+	var w := get_node_or_null("Water")
+	if w:
+		w.visible = n > 0
+		w.position.y = 0.1 + 0.74 * get_meta("water") / float(BARREL_MAX)
 
 
 func take_damage(amount: float) -> void:

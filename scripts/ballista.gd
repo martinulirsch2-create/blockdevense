@@ -164,7 +164,8 @@ func _process(delta: float) -> void:
 		var side := dir.cross(Vector3.UP).normalized()
 		if side.length() > 0.1:
 			dir = dir.rotated(side, randf_range(-spread, spread) * 0.5)
-		fire(dir)
+		if fire(dir) and operator.has_method("_train"):
+			operator._train("accuracy", 1.0)
 
 
 ## Abschussrichtung, die bei der Flugbahn das Ziel trifft (flacher Bogen).

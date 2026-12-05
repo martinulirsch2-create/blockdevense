@@ -51,31 +51,37 @@ const ITEM_NAMES := {
 	"fish": "Rohe Fische",
 	"cooked_fish": "Gebratener Fisch",
 	"fishing_rod": "Angel",
+	"meat": "Rohes Fleisch",
+	"cooked_meat": "Gebratenes Fleisch",
+	"hide": "Felle",
+	"copper_bar": "Kupferbarren",
+	"fur_vest": "Fellweste",
+	"fur_boots": "Fellstiefel",
 }
 ## Essbares: Heilung beim Essen (Linksklick mit dem Essen in der Hand)
-const EDIBLE := {"carrot": 6.0, "potato": 4.0, "baked_potato": 15.0, "bread": 25.0, "fish": 2.0, "cooked_fish": 20.0}
+const EDIBLE := {"carrot": 6.0, "potato": 4.0, "baked_potato": 15.0, "bread": 25.0, "fish": 2.0, "cooked_fish": 20.0, "meat": 3.0, "cooked_meat": 25.0}
 ## Wie satt das Essen macht (Hunger 0-100)
-const NUTRITION := {"carrot": 10.0, "potato": 8.0, "baked_potato": 30.0, "bread": 40.0, "fish": 8.0, "cooked_fish": 35.0}
+const NUTRITION := {"carrot": 10.0, "potato": 8.0, "baked_potato": 30.0, "bread": 40.0, "fish": 8.0, "cooked_fish": 35.0, "meat": 10.0, "cooked_meat": 45.0}
 ## Was der Koch (und der Ofen) daraus macht: roh -> [gekocht, so viele rohe für 1 Stück]
-const COOK := {"fish": ["cooked_fish", 1], "potato": ["baked_potato", 1], "wheat": ["bread", 3]}
-const FOOD_ITEMS := ["fish", "cooked_fish", "potato", "baked_potato", "wheat", "bread", "carrot"]
+const COOK := {"fish": ["cooked_fish", 1], "meat": ["cooked_meat", 1], "potato": ["baked_potato", 1], "wheat": ["bread", 3]}
+const FOOD_ITEMS := ["fish", "cooked_fish", "meat", "cooked_meat", "potato", "baked_potato", "wheat", "bread", "carrot"]
 ## Werkzeuge/Waffen: einzeln in der Hotbar, ohne Stückzahl
 ## Rohstoffe (gibt der Alles-Knopf je 100 Mal)
 const RESOURCES := ["wood", "stone", "stick", "pebble", "iron", "copper_ore", "dirt", "arrow", "stone_ball",
-	"wheat", "potato", "carrot", "sapling", "seed_wheat", "seed_potato", "seed_carrot", "fish"]
+	"wheat", "potato", "carrot", "sapling", "seed_wheat", "seed_potato", "seed_carrot", "fish", "meat", "hide", "copper_bar"]
 ## Ausrüstung für Arbeiter: welche Gegenstände in welchen Platz passen
 ## (4 Rüstungsplätze, ein Werkzeug, eine Waffe)
 const GEAR := {
 	"head": ["copper_helmet", "iron_helmet"],
-	"chest": ["copper_armor", "armor"],
+	"chest": ["fur_vest", "copper_armor", "armor"],
 	"legs": ["copper_legs", "iron_legs"],
-	"feet": ["copper_boots", "iron_boots"],
+	"feet": ["fur_boots", "copper_boots", "iron_boots"],
 	"tool": ["hoe", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "shovel", "fishing_rod"],
 	"weapon": ["sword", "iron_sword"],
 }
 const GEAR_NAMES := {"head": "Kopf", "chest": "Brust", "legs": "Beine", "feet": "Füße", "tool": "Werkzeug", "weapon": "Waffe"}
 ## Schutz je Rüstungsteil (Anteil weniger Schaden, wird addiert)
-const ARMOR_VALUE := {"copper_helmet": 0.06, "copper_armor": 0.12, "copper_legs": 0.09, "copper_boots": 0.03,
+const ARMOR_VALUE := {"fur_vest": 0.07, "fur_boots": 0.02, "copper_helmet": 0.06, "copper_armor": 0.12, "copper_legs": 0.09, "copper_boots": 0.03,
 	"iron_helmet": 0.09, "armor": 0.17, "iron_legs": 0.12, "iron_boots": 0.05}
 
 
@@ -115,10 +121,10 @@ const BLUEPRINTS := {
 	"iron_pickaxe": {"name": "Eisenspitzhacke", "cat": "Werkzeug", "cost": {"iron": 3, "stick": 2}, "item": "iron_pickaxe", "bench": true},
 	"iron_sword": {"name": "Eisenschwert", "cat": "Waffen", "cost": {"iron": 5, "wood": 1}, "item": "iron_sword", "bench": true},
 	"armor": {"name": "Eisenbrustpanzer", "cat": "Rüstung", "cost": {"iron": 8}, "item": "armor", "bench": true},
-	"copper_helmet": {"name": "Kupferhelm", "cat": "Rüstung", "cost": {"copper_ore": 4}, "item": "copper_helmet", "bench": true},
-	"copper_armor": {"name": "Kupferbrustpanzer", "cat": "Rüstung", "cost": {"copper_ore": 6}, "item": "copper_armor", "bench": true},
-	"copper_legs": {"name": "Kupferbeinschienen", "cat": "Rüstung", "cost": {"copper_ore": 5}, "item": "copper_legs", "bench": true},
-	"copper_boots": {"name": "Kupferstiefel", "cat": "Rüstung", "cost": {"copper_ore": 3}, "item": "copper_boots", "bench": true},
+	"copper_helmet": {"name": "Kupferhelm", "cat": "Rüstung", "cost": {"copper_bar": 2}, "item": "copper_helmet", "bench": true},
+	"copper_armor": {"name": "Kupferbrustpanzer", "cat": "Rüstung", "cost": {"copper_bar": 3}, "item": "copper_armor", "bench": true},
+	"copper_legs": {"name": "Kupferbeinschienen", "cat": "Rüstung", "cost": {"copper_bar": 3}, "item": "copper_legs", "bench": true},
+	"copper_boots": {"name": "Kupferstiefel", "cat": "Rüstung", "cost": {"copper_bar": 2}, "item": "copper_boots", "bench": true},
 	"iron_helmet": {"name": "Eisenhelm", "cat": "Rüstung", "cost": {"iron": 4}, "item": "iron_helmet", "bench": true},
 	"iron_legs": {"name": "Eisenbeinschienen", "cat": "Rüstung", "cost": {"iron": 6}, "item": "iron_legs", "bench": true},
 	"iron_boots": {"name": "Eisenstiefel", "cat": "Rüstung", "cost": {"iron": 3}, "item": "iron_boots", "bench": true},
@@ -140,6 +146,13 @@ const BLUEPRINTS := {
 	"oven": {"name": "Ofen (fester Platz im Lager)", "cat": "Nahrung", "cost": {"stone": 10, "wood": 2}, "hp": 300.0, "color": Color(0.55, 0.5, 0.48)},
 	"fishing_rod": {"name": "Angel", "cat": "Werkzeug", "cost": {"stick": 3, "wood": 1}, "item": "fishing_rod"},
 	"cooked_fish": {"name": "Gebratener Fisch (am Ofen)", "cat": "Nahrung", "cost": {"fish": 1, "wood": 1}, "item": "cooked_fish", "oven": true},
+	"cooked_meat": {"name": "Gebratenes Fleisch (am Ofen)", "cat": "Nahrung", "cost": {"meat": 1, "wood": 1}, "item": "cooked_meat", "oven": true},
+	"copper_bar": {"name": "Kupferbarren schmelzen (am Ofen)", "cat": "Handwerk", "cost": {"copper_ore": 2, "wood": 1}, "item": "copper_bar", "oven": true},
+	"fur_vest": {"name": "Fellweste", "cat": "Rüstung", "cost": {"hide": 4}, "item": "fur_vest", "bench": true},
+	"fur_boots": {"name": "Fellstiefel", "cat": "Rüstung", "cost": {"hide": 2}, "item": "fur_boots", "bench": true},
+	"well": {"name": "Brunnen (Wasser zum Trinken)", "cat": "Nahrung", "cost": {"stone": 12, "wood": 4}, "hp": 400.0, "color": Color(0.5, 0.5, 0.52)},
+	"water_barrel": {"name": "Wasserfass (Regen füllt es)", "cat": "Nahrung", "cost": {"wood": 6}, "hp": 120.0, "color": Color(0.5, 0.34, 0.17)},
+	"watchtower": {"name": "Wachturm mit Glocke (warnt vor Wellen)", "cat": "Verteidigung", "cost": {"wood": 14, "stone": 4}, "hp": 300.0, "color": Color(0.5, 0.34, 0.17)},
 }
 const CATEGORIES := ["Blöcke", "Verteidigung", "Licht", "Handwerk", "Werkzeug", "Waffen", "Rüstung", "Nahrung"]
 const HOTBAR_SIZE := 9
@@ -157,7 +170,11 @@ var player_stamina := STAMINA_MAX
 var wave_text := ""
 var clock_text := ""   # Tageszeit, von der Welt gesetzt
 var ui_open := false
+var wave_dir := Vector3.INF   # Wachturm: woher die nächste Welle kommt (Kompass)
+var growth_mult := 1.0   # Wetter: bei Regen wachsen Pflanzen schneller
 var hunger := 100.0   # 100 = satt, 0 = verhungert (kostet Leben)
+var save_path := "user://save.dat"   # Tests nutzen eine eigene Datei
+var load_pending := false   # Hauptmenü "Spiel fortsetzen": die Welt lädt den Spielstand
 var thirst := 100.0   # 100 = getrunken, 0 = verdurstet (kostet Leben)
 
 ## Fähigkeiten des Spielers (Leveln durch Tun, Stufe 1-100)
@@ -237,6 +254,7 @@ func reset() -> void:
 	player_stamina = STAMINA_MAX
 	hunger = 100.0
 	thirst = 100.0
+	wave_dir = Vector3.INF
 	skill_xp.clear()
 	skill_lv.clear()
 	wave_text = ""
@@ -273,6 +291,87 @@ func count(id: String) -> int:
 func add_item(id: String, amount: int = 1) -> void:
 	inventory[id] = count(id) + amount
 	inventory_changed.emit()
+
+
+## Inventar ordnen: Werkzeuge, Ausrüstung, Rohstoffe, Essen, Saatgut, Rest – je nach Name.
+func sort_inventory() -> void:
+	var ids := []
+	for id in inventory:
+		if inventory[id] > 0:
+			ids.append(id)
+	ids.sort_custom(func(a, b):
+		var ga := _sort_group(a)
+		var gb := _sort_group(b)
+		return ga < gb if ga != gb else item_name(a) < item_name(b))
+	var d := {}
+	for id in ids:
+		d[id] = inventory[id]
+	inventory = d
+	inventory_changed.emit()
+
+
+func _sort_group(id: String) -> int:
+	if id in TOOLS:
+		return 0
+	for slot in GEAR:
+		if id in GEAR[slot]:
+			return 1
+	if id in RESOURCES:
+		return 2
+	if id in FOOD_ITEMS or EDIBLE.has(id):
+		return 3
+	if id.begins_with("seed_"):
+		return 4
+	return 5
+
+
+# ------------------------------------------------------------ Spielstand
+func has_save() -> bool:
+	return FileAccess.file_exists(save_path)
+
+
+func read_save() -> Dictionary:
+	var f := FileAccess.open(save_path, FileAccess.READ)
+	if f == null:
+		return {}
+	var d = f.get_var()
+	return d if d is Dictionary else {}
+
+
+func write_save(d: Dictionary) -> bool:
+	var f := FileAccess.open(save_path, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_var(d)
+	return true
+
+
+## Eigener Zustand (Vorrat, Pläne, Fähigkeiten ...) für den Spielstand.
+func save_state() -> Dictionary:
+	return {"inventory": inventory.duplicate(), "money": money, "has_axe": has_axe, "blueprints": Array(blueprints),
+		"hotbar": Array(hotbar), "selected": selected, "quests": quests.duplicate(true), "hunger": hunger, "thirst": thirst,
+		"skill_xp": skill_xp.duplicate(), "skill_lv": skill_lv.duplicate()}
+
+
+func load_state(d: Dictionary) -> void:
+	inventory = d.get("inventory", {})
+	money = d.get("money", 0)
+	has_axe = d.get("has_axe", false)
+	blueprints.assign(d.get("blueprints", []))
+	hotbar.assign(d.get("hotbar", []))
+	hotbar.resize(HOTBAR_SIZE)
+	for i in HOTBAR_SIZE:
+		if hotbar[i] == null:
+			hotbar[i] = ""
+	selected = d.get("selected", 0)
+	quests = d.get("quests", {})
+	hunger = d.get("hunger", 100.0)
+	thirst = d.get("thirst", 100.0)
+	skill_xp = d.get("skill_xp", {})
+	skill_lv = d.get("skill_lv", {})
+	inventory_changed.emit()
+	hotbar_changed.emit()
+	quest_changed.emit()
 
 
 func has_items(req: Dictionary) -> bool:
@@ -408,9 +507,9 @@ func slot_name(id: String) -> String:
 # ------------------------------------------------------------ Baupläne
 ## Diese Baupläne bekommt man zusammen mit einem anderen dazu.
 const BLUEPRINT_EXTRAS := {
-	"workbench": ["sticks", "pebbles", "shovel", "dirt_block", "hoe", "copper_helmet", "copper_armor", "copper_legs", "copper_boots"],
+	"workbench": ["sticks", "pebbles", "shovel", "dirt_block", "hoe", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "fur_vest", "fur_boots", "water_barrel"],
 	"armor": ["iron_helmet", "iron_legs", "iron_boots"],
-	"palisade": ["gate", "archer_tower"],
+	"palisade": ["gate", "archer_tower", "watchtower"],
 	"spikes": ["pit_trap"],
 	"stone_block": ["stone_wall", "rampart", "ladder"],
 	"ballista": ["arrows", "ammo_depot", "ammo_box"],

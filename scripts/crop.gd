@@ -9,6 +9,7 @@ var item := "carrot"
 var ripe := true
 var planted := false    # vom Spieler gesät: startet als Keimling
 var plant: Node3D
+var grow_left := 0.0   # Sekunden bis reif (Regen lässt es schneller wachsen)
 var sprout: Node3D
 
 
@@ -51,7 +52,7 @@ func _ready() -> void:
 		ripe = false
 		plant.visible = false
 		sprout.visible = true
-		get_tree().create_timer(GROW).timeout.connect(_regrow)
+		grow_left = GROW
 
 
 func _box(size: Vector3, col: Color, pos: Vector3) -> MeshInstance3D:
@@ -100,8 +101,16 @@ func harvest(quiet: bool, amount := 0, into = null) -> int:
 	ripe = false
 	plant.visible = false
 	sprout.visible = true
-	get_tree().create_timer(REGROW).timeout.connect(_regrow)
+	grow_left = REGROW
 	return n
+
+
+func _process(delta: float) -> void:
+	if ripe:
+		return
+	grow_left -= delta * Game.growth_mult
+	if grow_left <= 0.0:
+		_regrow()
 
 
 func _regrow() -> void:

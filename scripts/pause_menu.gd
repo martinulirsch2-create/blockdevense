@@ -5,7 +5,7 @@ const UI := preload("res://scripts/ui_style.gd")
 
 var root: Control
 const ENEMY_NAMES := {"orc": "Ork", "orc_archer": "Ork-Bogenschütze", "dwarf": "Zwerg", "cultist": "Magier", "skeleton": "Skelett",
-	"troll": "Troll", "wolf": "Wolf", "spider": "Spinne", "wraith": "Geist", "rat": "Ratte"}
+	"troll": "Troll", "wolf": "Wolf", "spider": "Spinne", "wraith": "Geist", "rat": "Ratte", "ram": "Rammbock", "chief": "Häuptling (Boss)"}
 
 
 func _ready() -> void:
@@ -26,6 +26,11 @@ func _ready() -> void:
 	panel.add_child(col)
 	col.add_child(UI.label("Pause", 40, Color(1, 0.85, 0.5)))
 	col.add_child(UI.button("Zurück", close))
+	col.add_child(UI.button("Spiel speichern", func():
+		if get_parent().save_game():
+			close()
+		else:
+			Game.notify("Speichern geht gerade nicht.")))
 	col.add_child(UI.button("Spiel verlassen", _leave))
 	var cheat := UI.button("Alles freischalten + 10000 Gold + 100 von allem", _unlock_all)
 	cheat.add_theme_font_size_override("font_size", 18)

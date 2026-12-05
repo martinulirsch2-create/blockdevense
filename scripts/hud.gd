@@ -77,6 +77,12 @@ func _ready() -> void:
 	compass.draw.connect(_draw_compass)
 	add_child(compass)
 
+	boss_bar = Control.new()
+	_place(boss_bar, Control.PRESET_CENTER_TOP, -260, 112, 260, 150)
+	boss_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	boss_bar.draw.connect(_draw_boss_bar)
+	add_child(boss_bar)
+
 	status = _label("", 20)
 	_place(status, Control.PRESET_CENTER_TOP, -250, 60, 250, 110)
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -93,7 +99,8 @@ func _ready() -> void:
 	alert.modulate.a = 0.0
 
 	feed = VBoxContainer.new()
-	_place(feed, Control.PRESET_BOTTOM_RIGHT, -320, -330, -16, -100)
+	_place(feed, Control.PRESET_BOTTOM_RIGHT, -440, -330, -16, -100)
+	feed.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	feed.alignment = BoxContainer.ALIGNMENT_END
 	add_child(feed)
 
@@ -247,6 +254,14 @@ func _make_inventory() -> void:
 	inv_info = _label("", 16, bottom)
 	inv_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inv_info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var sort_b := Button.new()
+	sort_b.text = "Sortieren"
+	sort_b.focus_mode = Control.FOCUS_NONE
+	sort_b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sort_b.pressed.connect(func():
+		Game.sort_inventory()
+		_refresh_inventory())
+	bottom.add_child(sort_b)
 	bottom.add_child(_make_trash())
 	inv_skills = VBoxContainer.new()
 	inv_skills.add_theme_constant_override("separation", 6)
@@ -988,6 +1003,8 @@ func _build_worker_detail(w: Node) -> void:
 	top.add_child(back)
 	var hp_l := _label("", 16, top)
 	hp_l.add_theme_color_override("font_color", Color(1, 0.55, 0.5))
+	var food_l := _label("", 15, top)
+	food_l.add_theme_color_override("font_color", Color(0.95, 0.7, 0.35))
 	var armor_l := _label("Rüstung: %d %%" % int(w.armor_value() * 100.0), 15, top)
 	armor_l.add_theme_color_override("font_color", Color(0.75, 0.8, 0.9))
 	var act := _label("", 15, top)
@@ -1079,7 +1096,7 @@ func _build_worker_detail(w: Node) -> void:
 			if left == n:
 				Game.notify("Die Tasche ist voll.")
 		_build_worker_view()))
-	worker_rows[w] = {"activity": act, "hp": hp_l}
+	worker_rows[w] = {"activity": act, "hp": hp_l, "food": food_l}
 
 
 ## Gitter mit allem, was der Spieler hat; on_click(id, Maustaste).
@@ -1152,6 +1169,8 @@ func _update_worker_rows() -> void:
 			continue
 		r.activity.text = w.activity()
 		r.hp.text = "♥ %d/%d" % [ceili(w.hp), int(w.MAX_HP)]
+		if r.has("food"):
+			r.food.text = "Satt: %d %%" % int(w.hunger)
 		if r.has("job"):
 			r.job.text = w.JOB_NAMES[w.job]
 			r.job.add_theme_color_override("font_color", JOB_COLORS.get(w.job, Color(0.7, 0.7, 0.7)))
@@ -1239,6 +1258,26 @@ func _build_store() -> void:
 			Game.add_item(k, c[k])
 		_build_store())
 	bh.add_child(all)
+	var put := Button.new()
+	put.text = "Alles einlagern"
+	put.tooltip_text = "Legt alles hinein, was hier passt – außer Werkzeugen und Sachen in der Hotbar"
+	put.focus_mode = Control.FOCUS_NONE
+	put.pressed.connect(func():
+		var moved := 0
+		var full := false
+		for id in Game.inventory.keys():
+			var have: int = Game.count(id)
+			if have <= 0 or id in Game.TOOLS or id in Game.hotbar or not s.inv.accepts(id):
+				continue
+			var left: int = s.inv.add(id, have)
+			if have - left > 0:
+				Game.remove_items({id: have - left})
+				moved += have - left
+			if left > 0:
+				full = true
+		Game.notify(("%d Sachen eingelagert." % moved) + (" Das Lager ist voll." if full else ""))
+		_build_store())
+	bh.add_child(put)
 	if s.id == "storage":
 		var w: Node = s.get_parent()
 		var up := Button.new()
@@ -1656,6 +1695,41 @@ func _draw_icon(c: Control, id: String) -> void:
 			if id == "cooked_fish":
 				for x in [18, 24, 30]:
 					c.draw_line(Vector2(x, 17), Vector2(x - 3, 31), Color(0.4, 0.2, 0.08), 2)
+		"meat", "cooked_meat":
+			var mc := Color(0.82, 0.3, 0.3) if id == "meat" else Color(0.6, 0.32, 0.15)
+			c.draw_circle(Vector2(20, 22), 13, mc)
+			c.draw_circle(Vector2(17, 19), 5, mc.lightened(0.25))
+			c.draw_line(Vector2(28, 30), Vector2(40, 42), Color(0.95, 0.92, 0.85), 5)
+			c.draw_circle(Vector2(41, 43), 4, Color(0.95, 0.92, 0.85))
+		"hide":
+			c.draw_colored_polygon(PackedVector2Array([Vector2(8, 12), Vector2(18, 8), Vector2(30, 8), Vector2(40, 12), Vector2(36, 26), Vector2(42, 40), Vector2(24, 36), Vector2(6, 40), Vector2(12, 26)]), Color(0.6, 0.42, 0.25))
+			c.draw_circle(Vector2(24, 22), 6, Color(0.7, 0.52, 0.32))
+		"copper_bar":
+			c.draw_colored_polygon(PackedVector2Array([Vector2(6, 32), Vector2(14, 20), Vector2(42, 20), Vector2(36, 32)]), Color(0.85, 0.5, 0.25))
+			c.draw_colored_polygon(PackedVector2Array([Vector2(6, 32), Vector2(36, 32), Vector2(36, 38), Vector2(6, 38)]), Color(0.65, 0.35, 0.15))
+		"fur_vest":
+			c.draw_colored_polygon(PackedVector2Array([Vector2(10, 8), Vector2(18, 8), Vector2(24, 14), Vector2(30, 8), Vector2(38, 8), Vector2(40, 42), Vector2(8, 42)]), Color(0.6, 0.42, 0.25))
+			c.draw_line(Vector2(24, 16), Vector2(24, 42), Color(0.4, 0.26, 0.14), 2)
+		"fur_boots":
+			for bx in [6, 26]:
+				c.draw_colored_polygon(PackedVector2Array([Vector2(bx, 14), Vector2(bx + 9, 14), Vector2(bx + 9, 34), Vector2(bx + 17, 36), Vector2(bx + 17, 42), Vector2(bx, 42)]), Color(0.6, 0.42, 0.25))
+		"well":
+			c.draw_rect(Rect2(8, 26, 32, 16), Color(0.55, 0.55, 0.57))
+			c.draw_rect(Rect2(11, 26, 26, 4), Color(0.25, 0.5, 0.8))
+			c.draw_line(Vector2(10, 26), Vector2(10, 8), Color(0.42, 0.28, 0.14), 3)
+			c.draw_line(Vector2(38, 26), Vector2(38, 8), Color(0.42, 0.28, 0.14), 3)
+			c.draw_colored_polygon(PackedVector2Array([Vector2(4, 10), Vector2(24, 2), Vector2(44, 10)]), Color(0.6, 0.28, 0.16))
+		"water_barrel":
+			c.draw_rect(Rect2(12, 8, 24, 36), Color(0.55, 0.38, 0.2))
+			for y in [14, 36]:
+				c.draw_rect(Rect2(11, y, 26, 3), Color(0.3, 0.3, 0.32))
+			c.draw_rect(Rect2(14, 8, 20, 3), Color(0.25, 0.5, 0.8))
+		"watchtower":
+			c.draw_line(Vector2(14, 44), Vector2(16, 16), Color(0.42, 0.28, 0.14), 3)
+			c.draw_line(Vector2(34, 44), Vector2(32, 16), Color(0.42, 0.28, 0.14), 3)
+			c.draw_rect(Rect2(10, 16, 28, 4), Color(0.5, 0.34, 0.17))
+			c.draw_colored_polygon(PackedVector2Array([Vector2(8, 10), Vector2(24, 0), Vector2(40, 10)]), Color(0.6, 0.28, 0.16))
+			c.draw_colored_polygon(PackedVector2Array([Vector2(20, 16), Vector2(22, 10), Vector2(26, 10), Vector2(28, 16)]), Color(0.85, 0.65, 0.2))
 		"fishing_rod":
 			c.draw_line(Vector2(8, 44), Vector2(38, 4), Color(0.5, 0.36, 0.2), 3)
 			c.draw_line(Vector2(38, 4), Vector2(40, 30), Color(0.9, 0.9, 0.85), 1)
@@ -1849,6 +1923,7 @@ func _on_message(text: String) -> void:
 func _on_notify(text: String) -> void:
 	var l := _label(text, 17, feed)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART   # lange Meldungen umbrechen statt abschneiden
 	var tw := create_tween()
 	tw.tween_interval(2.0)
 	tw.tween_property(l, "modulate:a", 0.0, 0.6)
@@ -1983,8 +2058,40 @@ func _draw_compass() -> void:
 		var dist := "%d m" % roundi(to_camp.length())
 		c.draw_string_outline(font, Vector2(x + 12, f.y + 6), dist, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.8))
 		c.draw_string(font, Vector2(x + 12, f.y + 6), dist, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 0.9, 0.7))
+	# Wachturm-Warnung: rote Glocke in Richtung der nächsten Welle
+	if Game.wave_dir != Vector3.INF:
+		var to_w: Vector3 = Game.wave_dir - p.global_position
+		var rel_w := clampf(wrapf(_bearing(to_w) - heading, -180.0, 180.0), -COMPASS_SPAN / 2.0 + 4.0, COMPASS_SPAN / 2.0 - 4.0)
+		var xw := mid + rel_w * px_per_deg
+		var pulse := 0.6 + 0.4 * sin(time * 6.0)
+		var b := Vector2(xw, 22)
+		c.draw_colored_polygon(PackedVector2Array([b + Vector2(-7, 6), b + Vector2(-5, -4), b + Vector2(0, -8), b + Vector2(5, -4), b + Vector2(7, 6)]), Color(0.95, 0.2, 0.15, pulse))
+		c.draw_circle(b + Vector2(0, 8), 2.5, Color(0.95, 0.2, 0.15, pulse))
+		c.draw_string_outline(font, Vector2(xw - 20, 50), "Welle!", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.8))
+		c.draw_string(font, Vector2(xw - 20, 50), "Welle!", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 0.4, 0.3))
 	# Mittelmarke
 	c.draw_colored_polygon(PackedVector2Array([Vector2(mid - 6, 2), Vector2(mid + 6, 2), Vector2(mid, 10)]), Color(1, 0.85, 0.4))
+
+
+var boss_bar: Control
+
+
+## Lebensbalken des Trollhäuptlings, solange er lebt.
+func _draw_boss_bar() -> void:
+	var bosses := get_tree().get_nodes_in_group("bosses")
+	if bosses.is_empty():
+		return
+	var b = bosses[0]
+	var frac := clampf(b.hp / float(b.get_meta("max_hp", b.hp)), 0.0, 1.0)
+	var w := boss_bar.size.x
+	boss_bar.draw_rect(Rect2(0, 14, w, 18), Color(0.08, 0.04, 0.03, 0.85))
+	boss_bar.draw_rect(Rect2(2, 16, (w - 4) * frac, 14), Color(0.75, 0.1, 0.08))
+	boss_bar.draw_rect(Rect2(0, 14, w, 18), Color(0.7, 0.55, 0.3), false, 2.0)
+	var font := ThemeDB.fallback_font
+	var txt := "Trollhäuptling"
+	var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+	boss_bar.draw_string_outline(font, Vector2((w - tw) / 2, 11), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 4, Color(0, 0, 0, 0.9))
+	boss_bar.draw_string(font, Vector2((w - tw) / 2, 11), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 0.8, 0.55))
 
 
 func _on_player_hit(amount: float) -> void:
@@ -2058,6 +2165,7 @@ func _process(delta: float) -> void:
 	orb.queue_redraw()
 	needs.queue_redraw()
 	compass.queue_redraw()
+	boss_bar.queue_redraw()
 	hurt_flash = maxf(0.0, hurt_flash - delta * 2.2)
 	var low := pow(clampf(1.0 - Game.player_hp / 100.0, 0.0, 1.0), 1.3) * 1.1
 	if Game.player_hp < 30:

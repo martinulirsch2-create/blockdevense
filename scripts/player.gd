@@ -759,16 +759,17 @@ func _can_drink() -> bool:
 	return true
 
 
-func _drink() -> void:
+func _drink() -> bool:
 	if attack_cd > 0:
-		return
+		return false
 	attack_cd = 0.5
 	if Game.thirst >= 99.0:
 		Game.notify("Du hast keinen Durst.")
-		return
+		return false
 	Game.thirst = minf(100.0, Game.thirst + 35.0)
-	Game.notify("Du trinkst Wasser aus dem See (Durst %d %%)" % int(Game.thirst))
+	Game.notify("Du trinkst Wasser (Durst %d %%)" % int(Game.thirst))
 	preload("res://scripts/fx.gd").burst(world, global_position + Vector3.UP * 0.3 - global_transform.basis.z * 0.8, Color(0.6, 0.8, 1.0), 8, 1.5, 0.05)
+	return true
 
 
 ## Angel auswerfen (oder wieder einholen). Fische beißen nach einer Weile von selbst an.

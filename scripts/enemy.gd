@@ -21,6 +21,8 @@ const STATS := {
 	"wolf": {"hp": 35.0, "speed": 6.2, "damage": 7.0, "height": 1.1, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/wolf.glb", "name": "Schattenwolf", "reach": 1.6},
 	"spider": {"hp": 55.0, "speed": 4.2, "damage": 8.0, "height": 1.0, "radius": 0.5, "scale": 1.0, "scene": "res://assets/models/spider.glb", "name": "Riesenspinne", "reach": 1.8, "blood": Color(0.35, 0.5, 0.1)},
 	"wraith": {"hp": 70.0, "speed": 3.4, "damage": 10.0, "height": 2.2, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/wraith.glb", "name": "Schattengeist", "reach": 1.9, "blood": Color(0.5, 0.95, 0.85)},
+	"chief": {"hp": 1500.0, "speed": 1.8, "damage": 32.0, "height": 4.2, "radius": 1.0, "scale": 1.5, "scene": "res://assets/models/troll.glb", "name": "Trollhäuptling", "reach": 3.0, "heavy": true, "boss": true, "blood": Color(0.25, 0.3, 0.15)},
+	"ram": {"hp": 140.0, "speed": 2.4, "damage": 6.0, "height": 2.3, "radius": 0.6, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Rammbock-Ork", "ram": true},
 	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.75, "radius": 0.33, "scale": 1.0, "scene": "res://assets/models/rat.glb", "name": "Riesenratte", "reach": 1.3},
 }
 const CAST_RANGE := 12.0       # Kultisten zaubern aus dieser Entfernung
@@ -90,6 +92,35 @@ func setup(k: String, the_player: Node3D) -> void:
 	add_child(label)
 	_update_label()
 	add_to_group("enemies")
+	set_meta("max_hp", hp)
+	if s.get("boss", false):
+		add_to_group("bosses")
+	if s.get("ram", false):   # schwerer Baumstamm mit Eisenkappe vor dem Bauch
+		var ram_log := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.2
+		cm.bottom_radius = 0.22
+		cm.height = 2.0
+		var lm := StandardMaterial3D.new()
+		lm.albedo_color = Color(0.4, 0.27, 0.13)
+		cm.material = lm
+		ram_log.mesh = cm
+		ram_log.rotation.x = PI / 2
+		ram_log.position = Vector3(0, 1.1, 0.7)
+		add_child(ram_log)
+		var ram_cap := MeshInstance3D.new()
+		var cpm := CylinderMesh.new()
+		cpm.top_radius = 0.25
+		cpm.bottom_radius = 0.25
+		cpm.height = 0.25
+		var im := StandardMaterial3D.new()
+		im.albedo_color = Color(0.35, 0.35, 0.38)
+		im.metallic = 0.6
+		cpm.material = im
+		ram_cap.mesh = cpm
+		ram_cap.rotation.x = PI / 2
+		ram_cap.position = Vector3(0, 1.1, 1.75)
+		add_child(ram_cap)
 
 
 func _damage_number(amount: float, pos: Vector3, text := "") -> void:
@@ -148,6 +179,18 @@ func _pick_target() -> Node3D:
 		elif alerted and pd > GIVE_UP:
 			alerted = false   # Spieler entkommen: zurück zur Ruine
 		return player if alerted else null
+	# Rammbock: geht gezielt auf Tore und Mauern los
+	if STATS[kind].get("ram", false):
+		var wall: Node3D = null
+		var wd := 70.0
+		for s in get_tree().get_nodes_in_group("structures"):
+			if s.id in ["gate", "palisade", "stone_wall", "rampart"] and s.hp > 0:
+				var d := global_position.distance_to(s.global_position) * (0.6 if s.id == "gate" else 1.0)
+				if d < wd:
+					wd = d
+					wall = s
+		if wall:
+			return wall
 	# Bewohner zuerst. Den Spieler nur, wenn er angreift oder direkt im Weg steht.
 	if provoked > 0.0 or pd < 2.0:
 		return player
@@ -394,6 +437,9 @@ func _attack(target: Node) -> void:
 					target._use_stamina(60.0)
 					target.regen_wait = 4.0   # Kälte: Ausdauer erholt sich erst später
 					Game.notify("Eisige Kälte – deine Ausdauer schwindet!")
+			elif target.is_in_group("structures") and STATS[kind].get("ram", false):
+				target.take_damage(damage * 10.0)   # Rammbock: Mauern und Tore zerbrechen schnell
+				FxLib.burst(target, global_position + Vector3.UP * 1.1 + global_transform.basis.z * 1.6, Color(0.55, 0.45, 0.3), 14, 3.0, 0.07)
 			else:
 				target.take_damage(damage)
 			if kind == "spider":

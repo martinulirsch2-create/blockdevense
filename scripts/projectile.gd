@@ -104,7 +104,7 @@ func _on_body(b: Node) -> void:
 	while n and not n.has_method("take_damage"):
 		n = n.get_parent()
 	if n and n != self:
-		if not hit_enemies or n.is_in_group("enemies"):   # Pfeile verletzen nur Gegner
+		if not hit_enemies or n.is_in_group("enemies") or n.is_in_group("animals"):   # Pfeile verletzen nur Gegner (und Wild)
 			if n.is_in_group("player"):
 				n.take_damage(damage, global_position - velocity)
 			elif n.is_in_group("enemies") and _is_headshot(n):
