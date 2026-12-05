@@ -520,6 +520,13 @@ func _update_ghost() -> void:
 	ghost_cell = Vector3i(floori(p.x), floori(p.y), floori(p.z))
 	ghost.position = Vector3(ghost_cell) + Vector3(0.5, 0, 0.5)
 	ghost.rotation.y = build_rot * PI / 2
+	if ghost_id == "ladder":
+		# Leiter schnappt an die Mauer: runter bis zum Boden, Rücken zur Mauer
+		ghost_cell = world.snap_ladder(ghost_cell)
+		ghost.position = Vector3(ghost_cell) + Vector3(0.5, 0, 0.5)
+		var li: Dictionary = world.ladder_info(ghost_cell)
+		if li.dir != Vector3i.ZERO:
+			ghost.rotation.y = atan2(-float(li.dir.x), -float(li.dir.z))
 	ghost.visible = true
 	ghost_ok = world.can_place(ghost_id, ghost_cell, global_position)
 	var affordable := Game.has_items(Game.BLUEPRINTS[ghost_id].cost)
@@ -592,7 +599,14 @@ func _physics_process(delta: float) -> void:
 			global_position = manning.seat()
 			_regen_stamina(delta)
 			return
-	if not is_on_floor():
+	var ladder: Node = world.ladder_at(global_position) if world else null
+	if ladder and not Game.ui_open:
+		# Klettern: vorwärts/Springen = hoch, rückwärts = runter, sonst festhalten
+		var up := Input.is_action_pressed("move_forward") or Input.is_action_pressed("jump")
+		var down := Input.is_action_pressed("move_back")
+		velocity.y = 3.2 if up else (-3.2 if down else 0.0)
+		tired_jump = false
+	elif not is_on_floor():
 		# erschöpfter Sprung: träge und langsam, reicht aber noch für einen Block
 		velocity.y -= gravity * (0.55 if tired_jump else 1.0) * delta
 	elif Input.is_action_pressed("jump") and not Game.ui_open:

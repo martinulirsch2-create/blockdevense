@@ -8,7 +8,7 @@ const ICON_COLORS := {
 	"stick": Color(0.6, 0.42, 0.22), "pebble": Color(0.62, 0.62, 0.6), "wood": Color(0.5, 0.31, 0.14),
 	"stone": Color(0.47, 0.47, 0.5), "iron": Color(0.78, 0.8, 0.85), "axe": Color(0.55, 0.38, 0.2),
 	"pickaxe": Color(0.5, 0.5, 0.52), "bow": Color(0.5, 0.33, 0.15), "sword": Color(0.62, 0.46, 0.26), "wood_block": Color(0.55, 0.38, 0.2), "stone_block": Color(0.5, 0.5, 0.52), "palisade": Color(0.5, 0.34, 0.17), "spikes": Color(0.55, 0.4, 0.22), "workbench": Color(0.55, 0.37, 0.19), "arrow": Color(0.6, 0.45, 0.25),
-	"dirt_block": Color(0.45, 0.32, 0.2), "stone_wall": Color(0.52, 0.52, 0.54),
+	"dirt_block": Color(0.45, 0.32, 0.2), "stone_wall": Color(0.52, 0.52, 0.54), "rampart": Color(0.56, 0.56, 0.58), "ladder": Color(0.55, 0.38, 0.2),
 }
 const HURT_SHADER := """
 shader_type canvas_item;
@@ -902,6 +902,27 @@ func _draw_icon(c: Control, id: String) -> void:
 			c.draw_colored_polygon(pl, Color(0.68, 0.7, 0.75))
 			c.draw_polyline(pl + PackedVector2Array([pl[0]]), Color(0.35, 0.36, 0.4), 2)
 			c.draw_line(Vector2(24, 12), Vector2(24, 40), Color(0.5, 0.52, 0.56), 2)
+		"archer_tower":
+			for x in [12, 36]:
+				c.draw_line(Vector2(x, 46), Vector2(x, 28), Color(0.4, 0.27, 0.13), 4)
+			c.draw_rect(Rect2(6, 22, 36, 5), Color(0.5, 0.35, 0.18))
+			for x in [8, 18, 28, 38]:
+				c.draw_rect(Rect2(x - 3, 14, 6, 9), Color(0.45, 0.3, 0.15))
+			c.draw_arc(Vector2(30, 8), 9, -PI * 0.5, PI * 0.5, 8, Color(0.4, 0.28, 0.12), 3)
+			c.draw_line(Vector2(30, -1), Vector2(30, 17), Color(0.9, 0.88, 0.8), 1)
+		"rampart":
+			c.draw_rect(Rect2(4, 18, 40, 28), col)
+			for x in [4, 20, 36]:
+				c.draw_rect(Rect2(x, 8, 8, 10), col.lightened(0.1))
+			for y in [26, 36]:
+				c.draw_line(Vector2(4, y), Vector2(44, y), dark, 2)
+			for x in [16, 32]:
+				c.draw_line(Vector2(x, 18), Vector2(x, 26), dark, 2)
+		"ladder":
+			for x in [14, 34]:
+				c.draw_line(Vector2(x, 46), Vector2(x, 2), col.darkened(0.2), 4)
+			for y in range(8, 46, 9):
+				c.draw_line(Vector2(14, y), Vector2(34, y), col, 3)
 		"crossbow_tower":
 			for x in [12, 36]:
 				c.draw_line(Vector2(x, 46), Vector2(x, 22), Color(0.4, 0.27, 0.13), 4)

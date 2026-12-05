@@ -53,6 +53,8 @@ const BLUEPRINTS := {
 	"palisade": {"name": "Holzpalisade", "cat": "Verteidigung", "cost": {"wood": 4}, "hp": 150.0, "color": Color(0.45, 0.3, 0.15)},
 	"spikes": {"name": "Spitzpfähle", "cat": "Verteidigung", "cost": {"wood": 3}, "hp": 60.0, "color": Color(0.5, 0.35, 0.18)},
 	"stone_wall": {"name": "Steinmauer", "cat": "Verteidigung", "cost": {"stone": 6}, "hp": 650.0, "color": Color(0.52, 0.52, 0.54)},
+	"rampart": {"name": "Wehrmauer (dick, begehbar, Zinnen)", "cat": "Verteidigung", "cost": {"stone": 12}, "hp": 1400.0, "color": Color(0.56, 0.56, 0.58)},
+	"ladder": {"name": "Leiter (dockt an Mauern an)", "cat": "Verteidigung", "cost": {"wood": 2, "stick": 4}, "hp": 60.0, "color": Color(0.55, 0.38, 0.2)},
 	"gate": {"name": "Holztor (nur für Freunde offen)", "cat": "Verteidigung", "cost": {"wood": 6, "iron": 1}, "hp": 260.0, "color": Color(0.5, 0.34, 0.17)},
 	"pit_trap": {"name": "Fallgrube (bremst Gegner)", "cat": "Verteidigung", "cost": {"wood": 2, "stick": 3}, "hp": 90.0, "color": Color(0.32, 0.22, 0.12)},
 	"torch": {"name": "Fackel", "cat": "Licht", "cost": {"wood": 1, "stick": 1}, "hp": 20.0, "color": Color(0.9, 0.6, 0.2)},
@@ -68,6 +70,7 @@ const BLUEPRINTS := {
 	"iron_sword": {"name": "Eisenschwert", "cat": "Waffen", "cost": {"iron": 5, "wood": 1}, "item": "iron_sword", "bench": true},
 	"armor": {"name": "Eisenrüstung", "cat": "Rüstung", "cost": {"iron": 8}, "item": "armor", "bench": true},
 	"ballista": {"name": "Armbrustgeschütz", "cat": "Verteidigung", "cost": {"wood": 8, "iron": 3, "stick": 4}, "hp": 220.0, "color": Color(0.45, 0.3, 0.15)},
+	"archer_tower": {"name": "Bogenturm", "cat": "Verteidigung", "cost": {"wood": 12, "stick": 6}, "hp": 260.0, "color": Color(0.5, 0.34, 0.17)},
 	"crossbow_tower": {"name": "Armbrustturm", "cat": "Verteidigung", "cost": {"wood": 16, "stone": 6, "iron": 2, "stick": 4}, "hp": 320.0, "color": Color(0.45, 0.3, 0.15)},
 	"catapult": {"name": "Katapult", "cat": "Verteidigung", "cost": {"wood": 14, "stone": 8, "stick": 6}, "hp": 260.0, "color": Color(0.48, 0.33, 0.17)},
 	"cannon": {"name": "Kanone", "cat": "Verteidigung", "cost": {"wood": 6, "iron": 10, "stone": 4}, "hp": 300.0, "color": Color(0.42, 0.28, 0.14)},
@@ -290,11 +293,12 @@ func slot_name(id: String) -> String:
 ## Diese Baupläne bekommt man zusammen mit einem anderen dazu.
 const BLUEPRINT_EXTRAS := {
 	"workbench": ["sticks", "pebbles", "shovel", "dirt_block"],
-	"palisade": ["gate"],
+	"palisade": ["gate", "archer_tower"],
 	"spikes": ["pit_trap"],
-	"stone_block": ["stone_wall"],
+	"stone_block": ["stone_wall", "rampart", "ladder"],
 	"ballista": ["arrows"],
 	"crossbow_tower": ["arrows"],
+	"archer_tower": ["arrows"],
 	"catapult": ["stone_balls"],
 	"cannon": ["stone_balls"],
 }

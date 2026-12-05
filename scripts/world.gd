@@ -1700,10 +1700,51 @@ func _cells_for(id: String, cell: Vector3i) -> Array[Vector3i]:
 	var cells: Array[Vector3i] = [cell]
 	if id in ["palisade", "stone_wall", "gate"]:
 		cells.append(cell + Vector3i.UP)
-	elif id == "crossbow_tower":
+	elif id in ["crossbow_tower", "archer_tower", "rampart"]:
 		cells.append(cell + Vector3i.UP)
 		cells.append(cell + Vector3i.UP * 2)
+	elif id == "ladder":
+		for k in range(1, ladder_info(cell).h):
+			cells.append(cell + Vector3i.UP * k)
 	return cells
+
+
+# ---------------------------------------------------------------- Leitern
+const CLIMBABLE := ["rampart", "stone_wall", "palisade", "stone_block", "wood_block", "dirt_block", "crossbow_tower", "archer_tower", "gate"]
+
+
+## Leiter an dieser Zelle: Richtung zur Mauer daneben (dir) und Höhe der Mauer (h).
+## dir = ZERO heißt: keine Mauer daneben.
+func ladder_info(cell: Vector3i) -> Dictionary:
+	var best := {"dir": Vector3i.ZERO, "h": 2}
+	for d in PAL_DIRS:
+		# höchste Mauerzelle dieser Säule (Boden darunter darf etwas höher/tiefer liegen)
+		var top := -1000
+		for k in range(-2, 10):
+			var n = structures.get(cell + d + Vector3i.UP * k)
+			if n != null and is_instance_valid(n) and n.id in CLIMBABLE:
+				top = k + 1
+		if top > 0 and (best.dir == Vector3i.ZERO or top > best.h):
+			best = {"dir": d, "h": maxi(top, 2)}
+	return best
+
+
+## Zielt man mit der Leiter auf eine Mauer, rutscht sie bis auf den Boden davor.
+func snap_ladder(cell: Vector3i) -> Vector3i:
+	var c := cell
+	while c.y > h_at(c.x, c.z) and not structures.has(c + Vector3i.DOWN):
+		c.y -= 1
+	return c
+
+
+## Steht der Punkt an einer Leiter? Gibt die Leiter zurück (oder null).
+func ladder_at(p: Vector3) -> Node:
+	var c := Vector3i(floori(p.x), floori(p.y + 0.2), floori(p.z))
+	for k in [0, -1]:
+		var n = structures.get(c + Vector3i.UP * k)
+		if n != null and is_instance_valid(n) and n.id == "ladder":
+			return n
+	return null
 
 
 ## Liegt die Zelle in der Schutzzone am Lager (Bewohner, Händler, neue Arbeiter)?
@@ -1720,13 +1761,15 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
 			return false
 		if c == pc or c == pc + Vector3i.UP:
 			return false
-	if id in ["palisade", "spikes", "torch", "gate", "pit_trap", "storage"]:
+	if id in ["palisade", "spikes", "torch", "gate", "pit_trap", "storage", "ladder"]:
 		# braucht festen Boden darunter
 		var below := cell + Vector3i.DOWN
 		if below.y >= h_at(cell.x, cell.z) and not structures.has(below):
 			return false
 	if Vector2(cell.x + 0.5, cell.z + 0.5).length() < 1.2:
 		return false   # nicht ins Lagerfeuer
+	if id == "ladder" and ladder_info(cell).dir == Vector3i.ZERO:
+		return false   # Leitern nur an Mauern
 	return true
 
 
@@ -1827,37 +1870,82 @@ func make_visual(id: String, ghost := false) -> Node3D:
 				arm.rotation.y = sx * 0.35
 				head.add_child(arm)
 			head.add_child(_part_box(Vector3(1.25, 0.02, 0.02), Color(0.9, 0.88, 0.8), Vector3(0, 0.03, -0.3)))   # Sehne
-			head.add_child(_part_box(Vector3(0.05, 0.05, 0.9), Color(0.55, 0.55, 0.58), Vector3(0, 0.1, -0.2)))   # Bolzen
+			var bbolt := _part_box(Vector3(0.05, 0.05, 0.9), Color(0.55, 0.55, 0.58), Vector3(0, 0.1, -0.2))   # Bolzen
+			bbolt.name = "Bolt"
+			head.add_child(bbolt)
 			head.add_child(_part_box(Vector3(0.2, 0.2, 0.2), Color(0.5, 0.5, 0.52), Vector3(0, -0.05, 0.4)))      # Kurbel
 			root.add_child(head)
-		"crossbow_tower":
-			# vier Pfosten, Plattform mit Geländer, oben eine Armbrust
+		"archer_tower":
+			# niedriger Holzturm: Schütze steht knapp über den Palisaden und schießt mit dem Bogen
 			for px in [-0.42, 0.42]:
 				for pz in [-0.42, 0.42]:
-					root.add_child(_part_box(Vector3(0.14, 3.0, 0.14), col.darkened(0.25), Vector3(px, 1.5, pz)))
-			for hy in [0.9, 2.0]:
+					root.add_child(_part_box(Vector3(0.14, 2.2, 0.14), col.darkened(0.25), Vector3(px, 1.1, pz)))
+			for side in [0, 1]:
+				var brace := _part_box(Vector3(1.0, 0.08, 0.08), col.darkened(0.4), Vector3(0, 1.1, -0.42 if side == 0 else 0.42))
+				brace.rotation.z = 0.6 if side == 0 else -0.6
+				root.add_child(brace)
+			root.add_child(_part_box(Vector3(1.4, 0.12, 1.4), col, Vector3(0, 2.22, 0)))
+			for i in 4:
+				if i == 2:
+					continue   # hinten offen
+				for k in 4:   # Brüstung aus Brettern
+					var plank := _part_box(Vector3(0.3, 0.55, 0.06), col.darkened(0.08 * (k % 2)), Vector3(-0.51 + k * 0.34, 2.55, -0.67))
+					plank.position = plank.position.rotated(Vector3.UP, i * PI / 2)
+					plank.rotation.y = i * PI / 2
+					root.add_child(plank)
+			var ahead := Node3D.new()
+			ahead.name = "Head"
+			ahead.position = Vector3(0, 3.6, 0)
+			root.add_child(ahead)
+		"rampart":
+			# dicke Wehrmauer: Steinlagen mit versetzten Fugen; Zinnen setzt _rebuild_rampart
+			for y in 6:
+				var off := 0.25 if y % 2 == 0 else 0.0
+				for i in 4:
+					var x := -1.0 + off + i * 0.5
+					var x0 := maxf(x, -0.5)
+					var x1 := minf(x + 0.5, 0.5)
+					if x1 - x0 < 0.05:
+						continue
+					var shade := col.darkened(0.06 * ((i + y) % 3))
+					root.add_child(_part_box(Vector3(x1 - x0 - 0.03, 0.47, 1.0), shade, Vector3((x0 + x1) / 2, 0.25 + y * 0.5, 0)))
+					root.add_child(_part_box(Vector3(1.0, 0.47, x1 - x0 - 0.03), shade.darkened(0.04), Vector3(0, 0.25 + y * 0.5, (x0 + x1) / 2)))
+			root.add_child(_part_box(Vector3(0.97, 3.0, 0.97), col.darkened(0.35), Vector3(0, 1.5, 0)))   # Mörtel
+			root.add_child(_part_box(Vector3(1.0, 0.06, 1.0), col.lightened(0.08), Vector3(0, 2.98, 0)))   # Wehrgang
+			if ghost:
+				_rampart_merlons(root, [Vector3i(0, 0, -1), Vector3i(0, 0, 1)], col)
+		"ladder":
+			_ladder_parts(root, 3, col)
+		"crossbow_tower":
+			# vier Pfosten, Plattform mit Geländer, oben eine Armbrust (so hoch wie der Bogenturm)
+			for px in [-0.42, 0.42]:
+				for pz in [-0.42, 0.42]:
+					root.add_child(_part_box(Vector3(0.14, 2.2, 0.14), col.darkened(0.25), Vector3(px, 1.1, pz)))
+			for hy in [1.1]:
 				for side in [0, 1]:
 					var brace := _part_box(Vector3(1.0, 0.08, 0.08), col.darkened(0.4), Vector3(0, hy, -0.42 if side == 0 else 0.42))
 					brace.rotation.z = 0.5 if side == 0 else -0.5
 					root.add_child(brace)
-			root.add_child(_part_box(Vector3(1.5, 0.12, 1.5), col, Vector3(0, 3.06, 0)))
+			root.add_child(_part_box(Vector3(1.5, 0.12, 1.5), col, Vector3(0, 2.22, 0)))
 			for i in 4:
-				var rail := _part_box(Vector3(1.5, 0.5, 0.08), col.darkened(0.2), Vector3(0, 3.35, 0))
+				var rail := _part_box(Vector3(1.5, 0.5, 0.08), col.darkened(0.2), Vector3(0, 2.51, 0))
 				rail.position += Vector3(0, 0, -0.71).rotated(Vector3.UP, i * PI / 2)
 				rail.rotation.y = i * PI / 2
 				if i != 2:   # hinten offen: dort steht der Schütze
 					root.add_child(rail)
-			root.add_child(_part_box(Vector3(0.12, 0.5, 0.12), col.darkened(0.3), Vector3(0, 3.37, -0.15)))
+			root.add_child(_part_box(Vector3(0.12, 0.5, 0.12), col.darkened(0.3), Vector3(0, 2.53, -0.15)))
 			var thead := Node3D.new()
 			thead.name = "Head"
-			thead.position = Vector3(0, 3.7, -0.15)
+			thead.position = Vector3(0, 2.86, -0.15)
 			thead.add_child(_part_box(Vector3(0.1, 0.1, 0.95), col, Vector3.ZERO))
 			for sx in [-1, 1]:
 				var tarm := _part_box(Vector3(0.5, 0.05, 0.07), Color(0.35, 0.25, 0.12), Vector3(sx * 0.24, 0.02, -0.38))
 				tarm.rotation.y = sx * 0.35
 				thead.add_child(tarm)
 			thead.add_child(_part_box(Vector3(0.85, 0.02, 0.02), Color(0.9, 0.88, 0.8), Vector3(0, 0.03, -0.22)))
-			thead.add_child(_part_box(Vector3(0.04, 0.04, 0.6), Color(0.55, 0.55, 0.58), Vector3(0, 0.08, -0.15)))
+			var tbolt := _part_box(Vector3(0.04, 0.04, 0.6), Color(0.55, 0.55, 0.58), Vector3(0, 0.08, -0.15))
+			tbolt.name = "Bolt"
+			thead.add_child(tbolt)
 			root.add_child(thead)
 		"catapult":
 			# Fahrgestell mit Rädern, drehbarer Aufbau mit Wurfarm
@@ -1988,8 +2076,13 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 			s.collision_layer = 8   # nur Gegner prallen ab, Spieler und Arbeiter gehen durch
 		"ballista", "catapult", "cannon":
 			box.size = Vector3(1.0, 1.1, 1.0)
-		"crossbow_tower":
-			box.size = Vector3(1.0, 3.1, 1.0)
+		"crossbow_tower", "archer_tower":
+			box.size = Vector3(1.0, 2.28, 1.0)
+		"rampart":
+			box.size = Vector3(1, 3, 1)
+		"ladder":
+			box.size = Vector3(0.9, 1.0, 0.25)
+			s.collision_layer = 2   # man geht hindurch; klettern übernimmt der Spieler selbst
 		"spikes", "torch", "pit_trap":
 			box.size = Vector3(0.9, 0.8, 0.9)
 			s.collision_layer = 2   # nicht im Weg, aber abreißbar
@@ -2031,12 +2124,27 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 	if id == "storage":
 		s.add_to_group("storages")
 	s.cells = _cells_for(id, cell)
+	if id == "ladder":
+		# an die Mauer lehnen und so hoch wie sie machen
+		var li := ladder_info(cell)
+		for ch in s.get_children():
+			if ch is MeshInstance3D:
+				s.remove_child(ch)
+				ch.queue_free()
+		_ladder_parts(s, li.h, Game.BLUEPRINTS.ladder.color)
+		s.rotation.y = atan2(-float(li.dir.x), -float(li.dir.z))
+		for ch in s.get_children():
+			if ch is CollisionShape3D:
+				ch.shape.size = Vector3(0.9, li.h, 0.25)
+				ch.position = Vector3(0, li.h / 2.0, -0.38)
+		s.add_to_group("ladders")
 	for c in s.cells:
 		structures[c] = s
 	s.destroyed.connect(_on_structure_destroyed)
 	add_child(s)
 	if id == "palisade":
 		_refresh_palisades(cell)
+	_refresh_ramparts(cell)
 
 
 # ---------------------------------------------------------------- Palisaden-Ecken
@@ -2140,6 +2248,65 @@ func _on_structure_destroyed(s: Node) -> void:
 			structures.erase(c)
 	if s.id == "palisade":
 		_refresh_palisades(s.cells[0])
+	if s.id == "rampart":
+		_refresh_ramparts(s.cells[0])
+
+
+# ---------------------------------------------------------------- Wehrmauer
+func _is_rampart(cell: Vector3i) -> bool:
+	var n = structures.get(cell)
+	return n != null and is_instance_valid(n) and n.id == "rampart" and n.cells[0] == cell
+
+
+func _refresh_ramparts(cell: Vector3i) -> void:
+	for d in [Vector3i.ZERO] + PAL_DIRS:
+		if _is_rampart(cell + d):
+			_rebuild_rampart(structures[cell + d])
+
+
+## Zinnen nur an den Außenkanten: wo keine Wehrmauer anschließt. Mehrere Reihen
+## nebeneinander ergeben einen breiten Wehrgang; zwischen den Zinnen ist Platz für Kanonen.
+func _rebuild_rampart(s: Node) -> void:
+	for ch in s.get_children():
+		if ch.has_meta("merlon"):
+			s.remove_child(ch)
+			ch.queue_free()
+	var open := []
+	for d in PAL_DIRS:
+		if not _is_rampart(s.cells[0] + d):
+			open.append(d)
+	_rampart_merlons(s, open, Game.BLUEPRINTS.rampart.color)
+	s._shade()
+
+
+func _rampart_merlons(root: Node3D, open: Array, col: Color) -> void:
+	for d in open:
+		var dv := Vector3(d)
+		var along := Vector3(absf(dv.z), 0, absf(dv.x))
+		var edge := dv * 0.4
+		# niedrige Brüstung über die ganze Kante, darauf zwei Zinnen an den Ecken
+		var parts := [[along * 1.0 + Vector3(0, 0.35, 0) + Vector3(absf(dv.x), 0, absf(dv.z)) * 0.2, edge + Vector3(0, 3.17, 0)]]
+		for e in [-0.35, 0.35]:
+			parts.append([along * 0.3 + Vector3(0, 0.45, 0) + Vector3(absf(dv.x), 0, absf(dv.z)) * 0.2, edge + along * e + Vector3(0, 3.57, 0)])
+		for pt in parts:
+			var mi := _part_box(pt[0], col.lightened(0.04), pt[1])
+			mi.set_meta("merlon", true)
+			root.add_child(mi)
+			if root is StaticBody3D:
+				var cs := CollisionShape3D.new()
+				var box := BoxShape3D.new()
+				box.size = pt[0]
+				cs.shape = box
+				cs.position = pt[1]
+				cs.set_meta("merlon", true)
+				root.add_child(cs)
+
+
+func _ladder_parts(root: Node3D, h: int, col: Color) -> void:
+	for sx in [-0.36, 0.36]:
+		root.add_child(_part_box(Vector3(0.08, h + 0.3, 0.08), col.darkened(0.15), Vector3(sx, (h + 0.3) / 2.0, -0.4)))
+	for i in int(h * 3.5):
+		root.add_child(_part_box(Vector3(0.72, 0.06, 0.06), col, Vector3(0, 0.2 + i * 0.28, -0.4)))
 
 
 # ---------------------------------------------------------------- Gegner & Wellen

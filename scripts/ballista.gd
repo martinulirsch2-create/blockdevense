@@ -13,19 +13,23 @@ const WEAPONS := {
 	"ballista": {"range": 26.0, "spread": 2.5, "cd": 1.4, "damage": 45.0, "speed": 48.0, "gravity": 0.0, "splash": 0.0,
 		"radius": 0.1, "color": Color(0.35, 0.25, 0.15), "seat_h": 0.0, "seat_back": 1.1, "yaw_only": false, "name": "Armbrustgeschütz"},
 	"crossbow_tower": {"range": 32.0, "spread": 3.0, "cd": 0.75, "damage": 28.0, "speed": 55.0, "gravity": 0.0, "splash": 0.0,
-		"radius": 0.07, "color": Color(0.35, 0.25, 0.15), "seat_h": 3.1, "seat_back": 0.55, "yaw_only": false, "name": "Armbrustturm"},
+		"radius": 0.07, "color": Color(0.35, 0.25, 0.15), "seat_h": 2.28, "seat_back": 0.55, "yaw_only": false, "name": "Armbrustturm"},
+	"archer_tower": {"range": 28.0, "spread": 3.5, "cd": 1.2, "damage": 22.0, "speed": 45.0, "gravity": 0.0, "splash": 0.0,
+		"radius": 0.06, "color": Color(0.35, 0.25, 0.15), "seat_h": 2.28, "seat_back": 0.25, "yaw_only": false, "name": "Bogenturm"},
 	"catapult": {"range": 38.0, "spread": 4.0, "cd": 4.5, "damage": 70.0, "speed": 28.0, "gravity": 20.0, "splash": 3.5,
 		"radius": 0.32, "color": Color(0.5, 0.48, 0.45), "seat_h": 0.0, "seat_back": 1.6, "yaw_only": true, "name": "Katapult"},
 	"cannon": {"range": 32.0, "spread": 3.0, "cd": 3.0, "damage": 90.0, "speed": 62.0, "gravity": 6.0, "splash": 2.2,
 		"radius": 0.18, "color": Color(0.12, 0.12, 0.13), "seat_h": 0.0, "seat_back": 1.3, "yaw_only": false, "name": "Kanone"},
 }
 
-const AMMO := {"ballista": "arrow", "crossbow_tower": "arrow", "catapult": "stone_ball", "cannon": "stone_ball"}
+const AMMO := {"ballista": "arrow", "crossbow_tower": "arrow", "archer_tower": "arrow", "catapult": "stone_ball", "cannon": "stone_ball"}
 
 var operator: Node = null
 var ammo_warned := -100000   # ms, Drosselung der "keine Munition"-Meldung
 var cd := 0.0
 var head: Node3D
+var bolt: Node3D          # eingelegter Bolzen (Armbrüste): verschwindet beim Schuss, kommt beim Nachladen wieder
+var aim_dir := Vector3.FORWARD
 var w: Dictionary
 
 
@@ -34,6 +38,8 @@ func _ready() -> void:
 	add_to_group("ballistas")   # Arbeiter mit dem Beruf "Schütze" bedienen alle Geschütze
 	w = WEAPONS.get(id, WEAPONS.ballista)
 	head = get_node_or_null("Head")
+	if head:
+		bolt = head.get_node_or_null("Bolt")
 
 
 func ammo_id() -> String:
@@ -72,6 +78,8 @@ func exit_pos() -> Vector3:
 
 func _process(delta: float) -> void:
 	cd -= delta
+	if bolt:
+		bolt.visible = cd < w.cd * 0.25
 	if operator == null or not is_instance_valid(operator):
 		operator = null
 		return
@@ -127,6 +135,12 @@ func _nearest_enemy() -> Node3D:
 
 
 func _muzzle() -> Vector3:
+	# Bogenturm: der Pfeil fliegt vom Bogen des Schützen los
+	if id == "archer_tower" and operator and is_instance_valid(operator) and operator.has_method("bow_tip"):
+		return operator.bow_tip()
+	# Armbrüste: an der Spitze des eingelegten Bolzens
+	if bolt:
+		return bolt.global_position - head.global_transform.basis.z * 0.35
 	if head == null:
 		return global_position + Vector3.UP * (1.0 + w.seat_h)
 	var fwd := -head.global_transform.basis.z
@@ -138,6 +152,7 @@ func _muzzle() -> Vector3:
 func _aim(dir: Vector3) -> void:
 	if head == null or dir.length() < 0.01:
 		return
+	aim_dir = dir.normalized()
 	if id == "cannon":
 		# ganze Lafette dreht sich, das Rohr kippt nur
 		var flat := Vector2(dir.x, dir.z)
@@ -192,7 +207,7 @@ func fire(dir: Vector3) -> bool:
 
 
 func _recoil() -> void:
-	if head == null:
+	if head == null or id == "archer_tower":
 		return
 	var fx := preload("res://scripts/fx.gd")
 	match id:

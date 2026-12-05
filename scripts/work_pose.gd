@@ -5,16 +5,25 @@ extends SkeletonModifier3D
 
 var swing := 0.0
 var bend := 0.0   # Oberkörper nach vorn beugen (Hacken, Ernten)
+var aim := 0.0    # Schütze: beide Arme nach vorn (Bogen halten / Geschütz greifen)
+var draw := 0.0   # Schütze: rechte Hand zieht die Sehne zurück bzw. kurbelt
 var _ids := {}
 
 
 func _process_modification_with_delta(_delta: float) -> void:
 	var sk := get_skeleton()
-	if sk == null or (absf(swing) < 0.01 and bend < 0.01):
+	if sk == null or (absf(swing) < 0.01 and bend < 0.01 and aim < 0.01):
 		return
 	if _ids.is_empty():
-		for b in ["upperarm01.R", "lowerarm01.R", "spine03", "upperarm01.L"]:
+		for b in ["upperarm01.R", "lowerarm01.R", "spine03", "upperarm01.L", "lowerarm01.L"]:
 			_ids[b] = sk.find_bone(b)
+	if aim > 0.01:
+		# Schießhaltung: linker Arm gestreckt nach vorn, rechter Arm angewinkelt an der Sehne
+		_turn(sk, "upperarm01.L", Vector3.RIGHT, aim * 0.9)
+		_turn(sk, "lowerarm01.L", Vector3.RIGHT, -aim * 0.8)   # Bogenarm gestreckt
+		_turn(sk, "upperarm01.R", Vector3.RIGHT, aim * (0.8 - draw * 0.1))
+		_turn(sk, "lowerarm01.R", Vector3.RIGHT, aim * draw * 1.6)
+		return
 	_turn(sk, "upperarm01.R", Vector3.RIGHT, swing * 2.3)
 	_turn(sk, "lowerarm01.R", Vector3.RIGHT, maxf(swing, 0.0) * 0.9)
 	_turn(sk, "upperarm01.L", Vector3.RIGHT, swing * 0.6)

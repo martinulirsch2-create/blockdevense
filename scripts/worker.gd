@@ -22,6 +22,9 @@ var stats := {"accuracy": 5, "speed": 5, "wood": 5, "stone": 5, "farm": 5}
 var job := "wood"
 var target: Node3D = null
 var manning: Node = null
+var bow_node: Node3D
+var bow_string: Node3D
+var bow_arrow: Node3D
 var work_t := 0.0
 var stuck_t := 0.0
 var ignore := {}        # Ziele, an die er nicht herankam: id -> Zeit bis wieder erlaubt
@@ -214,7 +217,11 @@ func _physics_process(delta: float) -> void:
 			global_position = manning.seat()
 			velocity = Vector3.ZERO
 			AnimUtil.loop(anim, "idle")
+			_shoot_pose(delta)
 			return
+	if bow_node.visible:
+		bow_node.visible = false
+		pose.aim = 0.0
 	var world := get_parent()
 	var work_pos := Vector3.INF
 	if delivering:
@@ -239,7 +246,10 @@ func _physics_process(delta: float) -> void:
 	if delivering:
 		reach = 1.9
 	var moving := false
-	if work_pos != Vector3.INF and flat_to_work <= reach and absf(work_pos.y - global_position.y) < 2.5:
+	var dy := absf(work_pos.y - global_position.y) if work_pos != Vector3.INF else 0.0
+	if job == "ballista" and not delivering and dy > 1.5:
+		reach = 2.2   # Geschütz oben auf der Mauer: steigt von unten hinauf
+	if work_pos != Vector3.INF and flat_to_work <= reach and dy < (4.5 if job == "ballista" else 2.5):
 		velocity.x = 0
 		velocity.z = 0
 		if delivering:
@@ -323,10 +333,49 @@ func _make_tools() -> void:
 	tools["farm"] = _tool([[Vector3(0.035, 0.7, 0.035), wood, Vector3(0, 0.25, 0)], [Vector3(0.14, 0.1, 0.025), stone, Vector3(0, 0.57, 0.06)]])
 	tools["ballista"] = Node3D.new()
 	tool_holder.add_child(tools["ballista"])
+	# Bogen in der linken Hand (nur am Bogenturm sichtbar)
+	var att_l := BoneAttachment3D.new()
+	att_l.bone_name = "wrist.L"
+	sk.add_child(att_l)
+	bow_node = Node3D.new()
+	bow_node.position = Vector3(0, 0.08, 0.02)
+	bow_node.rotation.x = PI / 2   # Bogen steht senkrecht vor der Faust
+	bow_node.visible = false
+	att_l.add_child(bow_node)
+	var bow_parts := Node3D.new()
+	bow_node.add_child(bow_parts)
+	for i in 5:
+		var a := (i - 2) * 0.32
+		var seg := MeshInstance3D.new()
+		var sm := BoxMesh.new()
+		sm.size = Vector3(0.035, 0.2, 0.035)
+		var m := StandardMaterial3D.new()
+		m.albedo_color = wood.darkened(0.1)
+		sm.material = m
+		seg.mesh = sm
+		seg.position = Vector3(0, sin(a) * 0.32, cos(a) * 0.12 - 0.12)
+		seg.rotation.x = -a
+		bow_parts.add_child(seg)
+	bow_string = _part(Vector3(0.008, 0.62, 0.008), Color(0.9, 0.88, 0.8), Vector3(0, 0, -0.03))
+	bow_node.add_child(bow_string)
+	bow_arrow = _part(Vector3(0.015, 0.015, 0.5), Color(0.6, 0.45, 0.25), Vector3(0, 0, 0.1))
+	bow_node.add_child(bow_arrow)
 	bundle = Node3D.new()
 	bundle.position = Vector3(0, 1.15, -0.22)
 	bundle.visible = false
 	add_child(bundle)
+
+
+func _part(size: Vector3, col: Color, pos: Vector3) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	bm.material = m
+	mi.mesh = bm
+	mi.position = pos
+	return mi
 
 
 func _tool(parts: Array) -> Node3D:
@@ -362,6 +411,30 @@ func _refresh_bundle() -> void:
 		mi.position = Vector3((i % 2) * 0.13 - 0.06, (i / 2) * 0.1, 0) if stone else Vector3(0, i * 0.085 - 0.2, 0)
 		bundle.add_child(mi)
 	bundle.visible = n > 0
+
+
+## Schütze am Geschütz: zum Ziel drehen; am Bogenturm Bogen spannen und loslassen,
+## an Armbrüsten und Kanonen die Hände am Geschütz und beim Nachladen kurbeln.
+func _shoot_pose(delta: float) -> void:
+	var d: Vector3 = manning.aim_dir
+	if Vector2(d.x, d.z).length() > 0.01:
+		rotation.y = lerp_angle(rotation.y, atan2(d.x, d.z), 10 * delta)
+	var reload := clampf(manning.cd / manning.w.cd, 0.0, 1.0)
+	var archer: bool = manning.id == "archer_tower"
+	bow_node.visible = archer
+	pose.aim = move_toward(pose.aim, 1.0, delta * 4.0)
+	if archer:
+		# direkt nach dem Schuss Hand vorn (losgelassen), dann langsam wieder voll gespannt
+		pose.draw = 1.0 - reload
+		bow_arrow.visible = reload < 0.85
+		bow_string.position.z = -0.03 - pose.draw * 0.16
+	else:
+		pose.draw = (0.35 + 0.35 * sin(clock * 14.0)) if reload > 0.1 else 0.2
+
+
+## Wo der Pfeil den Bogen verlässt (für den Bogenturm).
+func bow_tip() -> Vector3:
+	return bow_node.global_position + Vector3(sin(rotation.y), 0, cos(rotation.y)) * 0.35 + Vector3.UP * 0.05
 
 
 ## Ausholen und Zuschlagen im Takt der Arbeit.
