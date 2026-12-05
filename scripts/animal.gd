@@ -19,6 +19,9 @@ var anim: AnimationPlayer
 var grazing := false
 
 const AnimUtil := preload("res://scripts/anim_util.gd")
+const RABBIT_SCALE := 1.6
+const NECK_TURN := deg_to_rad(-30.0)    # Reh: Hals zurückdrehen
+const HEAD_TURN := deg_to_rad(-20.0)   # Reh: Kopf zusätzlich zurückdrehen
 const MODELS := {"deer": "res://assets/models/deer.glb", "rabbit": "res://assets/models/hare.glb"}
 
 
@@ -36,7 +39,15 @@ func _ready() -> void:
 	body = load(MODELS[kind]).instantiate()   # Modell schaut nach +Z, wie die Gegner
 	add_child(body)
 	anim = AnimUtil.setup(body)
-	box.size = Vector3(0.45, 1.4, 1.0) if kind == "deer" else Vector3(0.22, 0.4, 0.45)
+	if kind == "deer":   # Kopf und Hals sind im Modell zur Seite gedreht: geradestellen
+		var sk: Skeleton3D = body.find_children("*", "Skeleton3D", true, false)[0]
+		var fix := SkeletonModifier3D.new()
+		fix.set_script(preload("res://scripts/head_fix.gd"))
+		fix.turns = {"neck": NECK_TURN, "head": HEAD_TURN}
+		sk.add_child(fix)
+	else:
+		body.scale = Vector3.ONE * RABBIT_SCALE
+	box.size = Vector3(0.45, 1.4, 1.0) if kind == "deer" else Vector3(0.22, 0.4, 0.45) * RABBIT_SCALE
 	cs.shape = box
 	cs.position.y = box.size.y / 2
 	add_child(cs)
@@ -73,20 +84,37 @@ func _physics_process(delta: float) -> void:
 		velocity.z = dir.z * spd
 		rotation.y = lerp_angle(rotation.y, atan2(dir.x, dir.z), 8 * delta)
 		if is_on_floor() and is_on_wall():
-			velocity.y = 6.0 if kind == "rabbit" else 7.5   # über Stufen springen
+			velocity.y = 8.2 if kind == "rabbit" else 7.5   # über Stufen springen (Hase: einen ganzen Block)
 	else:
 		velocity.x = 0
 		velocity.z = 0
-	# im Wasser umdrehen
-	var world := get_parent()
-	if world.has_method("water_level") and world.water_level(global_position.x + velocity.x * 0.3, global_position.z + velocity.z * 0.3) > -INF:
-		velocity.x = -velocity.x
-		velocity.z = -velocity.z
-		goal = global_position
+	# Wasser voraus: am Ufer entlang ausweichen statt hin und her zu zappeln
+	if dir.length() > 0.1 and _wet(dir):
+		var best := Vector3.ZERO
+		for a in [0.6, -0.6, 1.2, -1.2, 1.8, -1.8, PI]:
+			var d2 := dir.rotated(Vector3.UP, a)
+			if not _wet(d2):
+				best = d2
+				break
+		velocity.x = best.x * spd
+		velocity.z = best.z * spd
+		if best != Vector3.ZERO:
+			rotation.y = lerp_angle(rotation.y, atan2(best.x, best.z), 8 * delta)
+		if flee_t <= 0.0:
+			goal = global_position + best * 3.0
 	move_and_slide()
 	_animate()
 	if global_position.y < -30:
 		queue_free()
+
+
+## Liegt in Richtung dir (etwa 1,2 m voraus) Wasser?
+func _wet(dir: Vector3) -> bool:
+	var world := get_parent()
+	if not world.has_method("water_level"):
+		return false
+	var p := global_position + dir * 1.2
+	return world.water_level(p.x, p.z) > -INF
 
 
 ## Passende Animation zur Bewegung: Stehen/Grasen, Gehen, Rennen (Hase: hoppeln).

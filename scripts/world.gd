@@ -148,6 +148,8 @@ const REVEAL_R := 28
 var fog := PackedByteArray()
 var last_reveal := Vector3(INF, 0, INF)
 const MINE_COUNT := 4
+const MINE_ORES := ["stone", "stone", "copper", "iron"]   # was unten in der Halle abgebaut wird
+const MINE_NAMES := {"stone": "Steinhöhle", "copper": "Kupferhöhle", "iron": "Eisenhöhle"}
 const MINE_STEPS := 18    # Gangstücke; jedes geht 1 Block nach vorn und 1 nach unten
 const MINE_HALF := 4      # halbe Hallenbreite
 var lakes: Array = []
@@ -544,8 +546,11 @@ func _plan_ruins() -> void:
 		var spot := _free_spot(95.0, 175.0, 30.0)
 		c.center = Vector2i(roundi(spot.x), roundi(spot.y))
 		caves.append(c)
-	# Höhlen: die erste nah am Lager, die übrigen weiter draußen
+	# Höhlen: zwei Steinhöhlen (eine nah am Lager), weiter draußen eine Kupfer-
+	# und ganz weit draußen eine Eisenhöhle
 	for i in MINE_COUNT:
+		var ore: String = MINE_ORES[i]
+		var ring: Vector2 = {"stone": Vector2(60.0, 120.0), "copper": Vector2(125.0, 160.0), "iron": Vector2(155.0, 185.0)}[ore]
 		var m := {}
 		for attempt in 60:
 			var md: Vector2i = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)][rng.randi() % 4]
@@ -553,7 +558,7 @@ func _plan_ruins() -> void:
 			if i == 0:
 				start = md * 22 + Vector2i(-md.y, md.x) * rng.randi_range(-8, 8)   # Gang führt vom Lager weg
 			else:
-				var spot := _free_spot(60.0, 150.0, 45.0)
+				var spot := _free_spot(ring.x, ring.y, 45.0)
 				start = Vector2i(roundi(spot.x), roundi(spot.y))
 			m = _gen_mine(start, md)
 			if not m.is_empty() and m.cells.keys().all(func(q): return Vector2(q).length() > 17.0):
@@ -562,7 +567,8 @@ func _plan_ruins() -> void:
 		if m.is_empty():
 			continue
 		m.discovered = false
-		m.name = "Höhle %d" % (i + 1)
+		m.ore = ore
+		m.name = MINE_NAMES[ore]
 		mines.append(m)
 	# Seen
 	for i in 7:
@@ -1990,13 +1996,14 @@ func _make_mine(mine: Dictionary, index: int) -> void:
 		k += 1
 		if k % 2 == 0:
 			continue
-		var vein := _rock_cube(mat, q.x, h0 + mine.cells[q].x, q.y)
+		var ore: String = mine.get("ore", "stone")
+		var vein := _rock_cube(mat, q.x, h0 + mine.cells[q].x, q.y, ore == "iron", ore == "copper")
 		vein.endless = true
 		vein.hp = 1000
 		vein.add_to_group("mine_veins")
 		vein.set_meta("mine", index)
-		for c2 in vein.get_children():   # Quellsteine bläulich, leicht schimmernd
-			if c2 is MeshInstance3D:
+		for c2 in vein.get_children():   # Quellsteine bläulich, leicht schimmernd (Erz bleibt wie es ist)
+			if c2 is MeshInstance3D and ore == "stone":
 				c2.material_override = _vein_mat()
 
 
@@ -3438,37 +3445,71 @@ func _update_waves(delta: float) -> void:
 	Game.set_wave_text("")   # keine Anzeige, wie viele Gegner kommen
 
 
-func _start_wave() -> void:
-	wave += 1
-	# Zusammensetzung wächst mit jeder Welle
+## Gegner der Welle n: die Zusammensetzung wächst mit jeder Welle.
+func _wave_kinds(n: int) -> Array:
 	var kinds := []
 	# langsam: Welle 1 = 4 Orks + 1 Ratte, Skelette ab 2, Kultisten ab 2, Zwerge ab 3
-	for i in 3 + wave:
+	for i in 3 + n:
 		kinds.append("orc")
-	for i in 1 + int(wave / 2.0):
+	for i in 1 + int(n / 2.0):
 		kinds.append("rat")
-	for i in maxi(0, wave - 2):
+	for i in maxi(0, n - 2):
 		kinds.append("dwarf")
-	for i in int(wave / 2.0):
+	for i in int(n / 2.0):
 		kinds.append("skeleton")
-	for i in int((wave + 1) / 3.0):
+	for i in int((n + 1) / 3.0):
 		kinds.append("cultist")
-	for i in int(wave / 2.0):               # Ork-Bogenschützen ab Welle 2
+	for i in int(n / 2.0):               # Ork-Bogenschützen ab Welle 2
 		kinds.append("orc_archer")
-	for i in 2 * int(wave / 2.0):           # Wolfsrudel ab Welle 2
+	for i in 2 * int(n / 2.0):           # Wolfsrudel ab Welle 2
 		kinds.append("wolf")
-	for i in int((wave - 1) / 2.0):         # Spinnen ab Welle 3
+	for i in int((n - 1) / 2.0):         # Spinnen ab Welle 3
 		kinds.append("spider")
-	for i in int((wave - 1) / 3.0):         # Schattengeister ab Welle 4
+	for i in int((n - 1) / 3.0):         # Schattengeister ab Welle 4
 		kinds.append("wraith")
-	for i in int((wave - 2) / 2.0):         # Höhlentrolle ab Welle 4
+	for i in int((n - 2) / 2.0):         # Höhlentrolle ab Welle 4
 		kinds.append("troll")
-	for i in int((wave - 1) / 2.0):         # Rammböcke ab Welle 3: gehen auf Tore und Mauern
+	for i in int((n - 1) / 2.0):         # Rammböcke ab Welle 3: gehen auf Tore und Mauern
 		kinds.append("ram")
-	var boss := wave % 5 == 0
-	if boss:   # alle 5 Wellen führt ein Trollhäuptling an
+	if n % 5 == 0:   # alle 5 Wellen führt ein Trollhäuptling an
 		kinds.append("chief")
-	Game.announce("Mitternacht! Welle %d greift das Lager an!%s" % [wave, "
+	elif n > 5:   # später hat jede Welle einen Schwerpunkt: ein paar mehr von einer Art
+		for i in 2 + int(n / 4.0):
+			kinds.append(_wave_focus(n))
+	return kinds
+
+
+## Schwerpunkt-Gegner ab Welle 6 (reihum, damit die Wellen verschieden sind).
+const WAVE_FOCUS := ["skeleton", "wolf", "spider", "wraith", "dwarf", "troll", "cultist", "orc_archer"]
+
+
+func _wave_focus(n: int) -> String:
+	return WAVE_FOCUS[(n - 6) % WAVE_FOCUS.size()]
+
+
+## Wellen heißen nach ihrem gefährlichsten Gegner (statt Welle 1, 2, ...).
+const WAVE_NAMES := [["chief", "Häuptlingswelle"], ["troll", "Trollwelle"], ["wraith", "Geisterwelle"],
+	["spider", "Spinnenwelle"], ["dwarf", "Zwergenwelle"], ["wolf", "Wolfswelle"], ["orc", "Orkwelle"]]
+
+const FOCUS_NAMES := {"skeleton": "Skelettwelle", "wolf": "Wolfswelle", "spider": "Spinnenwelle", "wraith": "Geisterwelle",
+	"dwarf": "Zwergenwelle", "troll": "Trollwelle", "cultist": "Kultistenwelle", "orc_archer": "Bogenschützenwelle"}
+
+
+func wave_name(n: int) -> String:
+	if n > 5 and n % 5 != 0:
+		return FOCUS_NAMES[_wave_focus(n)]
+	var kinds := _wave_kinds(n)
+	for wn in WAVE_NAMES:
+		if wn[0] in kinds:
+			return wn[1]
+	return "Welle"
+
+
+func _start_wave() -> void:
+	wave += 1
+	var kinds := _wave_kinds(wave)
+	var boss := wave % 5 == 0
+	Game.announce("Mitternacht! Die %s greift das Lager an!%s" % [wave_name(wave), "
 Ein TROLLHÄUPTLING führt sie an!" if boss else ""])
 	var a0 := next_angle()
 	next_wave_angle = -1.0
@@ -3501,7 +3542,7 @@ func _ring_bell() -> void:
 	var deg := fposmod(rad_to_deg(atan2(p.x, -p.z)), 360.0)
 	var dn: String = DIR_NAMES[int(round(deg / 45.0)) % 8]
 	Game.announce("Die Glocke läutet!
-Welle %d kommt um Mitternacht aus dem %s." % [wave + 1, dn])
+Die %s kommt um Mitternacht aus dem %s." % [wave_name(wave + 1), dn])
 	for t in towers:
 		var b: Node3D = t.get_node_or_null("Bell")
 		if b:
@@ -3516,7 +3557,7 @@ func _on_wave_enemy_killed(_e: Node) -> void:
 	if wave_alive <= 0 and not game_over:
 		var gold := 20 + wave * 10
 		Game.add_money(gold)
-		Game.announce("Welle %d abgewehrt! +%d Gold" % [wave, gold])
+		Game.announce("%s abgewehrt! +%d Gold" % [wave_name(wave), gold])
 
 
 ## Fällt auch nur ein Bewohner, ist das Spiel verloren.

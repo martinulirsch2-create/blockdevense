@@ -807,7 +807,7 @@ func _refresh_bundle() -> void:
 	for c in bundle.get_children():
 		c.queue_free()
 	var n := mini(_carried(), CARRY_MAX)
-	var stone := carry.has("stone")
+	var stone := not carry.has("wood")   # Stein und Erz als Brocken, Holz als Scheite
 	for i in n:
 		var mi := MeshInstance3D.new()
 		var bm := BoxMesh.new()
@@ -1048,6 +1048,8 @@ func _target_ok() -> bool:
 			return target.is_in_group("ovens") and _raw_in_bag() != ""
 		"":
 			return false
+		"stone":   # in Kupfer- und Eisenhöhlen geben die Quellen Erz statt Stein
+			return (target.is_in_group(GROUPS[job]) or target.is_in_group("mine_veins")) and target.hp > 0
 		_:
 			return target.is_in_group(GROUPS[job]) and target.hp > 0
 

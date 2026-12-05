@@ -60,6 +60,14 @@ var provoked := 0.0        # Sekunden, die der Gegner nach einem Treffer den Spi
 var knock := Vector3.ZERO  # Rückstoß, klingt ab
 var rage_checked := false   # Ork: Wut-Wurf bei halbem Leben schon gemacht
 var enraged := false
+## Schattengeist: macht sich ab und zu für kurze Zeit fast unsichtbar.
+const CLOAK_TIME := 3.5
+const CLOAK_ALPHA := 0.07
+var cloak_cd := 0.0
+var cloak_t := 0.0
+var cloak_alpha := 1.0
+var cloak_mats: Array[BaseMaterial3D] = []
+var cloak_meshes: Array[GeometryInstance3D] = []
 
 
 func setup(k: String, the_player: Node3D) -> void:
@@ -93,6 +101,8 @@ func setup(k: String, the_player: Node3D) -> void:
 	_update_label()
 	add_to_group("enemies")
 	set_meta("max_hp", hp)
+	if kind == "wraith":
+		_prepare_cloak()
 	if s.get("boss", false):
 		add_to_group("bosses")
 	if s.get("ram", false):   # schwerer Baumstamm mit Eisenkappe vor dem Bauch
@@ -139,6 +149,46 @@ func _damage_number(amount: float, pos: Vector3, text := "") -> void:
 	tw.tween_property(l, "global_position:y", l.global_position.y + 1.0, 0.7)
 	tw.tween_property(l, "modulate:a", 0.0, 0.7).set_delay(0.2)
 	tw.chain().tween_callback(l.queue_free)
+
+
+## Eigene Materialkopien, damit nur dieser Geist durchsichtig wird.
+func _prepare_cloak() -> void:
+	cloak_cd = randf_range(3.0, 7.0)
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		cloak_meshes.append(mi)
+		for i in mi.mesh.get_surface_count():
+			var m = mi.get_active_material(i)
+			if m is BaseMaterial3D:
+				m = m.duplicate()
+				mi.set_surface_override_material(i, m)
+				cloak_mats.append(m)
+
+
+## Hat er ein Ziel in der Nähe, wird er alle 9-14 s für CLOAK_TIME fast unsichtbar.
+func _update_cloak(delta: float, target: Node3D) -> void:
+	cloak_cd -= delta
+	if cloak_t > 0.0:
+		cloak_t -= delta
+	elif cloak_cd <= 0.0 and target and global_position.distance_to(target.global_position) < 22.0:
+		cloak_t = CLOAK_TIME
+		cloak_cd = randf_range(9.0, 14.0)
+		preload("res://scripts/fx.gd").burst(get_parent(), global_position + Vector3.UP * 1.2, Color(0.5, 0.95, 0.85), 14, 2.0, 0.05)
+	var want := CLOAK_ALPHA if cloak_t > 0.0 else 1.0
+	if is_equal_approx(cloak_alpha, want):
+		return
+	cloak_alpha = move_toward(cloak_alpha, want, delta * 3.0)
+	_apply_cloak()
+
+
+func _apply_cloak() -> void:
+	var see_through := cloak_alpha < 0.999
+	for m in cloak_mats:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if see_through else BaseMaterial3D.TRANSPARENCY_DISABLED
+		m.albedo_color.a = cloak_alpha
+		m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED if see_through else BaseMaterial3D.SPECULAR_SCHLICK_GGX   # kein Glanz, sonst schimmert er hell
+	for mi in cloak_meshes:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if cloak_alpha < 0.5 else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	label.visible = cloak_alpha > 0.5
 
 
 func _update_label() -> void:
@@ -214,6 +264,10 @@ func _physics_process(delta: float) -> void:
 	var target := _pick_target()
 	var goal := target.global_position if target else home
 	var walk_speed := speed * (0.3 if slowed > 0.0 else 1.0)
+	if kind == "wraith":
+		_update_cloak(delta, target)
+		if cloak_t > 0.0:
+			walk_speed *= 1.3   # unsichtbar schleicht er sich schneller heran
 	var reach: float = STATS[kind].get("reach", 1.6) if target else 1.0
 	var ranged: bool = STATS[kind].get("ranged", false)
 	if ranged and target:

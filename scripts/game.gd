@@ -199,9 +199,9 @@ func skill(id: String) -> int:
 	return skill_lv.get(id, 1)
 
 
-## Erfahrung für die nächste Stufe: wächst langsam mit der Stufe.
+## Erfahrung für die nächste Stufe: wächst mit der Stufe (etwa dreimal so viel wie früher).
 func skill_need(level: int) -> float:
-	return 3.0 + level * 0.5
+	return 10.0 + level * 1.5
 
 
 ## 0 bei Stufe 1, 1 bei Stufe 100.
