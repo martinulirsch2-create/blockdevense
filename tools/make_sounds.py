@@ -173,6 +173,16 @@ def thump(f=90, dur=0.25, d=0.06):
     return sine(fr, dur) * env(n, 0.001, d)
 
 
+r2 = np.random.default_rng(11)   # eigener Zufall für Schritte/Hiebe (stört die anderen nicht)
+
+
+def crackle(dur, rate, lo, hi, d):
+    """Unregelmäßiges Knistern: viele winzige Impulse, gefiltert, mit Hüllkurve."""
+    n = int(dur * SR)
+    imp = (r2.random(n) < rate / SR) * r2.uniform(-1, 1, n)
+    return shaped(imp, lo, hi) * env(n, 0.002, d) * 6
+
+
 def click(dur=0.05, lo=1500, hi=8000, d=0.01):
     n = int(dur * SR)
     return shaped(noise(dur), lo, hi) * env(n, 0.0005, d)
@@ -182,11 +192,12 @@ def sfx():
     print("Effekte:")
     for i in range(3):
         save("swing_%d" % i, whoosh(0.24 + 0.04 * i, 400 + 100 * i, 2200 + 300 * i), peak=0.5)
-    for i in range(3):   # Holzhieb: dumpfer Schlag + Holzknacken
-        k = 0.9 + 0.1 * i
-        x = mix(thump(140 * k, 0.3, 0.05), shaped(noise(0.25), 400, 1800) * env(int(0.25 * SR), 0.001, 0.03) * 0.8,
-                sine(620 * k, 0.2) * env(int(0.2 * SR), 0.001, 0.04) * 0.3)
-        save("chop_%d" % i, x, rev=(0.4, 0.15))
+    for i in range(3):   # Holzhieb: rauer, kurzer Splitter-Schlag ohne Ton (nicht hohl)
+        reverb(shaped(noise(0.25), 400, 1800), SR, 0.4, 0.15)   # alte Zufallsfolge verbrauchen, damit die übrigen Sounds gleich bleiben
+        n = int(0.22 * SR)
+        body = shaped(r2.standard_normal(n), 180 + 40 * i, 2600, tilt=-2) * env(n, 0.0008, 0.022)
+        thud = shaped(r2.standard_normal(n), 60, 260) * env(n, 0.001, 0.03) * 1.6
+        save("chop_%d" % i, mix(body, thud, crackle(0.2, 120 + 30 * i, 700, 4500, 0.05) * 0.5), peak=0.45)
     for i in range(3):   # Spitzhacke auf Stein: helles Klirren
         k = 0.9 + 0.12 * i
         x = mix(click(0.08, 2000, 9000, 0.012), sum(sine(f * k, 0.4) * env(int(0.4 * SR), 0.0005, 0.06 + j * 0.02) * 0.25
@@ -204,10 +215,32 @@ def sfx():
     for i in range(2):
         x = mix(thump(160 + 40 * i, 0.2, 0.03), click(0.05, 600, 3000, 0.01) * 0.6)
         save("arrow_hit_%d" % i, x, peak=0.6)
-    for i in range(4):   # Schritte auf Gras
-        n = int(0.16 * SR)
-        x = shaped(noise(0.16), 150 + 30 * i, 1600) * env(n, 0.01, 0.035) + thump(70, 0.16, 0.03) * 0.3
-        save("step_%d" % i, x, peak=0.35)
+    for i in range(4):   # Schritte je Untergrund (wie in Blockspielen: man hört nur das Material)
+        rng.standard_normal(int(0.16 * SR))   # Zufallsfolge der übrigen Sounds unverändert lassen
+        k = 1 + 0.06 * (i - 1.5)
+        n = int(0.2 * SR)
+        # Gras: weiches Rascheln
+        x = shaped(r2.standard_normal(n), 1200 * k, 7000) * env(n, 0.012, 0.04) * 0.6 \
+            + crackle(0.2, 90, 2500 * k, 8000, 0.05) * 0.5
+        save("step_grass_%d" % i, x, peak=0.3)
+        # Erde/Sand: körniges Knirschen
+        x = shaped(r2.standard_normal(n), 250 * k, 2200) * env(n, 0.006, 0.035) \
+            + crackle(0.2, 160, 900, 4000, 0.04) * 0.7
+        save("step_dirt_%d" % i, x, peak=0.3)
+        # Stein: kurzes, hartes Klacken
+        n2 = int(0.12 * SR)
+        x = shaped(r2.standard_normal(n2), 900 * k, 5000) * env(n2, 0.0005, 0.008) \
+            + shaped(r2.standard_normal(n2), 300 * k, 1100) * env(n2, 0.0008, 0.018) * 0.8
+        save("step_stone_%d" % i, x, peak=0.3)
+        # Holz: dumpfes Klopfen auf Brettern
+        x = shaped(r2.standard_normal(n), 180 * k, 900) * env(n, 0.001, 0.03) \
+            + shaped(r2.standard_normal(n), 1500, 4000) * env(n, 0.0005, 0.005) * 0.3
+        save("step_wood_%d" % i, x, peak=0.3)
+        # flaches Wasser: Plätschern
+        n3 = int(0.3 * SR)
+        x = shaped(r2.standard_normal(n3), 600 * k, 4500) * env(n3, 0.02, 0.08) * 0.6 \
+            + crackle(0.3, 200, 1500, 6000, 0.08) * 0.6
+        save("step_water_%d" % i, x, peak=0.3)
     save("land", mix(thump(70, 0.3, 0.06), shaped(noise(0.2), 100, 900) * env(int(0.2 * SR), 0.002, 0.05) * 0.6), peak=0.5)
     for i in range(2):   # Spieler verletzt: kurzes, gepresstes "Uh"
         d = 0.32

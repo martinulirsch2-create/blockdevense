@@ -403,7 +403,7 @@ func _attack() -> void:
 		return
 	if n.has_method("chop"):
 		if not item.ends_with("sword"):   # mit Schwertern fällt man keine Bäume
-			Sfx.play("chop" if n.item == "wood" else "mine", ray.get_collision_point(), -3.0)
+			Sfx.play("chop" if n.item == "wood" else "mine", ray.get_collision_point(), -9.0 if n.item == "wood" else -3.0)
 			var sk: String = "wood" if n.item == "wood" else "mining"
 			# Leveln durch Tun: anfangs sehr langsam, mit Übung kräftiger und ergiebiger
 			var strength := 0.3 + 1.7 * Game.skill_frac(sk)
@@ -680,7 +680,34 @@ func _step_sounds(delta: float, sprinting: bool) -> void:
 	step_t -= delta
 	if step_t <= 0.0:
 		step_t = 0.3 if sprinting else 0.45
-		Sfx.play("step", global_position, -16.0 if not sprinting else -12.0, 0.12, 0.0)
+		Sfx.play("step_" + _ground_kind(), global_position, -18.0 if not sprinting else -15.0, 0.1, 0.0)
+
+
+## Worauf der Spieler gerade steht: grass, dirt, stone, wood oder water.
+func _ground_kind() -> String:
+	var p := global_position
+	if world and p.y < world.water_level(p.x, p.z) + 0.3:
+		return "water"
+	var q := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 0.2, p + Vector3.DOWN * 0.7)
+	q.exclude = [get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var c: Node = hit.get("collider")
+	while c != null and not c.is_in_group("structures") and c != world:
+		c = c.get_parent()
+	if c != null and c.is_in_group("structures"):   # Gebautes: Holz oder Stein je nach Baustoff
+		var cost: Dictionary = Game.BLUEPRINTS.get(c.id, {}).get("cost", {})
+		if cost.has("dirt"):
+			return "dirt"
+		return "stone" if cost.get("stone", 0) + cost.get("iron", 0) > cost.get("wood", 0) else "wood"
+	if world == null:
+		return "grass"
+	var x := floori(p.x)
+	var z := floori(p.z)
+	if not world.in_mine(p).is_empty() or p.y < world.h_at(x, z) - 3.5:
+		return "stone"   # Höhle/Steinschicht
+	if world.dug.has(Vector2i(x, z)) or world.pitch_soil(x, z) >= 2:
+		return "dirt"
+	return "grass"
 
 
 func _physics_process(delta: float) -> void:
