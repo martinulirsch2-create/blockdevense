@@ -2076,7 +2076,7 @@ func _draw_compass() -> void:
 var boss_bar: Control
 
 
-## Lebensbalken des Trollhäuptlings, solange er lebt.
+## Lebensbalken des Ork-Häuptlings, solange er lebt.
 func _draw_boss_bar() -> void:
 	var bosses := get_tree().get_nodes_in_group("bosses")
 	if bosses.is_empty():
@@ -2088,7 +2088,7 @@ func _draw_boss_bar() -> void:
 	boss_bar.draw_rect(Rect2(2, 16, (w - 4) * frac, 14), Color(0.75, 0.1, 0.08))
 	boss_bar.draw_rect(Rect2(0, 14, w, 18), Color(0.7, 0.55, 0.3), false, 2.0)
 	var font := ThemeDB.fallback_font
-	var txt := "Trollhäuptling"
+	var txt := "Ork-Häuptling"
 	var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
 	boss_bar.draw_string_outline(font, Vector2((w - tw) / 2, 11), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 4, Color(0, 0, 0, 0.9))
 	boss_bar.draw_string(font, Vector2((w - tw) / 2, 11), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 0.8, 0.55))

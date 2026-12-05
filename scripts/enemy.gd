@@ -14,15 +14,15 @@ const FxLib := preload("res://scripts/fx.gd")
 const STATS := {
 	"orc": {"hp": 60.0, "speed": 3.2, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Ork"},
 	"dwarf": {"hp": 100.0, "speed": 2.4, "damage": 12.0, "height": 1.65, "radius": 0.45, "scale": 1.1, "scene": "res://assets/models/dwarf.glb", "name": "Zwerg"},
-	"cultist": {"hp": 45.0, "speed": 2.6, "damage": 9.0, "height": 1.9, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/cultist.glb", "name": "Kultist", "ranged": true, "blood": Color(0.4, 0.02, 0.05)},
+	"cultist": {"hp": 45.0, "speed": 2.6, "damage": 9.0, "height": 1.9, "radius": 0.4, "scale": 1.45, "scene": "res://assets/models/mage.glb", "name": "Magier", "ranged": true, "blood": Color(0.4, 0.02, 0.05)},
 	"orc_archer": {"hp": 50.0, "speed": 3.0, "damage": 10.0, "height": 1.7, "radius": 0.45, "scale": 1.0, "scene": "res://assets/models/orc_archer.glb", "name": "Ork-Bogenschütze", "ranged": true, "range": 18.0},
 	"skeleton": {"hp": 75.0, "speed": 2.9, "damage": 11.0, "height": 1.85, "radius": 0.4, "scale": 1.05, "scene": "res://assets/models/skeleton.glb", "name": "Skelettkrieger", "blood": Color(0.8, 0.77, 0.65)},
 	"troll": {"hp": 260.0, "speed": 2.1, "damage": 24.0, "height": 2.8, "radius": 0.7, "scale": 1.0, "scene": "res://assets/models/troll.glb", "name": "Höhlentroll", "reach": 2.3, "heavy": true, "blood": Color(0.25, 0.3, 0.15)},
 	"wolf": {"hp": 35.0, "speed": 6.2, "damage": 7.0, "height": 1.1, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/wolf.glb", "name": "Schattenwolf", "reach": 1.6},
 	"spider": {"hp": 55.0, "speed": 4.2, "damage": 8.0, "height": 1.0, "radius": 0.5, "scale": 1.0, "scene": "res://assets/models/spider.glb", "name": "Riesenspinne", "reach": 1.8, "blood": Color(0.35, 0.5, 0.1)},
 	"wraith": {"hp": 70.0, "speed": 3.4, "damage": 10.0, "height": 2.2, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/wraith.glb", "name": "Schattengeist", "reach": 1.9, "blood": Color(0.5, 0.95, 0.85)},
-	"chief": {"hp": 1500.0, "speed": 1.8, "damage": 32.0, "height": 4.2, "radius": 1.0, "scale": 1.5, "scene": "res://assets/models/troll.glb", "name": "Trollhäuptling", "reach": 3.0, "heavy": true, "boss": true, "blood": Color(0.25, 0.3, 0.15)},
-	"ram": {"hp": 140.0, "speed": 2.4, "damage": 6.0, "height": 2.3, "radius": 0.6, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Rammbock-Ork", "ram": true},
+	"chief": {"hp": 1500.0, "speed": 1.8, "damage": 32.0, "height": 4.2, "radius": 1.0, "scale": 1.5, "scene": "res://assets/models/orc_chief.glb", "name": "Ork-Häuptling", "reach": 3.0, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
+	"ram": {"hp": 140.0, "speed": 2.4, "damage": 22.0, "height": 2.3, "radius": 0.95, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Rammbock", "ram": true, "reach": 2.3},
 	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.75, "radius": 0.33, "scale": 1.0, "scene": "res://assets/models/rat.glb", "name": "Riesenratte", "reach": 1.3},
 }
 const CAST_RANGE := 12.0       # Kultisten zaubern aus dieser Entfernung
@@ -68,6 +68,20 @@ var cloak_t := 0.0
 var cloak_alpha := 1.0
 var cloak_mats: Array[BaseMaterial3D] = []
 var cloak_meshes: Array[GeometryInstance3D] = []
+## Rammbock: zwei Orks tragen einen Stamm. Zerbricht er an der Mauer, kämpfen sie mit Keulen weiter.
+var anim2: AnimationPlayer   # zweiter Träger
+var ram_log: Node3D
+var ram_broken := false
+var ram_left := 0             # lebende Orks nach dem Zerbrechen
+## Wegsuche: um Mauern herum oder durch (wenn kürzer, auch mit Zerschlagen gerechnet)
+var path_pts: Array = []
+var path_walls: Array = []
+var path_t := 0.0
+var path_target: Node3D = null
+var wall_goal: Node = null    # Bauwerk auf dem Weg, das zerschlagen wird
+var stuck_t := 0.0
+## Ork-Häuptling: Feuerbälle aus dem Stab
+var fire_cd := 4.0
 
 
 func setup(k: String, the_player: Node3D) -> void:
@@ -77,10 +91,15 @@ func setup(k: String, the_player: Node3D) -> void:
 	hp = s.hp
 	speed = s.speed * randf_range(0.9, 1.1)
 	damage = s.damage
-	model = load(s.scene).instantiate()
-	model.scale = Vector3.ONE * s.scale
-	add_child(model)
-	anim = AnimUtil.setup(model)
+	if s.get("ram", false):
+		_make_ram(s)
+	else:
+		model = load(s.scene).instantiate()
+		model.scale = Vector3.ONE * s.scale
+		add_child(model)
+		anim = AnimUtil.setup(model)
+	if kind == "orc":
+		_give_club(model)
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = s.radius
@@ -105,33 +124,7 @@ func setup(k: String, the_player: Node3D) -> void:
 		_prepare_cloak()
 	if s.get("boss", false):
 		add_to_group("bosses")
-	if s.get("ram", false):   # schwerer Baumstamm mit Eisenkappe vor dem Bauch
-		var ram_log := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.2
-		cm.bottom_radius = 0.22
-		cm.height = 2.0
-		var lm := StandardMaterial3D.new()
-		lm.albedo_color = Color(0.4, 0.27, 0.13)
-		cm.material = lm
-		ram_log.mesh = cm
-		ram_log.rotation.x = PI / 2
-		ram_log.position = Vector3(0, 1.1, 0.7)
-		add_child(ram_log)
-		var ram_cap := MeshInstance3D.new()
-		var cpm := CylinderMesh.new()
-		cpm.top_radius = 0.25
-		cpm.bottom_radius = 0.25
-		cpm.height = 0.25
-		var im := StandardMaterial3D.new()
-		im.albedo_color = Color(0.35, 0.35, 0.38)
-		im.metallic = 0.6
-		cpm.material = im
-		ram_cap.mesh = cpm
-		ram_cap.rotation.x = PI / 2
-		ram_cap.position = Vector3(0, 1.1, 1.75)
-		add_child(ram_cap)
-
+	path_t = randf() * 2.0
 
 func _damage_number(amount: float, pos: Vector3, text := "") -> void:
 	var l := Label3D.new()
@@ -259,6 +252,7 @@ func _physics_process(delta: float) -> void:
 	attack_cd -= delta
 	provoked -= delta
 	slowed -= delta
+	fire_cd -= delta
 	if not is_on_floor():
 		velocity.y -= gravity * delta
 	var target := _pick_target()
@@ -277,16 +271,32 @@ func _physics_process(delta: float) -> void:
 		goal = _wander(delta)
 		walk_speed = speed * 0.45
 		reach = 0.6
+	var td := INF   # Abstand zum Ziel (nicht zum nächsten Wegpunkt)
+	if target:
+		td = Vector2(target.global_position.x - global_position.x, target.global_position.z - global_position.z).length()
+	if not (guard and target == null):
+		var follow := _path_goal(delta, target, reach)
+		if follow != Vector3.INF:   # Wegpunkt um (oder durch) Mauern
+			goal = follow
+			reach = 0.3
 	var to := goal - global_position
 	to.y = 0
 	var dist := to.length()
 	var moving := false
 	if dist > 0.05:
 		rotation.y = lerp_angle(rotation.y, atan2(to.x, to.z), 8 * delta)
-	if is_instance_valid(blocker) and attack_cd <= 0:
+	var smash: Node = blocker if is_instance_valid(blocker) else (wall_goal if is_instance_valid(wall_goal) else null)
+	if STATS[kind].get("fire", false) and target and attack_cd <= 0 and fire_cd <= 0 and td > 4.5 and td < 24.0:
+		# Häuptling: Feuerbälle aus dem Stab
+		fire_cd = randf_range(5.0, 8.0)
+		attack_cd = 1.8
+		_fire(target)
+		velocity.x = 0
+		velocity.z = 0
+	elif smash and attack_cd <= 0:
 		# Bauwerk im Weg: draufhauen
 		attack_cd = 1.2
-		_attack(blocker)
+		_attack(smash)
 		velocity.x = 0
 		velocity.z = 0
 	elif dist > reach:
@@ -314,17 +324,25 @@ func _physics_process(delta: float) -> void:
 	knock = knock.move_toward(Vector3.ZERO, 18.0 * delta)
 	move_and_slide()
 	# Blockiert? Bauwerk merken, sonst über Geländestufen springen.
+	var real := get_real_velocity()
+	if moving and Vector2(real.x, real.z).length() < walk_speed * 0.3:
+		stuck_t += delta
+		if stuck_t > 3.0:   # Weg passt nicht mehr: neu planen
+			path_t = 0.0
+	else:
+		stuck_t = 0.0
 	blocker = null
 	for i in get_slide_collision_count():
 		var c := get_slide_collision(i).get_collider()
-		if c and c.is_in_group("structures"):
+		# Mit Plan nur das Bauwerk auf dem Weg zerschlagen (oder wenn er festhängt)
+		if c and c.is_in_group("structures") and (path_pts.is_empty() or c == wall_goal or stuck_t > 1.5):
 			blocker = c
 	if moving and blocker == null and is_on_wall() and is_on_floor() and _can_jump_over():
 		velocity.y = 8.0
 	if moving:
-		AnimUtil.loop(anim, "walk", walk_speed / 2.6)
+		_loop("walk", walk_speed / 2.6)
 	else:
-		AnimUtil.loop(anim, "idle")
+		_loop("idle")
 	if global_position.y < -20:
 		queue_free()
 
@@ -478,6 +496,9 @@ func _shatter() -> void:
 
 
 func _attack(target: Node) -> void:
+	if STATS[kind].get("ram", false):
+		_ram_hit(target)
+		return
 	AnimUtil.once(anim, "attack")
 	await get_tree().create_timer(0.3).timeout   # Treffer, wenn die Waffe unten ist
 	if hp > 0 and is_instance_valid(target) and target.has_method("take_damage"):
@@ -491,9 +512,6 @@ func _attack(target: Node) -> void:
 					target._use_stamina(60.0)
 					target.regen_wait = 4.0   # Kälte: Ausdauer erholt sich erst später
 					Game.notify("Eisige Kälte – deine Ausdauer schwindet!")
-			elif target.is_in_group("structures") and STATS[kind].get("ram", false):
-				target.take_damage(damage * 10.0)   # Rammbock: Mauern und Tore zerbrechen schnell
-				FxLib.burst(target, global_position + Vector3.UP * 1.1 + global_transform.basis.z * 1.6, Color(0.55, 0.45, 0.3), 14, 3.0, 0.07)
 			else:
 				target.take_damage(damage)
 			if kind == "spider":
@@ -558,3 +576,239 @@ func take_damage(amount: float) -> void:
 			tw.tween_property(self, "rotation:x", -PI / 2, 0.4)
 		tw.tween_interval(1.5)
 		tw.tween_callback(queue_free)
+
+
+func _loop(n: String, sp := 1.0) -> void:
+	if anim2:   # Rammbock-Träger gehen mit dem Stamm unter den Armen
+		for ap in [anim, anim2]:
+			AnimUtil.loop(ap, "carry", sp if n == "walk" else 0.15)
+	else:
+		AnimUtil.loop(anim, n, sp)
+
+
+## Normale Orks tragen eine Holzkeule in der rechten Hand.
+const CLUB_XF := Vector3(PI / 2, 0, 0)   # Drehung der Keule im Handknochen
+
+
+func _give_club(m: Node3D) -> void:
+	var skels := m.find_children("*", "Skeleton3D", true, false)
+	if skels.is_empty() or skels[0].find_bone("hand.R") < 0:
+		return
+	var ba := BoneAttachment3D.new()
+	ba.bone_name = "hand.R"
+	skels[0].add_child(ba)
+	var club: Node3D = load("res://assets/models/items/club.glb").instantiate()
+	club.rotation = CLUB_XF
+	ba.add_child(club)
+
+
+## Zwei Orks nebeneinander, dazwischen der Stamm mit Eisenkappe unter den Armen.
+func _make_ram(s: Dictionary) -> void:
+	model = Node3D.new()
+	add_child(model)
+	for i in 2:
+		var o: Node3D = load(s.scene).instantiate()
+		o.scale = Vector3.ONE * s.scale
+		o.position = Vector3(-0.42 + 0.84 * i, 0, -0.35)
+		model.add_child(o)
+		var ap := AnimUtil.setup(o)
+		if i == 0:
+			anim = ap
+		else:
+			anim2 = ap
+	ram_log = Node3D.new()
+	ram_log.position = Vector3(0, RAM_Y, 0.45)
+	model.add_child(ram_log)
+	var wood := StandardMaterial3D.new()
+	wood.albedo_color = Color(0.42, 0.28, 0.14)
+	wood.roughness = 0.95
+	var lm := CylinderMesh.new()
+	lm.top_radius = 0.19
+	lm.bottom_radius = 0.22
+	lm.height = 2.6
+	lm.material = wood
+	var log_mi := MeshInstance3D.new()
+	log_mi.mesh = lm
+	log_mi.rotation.x = PI / 2
+	ram_log.add_child(log_mi)
+	var iron := StandardMaterial3D.new()
+	iron.albedo_color = Color(0.33, 0.33, 0.36)
+	iron.metallic = 0.7
+	iron.roughness = 0.45
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.23
+	cm.bottom_radius = 0.25
+	cm.height = 0.3
+	cm.material = iron
+	var cap := MeshInstance3D.new()
+	cap.mesh = cm
+	cap.rotation.x = PI / 2
+	cap.position.z = 1.3
+	ram_log.add_child(cap)
+	for z in [-0.6, 0.5]:   # Eisenringe
+		var rm := TorusMesh.new()
+		rm.inner_radius = 0.19
+		rm.outer_radius = 0.25
+		rm.material = iron
+		var ring := MeshInstance3D.new()
+		ring.mesh = rm
+		ring.rotation.x = PI / 2
+		ring.position.z = z
+		ram_log.add_child(ring)
+
+const RAM_Y := 1.22   # Höhe des Stamms (unter den Armen)
+
+
+## Anlauf, Stoß gegen das Bauwerk. An einer Mauer zerbricht der Stamm.
+func _ram_hit(target: Node) -> void:
+	var tw := create_tween()
+	tw.tween_property(model, "position:z", -0.5, 0.35).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(model, "position:z", 0.6, 0.18).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	await tw.finished
+	if hp <= 0 or ram_broken or not is_instance_valid(target):
+		model.position.z = 0.0
+		return
+	var tip := global_position + Vector3.UP * RAM_Y + global_basis.z * 2.3
+	if target.is_in_group("structures"):
+		target.take_damage(damage * 10.0)   # Rammbock: Mauern und Tore zerbrechen schnell
+		FxLib.burst(get_parent(), tip, Color(0.55, 0.45, 0.3), 24, 4.0, 0.09)
+		if player and player.global_position.distance_to(global_position) < 18.0:
+			player.shake = maxf(player.shake, 0.35)
+		_break_ram(tip)
+	else:
+		if target.has_method("take_damage") and target.global_position.distance_to(global_position) < 4.0:
+			if target.is_in_group("player"):
+				target.take_damage(damage, global_position)
+			else:
+				target.take_damage(damage)
+		var back := create_tween()
+		back.tween_property(model, "position:z", 0.0, 0.4)
+
+
+## Der Stamm splittert, die beiden Träger ziehen ihre Keulen und kämpfen weiter.
+func _break_ram(tip: Vector3) -> void:
+	ram_broken = true
+	var wood := StandardMaterial3D.new()
+	wood.albedo_color = Color(0.42, 0.28, 0.14)
+	var world := get_parent()
+	for i in 9:   # Splitter und Stammstücke
+		var piece := RigidBody3D.new()
+		piece.collision_layer = 0
+		piece.collision_mask = 1
+		var big := i < 3
+		var size := Vector3(0.36, 0.36, randf_range(0.6, 0.9)) if big else Vector3(0.08, 0.08, randf_range(0.25, 0.5))
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = size
+		bm.material = wood
+		mi.mesh = bm
+		piece.add_child(mi)
+		var cs := CollisionShape3D.new()
+		var sh := BoxShape3D.new()
+		sh.size = size
+		cs.shape = sh
+		piece.add_child(cs)
+		world.add_child(piece)
+		var along := randf_range(-1.0, 1.0) if big else randf_range(0.4, 1.0)
+		piece.global_position = global_position + Vector3.UP * RAM_Y + global_basis.z * (0.45 + along * 1.2)
+		piece.global_basis = global_basis * Basis(Vector3.UP, randf_range(-0.6, 0.6))
+		piece.apply_central_impulse(Vector3(randf_range(-2, 2), randf_range(1.5, 4.0), randf_range(-2, 2)) * (1.0 if big else 0.4))
+		piece.apply_torque_impulse(Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.3)
+		get_tree().create_timer(10.0).timeout.connect(piece.queue_free)
+	FxLib.burst(world, tip, Color(0.62, 0.48, 0.3), 30, 5.0, 0.07)
+	_damage_number(0, tip + Vector3.UP, "KRACH!")
+	# Träger werden zu normalen Orks mit Keulen. Der Rammbock zählt als Gegner, bis beide tot sind.
+	ram_left = 2
+	for i in 2:
+		var o = world._spawn_enemy("orc", global_position + global_basis * Vector3(-0.42 + 0.84 * i, 0.1, -0.35))
+		o.rotation.y = rotation.y
+		o.killed.connect(_on_carrier_killed)
+	remove_from_group("enemies")
+	set_physics_process(false)
+	collision_layer = 0
+	collision_mask = 0
+	model.hide()
+	label.hide()
+
+
+func _on_carrier_killed(_e: Node) -> void:
+	ram_left -= 1
+	if ram_left <= 0:
+		hp = 0.0
+		killed.emit(self)
+		queue_free()
+
+
+## Nächster Wegpunkt (Vector3.INF = direkt aufs Ziel). Plant alle 2-3 s neu; pro Bild
+## rechnet nur ein Gegner, damit es nicht ruckelt.
+func _path_goal(delta: float, target: Node3D, reach: float) -> Vector3:
+	var w := get_parent()
+	if target == null or not w.has_method("enemy_path") or STATS[kind].get("ram", false):
+		path_pts.clear()
+		wall_goal = null
+		return Vector3.INF
+	var flat := Vector2(target.global_position.x - global_position.x, target.global_position.z - global_position.z).length()
+	path_t -= delta
+	if target != path_target:
+		path_t = minf(path_t, 0.0)
+	var frame := Engine.get_physics_frames()
+	if path_t <= 0.0 and w.path_frame != frame:
+		w.path_frame = frame
+		path_t = randf_range(2.0, 3.0)
+		path_target = target
+		path_pts.clear()
+		path_walls.clear()
+		if flat < 55.0 and flat > reach + 1.0:
+			var r: Dictionary = w.enemy_path(global_position, target.global_position, maxf(reach - 0.3, 0.8), speed * 1.2 / maxf(damage, 1.0))
+			path_pts = r.pts
+			path_walls = r.walls
+	wall_goal = null
+	if flat <= reach + 0.5:
+		return Vector3.INF
+	while not path_pts.is_empty():
+		var p: Vector3 = path_pts[0]
+		var d := Vector2(p.x - global_position.x, p.z - global_position.z).length()
+		var wl = path_walls[0]
+		if wl != null:
+			if not is_instance_valid(wl) or wl.hp <= 0:
+				path_walls[0] = null   # zerschlagen: durch die Lücke weiter
+				continue
+			if d < 1.6:
+				wall_goal = wl
+			return p
+		if d < 0.6:
+			path_pts.pop_front()
+			path_walls.pop_front()
+			continue
+		return p
+	return Vector3.INF
+
+
+## Ork-Häuptling: Stab nach vorn recken, dann Feuerball (manchmal drei im Fächer).
+func _fire(target: Node3D) -> void:
+	AnimUtil.once(anim, "cast")
+	await get_tree().create_timer(0.5).timeout
+	if hp <= 0 or not is_instance_valid(target):
+		return
+	var tip := _staff_tip()
+	var aim := target.global_position + Vector3.UP * 1.0
+	var n := 3 if randi() % 3 == 0 else 1
+	for i in n:
+		var side := global_basis.x * (float(i) - float(n - 1) / 2.0) * 2.2
+		var fb := Area3D.new()
+		fb.set_script(preload("res://scripts/fireball.gd"))
+		fb.source = self
+		get_parent().add_child(fb)
+		fb.setup(tip, aim + side, 15.0, damage * 0.8)
+
+
+## Spitze des Feuerstabs (linke Hand, Stab zeigt nach oben vorn).
+func _staff_tip() -> Vector3:
+	var skels := model.find_children("*", "Skeleton3D", true, false)
+	if not skels.is_empty():
+		var sk: Skeleton3D = skels[0]
+		var bi := sk.find_bone("hand.L")
+		if bi >= 0:
+			var hp3: Vector3 = sk.global_transform * sk.get_bone_global_pose(bi).origin
+			return hp3 + Vector3.UP * 0.9 + global_basis.z * 0.5
+	return global_position + Vector3.UP * 3.2 + global_basis.z * 1.0

@@ -31,7 +31,7 @@ static func _find(n: Node) -> AnimationPlayer:
 static func loop(ap: AnimationPlayer, anim: String, speed := 1.0) -> void:
 	if ap == null or not ap.has_animation(anim):
 		return
-	if ap.current_animation == "attack" and ap.is_playing():
+	if ap.current_animation in ["attack", "cast"] and ap.is_playing():
 		return
 	if ap.current_animation != anim:
 		ap.play(anim, 0.2)

@@ -825,6 +825,7 @@ func _nav_obstacles() -> void:
 	nav_obst_t = now
 	nav_obst.clear()
 	nav_cache.clear()
+	enemy_nav.clear()
 	for g in ["harvest_wood", "harvest_stone", "inhabitants"]:
 		for n in get_tree().get_nodes_in_group(g):
 			if n is Node3D and (not "hp" in n or n.hp > 0):
@@ -970,6 +971,109 @@ func find_path(from: Vector3, to: Vector3, reach := 1.2) -> Array:
 				continue
 		pts.append(Vector3(q.x + 0.5, hts[key.call(q)], q.y + 0.5))
 	return pts
+
+
+# ---------------------------------------------------------------- Wegfindung der Gegner
+## Gegner wägen ab: um eine Mauer herumlaufen oder sie zerschlagen. Ein Bauwerk im Weg kostet
+## so viele Felder, wie der Gegner in der Zeit laufen könnte, die er zum Zerschlagen braucht.
+const ENEMY_PASS := ["spikes", "torch", "pit_trap", "ladder"]
+var enemy_nav := {}   # Vector2i -> [Standhöhe oder NAV_BLOCK, Bauwerk im Weg oder null]
+var path_frame := -1  # pro Physik-Bild rechnet nur ein Gegner einen Weg
+
+
+func _enemy_col(c: Vector2i) -> Array:
+	if enemy_nav.has(c):
+		return enemy_nav[c]
+	var out := [NAV_BLOCK, null]
+	if c.x >= -HALF and c.x < HALF and c.y >= -HALF and c.y < HALF and not nav_obst.has(c):
+		var h := h_at(c.x, c.y)
+		out = [h, null]
+		var top := h
+		for k in range(0, 4):
+			var n = structures.get(Vector3i(c.x, h + k, c.y))
+			if n == null or not is_instance_valid(n) or n.id in ENEMY_PASS:
+				continue
+			if k == 0 and n.id in WALK_TOP and n.cells.size() == 1:
+				top = h + 1   # einzelner Block: draufsteigen
+				continue
+			out[1] = n
+			break
+		out[0] = top
+	enemy_nav[c] = out
+	return out
+
+
+## Weg für Gegner: {"pts": [Vector3...], "walls": [Bauwerk oder null je Punkt]}.
+## break_cost: Felder pro Lebenspunkt eines Bauwerks (Tempo / Schaden pro Sekunde).
+func enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float) -> Dictionary:
+	_nav_obstacles()
+	var start := Vector2i(floori(from.x), floori(from.z))
+	var goal2 := Vector2(to.x, to.z)
+	var key := func(c: Vector2i) -> int: return (c.x + HALF) + (c.y + HALF) * SIZE
+	var open_c: Array = [start]
+	var open_f: Array = [0.0]
+	var g := {key.call(start): 0.0}
+	var came := {}
+	var hts := {key.call(start): maxi(h_at(start.x, start.y), roundi(from.y))}
+	var best := start
+	var best_d := INF
+	var iters := 0
+	while not open_c.is_empty() and iters < 6000:
+		iters += 1
+		var cur: Vector2i = open_c[0]
+		var last_c: Vector2i = open_c.pop_back()
+		var last_f: float = open_f.pop_back()
+		if not open_c.is_empty():
+			open_c[0] = last_c
+			open_f[0] = last_f
+			_heap_down(open_c, open_f)
+		var ck: int = key.call(cur)
+		var ch: int = hts[ck]
+		var dd := Vector2(cur.x + 0.5, cur.y + 0.5).distance_to(goal2)
+		if dd < best_d:
+			best_d = dd
+			best = cur
+		if dd <= reach:
+			best = cur
+			break
+		for d in NAV_DIRS:
+			var nb: Vector2i = cur + d
+			var col := _enemy_col(nb)
+			var nh: int = col[0]
+			if nh == NAV_BLOCK or nh - ch > 1 or ch - nh > 4:
+				continue
+			var step := 1.0
+			if d.x != 0 and d.y != 0:   # schräg nicht durch Ecken
+				if _enemy_col(Vector2i(cur.x + d.x, cur.y))[1] != null or _enemy_col(Vector2i(cur.x, cur.y + d.y))[1] != null:
+					continue
+				step = 1.414
+			if col[1] != null:
+				step += 1.0 + col[1].hp * break_cost
+			var nk: int = key.call(nb)
+			var cost: float = g[ck] + step
+			if cost < g.get(nk, INF):
+				g[nk] = cost
+				came[nk] = cur
+				hts[nk] = nh
+				open_c.append(nb)
+				open_f.append(cost + Vector2(nb.x + 0.5, nb.y + 0.5).distance_to(goal2) * 1.2)
+				_heap_up(open_c, open_f)
+	var cells: Array = []
+	var c := best
+	while c != start:
+		cells.push_front(c)
+		c = came[key.call(c)]
+	var pts: Array = []
+	var walls: Array = []
+	for i in cells.size():
+		var q: Vector2i = cells[i]
+		var w = _enemy_col(q)[1]
+		if w == null and i > 0 and i < cells.size() - 1:   # gerade Strecken zusammenfassen
+			if q - cells[i - 1] == cells[i + 1] - q and _enemy_col(cells[i + 1])[1] == null:
+				continue
+		pts.append(Vector3(q.x + 0.5, hts[key.call(q)], q.y + 0.5))
+		walls.append(w)
+	return {"pts": pts, "walls": walls}
 
 
 func _heap_up(c: Array, f: Array) -> void:
@@ -3138,6 +3242,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		_refresh_palisades(cell)
 	_refresh_ramparts(cell)
 	nav_cache.clear()
+	enemy_nav.clear()
 
 
 # ---------------------------------------------------------------- Palisaden-Ecken
@@ -3248,6 +3353,7 @@ func _on_structure_destroyed(s: Node) -> void:
 	if s.id in ["rampart", "ladder"]:
 		_refresh_ramparts(s.cells[0])
 	nav_cache.clear()
+	enemy_nav.clear()
 
 
 # ---------------------------------------------------------------- Wehrmauer
@@ -3471,7 +3577,7 @@ func _wave_kinds(n: int) -> Array:
 		kinds.append("troll")
 	for i in int((n - 1) / 2.0):         # Rammböcke ab Welle 3: gehen auf Tore und Mauern
 		kinds.append("ram")
-	if n % 5 == 0:   # alle 5 Wellen führt ein Trollhäuptling an
+	if n % 5 == 0:   # alle 5 Wellen führt ein Ork-Häuptling an
 		kinds.append("chief")
 	elif n > 5:   # später hat jede Welle einen Schwerpunkt: ein paar mehr von einer Art
 		for i in 2 + int(n / 4.0):
@@ -3510,7 +3616,7 @@ func _start_wave() -> void:
 	var kinds := _wave_kinds(wave)
 	var boss := wave % 5 == 0
 	Game.announce("Mitternacht! Die %s greift das Lager an!%s" % [wave_name(wave), "
-Ein TROLLHÄUPTLING führt sie an!" if boss else ""])
+Ein ORK-HÄUPTLING führt sie an!" if boss else ""])
 	var a0 := next_angle()
 	next_wave_angle = -1.0
 	Game.wave_dir = Vector3.INF

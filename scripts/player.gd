@@ -145,31 +145,32 @@ func _mat(col: Color) -> StandardMaterial3D:
 ## Arm vom Schultergelenk (unten rechts, knapp hinter der Kamera) bis zur Hand.
 ## grip: Griffstelle im Werkzeug, shoulder: Schulter in Kamera-Koordinaten.
 ## Der Arm hängt am Werkzeug und schwingt mit.
+const HAND_ROLL := 0.0
+
+
 func _add_arm(parent: Node3D, grip_local: Vector3, shoulder: Vector3) -> void:
 	var arm := Node3D.new()
 	var dir := parent.transform * grip_local - shoulder
 	var length := dir.length()
 	var cam_xf := Transform3D(Basis.looking_at(dir.normalized(), Vector3.UP), shoulder)
 	arm.transform = parent.transform.affine_inverse() * cam_xf
-	for part in [[0.0, 0.7, sleeve_mat, 0.13], [0.7, 0.94, skin_mat, 0.11]]:
-		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		var a: float = part[0]
-		var b: float = part[1]
-		bm.size = Vector3(part[3], part[3], length * (b - a))
-		bm.material = part[2]
-		mi.mesh = bm
-		mi.position = Vector3(0, 0, -length * (a + b) / 2.0)
+	var sleeve := MeshInstance3D.new()   # Ärmel bis kurz vor den Unterarm
+	var bm := BoxMesh.new()
+	var sl := maxf(length - 0.42, 0.1)
+	bm.size = Vector3(0.14, 0.14, sl)
+	bm.material = sleeve_mat
+	sleeve.mesh = bm
+	sleeve.position = Vector3(0, 0, -sl / 2.0)
+	sleeve.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	arm.add_child(sleeve)
+	# Hand-Modell: Handfläche im Ursprung, Unterarm zeigt zur Schulter (+Z)
+	var h: Node3D = load("res://assets/models/items/hand_r.glb").instantiate()
+	h.position = Vector3(0, 0, -length)
+	h.rotation.z = HAND_ROLL
+	h.scale = Vector3.ONE * 0.8
+	for mi in h.find_children("*", "MeshInstance3D", true, false):
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		arm.add_child(mi)
-	var fist := MeshInstance3D.new()
-	var fm := BoxMesh.new()
-	fm.size = Vector3(0.13, 0.13, 0.13)
-	fm.material = skin_mat
-	fist.mesh = fm
-	fist.position = Vector3(0, 0, -length)
-	fist.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	arm.add_child(fist)
+	arm.add_child(h)
 	parent.add_child(arm)
 
 
