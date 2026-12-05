@@ -53,7 +53,8 @@ func _ready() -> void:
 	await _shot("mine_tunnel_up")
 	# 2) Lager bauen, Steinhauer in die Mine schicken
 	var sc: Vector2i = m.start - m.dir * 4 + Vector2i(-m.dir.y, m.dir.x) * 3
-	main.place_structure("storage", Vector3i(sc.x, main.h_at(sc.x, sc.y), sc.y), 0)
+	main.place_structure("storage", main.plot_cell("storage"), 0)
+	var store = main.structures[main.plot_cell("storage")]
 	print("TEST mine0 discovered_before=", m.discovered, " cells=", m.cells.size(), " path=", m.path.size())
 	m.discovered = true
 	var w = main.spawn_worker("Hagen", {"accuracy": 3, "speed": 9, "wood": 4, "stone": 9, "farm": 2})
@@ -83,12 +84,11 @@ func _ready() -> void:
 		await get_tree().create_timer(0.12).timeout
 		get_viewport().get_texture().get_image().save_png(dir + "/mine_swing%d.png" % i)
 	# 4) Warten, bis er voll ist und abliefert
-	var stone0 := Game.count("stone")
-	for i in 120:
+	for i in 180:
 		await get_tree().create_timer(0.5).timeout
-		if Game.count("stone") > stone0:
+		if store.inv.count("stone") > 0:
 			break
-	print("TEST delivered stone=", Game.count("stone") - stone0, " activity=", w.activity())
+	print("TEST delivered stone_in_storage=", store.inv.count("stone"), " fill=", store.inv.fill(), " activity=", w.activity())
 	# 5) Holzfäller aus der Nähe
 	var tree_t: Node3D = w2._find_target()
 	if tree_t:
@@ -99,8 +99,12 @@ func _ready() -> void:
 		p.cam.rotation.x = -0.2
 		await _shot("worker_wood")
 	# 6) Arbeiterübersicht
+	for i in 9:   # viele Arbeiter: die Übersicht bleibt kompakt
+		main.spawn_worker("Extra%d" % i, {"accuracy": i + 1, "speed": 9 - i, "wood": 5, "stone": 3, "farm": 7})
 	p.hud.toggle_workers()
 	await _shot("workers_panel")
+	p.hud.open_worker(w)
+	await _shot("worker_detail")
 	p.hud.close_menus()
 	# 6b) Karte: Kreis für den Holzfäller, Steinhauer in eine andere Höhle
 	main.reveal(-60, -40, 50)   # ein Stück der Karte erkunden

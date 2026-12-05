@@ -30,6 +30,7 @@ var cd := 0.0
 var head: Node3D
 var bolt: Node3D          # eingelegter Bolzen (Armbrüste): verschwindet beim Schuss, kommt beim Nachladen wieder
 var aim_dir := Vector3.FORWARD
+var idle_t := 0.0
 var w: Dictionary
 
 
@@ -40,14 +41,38 @@ func _ready() -> void:
 	head = get_node_or_null("Head")
 	if head:
 		bolt = head.get_node_or_null("Bolt")
+	_aim_away.call_deferred()
+
+
+## Ruhestellung: vom Lagerfeuer weg nach außen zielen.
+func _aim_away() -> void:
+	var out := Vector3(global_position.x, 0, global_position.z)
+	if out.length() < 0.1:
+		out = Vector3.FORWARD
+	_aim(out.normalized())
 
 
 func ammo_id() -> String:
 	return AMMO.get(id, "arrow")
 
 
+func _box() -> Node:
+	return ammo_box if ammo_box != null and is_instance_valid(ammo_box) and ammo_box.inv != null else null
+
+
+## Munition in der angedockten Kiste.
+func box_count() -> int:
+	var b := _box()
+	return b.inv.count(ammo_id()) if b else 0
+
+
+## Alles, womit geschossen werden kann: erst die Kiste, dann der Vorrat des Spielers.
+func ammo_count() -> int:
+	return box_count() + Game.count(ammo_id())
+
+
 func get_prompt() -> String:
-	var ammo := "%s: %d" % [Game.item_name(ammo_id()), Game.count(ammo_id())]
+	var ammo := "%s: %d" % [Game.item_name(ammo_id()), ammo_count()] + (" · Kiste %d" % box_count() if _box() else "")
 	if operator == null:
 		return "[E] %s bemannen  (%s)" % [w.name, ammo]
 	if operator.is_in_group("player"):
@@ -81,6 +106,8 @@ func _process(delta: float) -> void:
 	if bolt:
 		bolt.visible = cd < w.cd * 0.25
 	if operator == null or not is_instance_valid(operator):
+		if operator != null:
+			_aim_away()
 		operator = null
 		return
 	if operator.is_in_group("player"):
@@ -89,7 +116,12 @@ func _process(delta: float) -> void:
 	# Arbeiter: Ziel suchen und schießen
 	var target := _nearest_enemy()
 	if target == null:
+		idle_t += delta
+		if idle_t > 3.0:   # kein Gegner mehr: wieder nach außen schauen
+			idle_t = 0.0
+			_aim_away()
 		return
+	idle_t = 0.0
 	var aim_at := target.global_position + Vector3.UP * 0.9
 	var dir := _launch_dir(aim_at)
 	_aim(dir)
@@ -172,14 +204,17 @@ func _aim(dir: Vector3) -> void:
 func fire(dir: Vector3) -> bool:
 	if cd > 0:
 		return false
-	if Game.count(ammo_id()) <= 0:
+	if ammo_count() <= 0:
 		cd = 1.0
 		var now := Time.get_ticks_msec()
 		if now - ammo_warned > 6000:
 			ammo_warned = now
 			Game.notify("%s: keine %s mehr im Lager! (Werkbank)" % [w.name, Game.item_name(ammo_id())])
 		return false
-	Game.remove_items({ammo_id(): 1})
+	if box_count() > 0:
+		_box().inv.take(ammo_id(), 1)
+	else:
+		Game.remove_items({ammo_id(): 1})
 	cd = w.cd
 	# Streuung: kein Schuss geht ganz genau dorthin, wohin gezielt wurde
 	var sp := deg_to_rad(w.spread)

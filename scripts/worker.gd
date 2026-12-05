@@ -1,29 +1,36 @@
 extends CharacterBody3D
 ## Gekaufter Arbeiter. Werte 1-10: Genauigkeit (Geschütz), Geschwindigkeit
 ## (Laufen), Holz, Stein, Anbau (Arbeitstempo im jeweiligen Beruf).
-## E: Beruf wechseln (oder G: Arbeiterübersicht). Holzfäller und Steinhauer tragen
-## ihren Ertrag zum nächsten Lager (ohne Lager: zum Lagerfeuer); Steinhauer arbeiten
-## am liebsten in der Mine, deren Steinadern nie leer werden.
-## Holzfäller pflanzen für jeden gefällten Baum einen Setzling nach (falls im Lager).
-## Bauern ernten, säen auf freie Äcker und legen neue an – dafür braucht das
-## Lager eine Hacke und Saatgut; ohne Hacke ernten sie nur.
+## Neue Arbeiter warten ohne Beruf an ihrem eigenen Platz am Lagerfeuer.
+## E am Arbeiter (oder Klick in der Arbeiterübersicht G): Beruf, Ausrüstung und Tasche.
+## Ausrüstung: Kopf, Brust, Beine, Füße (Rüstung), Werkzeug und Waffe.
+## Tasche: Samen, Setzlinge, Pfeile usw. – Bauern säen nur mit Samen aus der Tasche
+## und holen sich welche aus dem Werkstofflager.
+## Ertrag tragen sie ins Werkstofflager (ohne Lager: zum Lagerfeuer).
+## Schützen füllen in Ruhepausen die Munitionskiste ihres Geschützes aus dem großen
+## Munitionslager auf. Wege werden geplant (A*), Mauern über Leitern erklommen.
 
 const AnimUtil := preload("res://scripts/anim_util.gd")
 const FxLib := preload("res://scripts/fx.gd")
-const JOBS := ["wood", "stone", "farm", "ballista"]
-const JOB_NAMES := {"wood": "Holzfäller", "stone": "Steinhauer", "farm": "Bauer", "ballista": "Schütze"}
+const Inv := preload("res://scripts/inv.gd")
+const JOBS := ["", "wood", "stone", "farm", "ballista"]
+const JOB_NAMES := {"": "ohne Arbeit", "wood": "Holzfäller", "stone": "Steinhauer", "farm": "Bauer", "ballista": "Schütze"}
 const WORK_RADIUS := {"wood": 60.0, "stone": 70.0, "farm": 200.0, "ballista": 120.0}
 const GROUPS := {"wood": "harvest_wood", "stone": "harvest_stone", "farm": "crops", "ballista": "ballistas"}
 const CARRY_MAX := 6     # so viel trägt ein Arbeiter, dann geht er zum Lager
+const SEEDS := ["seed_wheat", "seed_potato", "seed_carrot"]
 const WorkPose := preload("res://scripts/work_pose.gd")
 
 var worker_name := "Arbeiter"
 var stats := {"accuracy": 5, "speed": 5, "wood": 5, "stone": 5, "farm": 5}
-var job := "wood"
+var job := ""
 var target: Node3D = null
 var manning: Node = null
 ## Ausrüstung: je ein Gegenstand aus Game.GEAR (leer = "")
-var gear := {"tool": "", "weapon": "", "armor": ""}
+var gear := {"head": "", "chest": "", "legs": "", "feet": "", "tool": "", "weapon": ""}
+var bag = Inv.new(6)       # Tasche: Samen, Setzlinge, Pfeile ...
+var idle_spot := Vector3.ZERO   # eigener Warteplatz am Lagerfeuer
+var errand := {}           # Botengang: {"from", "to", "id", "n", "stage"}
 var fight_cd := 0.0
 var gear_vis: Node3D
 var bow_node: Node3D
@@ -42,13 +49,22 @@ var hp := MAX_HP
 var last_alert := -10000   # ms, Drosselung der Angriffswarnung
 var carry := {}            # getragener Ertrag: Gegenstand -> Anzahl
 var delivering := false
+var store_full := false    # Werkstofflager voll: wartet mit seiner Last
 var pose: Node             # Arbeitsbewegung (SkeletonModifier3D)
 var tool_holder: Node3D    # Werkzeug in der rechten Hand
 var tools := {}            # Beruf -> Werkzeugmodell
 var bundle: Node3D         # Bündel auf dem Rücken beim Tragen
+var skel: Skeleton3D
 ## Einsatzgebiet (Karte, M): {} = frei um das Lager, {"circle": Vector2, "r": float}
 ## = nur in diesem Kreis, {"mine": Index} = Steinquelle dieser Höhle.
 var area := {}
+# Wegfindung
+var path: Array = []
+var path_goal := Vector3(1e9, 0, 0)
+var path_t := 0.0
+var moving := false
+var restock_t := 0.0
+var ammo_check_t := 0.0
 
 
 func _ready() -> void:
@@ -71,6 +87,7 @@ func _ready() -> void:
 		bm.material = hm
 		mi.mesh = bm
 		mi.position.y = part[1]
+		mi.set_meta("hat", true)
 		add_child(mi)
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
@@ -86,12 +103,9 @@ func _ready() -> void:
 	label.outline_size = 10
 	label.position.y = 2.1
 	add_child(label)
-	# Startberuf: wofür er am besten taugt
-	var best := "wood"
-	for k in ["wood", "stone", "farm"]:
-		if stats[k] > stats[best]:
-			best = k
-	job = "ballista" if stats.accuracy > stats[best] else best
+	if idle_spot == Vector3.ZERO:
+		idle_spot = global_position
+	_refresh_gear()
 	_update_label()
 
 
@@ -101,19 +115,26 @@ func _update_label() -> void:
 		for k in tools:
 			tools[k].visible = k == job
 	if hp < MAX_HP:
-		label.text += "
-♥ %d" % maxi(0, ceili(hp))
+		label.text += "\n♥ %d" % maxi(0, ceili(hp))
 
 
 func is_alive() -> bool:
 	return hp > 0
 
 
+## Schutz der Rüstung (0..1): Summe aller angelegten Teile.
+func armor_value() -> float:
+	var a := 0.0
+	for slot in ["head", "chest", "legs", "feet"]:
+		a += Game.ARMOR_VALUE.get(gear[slot], 0.0)
+	return a
+
+
 ## Gegner greifen Arbeiter an (Schützen auf Geschützen besonders oft).
 func take_damage(amount: float) -> void:
 	if hp <= 0:
 		return
-	amount *= {"": 1.0, "copper_armor": 0.75, "armor": 0.6}.get(gear.armor, 1.0)   # Rüstung schützt
+	amount *= 1.0 - armor_value()   # Rüstung schützt
 	hp -= amount
 	_update_label()
 	FxLib.burst(self, global_position + Vector3.UP * 1.1, Color(0.8, 0.1, 0.1), 5, 1.5, 0.05)
@@ -123,14 +144,21 @@ func take_damage(amount: float) -> void:
 			last_alert = now
 			Game.alert("⚠ %s (%s) wird angegriffen!" % [worker_name, JOB_NAMES[job]])
 		return
-	# tot
+	# tot: Ausrüstung und Tasche bleiben liegen (kommen in den Vorrat zurück)
+	for slot in gear:
+		if gear[slot] != "":
+			Game.add_item(gear[slot], 1)
+			gear[slot] = ""
+	var c: Dictionary = bag.contents()
+	for k in c:
+		Game.add_item(k, c[k])
 	_release()
 	_drop_target()
 	target = null
 	remove_from_group("workers")
 	collision_layer = 0
 	set_physics_process(false)
-	Game.announce("%s ist gefallen!" % worker_name)
+	Game.announce("%s ist gefallen! Seine Ausrüstung liegt wieder im Vorrat." % worker_name)
 	if anim:
 		anim.stop()
 	var tw := create_tween()
@@ -140,22 +168,33 @@ func take_damage(amount: float) -> void:
 
 
 func get_prompt() -> String:
-	return "[E] %s: Beruf wechseln (jetzt %s)" % [worker_name, JOB_NAMES[job]]
+	return "[E] %s (%s): Inventar & Beruf" % [worker_name, JOB_NAMES[job]]
 
 
-func interact(_p: Node) -> void:
-	set_job(JOBS[(JOBS.find(job) + 1) % JOBS.size()])
+func interact(p: Node) -> void:
+	if p.get("hud"):
+		p.hud.open_worker(self)
 
 
 ## Was der Arbeiter gerade tut (für die Arbeiterübersicht).
 func activity() -> String:
 	if hp <= 0:
 		return "gefallen"
+	if not errand.is_empty():
+		if errand.get("kind") == "ammo":
+			return "holt %s für die Munitionskiste" % Game.item_name(errand.id)
+		return "holt %s aus dem Lager" % Game.item_name(errand.id)
 	if manning and is_instance_valid(manning):
 		return "bedient %s" % manning.w.name
 	if delivering:
+		if store_full:
+			return "wartet: Werkstofflager voll (ausbauen!)"
 		return "bringt %s zum %s" % [_carry_text(), "Lager" if _storage() else "Lagerfeuer (kein Lager gebaut!)"]
+	if job == "":
+		return "wartet am Lagerfeuer auf Arbeit"
 	if target == null:
+		if job == "farm" and not _can_sow() and _seed_source() == null:
+			return "braucht Samen (ins Werkstofflager oder in seine Tasche legen)"
 		if job == "farm" and gear.tool != "hoe":
 			return "sucht Arbeit (ohne Hacke keine neuen Felder)"
 		if job == "farm" and farm_lake() < 0:
@@ -188,10 +227,11 @@ func set_area(a: Dictionary) -> void:
 	target = null
 
 
-## Beruf setzen (E am Arbeiter oder Arbeiterübersicht). quiet: ohne Sprechblase.
+## Beruf setzen (Inventarfenster oder Arbeiterübersicht). quiet: ohne Sprechblase.
 func set_job(j: String, quiet := false) -> void:
 	_release()
 	_drop_target()
+	errand = {}
 	if (area.has("mine") and j != "stone") or (area.has("lake") and j != "farm"):
 		area = {}
 	job = j
@@ -199,13 +239,17 @@ func set_job(j: String, quiet := false) -> void:
 	_update_label()
 	if quiet:
 		return
-	var s := stats
+	if job == "":
+		Game.say("%s: Ich warte am Lagerfeuer." % worker_name)
+		return
 	var extra := ""
-	if job == "farm" and gear.tool != "hoe":
-		extra = " Gib mir eine Hacke (Arbeiterübersicht G), dann lege ich Felder an einem Teich an."
+	if job == "farm":
+		extra = " Ich brauche Samen (aus dem Werkstofflager)" + (" und eine Hacke für neue Felder." if gear.tool != "hoe" else ".")
 	elif job == "wood":
 		extra = " Für jeden Baum pflanze ich einen Setzling nach, wenn wir welche haben."
-	Game.say("%s: Jawohl, ich bin jetzt %s.%s (Genauigkeit %d · Tempo %d · Holz %d · Stein %d · Anbau %d)" % [worker_name, JOB_NAMES[job], extra, s.accuracy, s.speed, s.wood, s.stone, s.farm])
+	elif job == "ballista":
+		extra = " Leitern komme ich hoch; in Pausen fülle ich die Munitionskiste auf."
+	Game.say("%s: Jawohl, ich bin jetzt %s.%s" % [worker_name, JOB_NAMES[job], extra])
 
 
 func _release() -> void:
@@ -232,93 +276,153 @@ func _physics_process(delta: float) -> void:
 			velocity = Vector3.ZERO
 			AnimUtil.loop(anim, "idle")
 			_shoot_pose(delta)
+			_check_ammo(delta)
 			return
 	if bow_node.visible:
 		bow_node.visible = false
 		pose.aim = 0.0
 	var world := get_parent()
-	var work_pos := Vector3.INF
-	if delivering:
+	moving = false
+	if not errand.is_empty():
+		_do_errand(delta)
+	elif delivering:
 		var store := _storage()
-		work_pos = store.global_position if store else Vector3(0, world.CAMP_H, 0)
+		var spot: Vector3 = store.global_position if store else Vector3(0, world.CAMP_H, 0)
+		if _go(spot, 1.7 if store else 1.9, delta):
+			_deliver()
+	elif job == "":
+		if _go(idle_spot, 0.2, delta, 1.0):
+			rotation.y = lerp_angle(rotation.y, atan2(-global_position.x, -global_position.z), 6 * delta)
 	else:
 		if not _target_ok():
 			_drop_target()
-			target = _find_target()
+			_restock()
+			if errand.is_empty():
+				target = _find_target()
 			work_t = 0.0
 			stuck_t = 0.0
-			if target == null and not carry.is_empty():
+			if target == null and not carry.is_empty() and errand.is_empty():
 				delivering = true   # nichts mehr zu tun: Rest abliefern
 		if target:
-			work_pos = target.global_position
-	var goal: Vector3 = Vector3(randf_range(-3, 3), 0, 5) if work_pos == Vector3.INF else world.route(global_position, work_pos)
-	var flat_to_work: float = Vector2(work_pos.x - global_position.x, work_pos.z - global_position.z).length() if work_pos != Vector3.INF else INF
-	var to := goal - global_position
-	to.y = 0
-	var dist := to.length()
-	var reach := 1.5 if job != "ballista" else 1.2
-	if delivering:
-		reach = 1.9
-	var moving := false
-	var dy := absf(work_pos.y - global_position.y) if work_pos != Vector3.INF else 0.0
-	if job == "ballista" and not delivering and dy > 1.5:
-		reach = 2.2   # Geschütz oben auf der Mauer: steigt von unten hinauf
-	if work_pos != Vector3.INF and flat_to_work <= reach and dy < (4.5 if job == "ballista" else 2.5):
-		velocity.x = 0
-		velocity.z = 0
-		if delivering:
-			_deliver()
-		else:
-			rotation.y = lerp_angle(rotation.y, atan2(work_pos.x - global_position.x, work_pos.z - global_position.z), 8 * delta)
-			_work(delta)
-	elif dist > 0.6:
-		var dir := to / dist
-		var spd: float = 2.2 + stats.speed * 0.25
-		velocity.x = dir.x * spd
-		velocity.z = dir.z * spd
-		rotation.y = lerp_angle(rotation.y, atan2(dir.x, dir.z), 8 * delta)
-		moving = true
-	else:
-		velocity.x = 0
-		velocity.z = 0
+			var tp := target.global_position
+			var reach := 1.5 if job != "ballista" else 1.3
+			if _go(tp, reach, delta, 1.4 if job == "ballista" else 2.5):
+				rotation.y = lerp_angle(rotation.y, atan2(tp.x - global_position.x, tp.z - global_position.z), 8 * delta)
+				_work(delta)
+		elif errand.is_empty():
+			_go(idle_spot, 0.2, delta, 1.0)   # nichts zu tun: zurück ans Feuer
 	move_and_slide()
 	if global_position.y < -60:   # aus der Welt gefallen: zurück ans Lager
-		global_position = Vector3(0.5, get_parent().CAMP_H + 1.0, 4.5)
+		global_position = idle_spot + Vector3.UP
 		velocity = Vector3.ZERO
-	if moving and is_on_wall() and is_on_floor():
-		velocity.y = 8.0
-	# festgefahren? Ziel für eine Weile meiden
-	if moving and Vector2(get_real_velocity().x, get_real_velocity().z).length() < 0.4:
+	# festgefahren? Weg neu planen, notfalls Ziel für eine Weile meiden
+	if moving and Vector2(get_real_velocity().x, get_real_velocity().z).length() < 0.4 and absf(get_real_velocity().y) < 0.5:
 		stuck_t += delta
-		if stuck_t > 4.0 and target and not delivering:
-			ignore[target.get_instance_id()] = clock + 60.0
-			_drop_target()
+		if stuck_t > 1.5 and path_t > clock + 0.5:
+			path_t = clock   # neu planen
+		if stuck_t > 6.0:
+			stuck_t = 0.0
+			if target and not delivering:
+				ignore[target.get_instance_id()] = clock + 60.0
+				_drop_target()
+			elif not errand.is_empty():
+				errand = {}
 	else:
 		stuck_t = maxf(0.0, stuck_t - delta)
 	AnimUtil.loop(anim, "walk" if moving else "idle", 1.0 + stats.speed * 0.05)
 	_update_pose(delta, moving)
 
 
-## Nächstes Lager (gebautes Bauwerk), oder null.
+# ---------------------------------------------------------------- Laufen
+func _flat(p: Vector3) -> float:
+	return Vector2(p.x - global_position.x, p.z - global_position.z).length()
+
+
+## Auf goal zulaufen (geplanter Weg). true = angekommen (näher als reach, Höhe passt).
+func _go(goal: Vector3, reach: float, delta: float, dy_tol := 2.5) -> bool:
+	if _flat(goal) <= reach and absf(goal.y - global_position.y) < dy_tol:
+		velocity.x = 0
+		velocity.z = 0
+		path.clear()
+		path_goal = Vector3(1e9, 0, 0)
+		return true
+	var world := get_parent()
+	var wp: Vector3
+	if not world.in_mine(global_position).is_empty() or not world.in_mine(goal).is_empty():
+		wp = world.route(global_position, goal)   # Höhlengänge: fester Weg mit Stufen
+		if is_on_wall() and is_on_floor():
+			velocity.y = 8.2
+	else:
+		if path_goal.distance_to(goal) > 1.0 or clock > path_t:
+			path = world.find_path(global_position, goal, maxf(reach - 0.2, 0.9))
+			path_goal = goal
+			path_t = clock + 5.0 + randf() * 2.0
+		while not path.is_empty() and _flat(path[0]) < 0.4 and global_position.y > path[0].y - 0.6:
+			path.pop_front()
+		wp = path[0] if not path.is_empty() else goal
+	_steer(wp, delta)
+	return false
+
+
+func _steer(wp: Vector3, delta: float) -> void:
+	var to := wp - global_position
+	to.y = 0
+	var d := to.length()
+	var spd: float = 2.2 + stats.speed * 0.25
+	var climbing := false
+	var lad: Node = get_parent().ladder_at(global_position)
+	if lad and wp.y > lad.cells[0].y + 0.5 and wp.y > global_position.y - 0.4:
+		velocity.y = 3.2   # Leiter hinauf, bis über die Mauerkante
+		climbing = true
+	elif wp.y > global_position.y + 0.45 and is_on_floor() and d < 1.4 and wp.y < global_position.y + 1.6:
+		velocity.y = 8.2   # eine Stufe hinauf springen
+	if d > 0.05:
+		var dir := to / d
+		var k := 0.4 if climbing else 1.0
+		velocity.x = dir.x * spd * k
+		velocity.z = dir.z * spd * k
+		rotation.y = lerp_angle(rotation.y, atan2(dir.x, dir.z), 8 * delta)
+		moving = true
+	else:
+		velocity.x = 0
+		velocity.z = 0
+
+
+# ---------------------------------------------------------------- Lager und Botengänge
+## Werkstofflager (gebautes Bauwerk), oder null.
 func _storage() -> Node3D:
-	var best: Node3D = null
-	var best_d := INF
-	for s in get_tree().get_nodes_in_group("storages"):
-		var d := global_position.distance_to(s.global_position)
-		if d < best_d:
-			best_d = d
-			best = s
-	return best
+	var all := get_tree().get_nodes_in_group("storages")
+	return all[0] if not all.is_empty() else null
 
 
 func _deliver() -> void:
-	for k in carry:
-		Game.add_item(k, carry[k])
-	if not carry.is_empty():
-		Game.notify("%s bringt %s" % [worker_name, _carry_text()])
-	carry.clear()
+	var store := _storage()
+	var brought := {}
+	for k in carry.keys():
+		var n: int = carry[k]
+		var left: int = store.inv.add(k, n) if store else 0
+		if not store:
+			Game.add_item(k, n)
+		if n - left > 0:
+			brought[k] = n - left
+		if left > 0:
+			carry[k] = left
+		else:
+			carry.erase(k)
+	if not brought.is_empty():
+		var parts := []
+		for k in brought:
+			parts.append("%d %s" % [brought[k], Game.item_name(k)])
+		Game.notify("%s bringt %s" % [worker_name, ", ".join(PackedStringArray(parts))])
+	store_full = not carry.is_empty()
+	if store_full:
+		var now := Time.get_ticks_msec()
+		if now - last_alert > 15000:
+			last_alert = now
+			Game.alert("Werkstofflager voll! %s wartet – Lager leeren oder ausbauen (E am Lager)." % worker_name)
+		return
 	delivering = false
-	bundle.visible = false
+	_refresh_bundle()
 
 
 func _carried() -> int:
@@ -328,10 +432,117 @@ func _carried() -> int:
 	return n
 
 
+## Woher Samen kommen: Werkstofflager mit Samen (oder ohne Lager der Vorrat am Feuer).
+func _seed_source() -> Variant:
+	var store := _storage()
+	if store:
+		for sid in SEEDS:
+			if store.inv.count(sid) > 0:
+				return store
+		return null
+	for sid in SEEDS:
+		if Game.count(sid) > 0:
+			return "camp"
+	return null
+
+
+## Fehlt etwas für die Arbeit (Samen, Setzlinge)? Dann einen Botengang ins Lager starten.
+func _restock() -> void:
+	if clock < restock_t:
+		return
+	restock_t = clock + 3.0
+	var want := []
+	if job == "farm" and not _can_sow():
+		want = SEEDS
+	elif job == "wood" and bag.count("sapling") == 0:
+		want = ["sapling"]
+	if want.is_empty():
+		return
+	var store := _storage()
+	for id in want:
+		if store and store.inv.count(id) > 0:
+			errand = {"kind": "fetch", "from": store, "to": null, "id": id, "n": 8, "stage": 0}
+			return
+		if not store and Game.count(id) > 0:
+			errand = {"kind": "fetch", "from": "camp", "to": null, "id": id, "n": 8, "stage": 0}
+			return
+
+
+## Schütze in einer Ruhepause: Munitionskiste unter 40 %? Dann aus dem großen Lager auffüllen.
+func _check_ammo(delta: float) -> void:
+	ammo_check_t -= delta
+	if ammo_check_t > 0.0:
+		return
+	ammo_check_t = 2.0
+	var box: Node = manning._box()
+	if box == null or box.inv.fill() >= 0.4 or manning._nearest_enemy() != null:
+		return
+	var aid: String = manning.ammo_id()
+	var n: int = box.inv.room(aid)
+	if bag.count(aid) > 0:
+		errand = {"kind": "ammo", "from": null, "to": box, "id": aid, "n": n, "stage": 1}
+	else:
+		var depot := _depot_with(aid)
+		if depot == null:
+			return
+		errand = {"kind": "ammo", "from": depot, "to": box, "id": aid, "n": n, "stage": 0}
+	var t := manning
+	_release()
+	global_position = t.exit_pos()
+	target = null
+
+
+func _depot_with(aid: String) -> Node:
+	for d in get_tree().get_nodes_in_group("ammo_depots"):
+		if d.inv.count(aid) > 0:
+			return d
+	return null
+
+
+func _do_errand(delta: float) -> void:
+	var e := errand
+	if e.stage == 0:
+		var from = e.from
+		if from is String:   # Vorrat am Lagerfeuer
+			if _go(Vector3(0, get_parent().CAMP_H, 0), 1.9, delta):
+				var got := mini(Game.count(e.id), mini(e.n, bag.room(e.id)))
+				Game.remove_items({e.id: got})
+				bag.add(e.id, got)
+				_errand_next()
+			return
+		if from == null or not is_instance_valid(from):
+			errand = {}
+			return
+		if _go(from.global_position, 1.7, delta):
+			var got: int = from.inv.take(e.id, mini(e.n, bag.room(e.id)))
+			bag.add(e.id, got)
+			_errand_next()
+	else:
+		var to = e.to
+		if to == null or not is_instance_valid(to):
+			errand = {}
+			return
+		if _go(to.global_position, 1.3, delta, 1.4):
+			var n: int = bag.count(e.id)
+			var left: int = to.inv.add(e.id, n)
+			bag.take(e.id, n - left)
+			if n - left > 0:
+				Game.notify("%s füllt die Munitionskiste auf (+%d %s)" % [worker_name, n - left, Game.item_name(e.id)])
+			errand = {}
+
+
+func _errand_next() -> void:
+	if errand.to == null:
+		errand = {}
+	else:
+		errand.stage = 1
+
+
 # ---------------------------------------------------------------- Aussehen
 ## Werkzeuge an der rechten Hand und ein Bündel für den Rücken.
 func _make_tools() -> void:
 	var sk: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
+	skel = sk
 	pose = WorkPose.new()
 	sk.add_child(pose)
 	var att := BoneAttachment3D.new()
@@ -436,24 +647,41 @@ func _job_tool() -> String:
 	return ""
 
 
-## Ausrüstungsplatz durchschalten: nächster passender Gegenstand aus dem Lager (oder leer).
-## Der alte Gegenstand kommt zurück ins Lager. Gibt den neuen zurück.
-func cycle_gear(slot: String) -> String:
-	var options: Array = [""] + Game.GEAR[slot]
-	var cur: String = gear[slot]
-	var i := options.find(cur)
-	for k in range(1, options.size() + 1):
-		var cand: String = options[(i + k) % options.size()]
-		if cand == "" or Game.count(cand) > 0:
-			if cur != "":
-				Game.add_item(cur, 1)
-			if cand != "":
-				Game.remove_items({cand: 1})
-			gear[slot] = cand
-			break
+## Gegenstand aus dem Vorrat des Spielers anlegen (alter Gegenstand kommt zurück).
+func equip(id: String) -> bool:
+	var slot := Game.gear_slot(id)
+	if slot == "" or Game.count(id) <= 0:
+		return false
+	Game.remove_items({id: 1})
+	if gear[slot] != "":
+		Game.add_item(gear[slot], 1)
+	gear[slot] = id
 	_refresh_gear()
 	_drop_target()
-	target = null
+	return true
+
+
+## Platz leeren: Gegenstand zurück in den Vorrat.
+func unequip(slot: String) -> void:
+	if gear[slot] == "":
+		return
+	Game.add_item(gear[slot], 1)
+	gear[slot] = ""
+	_refresh_gear()
+	_drop_target()
+
+
+## Ausrüstungsplatz durchschalten: nächster passender Gegenstand aus dem Vorrat (oder leer).
+func cycle_gear(slot: String) -> String:
+	var options: Array = [""] + Game.GEAR[slot]
+	var i := options.find(gear[slot])
+	for k in range(1, options.size() + 1):
+		var cand: String = options[(i + k) % options.size()]
+		if cand == "":
+			unequip(slot)
+			break
+		if Game.count(cand) > 0 and equip(cand):
+			break
 	return gear[slot]
 
 
@@ -475,18 +703,49 @@ func _fight(delta: float) -> void:
 			return
 
 
-## Sichtbare Ausrüstung: Brustpanzer und Schwert am Gürtel.
+## Sichtbare Ausrüstung: Helm, Brustpanzer, Beinschienen, Stiefel (an den Knochen) und Schwert.
+var _armor_parts: Array = []
+
+
+func _bone_part(bone: String, size: Vector3, col: Color, pos: Vector3) -> void:
+	var att := BoneAttachment3D.new()
+	att.bone_name = bone
+	skel.add_child(att)
+	var mi := _part(size, col, pos)
+	att.add_child(mi)
+	_armor_parts.append(att)
+
+
 func _refresh_gear() -> void:
 	if gear_vis == null:
 		gear_vis = Node3D.new()
 		add_child(gear_vis)
 	for c in gear_vis.get_children():
 		c.queue_free()
-	if gear.armor != "":
-		var col := Color(0.8, 0.48, 0.25) if gear.armor == "copper_armor" else Color(0.7, 0.72, 0.76)
-		gear_vis.add_child(_part(Vector3(0.38, 0.42, 0.3), col, Vector3(0, 1.12, 0.05)))
+	for a in _armor_parts:
+		a.queue_free()
+	_armor_parts.clear()
+	var metal := func(id: String) -> Color: return Color(0.8, 0.48, 0.25) if id.begins_with("copper") else Color(0.7, 0.72, 0.76)
+	if gear.head != "":
+		var c: Color = metal.call(gear.head)
+		_bone_part("head", Vector3(0.3, 0.16, 0.32), c, Vector3(0, 0.2, 0.0))
+		_bone_part("head", Vector3(0.34, 0.03, 0.36), c.darkened(0.15), Vector3(0, 0.12, 0.0))
+	for n in get_children():
+		if n.has_meta("hat"):
+			n.visible = gear.head == ""   # Helm statt Mütze
+	if gear.chest != "":
+		var c: Color = metal.call(gear.chest)
+		_bone_part("spine03", Vector3(0.36, 0.34, 0.26), c, Vector3(0, 0.08, 0.02))
 		for sx in [-1, 1]:   # Schulterstücke
-			gear_vis.add_child(_part(Vector3(0.14, 0.08, 0.2), col.darkened(0.15), Vector3(sx * 0.2, 1.34, 0.0)))
+			_bone_part("spine03", Vector3(0.13, 0.07, 0.2), c.darkened(0.15), Vector3(sx * 0.2, 0.24, 0.0))
+	if gear.legs != "":
+		var c: Color = metal.call(gear.legs)
+		for side in ["L", "R"]:
+			_bone_part("upperleg01." + side, Vector3(0.15, 0.3, 0.16), c, Vector3(0, 0.15, 0))
+	if gear.feet != "":
+		var c: Color = metal.call(gear.feet).darkened(0.25)
+		for side in ["L", "R"]:
+			_bone_part("foot." + side, Vector3(0.12, 0.16, 0.13), c, Vector3(0, 0.03, 0))
 	if gear.weapon != "":
 		var sw := Node3D.new()
 		sw.name = "Sword"
@@ -543,10 +802,11 @@ func _drop_target() -> void:
 	target = null
 
 
+## Samen aus der Tasche (die häufigste Sorte).
 func _best_seed() -> String:
 	var best := ""
-	for sid in ["seed_wheat", "seed_potato", "seed_carrot"]:
-		if Game.count(sid) > 0 and (best == "" or Game.count(sid) > Game.count(best)):
+	for sid in SEEDS:
+		if bag.count(sid) > 0 and (best == "" or bag.count(sid) > bag.count(best)):
 			best = sid
 	return best
 
@@ -555,7 +815,7 @@ func _can_sow() -> bool:
 	return _best_seed() != ""
 
 
-## Neue Felder anlegen geht nur mit Hacke – und nur am Teich.
+## Neue Felder anlegen geht nur mit Hacke und Samen – und nur am Teich.
 func _can_till() -> bool:
 	return gear.tool == "hoe" and _can_sow()
 
@@ -579,6 +839,8 @@ func _target_ok() -> bool:
 			return target.is_in_group("till_marks") and _can_till()
 		"ballista":
 			return target.is_in_group("ballistas") and (target.operator == null or target.operator == self)
+		"":
+			return false
 		_:
 			return target.is_in_group(GROUPS[job]) and target.hp > 0
 
@@ -608,6 +870,8 @@ func _nearest(nodes: Array) -> Node3D:
 func _find_target() -> Node3D:
 	var world := get_parent()
 	match job:
+		"":
+			return null
 		"farm":
 			# 1. reife Pflanzen auf den Äckern, 2. freie Äcker besäen,
 			# 3. neuen Acker anlegen, 4. wildes Gemüse ernten
@@ -655,11 +919,19 @@ func _work(delta: float) -> void:
 				work_t = 0.0
 				var world := get_parent()
 				if target.is_in_group("crops"):
-					target.harvest(true, 1 + (1 if stats.farm >= 7 else 0))
+					var got := {}
+					target.harvest(true, 1 + (1 if stats.farm >= 7 else 0), got)
+					for k in got:   # Samen gleich in die Tasche, den Rest tragen
+						var left: int = bag.add(k, got[k]) if k in SEEDS else got[k]
+						if left > 0:
+							carry[k] = carry.get(k, 0) + left
+					_refresh_bundle()
+					if _carried() >= CARRY_MAX:
+						delivering = true
 				elif target.is_in_group("farmland"):
 					var sid := _best_seed()
 					if sid != "" and world.plant_crop(sid.trim_prefix("seed_"), target.global_position):
-						Game.remove_items({sid: 1})
+						bag.take(sid, 1)
 				elif target.is_in_group("till_marks"):
 					world.till_marks.erase(target.get_meta("cell"))
 					world.till(target.global_position)
@@ -672,14 +944,17 @@ func _work(delta: float) -> void:
 			if work_t >= 1.0:
 				work_t = 0.0
 				target.chop(tool if tool != "" else ("axe" if job == "wood" else "pickaxe"), true, carry)
-				# Setzlinge gibt es gleich, die braucht er zum Nachpflanzen
+				# Setzlinge kommen in die Tasche, die braucht er zum Nachpflanzen
 				if carry.has("sapling"):
-					Game.add_item("sapling", carry["sapling"])
-					carry.erase("sapling")
+					var left: int = bag.add("sapling", carry["sapling"])
+					if left > 0:
+						carry["sapling"] = left
+					else:
+						carry.erase("sapling")
 				# gefällter Baum: Setzling nachpflanzen
-				if job == "wood" and target.hp <= 0 and Game.count("sapling") > 0:
+				if job == "wood" and target.hp <= 0 and bag.count("sapling") > 0:
 					if get_parent().plant_sapling(target.global_position):
-						Game.remove_items({"sapling": 1})
+						bag.take("sapling", 1)
 				_refresh_bundle()
 				if _carried() >= CARRY_MAX:
 					delivering = true

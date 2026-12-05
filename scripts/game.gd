@@ -19,7 +19,13 @@ const ITEM_NAMES := {
 	"stone": "Stein",
 	"iron": "Eisen",
 	"copper_ore": "Kupfererz",
-	"copper_armor": "Kupferrüstung",
+	"copper_helmet": "Kupferhelm",
+	"copper_armor": "Kupferbrustpanzer",
+	"copper_legs": "Kupferbeinschienen",
+	"copper_boots": "Kupferstiefel",
+	"iron_helmet": "Eisenhelm",
+	"iron_legs": "Eisenbeinschienen",
+	"iron_boots": "Eisenstiefel",
 	"axe": "Holzaxt",
 	"pickaxe": "Steinspitzhacke",
 	"bow": "Bogen",
@@ -31,7 +37,7 @@ const ITEM_NAMES := {
 	"iron_axe": "Eisenaxt",
 	"iron_pickaxe": "Eisenspitzhacke",
 	"iron_sword": "Eisenschwert",
-	"armor": "Eisenrüstung",
+	"armor": "Eisenbrustpanzer",
 	"wheat": "Weizen",
 	"potato": "Kartoffeln",
 	"carrot": "Karotten",
@@ -50,12 +56,31 @@ const EDIBLE := {"carrot": 6.0, "potato": 4.0, "baked_potato": 15.0, "bread": 25
 const RESOURCES := ["wood", "stone", "stick", "pebble", "iron", "copper_ore", "dirt", "arrow", "stone_ball",
 	"wheat", "potato", "carrot", "sapling", "seed_wheat", "seed_potato", "seed_carrot"]
 ## Ausrüstung für Arbeiter: welche Gegenstände in welchen Platz passen
+## (4 Rüstungsplätze, ein Werkzeug, eine Waffe)
 const GEAR := {
+	"head": ["copper_helmet", "iron_helmet"],
+	"chest": ["copper_armor", "armor"],
+	"legs": ["copper_legs", "iron_legs"],
+	"feet": ["copper_boots", "iron_boots"],
 	"tool": ["hoe", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "shovel"],
 	"weapon": ["sword", "iron_sword"],
-	"armor": ["copper_armor", "armor"],
 }
-const GEAR_NAMES := {"tool": "Werkzeug", "weapon": "Waffe", "armor": "Rüstung"}
+const GEAR_NAMES := {"head": "Kopf", "chest": "Brust", "legs": "Beine", "feet": "Füße", "tool": "Werkzeug", "weapon": "Waffe"}
+## Schutz je Rüstungsteil (Anteil weniger Schaden, wird addiert)
+const ARMOR_VALUE := {"copper_helmet": 0.06, "copper_armor": 0.12, "copper_legs": 0.09, "copper_boots": 0.03,
+	"iron_helmet": 0.09, "armor": 0.17, "iron_legs": 0.12, "iron_boots": 0.05}
+
+
+## Passt der Gegenstand in einen Ausrüstungsplatz? Gibt den Platz zurück (oder "").
+static func gear_slot(id: String) -> String:
+	for slot in GEAR:
+		if id in GEAR[slot]:
+			return slot
+	return ""
+
+
+static func is_gear(id: String) -> bool:
+	return gear_slot(id) != ""
 const TOOLS := ["axe", "pickaxe", "bow", "sword", "iron_axe", "iron_pickaxe", "iron_sword", "hoe", "shovel"]
 
 ## Alle Baupläne. Sichtbar im Baumenü erst, wenn freigeschaltet.
@@ -81,8 +106,14 @@ const BLUEPRINTS := {
 	"iron_axe": {"name": "Eisenaxt", "cat": "Werkzeug", "cost": {"iron": 3, "stick": 2}, "item": "iron_axe", "bench": true},
 	"iron_pickaxe": {"name": "Eisenspitzhacke", "cat": "Werkzeug", "cost": {"iron": 3, "stick": 2}, "item": "iron_pickaxe", "bench": true},
 	"iron_sword": {"name": "Eisenschwert", "cat": "Waffen", "cost": {"iron": 5, "wood": 1}, "item": "iron_sword", "bench": true},
-	"armor": {"name": "Eisenrüstung", "cat": "Rüstung", "cost": {"iron": 8}, "item": "armor", "bench": true},
-	"copper_armor": {"name": "Kupferrüstung", "cat": "Rüstung", "cost": {"copper_ore": 6}, "item": "copper_armor", "bench": true},
+	"armor": {"name": "Eisenbrustpanzer", "cat": "Rüstung", "cost": {"iron": 8}, "item": "armor", "bench": true},
+	"copper_helmet": {"name": "Kupferhelm", "cat": "Rüstung", "cost": {"copper_ore": 4}, "item": "copper_helmet", "bench": true},
+	"copper_armor": {"name": "Kupferbrustpanzer", "cat": "Rüstung", "cost": {"copper_ore": 6}, "item": "copper_armor", "bench": true},
+	"copper_legs": {"name": "Kupferbeinschienen", "cat": "Rüstung", "cost": {"copper_ore": 5}, "item": "copper_legs", "bench": true},
+	"copper_boots": {"name": "Kupferstiefel", "cat": "Rüstung", "cost": {"copper_ore": 3}, "item": "copper_boots", "bench": true},
+	"iron_helmet": {"name": "Eisenhelm", "cat": "Rüstung", "cost": {"iron": 4}, "item": "iron_helmet", "bench": true},
+	"iron_legs": {"name": "Eisenbeinschienen", "cat": "Rüstung", "cost": {"iron": 6}, "item": "iron_legs", "bench": true},
+	"iron_boots": {"name": "Eisenstiefel", "cat": "Rüstung", "cost": {"iron": 3}, "item": "iron_boots", "bench": true},
 	"ballista": {"name": "Armbrustgeschütz", "cat": "Verteidigung", "cost": {"wood": 8, "iron": 3, "stick": 4}, "hp": 220.0, "color": Color(0.45, 0.3, 0.15)},
 	"archer_tower": {"name": "Bogenturm", "cat": "Verteidigung", "cost": {"wood": 12, "stick": 6}, "hp": 260.0, "color": Color(0.5, 0.34, 0.17)},
 	"crossbow_tower": {"name": "Armbrustturm", "cat": "Verteidigung", "cost": {"wood": 16, "stone": 6, "iron": 2, "stick": 4}, "hp": 320.0, "color": Color(0.45, 0.3, 0.15)},
@@ -94,7 +125,9 @@ const BLUEPRINTS := {
 	"pebbles": {"name": "Kieselsteine (3 Stück)", "cat": "Handwerk", "cost": {"stone": 1}, "item": "pebble", "amount": 3, "bench": true},
 	"arrows": {"name": "Pfeile (5 Stück)", "cat": "Waffen", "cost": {"stick": 2, "pebble": 1}, "item": "arrow", "amount": 5},
 	"stone_balls": {"name": "Steinkugeln (3 Stück)", "cat": "Waffen", "cost": {"stone": 2}, "item": "stone_ball", "amount": 3, "bench": true},
-	"storage": {"name": "Lager (Arbeiter bringen Rohstoffe hierher)", "cat": "Handwerk", "cost": {"wood": 10, "stone": 2}, "hp": 200.0, "color": Color(0.5, 0.35, 0.18)},
+	"storage": {"name": "Werkstofflager (fester Platz im Lager, ausbaubar)", "cat": "Handwerk", "cost": {"wood": 8}, "hp": 300.0, "color": Color(0.5, 0.35, 0.18)},
+	"ammo_depot": {"name": "Großes Munitionslager (fester Platz im Lager)", "cat": "Verteidigung", "cost": {"wood": 12, "stone": 6}, "hp": 300.0, "color": Color(0.45, 0.32, 0.18)},
+	"ammo_box": {"name": "Munitionskiste (dockt an Geschütze an)", "cat": "Verteidigung", "cost": {"wood": 4}, "hp": 90.0, "color": Color(0.55, 0.4, 0.2)},
 }
 const CATEGORIES := ["Blöcke", "Verteidigung", "Licht", "Handwerk", "Werkzeug", "Waffen", "Rüstung", "Nahrung"]
 const HOTBAR_SIZE := 9
@@ -245,14 +278,13 @@ func craft(id: String, near_bench: bool) -> String:
 	var bp: Dictionary = BLUEPRINTS[id]
 	if bp.get("bench", false) and not near_bench:
 		return "Dafür brauchst du eine Werkbank in der Nähe."
-	if (bp.item in TOOLS or bp.item == "armor") and count(bp.item) > 0:
-		return "Du hast schon: " + item_name(bp.item)
+	# mehrere Werkzeuge und Rüstungen gehen: die Arbeiter brauchen auch welche
 	if not has_items(bp.cost):
 		return "Nicht genug Material: " + cost_text(bp.cost)
 	remove_items(bp.cost)
 	add_item(bp.item, bp.get("amount", 1))
-	if bp.item == "armor":
-		announce("Eisenrüstung angelegt: du nimmst 35 % weniger Schaden.")
+	if bp.item == "armor" and count("armor") == 1:
+		announce("Eisenbrustpanzer angelegt: du nimmst 35 % weniger Schaden.")
 	if bp.item in TOOLS:   # nur Werkzeuge und Waffen kommen in die Hotbar, alles andere ins Inventar
 		var free := hotbar.find("")
 		if bp.item not in hotbar and free != -1:
@@ -306,15 +338,16 @@ func slot_name(id: String) -> String:
 # ------------------------------------------------------------ Baupläne
 ## Diese Baupläne bekommt man zusammen mit einem anderen dazu.
 const BLUEPRINT_EXTRAS := {
-	"workbench": ["sticks", "pebbles", "shovel", "dirt_block", "hoe", "copper_armor"],
+	"workbench": ["sticks", "pebbles", "shovel", "dirt_block", "hoe", "copper_helmet", "copper_armor", "copper_legs", "copper_boots"],
+	"armor": ["iron_helmet", "iron_legs", "iron_boots"],
 	"palisade": ["gate", "archer_tower"],
 	"spikes": ["pit_trap"],
 	"stone_block": ["stone_wall", "rampart", "ladder"],
-	"ballista": ["arrows"],
-	"crossbow_tower": ["arrows"],
-	"archer_tower": ["arrows"],
-	"catapult": ["stone_balls"],
-	"cannon": ["stone_balls"],
+	"ballista": ["arrows", "ammo_depot", "ammo_box"],
+	"crossbow_tower": ["arrows", "ammo_depot", "ammo_box"],
+	"archer_tower": ["arrows", "ammo_depot", "ammo_box"],
+	"catapult": ["stone_balls", "ammo_depot", "ammo_box"],
+	"cannon": ["stone_balls", "ammo_depot", "ammo_box"],
 }
 
 

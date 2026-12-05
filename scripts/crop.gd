@@ -75,13 +75,18 @@ func interact(_player: Node) -> void:
 
 
 ## Gibt Ertrag; amount > 0 überschreibt die Menge (Bauern mit hohem Anbau-Wert).
-func harvest(quiet: bool, amount := 0) -> int:
+## into: Arbeiter tragen die Ernte selbst zum Lager (sonst direkt in den Vorrat).
+func harvest(quiet: bool, amount := 0, into = null) -> int:
 	if not ripe:
 		return 0
 	var n := amount if amount > 0 else randi_range(1, 2)
-	Game.add_item(item, n)
 	var seed := "seed_" + item
-	Game.add_item(seed, 1)   # jede Ernte gibt auch Saatgut
+	if into is Dictionary:
+		into[item] = into.get(item, 0) + n
+		into[seed] = into.get(seed, 0) + 1
+	else:
+		Game.add_item(item, n)
+		Game.add_item(seed, 1)   # jede Ernte gibt auch Saatgut
 	if not quiet:
 		Game.notify("+%d %s, +1 %s" % [n, Game.item_name(item), Game.item_name(seed)])
 		if Game.unlock_blueprint("hoe"):

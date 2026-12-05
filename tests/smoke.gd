@@ -9,6 +9,9 @@ func _ready() -> void:
 	var old = main.get_node("Camp/AlterMann")
 	var player = main.player
 	print("TEST load_ms=", Time.get_ticks_msec())
+	boy.hp = 1.0e6   # Bewohner sollen den langen Test überleben (am Ende wird das Spielende geprüft)
+	old.hp = 1.0e6
+	Game.announced.connect(func(t): if "verloren" in t: print("TEST LOST ", t))
 	print("TEST anim boy=", boy.get_child(0) != null, " enemies_at_start=", get_tree().get_nodes_in_group("enemies").size())
 	# Junge: Axt
 	boy.interact(player)
@@ -193,7 +196,12 @@ func _ready() -> void:
 		if is_instance_valid(ne):
 			ne.take_damage(9999)
 		await get_tree().process_frame
-	# Händler und Arbeiter
+	# Händler und Arbeiter (Bewohner halten den langen Test über durch)
+	for npc in get_tree().get_nodes_in_group("inhabitants"):
+		npc.hp = 1.0e6
+	for foe0 in get_tree().get_nodes_in_group("enemies"):
+		if foe0.global_position.length() < 45.0:
+			foe0.take_damage(99999)
 	Game.add_money(500)
 	main._spawn_merchant()
 	var m = main.get_node("Haendler")
@@ -201,7 +209,8 @@ func _ready() -> void:
 	print("TEST merchant buy=", m.buy(0), " paid=", gold0 - Game.money)
 	await get_tree().process_frame
 	var w = get_tree().get_nodes_in_group("workers")[0]
-	w.job = "wood"
+	print("TEST new_worker job='", w.job, "' idle_spot=", w.idle_spot)
+	w.set_job("wood", true)
 	w.global_position = Vector3(0, main.h_at(0, 6) + 0.5, 6)
 	await get_tree().physics_frame
 	var tree_t: Node3D = w._find_target()   # direkt daneben absetzen: Laufweg hängt von Wald/Wiese ab
@@ -212,9 +221,7 @@ func _ready() -> void:
 	print("TEST worker job=", w.job, " target=", w.target != null, " wood_gain=", Game.count("wood") - wood0, " carry=", w.carry, " pos=", w.global_position)
 	# Geschütz: Arbeiter bemannt und schießt
 	main.place_structure("ballista", Vector3i(-6, main.h_at(-6, 6), 6), 0)
-	w.interact(player)
-	w.interact(player)
-	w.interact(player)   # wood -> stone -> farm -> ballista
+	w.set_job("ballista", true)
 	var foe = main._spawn_enemy("orc", Vector3(-6, main.h_at(-6, 20) + 1, 20))
 	var bolts := [0]
 	get_tree().node_added.connect(func(n): if n is Area3D and "source" in n and n.source != null: bolts[0] += 1)
@@ -236,6 +243,7 @@ func _ready() -> void:
 	print("TEST clock=", Game.clock_text)
 	var alerts := []
 	Game.alerted.connect(func(t): alerts.append(t))
+	boy.hp = 100.0
 	boy.take_damage(1)
 	boy.take_damage(1)
 	Game.blueprints.erase("sticks")

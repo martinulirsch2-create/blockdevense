@@ -12,6 +12,9 @@ var cells: Array[Vector3i] = []
 var spike_area: Area3D
 var door: Node3D   # Torflügel (nur beim Tor)
 var door_open := 0.0
+var inv = null        # Lager: Inventar mit Plätzen (inv.gd)
+var level := 1        # Werkstofflager: Ausbaustufe 1-3
+var ammo_box: Node = null   # Geschütz: angedockte Munitionskiste
 
 
 func _ready() -> void:
@@ -56,6 +59,8 @@ func repair_cost() -> Dictionary:
 
 
 func get_prompt() -> String:
+	if inv != null:
+		return "[E] %s öffnen  (%d %% voll)" % [Game.BLUEPRINTS[id].name.get_slice(" (", 0), int(inv.fill() * 100.0)]
 	if id == "workbench":
 		return "[E] Werkbank benutzen" + ("  (beschädigt %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
 	if hp >= max_hp - 0.5:
@@ -64,6 +69,10 @@ func get_prompt() -> String:
 
 
 func interact(p: Node) -> void:
+	if inv != null:
+		if p.get("hud"):
+			p.hud.open_store(self)
+		return
 	if id == "workbench":
 		if p.get("hud"):
 			p.hud.open_workbench()
@@ -86,6 +95,9 @@ func take_damage(amount: float) -> void:
 	hp -= amount
 	_shade()
 	if hp <= 0:
+		if inv != null:   # Inhalt fällt nicht weg: kommt zum Spieler zurück
+			for k in inv.contents():
+				Game.add_item(k, inv.contents()[k])
 		destroyed.emit(self)
 		queue_free()
 

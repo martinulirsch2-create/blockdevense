@@ -107,10 +107,21 @@ func _on_body(b: Node) -> void:
 		if not hit_enemies or n.is_in_group("enemies"):   # Pfeile verletzen nur Gegner
 			if n.is_in_group("player"):
 				n.take_damage(damage, global_position - velocity)
+			elif n.is_in_group("enemies") and _is_headshot(n):
+				n.take_damage(damage * 1.5)   # Kopftreffer: anderthalbfacher Schaden
+				FxLib.burst(self, global_position, Color(1, 0.9, 0.3), 12, 2.5, 0.05)
+				if source and (source.is_in_group("player") or (source.get("operator") and source.operator and source.operator.is_in_group("player"))):
+					Game.notify("Kopftreffer! ×1,5")
 			else:
 				n.take_damage(damage)
 	FxLib.burst(self, global_position, color, 14, 3.0, 0.06)
 	queue_free()
+
+
+## Trifft das Geschoss das obere Fünftel des Gegners (den Kopf)?
+func _is_headshot(e: Node) -> bool:
+	var h: float = e.STATS[e.kind].height if e.get("kind") else 1.8
+	return global_position.y - e.global_position.y > h * 0.78
 
 
 ## Einschlag mit Flächenschaden: alle Gegner im Radius, nach außen schwächer.

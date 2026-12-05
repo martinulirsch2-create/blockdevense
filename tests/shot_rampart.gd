@@ -14,7 +14,7 @@ func _shot(name: String, wait := 0.4) -> void:
 func _put(id: String, x: int, z: int, rot := 0) -> Node:
 	var c := Vector3i(x, main.h_at(x, z), z)
 	if id == "cannon":
-		c.y += 3
+		c.y += 2   # Wehrmauer ist 2 Blöcke hoch
 	main.place_structure(id, c, rot)
 	return main.structures.get(c)
 
@@ -79,10 +79,10 @@ func _ready() -> void:
 	await get_tree().create_timer(2.5).timeout
 	Input.action_release("move_forward")
 	await get_tree().create_timer(0.5).timeout
-	var top: int = main.h_at(0, 10) + 3
+	var top: int = main.h_at(0, 10) + 2
 	print("TEST climb y=", p.global_position.y, " wall_top=", top, " on_wall=", p.global_position.y > top - 0.3, " z=", p.global_position.z)
 	# auf dem Wehrgang: Blick zu Kanone und Zinnen
-	p.global_position = Vector3(-2.5, main.h_at(-2, 10) + 3.1, 10.5)
+	p.global_position = Vector3(-2.5, main.h_at(-2, 10) + 2.1, 10.5)
 	p.look_at(Vector3(3.5, p.global_position.y, 11.5))
 	p.cam.rotation.x = -0.2
 	await _shot("rampart_walk", 0.6)
@@ -91,5 +91,22 @@ func _ready() -> void:
 	p.look_at(Vector3(1, main.h_at(0, 10) + 1.5, 10))
 	await _shot("rampart_inside", 0.5)
 	print("TEST shots_fired arrows_left=", Game.count("arrow"), " balls_left=", Game.count("stone_ball"))
+	# Verteidiger nimmt die Leiter zur freien Kanone auf der Mauer
+	var cannon2 = _put("cannon", -3, 11, 2)
+	var kurt = main.spawn_worker("Kurt", {"accuracy": 7, "speed": 7, "wood": 2, "stone": 2, "farm": 2})
+	kurt.global_position = Vector3(0.5, main.h_at(0, 5) + 0.3, 5.5)
+	kurt.set_job("ballista", true)
+	var maxy := 0.0
+	var ok := false
+	for i in 60:
+		await get_tree().create_timer(0.5).timeout
+		maxy = maxf(maxy, kurt.global_position.y)
+		if kurt.manning == cannon2:
+			ok = true
+			break
+	print("TEST ladder_worker manning=", ok, " max_y=", maxy, " wall_top=", top, " pos=", kurt.global_position)
+	p.global_position = Vector3(-6.5, main.h_at(-6, 7) + 3.0, 7.0)
+	p.look_at(kurt.global_position + Vector3.UP)
+	await _shot("ladder_worker", 0.3)
 	print("SHOT done")
 	get_tree().quit()

@@ -22,7 +22,7 @@ func _ready() -> void:
 	print("TEST cheat wood=", Game.count("wood"), " copper=", Game.count("copper_ore"), " arrows=", Game.count("arrow"), " gold=", Game.money)
 	var p = main.player
 	# Werkbank bauen und mit E öffnen
-	var bc := Vector3i(3, main.h_at(3, 9), 9)
+	var bc: Vector3i = main.plot_cell("workbench")
 	main.place_structure("workbench", bc, 0)
 	var bench = main.structures[bc]
 	print("TEST bench_prompt='", bench.get_prompt(), "'")
@@ -52,7 +52,10 @@ func _ready() -> void:
 	# Arbeiter mit Ausrüstung
 	var w = main.spawn_worker("Otto", {"accuracy": 5, "speed": 6, "wood": 2, "stone": 2, "farm": 9})
 	w.set_job("farm", true)
-	print("TEST gear tool=", w.cycle_gear("tool"), " weapon=", w.cycle_gear("weapon"), " armor=", w.cycle_gear("armor"), " hoes_left=", Game.count("hoe"))
+	print("TEST gear tool=", w.cycle_gear("tool"), " weapon=", w.cycle_gear("weapon"), " chest=", w.cycle_gear("chest"), " hoes_left=", Game.count("hoe"))
+	print("TEST equip helmet=", w.equip("iron_helmet"), " legs=", w.equip("copper_legs"), " boots=", w.equip("iron_boots"), " armor=", w.armor_value())
+	print("TEST farmer_no_seeds can_sow=", w._can_sow())
+	w.bag.add("seed_wheat", 10)
 	main.reveal(floori(l.center.x), floori(l.center.y), 20)
 	w.set_area({"lake": 0})
 	var land := Vector2(l.center) + Vector2(l.r + 2.0, 0).rotated(0.7)

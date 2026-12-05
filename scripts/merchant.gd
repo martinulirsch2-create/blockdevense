@@ -4,10 +4,17 @@ extends StaticBody3D
 
 const AnimUtil := preload("res://scripts/anim_util.gd")
 const NAMES := ["Hagen", "Berthold", "Gunda", "Ida", "Otto", "Wigand", "Hilde", "Ruprecht", "Adela", "Konrad",
-	"Mechthild", "Eberhard", "Liutgard", "Gisbert", "Walburga", "Ansgar", "Frieda", "Bruno", "Irmgard", "Lambert"]
+	"Mechthild", "Eberhard", "Liutgard", "Gisbert", "Walburga", "Ansgar", "Frieda", "Bruno", "Irmgard", "Lambert",
+	"Adalbert", "Agnes", "Albrecht", "Alheid", "Arnulf", "Bertha", "Burkhard", "Clothilde", "Dietrich", "Dietlinde",
+	"Egbert", "Elsbeth", "Engelbert", "Erna", "Folkmar", "Gerlinde", "Gernot", "Gertrud", "Giselher", "Hadwig",
+	"Hartmut", "Hedwig", "Heribert", "Hiltrud", "Hubert", "Imma", "Isegrim", "Jutta", "Kunigunde", "Kuno",
+	"Leopold", "Luitpold", "Mathilde", "Meinhard", "Notburga", "Oda", "Ortwin", "Radegund", "Reinhold", "Richardis",
+	"Rotraut", "Sieghard", "Sigrun", "Swanhild", "Tankred", "Theoderich", "Udo", "Ulrike", "Volker", "Waltraud",
+	"Wendelin", "Wilburg", "Wolfram", "Yrsa", "Zeno", "Kriemhild", "Gunther", "Ute", "Rüdiger", "Hildegard"]
 const STAT_KEYS := ["accuracy", "speed", "wood", "stone", "farm"]
 const STAT_NAMES := {"accuracy": "Genauigkeit", "speed": "Geschwindigkeit", "wood": "Holz", "stone": "Stein", "farm": "Anbau"}
 const WOOD := Color(0.45, 0.3, 0.15)
+const OFFER_COUNT := 6
 
 var offers: Array = []
 var lantern: OmniLight3D
@@ -117,7 +124,7 @@ Knechte · Mägde · Baupläne"
 	cs.shape = box
 	cs.position = Vector3(0, 0.95, 0.1)
 	add_child(cs)
-	for i in 3:
+	for i in OFFER_COUNT:
 		offers.append(make_offer())
 
 
@@ -136,7 +143,20 @@ func make_offer() -> Dictionary:
 	var total := 0
 	for k in stats:
 		total += stats[k]
-	return {"name": NAMES[randi() % NAMES.size()], "stats": stats, "price": 10 + total * 2 + stats[best] * 2}
+	return {"name": _free_name(), "stats": stats, "price": 10 + total * 2 + stats[best] * 2}
+
+
+## Ein Name, den kein Arbeiter und kein anderes Angebot trägt.
+func _free_name() -> String:
+	var used := {}
+	for w in get_tree().get_nodes_in_group("workers"):
+		used[w.worker_name] = true
+	for o in offers:
+		used[o.name] = true
+	var free := NAMES.filter(func(n): return not used.has(n))
+	if free.is_empty():
+		return "%s %d" % [NAMES[randi() % NAMES.size()], used.size() + 1]
+	return free[randi() % free.size()]
 
 
 func get_prompt() -> String:

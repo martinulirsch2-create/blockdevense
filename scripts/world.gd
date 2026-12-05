@@ -22,6 +22,7 @@ const TreeScript := preload("res://scripts/tree.gd")
 const EnemyScript := preload("res://scripts/enemy.gd")
 const StructureScript := preload("res://scripts/structure.gd")
 const BallistaScript := preload("res://scripts/ballista.gd")
+const Inv := preload("res://scripts/inv.gd")
 const ChestScript := preload("res://scripts/chest.gd")
 const CropScript := preload("res://scripts/crop.gd")
 const MerchantScript := preload("res://scripts/merchant.gd")
@@ -176,6 +177,7 @@ func _ready() -> void:
 	_make_pickups()
 	_make_camp()
 	_make_safe_zone_marker()
+	_make_plots()
 	_make_player()
 	_make_ruins()   # nach dem Spieler: Wächter brauchen ihn als Ziel
 	_make_caves()
@@ -535,6 +537,200 @@ func route(from: Vector3, to: Vector3) -> Vector3:
 	if fi > ti + 1:
 		return _cell_point(m, m.path[maxi(fi - 2, 0)])
 	return to
+
+
+# ---------------------------------------------------------------- Wegfindung (A*)
+## Arbeiter planen ihren Weg über ein Raster: Stufen bis 1 Block hinauf (springen),
+## bis 3 hinab, Mauern nur über Leitern. Bäume, Felsen, Geschütze usw. sind Hindernisse.
+const NAV_BLOCK := -9999
+const WALK_TOP := ["rampart", "stone_wall", "stone_block", "wood_block", "dirt_block"]
+const NAV_PASS := ["gate", "spikes", "torch", "pit_trap", "ladder", "storage", "ammo_box"]
+var nav_cache := {}    # Vector2i -> Standhöhe (oder NAV_BLOCK)
+var nav_obst := {}     # Vector2i -> true (Bäume, Felsen, Leute)
+var nav_obst_t := -100.0
+
+
+func _nav_obstacles() -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - nav_obst_t < 4.0:
+		return
+	nav_obst_t = now
+	nav_obst.clear()
+	nav_cache.clear()
+	for g in ["harvest_wood", "harvest_stone", "inhabitants"]:
+		for n in get_tree().get_nodes_in_group(g):
+			if n is Node3D and (not "hp" in n or n.hp > 0):
+				nav_obst[Vector2i(floori(n.global_position.x), floori(n.global_position.z))] = true
+	for c in [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 0)]:   # Lagerfeuer
+		nav_obst[c] = true
+	var merchant := get_node_or_null("Haendler")
+	if merchant:
+		var mp: Vector3 = merchant.global_position
+		for dx in [-1, 0]:
+			for dz in [-1, 0]:
+				nav_obst[Vector2i(floori(mp.x) + dx, floori(mp.z) + dz)] = true
+
+
+## Standhöhe einer Säule (Boden oder Oberkante begehbarer Bauwerke), NAV_BLOCK = nicht begehbar.
+func nav_h(c: Vector2i) -> int:
+	if nav_cache.has(c):
+		return nav_cache[c]
+	var h := h_at(c.x, c.y)
+	var out := h
+	if c.x < -HALF or c.x >= HALF or c.y < -HALF or c.y >= HALF or nav_obst.has(c):
+		out = NAV_BLOCK
+	else:
+		for k in range(-2, 8):
+			var n = structures.get(Vector3i(c.x, h + k, c.y))
+			if n == null or not is_instance_valid(n):
+				continue
+			if n.id in NAV_PASS:
+				continue
+			if n.id in WALK_TOP:
+				out = maxi(out, h + k + 1)
+			else:
+				out = NAV_BLOCK
+				break
+	nav_cache[c] = out
+	return out
+
+
+## Leiter in dieser Säule: {"dir": Richtung zur Mauer, "top": Höhe oben} oder {}.
+func _nav_ladder(c: Vector2i, h: int) -> Dictionary:
+	for k in [0, 1, -1]:
+		var n = structures.get(Vector3i(c.x, h + k, c.y))
+		if n != null and is_instance_valid(n) and n.id == "ladder" and n.has_meta("dir"):
+			return {"dir": n.get_meta("dir"), "top": n.cells[0].y + n.cells.size()}
+	return {}
+
+
+const NAV_DIRS := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1)]
+
+
+## Kann man von Säule a (Höhe ha) nach b gehen? Gibt die Höhe von b zurück oder NAV_BLOCK.
+func _nav_step(a: Vector2i, ha: int, b: Vector2i) -> int:
+	var hb := nav_h(b)
+	if hb == NAV_BLOCK:
+		return NAV_BLOCK
+	var d := b - a
+	if d.x != 0 and d.y != 0:   # schräg: nicht über Ecken schneiden, nur auf ebener Strecke
+		var h1 := nav_h(Vector2i(a.x + d.x, a.y))
+		var h2 := nav_h(Vector2i(a.x, a.y + d.y))
+		if h1 != ha or h2 != ha or hb != ha:
+			return NAV_BLOCK
+		return hb
+	if hb - ha <= 1 and ha - hb <= 3:
+		return hb
+	# Leiter hinauf / hinunter
+	var la := _nav_ladder(a, ha)
+	if not la.is_empty() and Vector2i(la.dir.x, la.dir.z) == d and hb <= la.top and hb > ha:
+		return hb
+	var lb := _nav_ladder(b, hb)
+	if not lb.is_empty() and Vector2i(lb.dir.x, lb.dir.z) == -d and ha <= lb.top and ha > hb:
+		return hb
+	return NAV_BLOCK
+
+
+## Weg von from nach to (bis auf reach heran). Liefert Wegpunkte (Blockmitten in Standhöhe);
+## ist das Ziel unerreichbar, führt der Weg so nah wie möglich heran.
+func find_path(from: Vector3, to: Vector3, reach := 1.2) -> Array:
+	_nav_obstacles()
+	var start := Vector2i(floori(from.x), floori(from.z))
+	var goal2 := Vector2(to.x, to.z)
+	var sh := nav_h(start)
+	if sh == NAV_BLOCK:   # steht gerade auf einem Hindernis (z. B. neben einem Baum)
+		sh = maxi(h_at(start.x, start.y), roundi(from.y))
+	var key := func(c: Vector2i) -> int: return (c.x + HALF) + (c.y + HALF) * SIZE
+	var open_c: Array = [start]
+	var open_f: Array = [0.0]
+	var g := {key.call(start): 0.0}
+	var came := {}
+	var hts := {key.call(start): sh}
+	var best := start
+	var best_d := INF
+	var found := false
+	var iters := 0
+	while not open_c.is_empty() and iters < 9000:
+		iters += 1
+		# kleinster f-Wert aus dem Haufen
+		var cur: Vector2i = open_c[0]
+		var last_c: Vector2i = open_c.pop_back()
+		var last_f: float = open_f.pop_back()
+		if not open_c.is_empty():
+			open_c[0] = last_c
+			open_f[0] = last_f
+			_heap_down(open_c, open_f)
+		var ck: int = key.call(cur)
+		var ch: int = hts[ck]
+		var dd := Vector2(cur.x + 0.5, cur.y + 0.5).distance_to(goal2)
+		if dd < best_d:
+			best_d = dd
+			best = cur
+		if dd <= reach and absf(ch - to.y) < 1.6:
+			best = cur
+			found = true
+			break
+		for d in NAV_DIRS:
+			var nb: Vector2i = cur + d
+			var nh := _nav_step(cur, ch, nb)
+			if nh == NAV_BLOCK:
+				continue
+			var nk: int = key.call(nb)
+			var cost: float = g[ck] + (1.414 if d.x != 0 and d.y != 0 else 1.0) + (0.4 if nh != ch else 0.0)
+			if cost < g.get(nk, INF):
+				g[nk] = cost
+				came[nk] = cur
+				hts[nk] = nh
+				var f: float = cost + Vector2(nb.x + 0.5, nb.y + 0.5).distance_to(goal2) * 1.3
+				open_c.append(nb)
+				open_f.append(f)
+				_heap_up(open_c, open_f)
+	# Weg zurückverfolgen
+	var cells: Array = []
+	var c := best
+	while c != start:
+		cells.push_front(c)
+		c = came[key.call(c)]
+	var pts: Array = []
+	for i in cells.size():
+		var q: Vector2i = cells[i]
+		# gerade Strecken auf gleicher Höhe zusammenfassen
+		if i > 0 and i < cells.size() - 1:
+			var a: Vector2i = cells[i - 1]
+			var b: Vector2i = cells[i + 1]
+			if q - a == b - q and hts[key.call(a)] == hts[key.call(q)] and hts[key.call(b)] == hts[key.call(q)]:
+				continue
+		pts.append(Vector3(q.x + 0.5, hts[key.call(q)], q.y + 0.5))
+	return pts
+
+
+func _heap_up(c: Array, f: Array) -> void:
+	var i := f.size() - 1
+	while i > 0:
+		var p := (i - 1) / 2
+		if f[p] <= f[i]:
+			break
+		var tf = f[p]; f[p] = f[i]; f[i] = tf
+		var tc = c[p]; c[p] = c[i]; c[i] = tc
+		i = p
+
+
+func _heap_down(c: Array, f: Array) -> void:
+	var i := 0
+	var n := f.size()
+	while true:
+		var l := i * 2 + 1
+		var r := l + 1
+		var m := i
+		if l < n and f[l] < f[m]:
+			m = l
+		if r < n and f[r] < f[m]:
+			m = r
+		if m == i:
+			break
+		var tf = f[m]; f[m] = f[i]; f[i] = tf
+		var tc = c[m]; c[m] = c[i]; c[i] = tc
+		i = m
 
 
 ## Umgebung des Spielers auf der Karte aufdecken und Höhlen dort als entdeckt markieren.
@@ -1606,38 +1802,32 @@ func _make_camp() -> void:
 	boy.done_text = "Mehr Aufgaben habe ich gerade nicht. Pass auf uns auf!"
 
 
-## Rand der Schutzzone: flache Steine am Boden und vier Eckpfosten mit Wimpel.
-## Innerhalb darf nichts gebaut werden, damit Bewohner, Händler und neue Arbeiter frei bleiben.
+## Rand der Schutzzone: nur eine feine, helle Linie am Boden.
+## Innerhalb darf nichts gebaut werden (außer auf den festen Plätzen für Lager und Werkstätten).
 func _make_safe_zone_marker() -> void:
 	var zone := Node3D.new()
 	zone.name = "SafeZone"
 	add_child(zone)
 	var e := float(SAFE_ZONE)
-	var slab := BoxMesh.new()
-	slab.size = Vector3(0.62, 0.08, 0.3)
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.78, 0.76, 0.7)
-	mat.roughness = 1.0
-	slab.material = mat
+	mat.albedo_color = Color(0.95, 0.92, 0.75, 0.35)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	for i in range(-SAFE_ZONE, SAFE_ZONE):
 		var t := i + 0.5
 		for p in [Vector2(t, -e), Vector2(t, e), Vector2(-e, t), Vector2(e, t)]:
 			var cx := clampi(floori(p.x), -SAFE_ZONE, SAFE_ZONE - 1)
 			var cz := clampi(floori(p.y), -SAFE_ZONE, SAFE_ZONE - 1)
 			var mi := MeshInstance3D.new()
-			mi.mesh = slab
-			mi.position = Vector3(p.x, h_at(cx, cz) + 0.03, p.y)
+			var bm := BoxMesh.new()
+			bm.size = Vector3(1.0, 0.01, 0.05)
+			bm.material = mat
+			mi.mesh = bm
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.position = Vector3(p.x, h_at(cx, cz) + 0.015, p.y)
 			if absf(p.x) == e:
 				mi.rotation.y = PI / 2
 			zone.add_child(mi)
-	for sx in [-1, 1]:
-		for sz in [-1, 1]:
-			var cx := -SAFE_ZONE if sx < 0 else SAFE_ZONE - 1
-			var cz := -SAFE_ZONE if sz < 0 else SAFE_ZONE - 1
-			var base := Vector3(sx * e, h_at(cx, cz), sz * e)
-			zone.add_child(_part_box(Vector3(0.12, 1.6, 0.12), Color(0.45, 0.32, 0.18), base + Vector3(0, 0.8, 0)))
-			var flag := _part_box(Vector3(0.45, 0.28, 0.03), Color(0.85, 0.82, 0.3), base + Vector3(0.24, 1.42, 0))
-			zone.add_child(flag)
 
 
 ## Der seltsame Händler taucht am Lager auf (nach dem letzten Auftrag des alten Mannes).
@@ -1647,13 +1837,13 @@ func _spawn_merchant() -> void:
 	var m := StaticBody3D.new()
 	m.name = "Haendler"
 	m.set_script(MerchantScript)
-	m.position = Vector3(-6.5, CAMP_H, 2.5)
+	m.position = Vector3(-4.6, CAMP_H, 2.2)
 	m.rotation.y = atan2(-m.position.x, -m.position.z)   # Ladentheke zeigt zum Lagerfeuer
 	add_child(m)
 	preload("res://scripts/fx.gd").burst(self, m.position + Vector3.UP, Color(0.8, 0.65, 0.4), 40, 3.0, 0.08)
 	Game.unlock_blueprint("storage")
 	Game.announce("Ein Gesindehändler hat am Lager seinen Stand aufgebaut – er verkauft Arbeiter!
-Neuer Bauplan: Lager (dorthin bringen Arbeiter ihre Rohstoffe)")
+Neuer Bauplan: Werkstofflager (fester Platz im Lager – dorthin bringen Arbeiter ihre Rohstoffe)")
 
 
 func spawn_worker(wname: String, wstats: Dictionary) -> Node:
@@ -1661,10 +1851,31 @@ func spawn_worker(wname: String, wstats: Dictionary) -> Node:
 	w.set_script(WorkerScript)
 	w.worker_name = wname
 	w.stats = wstats.duplicate()
-	w.position = Vector3(randf_range(-2, 2), CAMP_H + 0.5, 4.0)
+	w.idle_spot = free_idle_spot()
+	w.position = w.idle_spot + Vector3.UP * 0.3
 	add_child(w)
-	Game.announce("%s arbeitet jetzt für dich (%s)" % [wname, w.JOB_NAMES[w.job]])
+	Game.announce("%s wartet jetzt am Lagerfeuer auf Arbeit (G)" % wname)
 	return w
+
+
+## Freier Warteplatz im Halbkreis vor dem Lagerfeuer (jeder Arbeiter hat seinen eigenen).
+func free_idle_spot() -> Vector3:
+	var taken: Array = []
+	for w in get_tree().get_nodes_in_group("workers"):
+		taken.append(w.idle_spot)
+	for ring in 4:
+		var r := 2.4 + ring * 0.7
+		var n := 5 + ring
+		for i in n:
+			var a := PI * 0.3 + PI * 0.4 * i / float(n - 1)   # Bogen auf der Südseite des Feuers
+			var p := Vector3(cos(a) * r, CAMP_H, sin(a) * r)
+			var free := true
+			for t in taken:
+				if t.distance_to(p) < 0.7:
+					free = false
+			if free:
+				return p
+	return Vector3(randf_range(-2, 2), CAMP_H, 4.0)
 
 
 func _make_npc(parent: Node3D, npc_name: String, scene: String, model_scale: float, pos: Vector3, box_size: Vector3, label_h: float) -> StaticBody3D:
@@ -1743,9 +1954,15 @@ func _cells_for(id: String, cell: Vector3i) -> Array[Vector3i]:
 	var cells: Array[Vector3i] = [cell]
 	if id in ["palisade", "stone_wall", "gate"]:
 		cells.append(cell + Vector3i.UP)
-	elif id in ["crossbow_tower", "archer_tower", "rampart"]:
+	elif id in ["crossbow_tower", "archer_tower"]:
 		cells.append(cell + Vector3i.UP)
 		cells.append(cell + Vector3i.UP * 2)
+	elif id == "rampart":
+		cells.append(cell + Vector3i.UP)
+	elif id in ["storage", "ammo_depot"]:
+		cells.append(cell + Vector3i(1, 0, 0))
+		cells.append(cell + Vector3i(0, 0, 1))
+		cells.append(cell + Vector3i(1, 0, 1))
 	elif id == "ladder":
 		for k in range(1, ladder_info(cell).h):
 			cells.append(cell + Vector3i.UP * k)
@@ -1796,6 +2013,8 @@ func in_safe_zone(cell: Vector3i) -> bool:
 
 
 func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
+	if id in PLOTS:   # Lager und Werkstätten: nur auf ihrem festen Platz, nur einmal
+		return cell == plot_cell(id) and not plot_built(id)
 	if in_safe_zone(cell):
 		return false
 	var pc := Vector3i(floori(player_pos.x), floori(player_pos.y + 0.1), floori(player_pos.z))
@@ -1804,7 +2023,7 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
 			return false
 		if c == pc or c == pc + Vector3i.UP:
 			return false
-	if id in ["palisade", "spikes", "torch", "gate", "pit_trap", "storage", "ladder"]:
+	if id in ["palisade", "spikes", "torch", "gate", "pit_trap", "storage", "ladder", "ammo_box"]:
 		# braucht festen Boden darunter
 		var below := cell + Vector3i.DOWN
 		if below.y >= h_at(cell.x, cell.z) and not structures.has(below):
@@ -1813,7 +2032,207 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
 		return false   # nicht ins Lagerfeuer
 	if id == "ladder" and ladder_info(cell).dir == Vector3i.ZERO:
 		return false   # Leitern nur an Mauern
+	if id == "ammo_box" and turret_next_to(cell) == null:
+		return false   # Munitionskisten nur direkt an einem Geschütz
 	return true
+
+
+# ---------------------------------------------------------------- Feste Plätze im Lager
+## Nur hier (und nur einmal) lassen sich Lager und Werkstätten bauen.
+## cell = Ecke mit den kleinsten Koordinaten, size = Kantenlänge in Blöcken.
+const PLOTS := {
+	"storage": {"cell": Vector2i(3, 3), "size": 2, "label": "Werkstofflager"},
+	"ammo_depot": {"cell": Vector2i(-5, -5), "size": 2, "label": "Munitionslager"},
+	"workbench": {"cell": Vector2i(4, -5), "size": 1, "label": "Werkbank"},
+}
+var plot_markers := {}
+
+
+func plot_cell(id: String) -> Vector3i:
+	var c: Vector2i = PLOTS[id].cell
+	return Vector3i(c.x, h_at(c.x, c.y), c.y)
+
+
+func plot_built(id: String) -> bool:
+	var s = structures.get(plot_cell(id))
+	return s != null and is_instance_valid(s) and s.id == id
+
+
+## Mitte eines Bauwerks auf dieser Zelle (2x2-Bauwerke liegen auf der Kreuzung ihrer vier Zellen).
+func structure_center(id: String, cell: Vector3i) -> Vector3:
+	var size: int = PLOTS[id].size if id in PLOTS else 1
+	return Vector3(cell) + Vector3(size / 2.0, 0, size / 2.0)
+
+
+## Umriss und Beschriftung der freien Plätze: feine Linien am Boden.
+func _make_plots() -> void:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.95, 0.7, 0.5)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for id in PLOTS:
+		var p: Dictionary = PLOTS[id]
+		var root := Node3D.new()
+		var c := plot_cell(id)
+		root.position = Vector3(c) + Vector3(0, 0.02, 0)
+		add_child(root)
+		var n: int = p.size
+		for i in n * 4:   # gestrichelte Kante
+			var t := (i % n) + 0.5
+			var side := i / n
+			var pos: Vector3 = [Vector3(t, 0, 0.03), Vector3(t, 0, n - 0.03), Vector3(0.03, 0, t), Vector3(n - 0.03, 0, t)][side]
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.6, 0.01, 0.05) if side < 2 else Vector3(0.05, 0.01, 0.6)
+			bm.material = mat
+			mi.mesh = bm
+			mi.position = pos
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(mi)
+		var l := Label3D.new()
+		l.text = p.label
+		l.font_size = 40
+		l.pixel_size = 0.004 * n
+		l.modulate = Color(1, 0.95, 0.75, 0.75)
+		l.outline_size = 6
+		l.rotation.x = -PI / 2
+		l.position = Vector3(n / 2.0, 0.02, n / 2.0)
+		root.add_child(l)
+		plot_markers[id] = root
+
+
+# ---------------------------------------------------------------- Munitionskisten
+## Geschütz direkt neben dieser Zelle (gleiche Höhe), sonst null.
+func turret_next_to(cell: Vector3i) -> Node:
+	for d in PAL_DIRS:
+		var n = structures.get(cell + d)
+		if n != null and is_instance_valid(n) and n.id in BallistaScript.WEAPONS:
+			return n
+	return null
+
+
+## Zelle bis auf festen Boden absenken (Leitern, Munitionskisten).
+func snap_down(cell: Vector3i) -> Vector3i:
+	var c := cell
+	while c.y > h_at(c.x, c.z) and not structures.has(c + Vector3i.DOWN):
+		c.y -= 1
+	return c
+
+
+const STORE_SLOTS := {"storage": 9, "ammo_depot": 18, "ammo_box": 4}
+const STORAGE_LEVELS := [9, 18, 27]   # Plätze je Ausbaustufe des Werkstofflagers
+const STORAGE_UPGRADE := [{"wood": 16, "stone": 6}, {"wood": 24, "stone": 12, "iron": 4}]
+const AMMO_ITEMS := ["arrow", "stone_ball"]
+
+
+## Werkstofflager eine Stufe ausbauen. Gibt "" oder einen Grund zurück.
+func upgrade_storage(s: Node) -> String:
+	if s.level >= STORAGE_LEVELS.size():
+		return "Das Lager ist schon voll ausgebaut."
+	var cost: Dictionary = STORAGE_UPGRADE[s.level - 1]
+	if not Game.has_items(cost):
+		return "Für den Ausbau fehlt: " + Game.cost_text(cost)
+	Game.remove_items(cost)
+	s.level += 1
+	s.inv.resize(STORAGE_LEVELS[s.level - 1])
+	refresh_store(s)
+	return ""
+
+
+## Aussehen eines Lagers: Ausbaustufe und wie voll es ist (Stapel wachsen mit dem Füllstand).
+func refresh_store(s: Node) -> void:
+	if not is_instance_valid(s):
+		return
+	for ch in s.get_children():
+		if ch.has_meta("dyn"):
+			s.remove_child(ch)
+			ch.queue_free()
+	var parts: Array = []
+	var wood := Color(0.5, 0.35, 0.18)
+	var f: float = s.inv.fill()
+	var kinds: Array = s.inv.ids()
+	match s.id:
+		"storage":
+			if s.level >= 2:   # niedriger Bretterzaun hinten und an den Seiten
+				for i in 4:
+					parts.append(_part_box(Vector3(0.5, 0.5, 0.06), wood.darkened(0.1 * (i % 2)), Vector3(-0.75 + i * 0.5, 0.4, -0.95)))
+				for sx in [-0.95, 0.95]:
+					for i in 4:
+						parts.append(_part_box(Vector3(0.06, 0.5, 0.5), wood.darkened(0.1 * (i % 2)), Vector3(sx, 0.4, -0.75 + i * 0.5)))
+			if s.level >= 3:   # Pfosten und Dach
+				for px in [-0.95, 0.95]:
+					for pz in [-0.95, 0.95]:
+						parts.append(_part_box(Vector3(0.12, 2.3, 0.12), wood.darkened(0.3), Vector3(px, 1.15, pz)))
+				var roof := _part_box(Vector3(2.3, 0.08, 2.3), Color(0.55, 0.25, 0.15), Vector3(0, 2.3, 0))
+				roof.rotation.x = -0.12
+				parts.append(roof)
+			# Stapel: je voller, desto mehr und höher
+			var spots := [Vector2(-0.55, -0.55), Vector2(0, -0.55), Vector2(0.55, -0.55), Vector2(-0.55, 0), Vector2(0, 0), Vector2(0.55, 0), Vector2(-0.55, 0.55), Vector2(0, 0.55), Vector2(0.55, 0.55)]
+			var piles := ceili(f * spots.size()) if f > 0.0 else 0
+			var layers := 1 + int(f > 0.4) + int(f > 0.75) + (1 if s.level >= 2 and f > 0.9 else 0)
+			for i in piles:
+				var kind: String = kinds[i % kinds.size()] if not kinds.is_empty() else "wood"
+				for k in layers:
+					parts.append_array(_pile(kind, Vector3(spots[i].x, 0.15 + k * 0.32, spots[i].y)))
+		"ammo_depot":
+			for px in [-0.9, 0.9]:   # Gestell
+				parts.append(_part_box(Vector3(0.1, 1.3, 1.9), wood.darkened(0.3), Vector3(px, 0.65, 0)))
+			for y in [0.45, 0.95]:
+				parts.append(_part_box(Vector3(1.8, 0.06, 1.8), wood, Vector3(0, y, 0)))
+			var n := ceili(f * 12.0) if f > 0.0 else 0
+			for i in n:
+				var kind: String = kinds[i % kinds.size()]
+				var p := Vector3(-0.6 + (i % 3) * 0.6, 0.12 + (i / 6) * 0.5, -0.45 + ((i / 3) % 2) * 0.9)
+				parts.append_array(_pile(kind, p))
+		"ammo_box":
+			var n := ceili(f * 4.0) if f > 0.0 else 0
+			for i in n:
+				var kind: String = kinds[i % kinds.size()]
+				parts.append_array(_pile(kind, Vector3(-0.15 + (i % 2) * 0.3, 0.3, -0.12 + (i / 2) * 0.24), 0.6))
+	for p in parts:
+		p.set_meta("dyn", true)
+		s.add_child(p)
+	if s.has_method("_shade"):
+		s._shade()
+
+
+## Ein Häufchen Ware: Holzscheite, Steine, Pfeilbündel, Kugeln, Säcke oder Kisten.
+func _pile(kind: String, p: Vector3, sc := 1.0) -> Array:
+	var out: Array = []
+	match kind:
+		"wood", "stick", "sapling":
+			for i in 3:
+				var lg := _part_cyl(0.07 * sc, 0.07 * sc, 0.45 * sc, Color(0.45, 0.3, 0.15), p + Vector3(-0.15 + i * 0.15, 0.07, 0) * sc)
+				lg.rotation.x = PI / 2
+				out.append(lg)
+		"stone", "pebble", "iron", "copper_ore", "dirt":
+			var col: Color = {"iron": Color(0.7, 0.5, 0.4), "copper_ore": Color(0.8, 0.5, 0.28), "dirt": Color(0.4, 0.28, 0.16)}.get(kind, Color(0.5, 0.5, 0.52))
+			out.append(_part_box(Vector3(0.3, 0.22, 0.3) * sc, col, p + Vector3(0, 0.11, 0) * sc))
+			out.append(_part_box(Vector3(0.18, 0.15, 0.18) * sc, col.lightened(0.08), p + Vector3(0.05, 0.28, 0.02) * sc))
+		"arrow":
+			for i in 5:
+				var a := _part_box(Vector3(0.025, 0.4, 0.025) * sc, Color(0.6, 0.45, 0.25), p + Vector3(-0.08 + i * 0.04, 0.2, (i % 2) * 0.04) * sc)
+				a.rotation.z = (i - 2) * 0.08
+				out.append(a)
+			out.append(_part_box(Vector3(0.22, 0.06, 0.1) * sc, Color(0.35, 0.22, 0.1), p + Vector3(0, 0.12, 0.02) * sc))
+		"stone_ball":
+			for i in 3:
+				var b := MeshInstance3D.new()
+				var sm := SphereMesh.new()
+				sm.radius = 0.1 * sc
+				sm.height = 0.2 * sc
+				sm.radial_segments = 8
+				sm.rings = 4
+				b.mesh = sm
+				b.position = p + Vector3(-0.1 + i * 0.1, 0.1, 0) * sc
+				_part_mat(b, Color(0.45, 0.45, 0.47))
+				out.append(b)
+		"wheat", "potato", "carrot", "seed_wheat", "seed_potato", "seed_carrot", "bread", "baked_potato":
+			out.append(_part_box(Vector3(0.3, 0.3, 0.26) * sc, Color(0.75, 0.65, 0.45), p + Vector3(0, 0.15, 0) * sc))
+			out.append(_part_box(Vector3(0.1, 0.06, 0.1) * sc, Color(0.55, 0.42, 0.25), p + Vector3(0, 0.33, 0) * sc))
+		_:
+			out.append(_part_box(Vector3(0.32, 0.28, 0.32) * sc, Color(0.62, 0.45, 0.24), p + Vector3(0, 0.14, 0) * sc))
+	return out
 
 
 func make_visual(id: String, ghost := false) -> Node3D:
@@ -1859,22 +2278,24 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			door.add_child(_part_box(Vector3(0.08, 0.08, 0.16), Color(0.22, 0.22, 0.24), Vector3(0.62, 0.95, 0)))   # Griff
 			root.add_child(door)
 		"storage":
-			# offener Schuppen: Pfosten, Pultdach, Kisten, Holzstapel und Steinhaufen
-			var dark := col.darkened(0.3)
-			for px in [-0.45, 0.45]:
-				root.add_child(_part_box(Vector3(0.1, 1.5, 0.1), dark, Vector3(px, 0.75, -0.45)))
-				root.add_child(_part_box(Vector3(0.1, 1.2, 0.1), dark, Vector3(px, 0.6, 0.45)))
-			var roof := _part_box(Vector3(1.15, 0.08, 1.2), Color(0.55, 0.25, 0.15), Vector3(0, 1.38, 0))
-			roof.rotation.x = -0.25
-			root.add_child(roof)
-			root.add_child(_part_box(Vector3(0.45, 0.4, 0.45), col.lightened(0.1), Vector3(-0.22, 0.2, -0.2)))
-			root.add_child(_part_box(Vector3(0.35, 0.3, 0.35), col, Vector3(-0.22, 0.55, -0.2)))
-			for i in 3:
-				var lg := _part_cyl(0.08, 0.08, 0.5, Color(0.45, 0.3, 0.15), Vector3(0.25, 0.08 + i * 0.15, -0.25 + (i % 2) * 0.08))
-				lg.rotation.x = PI / 2
-				root.add_child(lg)
-			root.add_child(_part_box(Vector3(0.3, 0.22, 0.3), Color(0.5, 0.5, 0.52), Vector3(0.22, 0.11, 0.25)))
-			root.add_child(_part_box(Vector3(0.2, 0.15, 0.2), Color(0.55, 0.55, 0.57), Vector3(0.18, 0.3, 0.22)))
+			# Stufe 1: flache 2x2-Holzfläche (Ausbau und Ware setzt refresh_store)
+			for i in 6:
+				root.add_child(_part_box(Vector3(1.95, 0.06, 0.28), col.darkened(0.06 * (i % 2)), Vector3(0, 0.12, -0.83 + i * 0.333)))
+			for pz in [-0.8, 0.0, 0.8]:
+				root.add_child(_part_box(Vector3(1.95, 0.1, 0.14), col.darkened(0.35), Vector3(0, 0.05, pz)))
+		"ammo_depot":
+			# Bodenplatte des großen Munitionslagers (Gestell und Ware setzt refresh_store)
+			root.add_child(_part_box(Vector3(1.95, 0.1, 1.95), col.darkened(0.2), Vector3(0, 0.05, 0)))
+			if ghost:
+				for px in [-0.9, 0.9]:
+					root.add_child(_part_box(Vector3(0.1, 1.3, 1.9), col.darkened(0.3), Vector3(px, 0.65, 0)))
+		"ammo_box":
+			# offene Kiste
+			root.add_child(_part_box(Vector3(0.7, 0.06, 0.6), col.darkened(0.2), Vector3(0, 0.03, 0)))
+			for sz in [-0.28, 0.28]:
+				root.add_child(_part_box(Vector3(0.7, 0.42, 0.05), col, Vector3(0, 0.24, sz)))
+			for sx in [-0.33, 0.33]:
+				root.add_child(_part_box(Vector3(0.05, 0.42, 0.6), col.darkened(0.1), Vector3(sx, 0.24, 0)))
 		"pit_trap":
 			# Grube mit Pfählen, dünn mit Ästen abgedeckt
 			root.add_child(_part_box(Vector3(0.96, 0.04, 0.96), Color(0.1, 0.07, 0.05), Vector3(0, 0.02, 0)))
@@ -1942,7 +2363,7 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			root.add_child(ahead)
 		"rampart":
 			# dicke Wehrmauer: Steinlagen mit versetzten Fugen; Zinnen setzt _rebuild_rampart
-			for y in 6:
+			for y in 4:
 				var off := 0.25 if y % 2 == 0 else 0.0
 				for i in 4:
 					var x := -1.0 + off + i * 0.5
@@ -1953,8 +2374,8 @@ func make_visual(id: String, ghost := false) -> Node3D:
 					var shade := col.darkened(0.06 * ((i + y) % 3))
 					root.add_child(_part_box(Vector3(x1 - x0 - 0.03, 0.47, 1.0), shade, Vector3((x0 + x1) / 2, 0.25 + y * 0.5, 0)))
 					root.add_child(_part_box(Vector3(1.0, 0.47, x1 - x0 - 0.03), shade.darkened(0.04), Vector3(0, 0.25 + y * 0.5, (x0 + x1) / 2)))
-			root.add_child(_part_box(Vector3(0.97, 3.0, 0.97), col.darkened(0.35), Vector3(0, 1.5, 0)))   # Mörtel
-			root.add_child(_part_box(Vector3(1.0, 0.06, 1.0), col.lightened(0.08), Vector3(0, 2.98, 0)))   # Wehrgang
+			root.add_child(_part_box(Vector3(0.97, 2.0, 0.97), col.darkened(0.35), Vector3(0, 1.0, 0)))   # Mörtel
+			root.add_child(_part_box(Vector3(1.0, 0.06, 1.0), col.lightened(0.08), Vector3(0, 1.98, 0)))   # Wehrgang
 			if ghost:
 				_rampart_merlons(root, [Vector3i(0, 0, -1), Vector3i(0, 0, 1)], col)
 		"ladder":
@@ -2099,7 +2520,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 	s.id = id
 	s.hp = bp.hp
 	s.max_hp = bp.hp
-	s.position = Vector3(cell) + Vector3(0.5, 0, 0.5)
+	s.position = structure_center(id, cell)
 	var vis := make_visual(id)
 	for c in vis.get_children():
 		vis.remove_child(c)
@@ -2122,7 +2543,13 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		"crossbow_tower", "archer_tower":
 			box.size = Vector3(1.0, 2.28, 1.0)
 		"rampart":
-			box.size = Vector3(1, 3, 1)
+			box.size = Vector3(1, 2, 1)
+		"storage":
+			box.size = Vector3(2, 0.3, 2)
+		"ammo_depot":
+			box.size = Vector3(2, 1.3, 2)
+		"ammo_box":
+			box.size = Vector3(0.75, 0.5, 0.65)
 		"ladder":
 			box.size = Vector3(0.9, 1.0, 0.25)
 			s.collision_layer = 2   # man geht hindurch; klettern übernimmt der Spieler selbst
@@ -2164,8 +2591,21 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		light.omni_range = 7
 		light.position.y = 1.4
 		s.add_child(light)
-	if id == "storage":
-		s.add_to_group("storages")
+	if id in STORE_SLOTS:
+		s.inv = Inv.new(STORE_SLOTS[id])
+		s.add_to_group({"storage": "storages", "ammo_depot": "ammo_depots", "ammo_box": "ammo_boxes"}[id])
+		if id != "storage":
+			s.inv.allowed = AMMO_ITEMS
+		s.inv.changed.connect(refresh_store.bind(s))
+	if id == "ammo_box":
+		var t := turret_next_to(cell)
+		if t:
+			t.ammo_box = s
+			s.set_meta("turret", t)
+			var d: Vector3 = t.global_position - s.position
+			s.rotation.y = atan2(d.x, d.z)
+	if id in PLOTS:
+		plot_markers[id].visible = false
 	s.cells = _cells_for(id, cell)
 	if id == "ladder":
 		# an die Mauer lehnen und so hoch wie sie machen
@@ -2185,9 +2625,14 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		structures[c] = s
 	s.destroyed.connect(_on_structure_destroyed)
 	add_child(s)
+	if id in STORE_SLOTS:
+		refresh_store(s)
+	if id == "ladder":
+		s.set_meta("dir", ladder_info(cell).dir)
 	if id == "palisade":
 		_refresh_palisades(cell)
 	_refresh_ramparts(cell)
+	nav_cache.clear()
 
 
 # ---------------------------------------------------------------- Palisaden-Ecken
@@ -2291,8 +2736,11 @@ func _on_structure_destroyed(s: Node) -> void:
 			structures.erase(c)
 	if s.id == "palisade":
 		_refresh_palisades(s.cells[0])
-	if s.id == "rampart":
+	if s.id in ["rampart", "ladder"]:
 		_refresh_ramparts(s.cells[0])
+	if s.id in PLOTS and plot_markers.has(s.id):
+		plot_markers[s.id].visible = true
+	nav_cache.clear()
 
 
 # ---------------------------------------------------------------- Wehrmauer
@@ -2301,10 +2749,27 @@ func _is_rampart(cell: Vector3i) -> bool:
 	return n != null and is_instance_valid(n) and n.id == "rampart" and n.cells[0] == cell
 
 
+## Wehrmauer in der Nachbarsäule, deren Fuß höchstens 1 Block höher/tiefer liegt (oder null).
+func _rampart_near(c: Vector3i) -> Node:
+	for k in [0, -1, 1]:
+		if _is_rampart(c + Vector3i.UP * k):
+			return structures[c + Vector3i.UP * k]
+	return null
+
+
+func _ladder_below(c: Vector3i) -> bool:
+	for k in range(-2, 3):
+		var n = structures.get(c + Vector3i.UP * k)
+		if n != null and is_instance_valid(n) and n.id == "ladder":
+			return true
+	return false
+
+
 func _refresh_ramparts(cell: Vector3i) -> void:
 	for d in [Vector3i.ZERO] + PAL_DIRS:
-		if _is_rampart(cell + d):
-			_rebuild_rampart(structures[cell + d])
+		var r := _rampart_near(cell + d)
+		if r:
+			_rebuild_rampart(r)
 
 
 ## Zinnen nur an den Außenkanten: wo keine Wehrmauer anschließt. Mehrere Reihen
@@ -2316,8 +2781,8 @@ func _rebuild_rampart(s: Node) -> void:
 			ch.queue_free()
 	var open := []
 	for d in PAL_DIRS:
-		if not _is_rampart(s.cells[0] + d):
-			open.append(d)
+		if _rampart_near(s.cells[0] + d) == null and not _ladder_below(s.cells[0] + d):
+			open.append(d)   # an einer Leiter bleibt die Brüstung offen (Durchstieg)
 	_rampart_merlons(s, open, Game.BLUEPRINTS.rampart.color)
 	s._shade()
 
@@ -2328,9 +2793,9 @@ func _rampart_merlons(root: Node3D, open: Array, col: Color) -> void:
 		var along := Vector3(absf(dv.z), 0, absf(dv.x))
 		var edge := dv * 0.4
 		# niedrige Brüstung über die ganze Kante, darauf zwei Zinnen an den Ecken
-		var parts := [[along * 1.0 + Vector3(0, 0.35, 0) + Vector3(absf(dv.x), 0, absf(dv.z)) * 0.2, edge + Vector3(0, 3.17, 0)]]
+		var parts := [[along * 1.0 + Vector3(0, 0.35, 0) + Vector3(absf(dv.x), 0, absf(dv.z)) * 0.2, edge + Vector3(0, 2.17, 0)]]
 		for e in [-0.35, 0.35]:
-			parts.append([along * 0.3 + Vector3(0, 0.45, 0) + Vector3(absf(dv.x), 0, absf(dv.z)) * 0.2, edge + along * e + Vector3(0, 3.57, 0)])
+			parts.append([along * 0.3 + Vector3(0, 0.45, 0) + Vector3(absf(dv.x), 0, absf(dv.z)) * 0.2, edge + along * e + Vector3(0, 2.57, 0)])
 		for pt in parts:
 			var mi := _part_box(pt[0], col.lightened(0.04), pt[1])
 			mi.set_meta("merlon", true)

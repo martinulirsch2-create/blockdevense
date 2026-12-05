@@ -303,8 +303,8 @@ func _unhandled_input(e: InputEvent) -> void:
 	if Game.ui_open:
 		if e is InputEventKey and e.pressed and e.physical_keycode == KEY_ESCAPE:
 			hud.close_menus()
-		elif e.is_action_pressed("interact") and hud.bench_mode and hud.build_panel.visible:
-			hud.close_menus()   # E schließt die Werkbank wieder
+		elif e.is_action_pressed("interact") and ((hud.bench_mode and hud.build_panel.visible) or (hud.store_panel and hud.store_panel.visible) or (hud.workers_panel and hud.workers_panel.visible and hud.worker_sel != null)):
+			hud.close_menus()   # E schließt Werkbank, Lager und Arbeiter-Inventar wieder
 		return
 	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		rotate_y(-e.relative.x * SENS)
@@ -493,7 +493,11 @@ func _shoot() -> void:
 
 func _place() -> void:
 	if not ghost_ok:
-		if ghost.visible and world.in_safe_zone(ghost_cell):
+		if ghost.visible and ghost_id in world.PLOTS:
+			Game.notify("%s gibt es nur einmal – auf seinem festen Platz im Lager." % Game.BLUEPRINTS[ghost_id].name.get_slice(" (", 0) if world.plot_built(ghost_id) else "Das gehört auf seinen festen Platz im Lager (markiert am Boden).")
+		elif ghost.visible and ghost_id == "ammo_box":
+			Game.notify("Munitionskisten nur direkt neben ein Geschütz stellen.")
+		elif ghost.visible and world.in_safe_zone(ghost_cell):
 			Game.notify("Schutzzone am Lager: hier darf nichts gebaut werden.")
 		return
 	var cost: Dictionary = Game.BLUEPRINTS[ghost_id].cost
@@ -528,6 +532,19 @@ func _update_ghost() -> void:
 	ghost_cell = Vector3i(floori(p.x), floori(p.y), floori(p.z))
 	ghost.position = Vector3(ghost_cell) + Vector3(0.5, 0, 0.5)
 	ghost.rotation.y = build_rot * PI / 2
+	if ghost_id in world.PLOTS:
+		# Lager und Werkstätten: schnappen auf ihren festen Platz, wenn man in die Nähe zielt
+		var pc: Vector3i = world.plot_cell(ghost_id)
+		if Vector2(p.x - world.structure_center(ghost_id, pc).x, p.z - world.structure_center(ghost_id, pc).z).length() < 3.5:
+			ghost_cell = pc
+		ghost.position = world.structure_center(ghost_id, ghost_cell)
+	elif ghost_id == "ammo_box":
+		ghost_cell = world.snap_down(ghost_cell)
+		ghost.position = Vector3(ghost_cell) + Vector3(0.5, 0, 0.5)
+		var t = world.turret_next_to(ghost_cell)
+		if t:
+			var d: Vector3 = t.global_position - ghost.position
+			ghost.rotation.y = atan2(d.x, d.z)
 	if ghost_id == "ladder":
 		# Leiter schnappt an die Mauer: runter bis zum Boden, Rücken zur Mauer
 		ghost_cell = world.snap_ladder(ghost_cell)
