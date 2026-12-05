@@ -115,8 +115,16 @@ func _ready() -> void:
 	# 6) Händler: 6 Kacheln
 	main._spawn_merchant()
 	await get_tree().process_frame
-	p.hud.open_shop(main.get_node("Haendler"))
+	var hm: Node = main.get_node("Haendler")
+	hm.hud = p.hud
+	p.hud.open_shop(hm)
 	await _shot("shop_tiles", 0.5)
+	var names0: Array = hm.offers.map(func(o): return o.name)
+	hm.restock_t = 0.01
+	await get_tree().create_timer(0.2).timeout
+	var names1: Array = hm.offers.map(func(o): return o.name)
+	print("TEST restock: ", "OK" if names0 != names1 and names1.size() == 6 else "FAIL", " ", names0, " -> ", names1)
+	await _shot("shop_restocked", 0.3)
 	p.hud.close_menus()
 	p.global_position = Vector3(0.5, main.CAMP_H + 2.5, 7.5)
 	p.look_at(Vector3(-4.6, main.CAMP_H + 1.0, 2.2))

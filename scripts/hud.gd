@@ -440,7 +440,7 @@ func _map_worker_buttons() -> void:
 
 func _map_update_info() -> void:
 	if map_sel == null or not is_instance_valid(map_sel):
-		map_info.text = "Kaufe Arbeiter beim Gesindehändler am Lager."
+		map_info.text = "Kaufe Arbeiter beim Sklavenhändler am Lager."
 		return
 	var a: Dictionary = map_sel.area
 	var where := "frei um das Lager"
@@ -723,7 +723,7 @@ func _build_worker_rows() -> void:
 	workers_hint.text = "Klick auf einen Arbeiter: Beruf, Werte, Ausrüstung und Tasche · G / Esc: schließen"
 	var workers := get_tree().get_nodes_in_group("workers")
 	if workers.is_empty():
-		_label("Du hast noch keine Arbeiter. Der Gesindehändler am Lager verkauft welche.", 17, workers_list)
+		_label("Du hast noch keine Arbeiter. Der Sklavenhändler am Lager verkauft welche.", 17, workers_list)
 	# nach Beruf sortiert (ohne Arbeit zuletzt), innerhalb nach Name
 	var order := ["wood", "stone", "farm", "ballista", ""]
 	workers.sort_custom(func(a, b):
@@ -794,6 +794,7 @@ func _stat_icon(k: String) -> Control:
 	c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	c.draw.connect(func():
+		c.draw_set_transform(Vector2(0, 3))   # auf Höhe der Zahl daneben
 		match k:
 			"accuracy":
 				c.draw_circle(Vector2(10, 10), 8, Color(0.9, 0.25, 0.2))
@@ -1155,7 +1156,7 @@ func open_shop(m: Node) -> void:
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override("separation", 8)
 		shop_panel.add_child(v)
-		var title := _label("Gesindehändler – Arbeiter & Baupläne", 24, v)
+		var title := _label("Sklavenhändler – Arbeiter & Baupläne", 24, v)
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
 		shop_list = VBoxContainer.new()

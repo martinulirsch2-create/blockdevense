@@ -1,5 +1,5 @@
 extends StaticBody3D
-## Gesindehändler (verkauft Arbeiter) mit Marktstand, an Seiten und Rückseite verschalt. Erscheint, wenn der alte Mann alles
+## Sklavenhändler (verkauft Arbeiter) mit Marktstand, an Seiten und Rückseite verschalt. Erscheint, wenn der alte Mann alles
 ## gelehrt hat. Verkauft Arbeiter und Baupläne gegen Gold.
 
 const AnimUtil := preload("res://scripts/anim_util.gd")
@@ -15,10 +15,13 @@ const STAT_KEYS := ["accuracy", "speed", "wood", "stone", "farm"]
 const STAT_NAMES := {"accuracy": "Genauigkeit", "speed": "Geschwindigkeit", "wood": "Holz", "stone": "Stein", "farm": "Anbau"}
 const WOOD := Color(0.45, 0.3, 0.15)
 const OFFER_COUNT := 6
+const RESTOCK_TIME := 180.0   # alle 3 Minuten neue Arbeiter
 
 var offers: Array = []
 var lantern: OmniLight3D
 var t := 0.0
+var restock_t := RESTOCK_TIME
+var hud: Node   # HUD des Spielers, der zuletzt den Laden geöffnet hat
 
 
 ## Vorne (+Z) ist die Kundenseite mit der Theke, der Händler steht dahinter.
@@ -109,7 +112,7 @@ func _ready() -> void:
 	figure.add_child(_box(Vector3(0.5, 0.8, 0.05), Color(0.5, 0.1, 0.12), Vector3(0, 0.95, -0.22)))   # Umhang
 	figure.add_child(_sphere(0.08, Color(0.8, 0.65, 0.2), Vector3(0.22, 0.9, 0.12)))                 # Geldbeutel
 	var label := Label3D.new()
-	label.text = "Gesindehändler
+	label.text = "Sklavenhändler
 Knechte · Mägde · Baupläne"
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.font_size = 48
@@ -131,6 +134,20 @@ Knechte · Mägde · Baupläne"
 func _process(delta: float) -> void:
 	t += delta
 	lantern.light_energy = 1.1 + sin(t * 7.0) * 0.08 + sin(t * 2.3) * 0.06   # flackert
+	restock_t -= delta
+	if restock_t <= 0.0:
+		restock()
+
+
+## Alle Angebote durch neue Arbeiter ersetzen; ein offenes Fenster zeigt sie gleich.
+func restock() -> void:
+	restock_t = RESTOCK_TIME
+	offers.clear()
+	for i in OFFER_COUNT:
+		offers.append(make_offer())
+	if is_instance_valid(hud) and hud.shop_panel and hud.shop_panel.visible and hud.shop_merchant == self:
+		hud._refresh_shop()
+	Game.notify("Der Sklavenhändler hat neue Arbeiter im Angebot")
 
 
 ## Ein Arbeiter-Angebot mit zufälligen Werten (1-10), einer Stärke und Preis.
@@ -160,11 +177,12 @@ func _free_name() -> String:
 
 
 func get_prompt() -> String:
-	return "[E] Arbeiter beim Gesindehändler kaufen"
+	return "[E] Arbeiter beim Sklavenhändler kaufen"
 
 
 func interact(p: Node) -> void:
-	Game.say("Gesindehändler: Seid gegrüßt! Kräftige Knechte und fleißige Mägde, frisch angeworben – und ein paar feine Baupläne. Alles für gutes Gold.")
+	Game.say("Sklavenhändler: Seid gegrüßt! Kräftige Knechte und fleißige Mägde, frisch angeworben – und ein paar feine Baupläne. Alles für gutes Gold.")
+	hud = p.hud
 	p.hud.open_shop(self)
 
 

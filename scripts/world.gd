@@ -1842,7 +1842,7 @@ func _spawn_merchant() -> void:
 	add_child(m)
 	preload("res://scripts/fx.gd").burst(self, m.position + Vector3.UP, Color(0.8, 0.65, 0.4), 40, 3.0, 0.08)
 	Game.unlock_blueprint("storage")
-	Game.announce("Ein Gesindehändler hat am Lager seinen Stand aufgebaut – er verkauft Arbeiter!
+	Game.announce("Ein Sklavenhändler hat am Lager seinen Stand aufgebaut – er verkauft Arbeiter!
 Neuer Bauplan: Werkstofflager (fester Platz im Lager – dorthin bringen Arbeiter ihre Rohstoffe)")
 
 
