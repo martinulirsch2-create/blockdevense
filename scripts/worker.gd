@@ -13,8 +13,9 @@ extends CharacterBody3D
 const AnimUtil := preload("res://scripts/anim_util.gd")
 const FxLib := preload("res://scripts/fx.gd")
 const Inv := preload("res://scripts/inv.gd")
-const JOBS := ["", "wood", "stone", "farm", "fish", "cook", "ballista", "pitch"]
-const JOB_NAMES := {"": "ohne Arbeit", "wood": "Holzfäller", "stone": "Steinhauer", "farm": "Bauer", "fish": "Angler", "cook": "Koch", "ballista": "Schütze", "pitch": "Pechsammler"}
+const JOBS := ["", "wood", "stone", "farm", "fish", "cook", "ballista", "pitch", "warrior"]
+const JOB_NAMES := {"": "ohne Arbeit", "wood": "Holzfäller", "stone": "Steinhauer", "farm": "Bauer", "fish": "Angler", "cook": "Koch", "ballista": "Schütze", "pitch": "Pechsammler", "warrior": "Krieger"}
+const WARRIOR_AGGRO := 13.0   # so weit sieht ein Krieger Gegner (um sich und um den Spieler)
 const WORK_RADIUS := {"wood": 60.0, "stone": 70.0, "farm": 200.0, "ballista": 120.0, "fish": 200.0, "cook": 60.0, "pitch": 260.0}
 const PITCH_CARRY := 4   # so viel Pech passt in einen Eimer-Gang
 ## Werkzeuge, die zum Beruf passen (nur dann gibt es einen Werkzeugplatz)
@@ -26,7 +27,7 @@ const SEEDS := ["seed_wheat", "seed_potato", "seed_carrot"]
 const WorkPose := preload("res://scripts/work_pose.gd")
 
 var worker_name := "Arbeiter"
-var stats := {"accuracy": 5, "speed": 5, "wood": 5, "stone": 5, "farm": 5, "cook": 5, "fish": 5}
+var stats := {"accuracy": 5, "speed": 5, "wood": 5, "stone": 5, "farm": 5, "cook": 5, "fish": 5, "fight": 5}
 var job := ""
 var target: Node3D = null
 var manning: Node = null
@@ -96,7 +97,7 @@ func _train(stat: String, amount := 1.0) -> void:
 	if xp[stat] >= need:
 		xp[stat] -= need
 		stats[stat] += 1
-		Game.notify("%s wird besser: %s %d" % [worker_name, {"accuracy": "Genauigkeit", "speed": "Tempo", "wood": "Holz", "stone": "Stein", "farm": "Anbau", "fish": "Angeln", "cook": "Kochen"}.get(stat, stat), stats[stat]])
+		Game.notify("%s wird besser: %s %d" % [worker_name, {"accuracy": "Genauigkeit", "speed": "Tempo", "wood": "Holz", "stone": "Stein", "farm": "Anbau", "fish": "Angeln", "cook": "Kochen", "fight": "Kampf"}.get(stat, stat), stats[stat]])
 
 
 ## Hungrig? Essen holen: aus dem Lebensmittellager (das Nahrhafteste zuerst), sonst aus dem Vorrat am Feuer.
@@ -307,6 +308,8 @@ func activity() -> String:
 		return "flieht vor Gegnern!"
 	if fighting:
 		return "kämpft!"
+	if job == "warrior" and errand.is_empty():
+		return "folgt dir"
 	if not errand.is_empty():
 		if errand.get("kind") == "eat":
 			return "geht essen"
@@ -425,6 +428,8 @@ func set_job(j: String, quiet := false) -> void:
 		extra = " Ich brate am Ofen, was im Lebensmittellager liegt."
 	elif job == "ballista":
 		extra = " Leitern komme ich hoch; in Pausen fülle ich die Munitionskiste auf."
+	elif job == "warrior":
+		extra = " Ich folge dir und greife jeden Gegner in der Nähe an." + (" Gib mir ein Schwert und Rüstung!" if gear.weapon == "" else "")
 	Game.say("%s: Jawohl, ich bin jetzt %s.%s" % [worker_name, JOB_NAMES[job], extra])
 
 
@@ -465,6 +470,15 @@ func _physics_process(delta: float) -> void:
 		pose.aim = 0.0
 	var world := get_parent()
 	moving = false
+	if job == "warrior":
+		if errand.is_empty() and hunger < 30.0 and not fighting:
+			_want_food()
+		if errand.is_empty():
+			_warrior(delta)
+			move_and_slide()
+			AnimUtil.loop(anim, "walk" if moving else "idle", (1.0 + stats.speed * 0.05) * (1.25 if fighting else 1.0))
+			_update_pose(delta, moving)
+			return
 	if _defend(delta):
 		move_and_slide()
 		AnimUtil.loop(anim, "walk" if moving else "idle", (1.0 + stats.speed * 0.05) * (1.3 if fleeing else 1.0))
@@ -916,12 +930,12 @@ func _job_tool() -> String:
 ## Gegenstand aus dem Vorrat des Spielers anlegen (alter Gegenstand kommt zurück).
 ## Ausrüstungsplätze, die für seinen Beruf Sinn ergeben (Rüstung immer, Werkzeug nur wenn er eins braucht).
 func gear_slots() -> Array:
-	return ARMOR_SLOTS + (["tool"] if JOB_TOOLS.has(job) else [])
+	return ARMOR_SLOTS + (["tool"] if JOB_TOOLS.has(job) else []) + ["weapon"]
 
 
 func can_equip(id: String) -> bool:
 	var slot := Game.gear_slot(id)
-	if slot in ARMOR_SLOTS:
+	if slot in ARMOR_SLOTS or slot == "weapon":   # Schwert darf jeder tragen
 		return true
 	return slot == "tool" and id in JOB_TOOLS.get(job, [])
 
@@ -963,15 +977,66 @@ func cycle_gear(slot: String) -> String:
 	return gear[slot]
 
 
-## Mit Waffe wehrt sich der Arbeiter gegen Gegner in Reichweite.
+## Krieger: folgt dem Spieler; sieht er (oder der Spieler) einen Gegner, geht er drauf los.
+func _warrior(delta: float) -> void:
+	var pl: Node3D = get_parent().player
+	var foe: Node3D = null
+	var fd := INF
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.hp <= 0 or absf(e.global_position.y - global_position.y) > 4.0:
+			continue
+		var d := global_position.distance_to(e.global_position)
+		var dp: float = pl.global_position.distance_to(e.global_position) if pl else INF
+		if (d < WARRIOR_AGGRO or dp < WARRIOR_AGGRO * 0.8) and d < fd:
+			fd = d
+			foe = e
+	fleeing = false
+	if foe:
+		fighting = true
+		if _flat(foe.global_position) > 1.6:
+			_go(foe.global_position, 1.5, delta, 3.0)
+		rotation.y = lerp_angle(rotation.y, atan2(foe.global_position.x - global_position.x, foe.global_position.z - global_position.z), 10 * delta)
+		return
+	fighting = false
+	if pl == null:
+		return
+	var d := _flat(pl.global_position)
+	if d > 60.0:   # zu weit zurückgefallen: holt auf
+		global_position = pl.global_position + pl.global_transform.basis.z * 2.0 + Vector3.UP * 0.5
+		velocity = Vector3.ZERO
+		return
+	# Platz schräg hinter dem Spieler (mehrere Krieger stehen nebeneinander)
+	var n := 0
+	var me := 0
+	for w in get_tree().get_nodes_in_group("workers"):
+		if w.job == "warrior":
+			if w == self:
+				me = n
+			n += 1
+	var back: Vector3 = pl.global_transform.basis.z
+	back.y = 0
+	var side := back.cross(Vector3.UP).normalized()
+	var spot: Vector3 = pl.global_position + back.normalized() * 2.4 + side * (me - (n - 1) / 2.0) * 1.4
+	if _flat(spot) > 0.8:
+		_go(spot, 0.6, delta, 3.0)
+	else:
+		rotation.y = lerp_angle(rotation.y, pl.rotation.y, 4 * delta)
+
+
+## Mit Waffe wehrt sich der Arbeiter gegen Gegner in Reichweite (Krieger auch mit Fäusten).
+## Der Wert "Kampf" macht Schläge härter und schneller, er steigt mit jedem Treffer.
 func _fight(delta: float) -> void:
 	fight_cd -= delta
-	if gear.weapon == "" or fight_cd > 0.0:
+	if (gear.weapon == "" and job != "warrior") or fight_cd > 0.0:
 		return
+	var fight: int = stats.get("fight", 5)
 	for e in get_tree().get_nodes_in_group("enemies"):
 		if e.hp > 0 and e.global_position.distance_to(global_position) < 2.0:
-			fight_cd = 0.9
-			e.take_damage(20.0 if gear.weapon == "iron_sword" else 11.0)
+			fight_cd = 1.0 - fight * 0.04
+			var base := 20.0 if gear.weapon == "iron_sword" else (11.0 if gear.weapon == "sword" else 5.0)
+			e.take_damage(base * (0.7 + fight * 0.06))
+			_train("fight", 1.0)
+			Sfx.play("hit", e.global_position + Vector3.UP, -6.0)
 			FxLib.burst(e, e.global_position + Vector3.UP * 1.0, Color(0.9, 0.9, 0.85), 5, 1.5, 0.04)
 			if gear_vis and gear_vis.get_node_or_null("Sword"):
 				var sw: Node3D = gear_vis.get_node("Sword")
@@ -1003,11 +1068,14 @@ func _refresh_gear() -> void:
 	for a in _armor_parts:
 		a.queue_free()
 	_armor_parts.clear()
-	var metal := func(id: String) -> Color: return Color(0.8, 0.48, 0.25) if id.begins_with("copper") else Color(0.7, 0.72, 0.76)
+	var metal := func(id: String) -> Color: return Color(0.8, 0.48, 0.25) if id.begins_with("copper") else (Color(0.25, 0.24, 0.26) if id == "chief_helmet" else Color(0.7, 0.72, 0.76))
 	if gear.head != "":
 		var c: Color = metal.call(gear.head)
 		_bone_part("head", Vector3(0.3, 0.16, 0.32), c, Vector3(0, 0.2, 0.0))
 		_bone_part("head", Vector3(0.34, 0.03, 0.36), c.darkened(0.15), Vector3(0, 0.12, 0.0))
+		if gear.head == "chief_helmet":   # Hörner
+			for sx in [-1, 1]:
+				_bone_part("head", Vector3(0.05, 0.18, 0.05), Color(0.9, 0.85, 0.7), Vector3(sx * 0.18, 0.3, 0.0))
 	for n in get_children():
 		if n.has_meta("hat"):
 			n.visible = gear.head == ""   # Helm statt Mütze

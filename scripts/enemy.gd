@@ -609,6 +609,12 @@ func take_damage(amount: float, trap := false) -> void:
 		set_physics_process(false)
 		collision_layer = 0
 		Game.add_money(BOUNTY.get(kind, 2))
+		if kind == "chief" and guard:   # Burgherr besiegt: Häuptlingshelm und Kanonen-Bauplan
+			Game.add_item("chief_helmet", 1)
+			Game.unlock_blueprint("cannon")
+			Game.announce("Der Burgherr ist gefallen!\nHäuptlingshelm erbeutet · Bauplan: Kanone")
+			FxLib.burst(get_parent(), global_position + Vector3.UP * 2.0, Color(1, 0.8, 0.3), 50, 5.0, 0.09)
+			Sfx.ui("levelup", 0.0)
 		if kind == "skeleton":
 			Sfx.play("bones", global_position + Vector3.UP, 0.0)
 		elif kind in ["wolf", "rat", "spider", "wraith"]:

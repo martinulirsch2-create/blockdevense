@@ -24,6 +24,7 @@ const ITEM_NAMES := {
 	"copper_legs": "Kupferbeinschienen",
 	"copper_boots": "Kupferstiefel",
 	"iron_helmet": "Eisenhelm",
+	"chief_helmet": "Häuptlingshelm",
 	"iron_legs": "Eisenbeinschienen",
 	"iron_boots": "Eisenstiefel",
 	"axe": "Holzaxt",
@@ -75,7 +76,7 @@ const RESOURCES := ["wood", "stone", "stick", "pebble", "iron", "copper_ore", "d
 ## Ausrüstung für Arbeiter: welche Gegenstände in welchen Platz passen
 ## (4 Rüstungsplätze, ein Werkzeug, eine Waffe)
 const GEAR := {
-	"head": ["copper_helmet", "iron_helmet"],
+	"head": ["copper_helmet", "iron_helmet", "chief_helmet"],
 	"chest": ["fur_vest", "copper_armor", "armor"],
 	"legs": ["copper_legs", "iron_legs"],
 	"feet": ["fur_boots", "copper_boots", "iron_boots"],
@@ -85,7 +86,7 @@ const GEAR := {
 const GEAR_NAMES := {"head": "Kopf", "chest": "Brust", "legs": "Beine", "feet": "Füße", "tool": "Werkzeug", "weapon": "Waffe"}
 ## Schutz je Rüstungsteil (Anteil weniger Schaden, wird addiert)
 const ARMOR_VALUE := {"fur_vest": 0.07, "fur_boots": 0.02, "copper_helmet": 0.06, "copper_armor": 0.12, "copper_legs": 0.09, "copper_boots": 0.03,
-	"iron_helmet": 0.09, "armor": 0.17, "iron_legs": 0.12, "iron_boots": 0.05}
+	"iron_helmet": 0.09, "armor": 0.17, "iron_legs": 0.12, "iron_boots": 0.05, "chief_helmet": 0.16}
 
 
 ## Passt der Gegenstand in einen Ausrüstungsplatz? Gibt den Platz zurück (oder "").
@@ -106,7 +107,7 @@ const BLUEPRINTS := {
 	"dirt_block": {"name": "Erdblock", "cat": "Blöcke", "cost": {"dirt": 2}, "hp": 45.0, "color": Color(0.45, 0.32, 0.2)},
 	"stone_block": {"name": "Steinblock", "cat": "Blöcke", "cost": {"stone": 2}, "hp": 220.0, "color": Color(0.5, 0.5, 0.52)},
 	"palisade": {"name": "Holzpalisade", "cat": "Verteidigung", "cost": {"wood": 4}, "hp": 150.0, "color": Color(0.45, 0.3, 0.15)},
-	"spikes": {"name": "Spitzpfähle", "cat": "Verteidigung", "cost": {"wood": 3}, "hp": 60.0, "color": Color(0.5, 0.35, 0.18)},
+	"spikes": {"name": "Spitzpfahl (schräg gerammt, Kiesel halten ihn)", "cat": "Verteidigung", "cost": {"stick": 1, "pebble": 3}, "hp": 60.0, "color": Color(0.5, 0.35, 0.18)},
 	"stone_wall": {"name": "Steinmauer", "cat": "Verteidigung", "cost": {"stone": 6}, "hp": 650.0, "color": Color(0.52, 0.52, 0.54)},
 	"rampart": {"name": "Wehrmauer (dick, begehbar, Zinnen)", "cat": "Verteidigung", "cost": {"stone": 12}, "hp": 1400.0, "color": Color(0.56, 0.56, 0.58)},
 	"ladder": {"name": "Leiter (dockt an Mauern an)", "cat": "Verteidigung", "cost": {"wood": 2, "stick": 4}, "hp": 60.0, "color": Color(0.55, 0.38, 0.2)},

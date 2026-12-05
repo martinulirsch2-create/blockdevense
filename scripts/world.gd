@@ -603,7 +603,7 @@ func _plan_ruins() -> void:
 	var cave_loot := [
 		{"blueprint": "ballista,crossbow_tower", "loot": {"iron": 10, "gold": 90, "stone": 30}, "supply": {"wood": 25, "stone": 25, "arrow": 20, "bread": 4}},
 		{"blueprint": "armor,catapult", "loot": {"iron": 14, "gold": 140, "copper_bar": 6}, "supply": {"wood": 30, "stone": 30, "arrow": 25, "cooked_meat": 5}},
-		{"blueprint": "iron_sword,cannon", "loot": {"iron": 20, "gold": 220, "stone": 40}, "supply": {"wood": 35, "stone": 35, "fire_arrow": 15, "cooked_meat": 6}},
+		{"blueprint": "iron_sword", "loot": {"iron": 20, "gold": 220, "stone": 40}, "supply": {"wood": 35, "stone": 35, "fire_arrow": 15, "cooked_meat": 6}},
 	]
 	for c in cave_loot:
 		var spot := _free_spot(100.0, 172.0, 40.0)
@@ -2857,7 +2857,7 @@ func spawn_worker(wname: String, wstats: Dictionary, quiet := false) -> Node:
 	w.set_script(WorkerScript)
 	w.worker_name = wname
 	w.stats = wstats.duplicate()
-	for k in ["accuracy", "speed", "wood", "stone", "farm", "cook", "fish"]:
+	for k in ["accuracy", "speed", "wood", "stone", "farm", "cook", "fish", "fight"]:
 		if not w.stats.has(k):
 			w.stats[k] = randi_range(2, 5)
 	w.idle_spot = free_idle_spot()
@@ -3418,13 +3418,30 @@ func make_visual(id: String, ghost := false) -> Node3D:
 				for pz in [-0.25, 0.25]:
 					root.add_child(_part_cyl(0.0, 0.05, 0.35, Color(0.55, 0.42, 0.25), Vector3(px, 0.17, pz)))
 		"spikes":
-			for i in 6:
-				var row := -1.0 if i % 2 == 0 else 1.0
-				var s := _part_cyl(0.0, 0.06, 0.85, col, Vector3(-0.32 + (i / 2) * 0.32, 0.32, row * 0.12))
-				s.rotation.x = 0.5 * row
-				s.rotation.z = 0.12 * (i % 3 - 1)
-				root.add_child(s)
-			root.add_child(_part_box(Vector3(1.0, 0.1, 0.15), col.darkened(0.3), Vector3(0, 0.08, 0)))
+			# ein angespitzter Stock, schräg in den Boden gerammt, Kieselsteine halten ihn
+			var stake := Node3D.new()
+			stake.name = "Stake"
+			stake.position = Vector3(0, 0, 0.18)
+			stake.rotation.x = -0.62   # Spitze zeigt nach vorn (-z, zum Gegner)
+			root.add_child(stake)
+			var lower := _part_cyl(0.065, 0.075, 0.55, col, Vector3(0, 0.2, 0))
+			lower.name = "Lower"
+			stake.add_child(lower)
+			var upper := _part_cyl(0.0, 0.065, 0.6, col.lightened(0.12), Vector3(0, 0.775, 0))
+			upper.name = "Upper"
+			stake.add_child(upper)
+			var fallen := _part_cyl(0.0, 0.065, 0.6, col.darkened(0.15), Vector3(0.28, 0.07, -0.2))
+			fallen.name = "Fallen"
+			fallen.rotation = Vector3(0, 0.7, PI / 2)
+			fallen.visible = false
+			root.add_child(fallen)
+			for i in 7:   # Kieselsteine rund um den Fuß
+				var a := TAU * i / 7.0 + 0.3
+				var r := 0.17 + 0.05 * (i % 3)
+				var sz := 0.08 + 0.025 * ((i * 5) % 3)
+				var pb := _part_box(Vector3(sz * 1.2, sz * 0.8, sz), Color(0.55, 0.55, 0.53).darkened(0.08 * (i % 3)), Vector3(cos(a) * r, sz * 0.35, 0.18 + sin(a) * r))
+				pb.rotation.y = a * 1.7
+				root.add_child(pb)
 		"workbench":
 			root.add_child(_part_box(Vector3(1.0, 0.12, 0.7), col, Vector3(0, 0.82, 0)))
 			for lx in [-0.42, 0.42]:

@@ -190,16 +190,37 @@ func _make_hotbar() -> void:
 	for i in Game.HOTBAR_SIZE:
 		var slot := PanelContainer.new()
 		slot.custom_minimum_size = Vector2(78, 60)
-		var l := Label.new()
-		l.add_theme_font_size_override("font_size", 12)
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD
-		l.custom_minimum_size.x = 70
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		slot.add_child(l)
+		var idx: int = i
+		# Symbol statt Text: Nummer oben links, Anzahl unten rechts, Name als Tooltip
+		var inner := Control.new()
+		inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot.add_child(inner)
+		var icon := Control.new()
+		icon.name = "Icon"
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_place(icon, Control.PRESET_CENTER, -24, -24, 24, 24)
+		icon.draw.connect(func():
+			if Game.hotbar[idx] != "":
+				_draw_icon(icon, Game.hotbar[idx]))
+		inner.add_child(icon)
+		var num := Label.new()
+		num.text = str(i + 1)
+		num.add_theme_font_size_override("font_size", 11)
+		num.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
+		num.position = Vector2(-2, -8)
+		num.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		inner.add_child(num)
+		var cnt := Label.new()
+		cnt.name = "Count"
+		cnt.add_theme_font_size_override("font_size", 13)
+		cnt.add_theme_constant_override("outline_size", 4)
+		cnt.add_theme_color_override("font_outline_color", Color.BLACK)
+		cnt.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_place(cnt, Control.PRESET_BOTTOM_RIGHT, -40, -16, 4, 6)
+		cnt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		inner.add_child(cnt)
 		box.add_child(slot)
 		hotbar_slots.append(slot)
-		var idx: int = i
 		slot.gui_input.connect(func(ev):
 			# Shift+Linksklick: zurück ins Inventar
 			if Game.ui_open and ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT and ev.shift_pressed:
@@ -802,9 +823,9 @@ func _draw_map() -> void:
 
 
 # ------------------------------------------------------------ Arbeiterübersicht (G)
-const JOB_BUTTONS := [["", "Keine"], ["wood", "Holz"], ["stone", "Stein"], ["farm", "Bauer"], ["fish", "Angler"], ["cook", "Koch"], ["ballista", "Schütze"], ["pitch", "Pech"]]
-const STAT_SHORT := {"accuracy": "Gen", "speed": "Tem", "wood": "Hol", "stone": "Ste", "farm": "Anb", "fish": "Ang", "cook": "Koc"}
-const STAT_LONG := {"accuracy": "Genauigkeit", "speed": "Tempo", "wood": "Holz", "stone": "Stein", "farm": "Anbau", "fish": "Angeln", "cook": "Kochen"}
+const JOB_BUTTONS := [["", "Keine"], ["wood", "Holz"], ["stone", "Stein"], ["farm", "Bauer"], ["fish", "Angler"], ["cook", "Koch"], ["ballista", "Schütze"], ["pitch", "Pech"], ["warrior", "Krieger"]]
+const STAT_SHORT := {"accuracy": "Gen", "speed": "Tem", "wood": "Hol", "stone": "Ste", "farm": "Anb", "fish": "Ang", "cook": "Koc", "fight": "Kpf"}
+const STAT_LONG := {"accuracy": "Genauigkeit", "speed": "Tempo", "wood": "Holz", "stone": "Stein", "farm": "Anbau", "fish": "Angeln", "cook": "Kochen", "fight": "Kampf"}
 var workers_panel: PanelContainer
 var workers_list: VBoxContainer
 var workers_summary: Label
@@ -1663,10 +1684,13 @@ func _draw_icon(c: Control, id: String) -> void:
 			for x in [8, 20, 32]:
 				c.draw_colored_polygon(PackedVector2Array([Vector2(x, 46), Vector2(x, 12), Vector2(x + 4, 4), Vector2(x + 8, 12), Vector2(x + 8, 46)]), col if x != 20 else dark)
 			c.draw_line(Vector2(4, 30), Vector2(44, 30), Color(0.3, 0.2, 0.1), 3)
-		"spikes":
-			c.draw_line(Vector2(4, 44), Vector2(44, 44), Color(0.35, 0.25, 0.12), 4)
-			for x in [8, 20, 32]:
-				c.draw_colored_polygon(PackedVector2Array([Vector2(x, 44), Vector2(x + 4, 12), Vector2(x + 8, 44)]), col)
+		"spikes":   # schräger Spitzpfahl mit Kieseln am Fuß
+			c.draw_line(Vector2(18, 42), Vector2(38, 8), col.darkened(0.4), 7)
+			c.draw_line(Vector2(18, 42), Vector2(38, 8), col, 4)
+			c.draw_colored_polygon(PackedVector2Array([Vector2(35, 12), Vector2(42, 2), Vector2(40, 14)]), col.lightened(0.2))
+			for pb in [Vector2(10, 42), Vector2(17, 45), Vector2(26, 43), Vector2(33, 45), Vector2(22, 38)]:
+				c.draw_circle(pb, 4, Color(0.58, 0.58, 0.56))
+				c.draw_circle(pb - Vector2(1, 1), 2, Color(0.72, 0.72, 0.7))
 		"torch":
 			c.draw_line(Vector2(24, 46), Vector2(24, 18), Color(0.42, 0.28, 0.14), 5)
 			c.draw_circle(Vector2(24, 14), 8, Color(1, 0.55, 0.1))
@@ -1688,6 +1712,13 @@ func _draw_icon(c: Control, id: String) -> void:
 			c.draw_colored_polygon(PackedVector2Array([Vector2(42, 4), Vector2(34, 8), Vector2(40, 14)]), Color(0.55, 0.55, 0.57))
 			c.draw_line(Vector2(6, 42), Vector2(12, 42), Color(0.9, 0.9, 0.9), 3)
 			c.draw_line(Vector2(6, 42), Vector2(6, 36), Color(0.9, 0.9, 0.9), 3)
+		"chief_helmet":
+			var m := Color(0.3, 0.29, 0.32)
+			c.draw_line(Vector2(10, 28), Vector2(2, 8), Color(0.92, 0.87, 0.72), 5)   # Hörner
+			c.draw_line(Vector2(38, 28), Vector2(46, 8), Color(0.92, 0.87, 0.72), 5)
+			c.draw_arc(Vector2(24, 30), 16, PI, TAU, 20, m, 12)
+			c.draw_rect(Rect2(6, 28, 36, 6), Color(0.65, 0.12, 0.08))
+			c.draw_line(Vector2(24, 12), Vector2(24, 26), Color(0.75, 0.6, 0.25), 3)
 		"copper_helmet", "iron_helmet":
 			var m := _metal(id)
 			c.draw_arc(Vector2(24, 30), 16, PI, TAU, 20, m, 12)
@@ -1930,11 +1961,11 @@ func _refresh() -> void:
 		var id: String = Game.hotbar[i]
 		var sel := i == Game.selected
 		slot.add_theme_stylebox_override("panel", _style(Color(0.12, 0.1, 0.08, 0.8), Color(1, 0.85, 0.4) if sel else Color(0.3, 0.25, 0.18)))
-		var l: Label = slot.get_child(0)
-		var txt := "%d\n" % (i + 1)
-		if id != "":
-			txt += Game.slot_name(id)
-		l.text = txt
+		var inner: Control = slot.get_child(0)
+		var cnt: Label = inner.get_node("Count")
+		cnt.text = "" if id == "" or id == "axe" or id in Game.TOOLS or Game.BLUEPRINTS.has(id) else str(Game.count(id))
+		slot.tooltip_text = "" if id == "" else Game.slot_name(id).replace("\n", " ")
+		inner.get_node("Icon").queue_redraw()
 	if inv_panel.visible:
 		_refresh_inventory()
 	if build_panel.visible:

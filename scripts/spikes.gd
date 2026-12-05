@@ -15,7 +15,34 @@ static func _stakes(root: Node) -> Array:
 
 
 ## Pfähle passend zum Zustand (1 = heil, 0 = kaputt) abknicken oder wieder aufstellen.
+## Ein einzelner Stock ("Stake") hat drei Stufen: heil · angeknackst und schiefer · abgebrochen
+## (die Spitze liegt daneben). Jeder Stufenwechsel splittert sichtbar.
 static func update_phase(root: Node3D, frac: float) -> void:
+	var stake: Node3D = root.find_child("Stake", true, false)
+	if stake:
+		var stage := 2 if frac > 0.66 else (1 if frac > 0.33 else 0)
+		if not stake.has_meta("orig"):
+			stake.set_meta("orig", stake.transform)
+		if stake.get_meta("stage", 2) == stage:
+			return
+		var worse: bool = stage < stake.get_meta("stage", 2)
+		stake.set_meta("stage", stage)
+		var t: Transform3D = stake.get_meta("orig")
+		stake.transform = t
+		if stage <= 1:
+			stake.rotation.x -= 0.3   # vom Druck weiter umgebogen
+			stake.rotation.z = 0.15
+		var upper: Node3D = stake.find_child("Upper", true, false)
+		var fallen: Node3D = root.find_child("Fallen", true, false)
+		if upper:
+			upper.visible = stage > 0
+		if fallen:
+			fallen.visible = stage == 0
+		if worse and root.is_inside_tree():
+			var tip := stake.global_position + stake.global_transform.basis.y * 0.6
+			FxLib.burst(root.get_parent(), tip, WOOD, 14 if stage == 0 else 9, 3.0, 0.06)
+			Sfx.play("chop", tip, -10.0, 0.2, 0.05)
+		return
 	var st := _stakes(root)
 	var keep := ceili(clampf(frac, 0.0, 1.0) * st.size() - 0.001)
 	for i in st.size():
