@@ -92,6 +92,8 @@ func setup(k: String, the_player: Node3D) -> void:
 	hp = s.hp
 	speed = s.speed * randf_range(0.9, 1.1)
 	damage = s.damage
+	if k == "wolf" and randf() < 0.4:   # Wolfsrudel kündigt sich an
+		Sfx.get_tree().create_timer(randf_range(0.5, 4.0)).timeout.connect(func(): if is_instance_valid(self) and hp > 0: Sfx.play("howl", global_position + Vector3.UP, 0.0, 0.1, 2.0))
 	if s.get("ram", false):
 		_make_ram(s)
 	else:
@@ -166,6 +168,7 @@ func _update_cloak(delta: float, target: Node3D) -> void:
 	elif cloak_cd <= 0.0 and target and global_position.distance_to(target.global_position) < 22.0:
 		cloak_t = CLOAK_TIME
 		cloak_cd = randf_range(9.0, 14.0)
+		Sfx.play("whisper", global_position + Vector3.UP, -2.0)
 		preload("res://scripts/fx.gd").burst(get_parent(), global_position + Vector3.UP * 1.2, Color(0.5, 0.95, 0.85), 14, 2.0, 0.05)
 	var want := CLOAK_ALPHA if cloak_t > 0.0 else 1.0
 	# Vorwarnung: kurz vor dem Verschwinden und vor dem Auftauchen flimmert er
@@ -397,6 +400,7 @@ func _cast(target: Node3D) -> void:
 	if kind == "orc_archer":
 		_shoot_arrow(target)
 		return
+	Sfx.play("magic", global_position + Vector3.UP * 1.5, -4.0)
 	await get_tree().create_timer(0.35).timeout
 	if hp <= 0 or not is_instance_valid(target):
 		return
@@ -413,6 +417,7 @@ func _shoot_arrow(target: Node3D) -> void:
 	await get_tree().create_timer(0.72).timeout
 	if hp <= 0 or not is_instance_valid(target):
 		return
+	Sfx.play("bow", global_position + Vector3.UP, -5.0)
 	var fwd := global_transform.basis.z
 	var from := global_position + Vector3.UP * 1.0 + fwd * 0.7
 	var to := target.global_position + Vector3.UP * 1.1
@@ -508,14 +513,26 @@ func _shatter() -> void:
 		get_tree().create_timer(40.0).timeout.connect(piece.queue_free)
 
 
+const VOICE := {"orc": "grunt", "orc_archer": "grunt", "dwarf": "grunt", "chief": "roar", "troll": "roar", "wolf": "growl", "spider": "hiss", "rat": "squeak", "wraith": "whisper", "skeleton": "bones"}
+
+
+## Stimme beim Angriff (nicht jedes Mal, damit es nicht nervt).
+func _voice(chance := 0.5) -> void:
+	if VOICE.has(kind) and randf() < chance:
+		Sfx.play(VOICE[kind], global_position + Vector3.UP, -4.0, 0.12, 0.6)
+
+
 func _attack(target: Node) -> void:
 	if STATS[kind].get("ram", false):
 		_ram_hit(target)
 		return
 	AnimUtil.once(anim, "attack")
+	_voice()
+	Sfx.play("swing", global_position + Vector3.UP, -10.0, 0.15)
 	await get_tree().create_timer(0.3).timeout   # Treffer, wenn die Waffe unten ist
 	if hp > 0 and is_instance_valid(target) and target.has_method("take_damage"):
 		if target.global_position.distance_to(global_position) < 3.6:   # auch Schützen auf Geschützen
+			Sfx.play("hit_wood" if target.is_in_group("structures") else "hit", target.global_position + Vector3.UP, -6.0, 0.1, 0.15)
 			if target.is_in_group("player"):
 				target.take_damage(damage, global_position)
 				if kind == "troll":   # Keulenschlag schleudert weit weg
@@ -553,6 +570,8 @@ func take_damage(amount: float) -> void:
 	_update_label()
 	if amount >= 1.0:   # Spitzpfähle ticken in kleinen Schritten: keine Effekte
 		var chest: Vector3 = global_position + Vector3.UP * STATS[kind].height * 0.6
+		if hp > 0 and randf() < 0.35:
+			_voice(1.0)
 		FxLib.flash(model)
 		FxLib.burst(self, chest, STATS[kind].get("blood", Color(0.45, 0.03, 0.02)), 16 if hp > 0 else 40, 3.5 if hp > 0 else 5.0)
 		_damage_number(amount, chest)
@@ -573,6 +592,12 @@ func take_damage(amount: float) -> void:
 	if hp <= 0:
 		set_physics_process(false)
 		collision_layer = 0
+		if kind == "skeleton":
+			Sfx.play("bones", global_position + Vector3.UP, 0.0)
+		elif kind in ["wolf", "rat", "spider", "wraith"]:
+			Sfx.play(VOICE[kind], global_position + Vector3.UP, 0.0, 0.25, 0.0)
+		else:
+			Sfx.play("die", global_position + Vector3.UP, -2.0, 0.1 if kind != "troll" and kind != "chief" else 0.0, 0.1)
 		if anim:
 			anim.stop()
 		killed.emit(self)
@@ -692,6 +717,7 @@ func _ram_hit(target: Node) -> void:
 		model.position.z = 0.0
 		return
 	var tip := global_position + global_basis * Vector3(RAM_X, RAM_Y, 2.4)
+	Sfx.play("ram", tip, 2.0, 0.05, 0.2)
 	if target.is_in_group("structures"):
 		target.take_damage(damage * 10.0)   # Rammbock: Mauern und Tore zerbrechen schnell
 		FxLib.burst(get_parent(), tip, Color(0.55, 0.45, 0.3), 24, 4.0, 0.09)
@@ -711,6 +737,7 @@ func _ram_hit(target: Node) -> void:
 ## Der Stamm splittert, die beiden Träger ziehen ihre Keulen und kämpfen weiter.
 func _break_ram(tip: Vector3) -> void:
 	ram_broken = true
+	Sfx.play("break", tip, 2.0)
 	var wood := StandardMaterial3D.new()
 	wood.albedo_color = Color(0.42, 0.28, 0.14)
 	var world := get_parent()
@@ -811,6 +838,7 @@ func _path_goal(delta: float, target: Node3D, reach: float) -> Vector3:
 const WINDUP := 0.7
 func _fire(target: Node3D) -> void:
 	AnimUtil.once(anim, "cast")
+	Sfx.play("roar", global_position + Vector3.UP * 3.0, 2.0, 0.05)
 	# Vorwarnung: die Stabspitze glüht auf, bevor der Feuerball kommt
 	var glow := OmniLight3D.new()
 	glow.light_color = Color(1, 0.5, 0.1)

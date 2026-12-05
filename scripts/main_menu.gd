@@ -11,6 +11,7 @@ var bg_tex: GradientTexture2D
 func _ready() -> void:
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	Sfx.set_mood("day")
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	var grad := Gradient.new()
 	grad.set_color(0, Color(0.32, 0.5, 0.72))

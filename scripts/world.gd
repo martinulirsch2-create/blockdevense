@@ -2276,6 +2276,7 @@ func _make_camp() -> void:
 	var fire: Node3D = load("res://assets/models/campfire.glb").instantiate()
 	fire.name = "Campfire"
 	camp.add_child(fire)
+	Sfx.loop(fire, "fire_loop", -6.0, 3.0)
 	var fire_body := StaticBody3D.new()
 	var fcs := CollisionShape3D.new()
 	var cyl := CylinderShape3D.new()
@@ -3473,6 +3474,8 @@ func _process(delta: float) -> void:
 		fire_light.light_energy = 2.3 + sin(t * 11.0) * 0.25 + sin(t * 23.0) * 0.15
 	_advance_time(delta)
 	_update_weather(delta)
+	if int(t * 2.0) != int((t - delta) * 2.0):   # Musik passend zur Lage (halbe Sekunde reicht)
+		Sfx.set_mood("battle" if wave_alive > 0 else ("night" if is_night else "day"))
 	_update_waves(delta)
 	_swim_fish(delta)
 	animal_t -= delta
@@ -3624,6 +3627,7 @@ func _start_wave() -> void:
 	var boss := wave % 5 == 0
 	Game.announce("Mitternacht! Die %s greift das Lager an!%s" % [wave_name(wave), "
 Ein ORK-HÄUPTLING führt sie an!" if boss else ""])
+	Sfx.ui("horn", -2.0)
 	var a0 := next_angle()
 	next_wave_angle = -1.0
 	Game.wave_dir = Vector3.INF
@@ -3656,6 +3660,7 @@ func _ring_bell() -> void:
 	var dn: String = DIR_NAMES[int(round(deg / 45.0)) % 8]
 	Game.announce("Die Glocke läutet!
 Die %s kommt um Mitternacht aus dem %s." % [wave_name(wave + 1), dn])
+	Sfx.ui("bell", -4.0)
 	for t in towers:
 		var b: Node3D = t.get_node_or_null("Bell")
 		if b:
@@ -3670,6 +3675,7 @@ func _on_wave_enemy_killed(_e: Node) -> void:
 	if wave_alive <= 0 and not game_over:
 		var gold := 20 + wave * 10
 		Game.add_money(gold)
+		Sfx.ui("victory", -3.0)
 		Game.announce("%s abgewehrt! +%d Gold" % [wave_name(wave), gold])
 
 

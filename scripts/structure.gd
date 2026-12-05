@@ -129,7 +129,10 @@ func take_damage(amount: float) -> void:
 		return
 	hp -= amount
 	_shade()
+	if amount >= 1.0:
+		Sfx.play("hit_wood", global_position + Vector3.UP * 0.8, -6.0, 0.12, 0.2)
 	if hp <= 0:
+		Sfx.play("break", global_position + Vector3.UP * 0.8, 0.0)
 		if inv != null:   # Inhalt fällt nicht weg: kommt zum Spieler zurück
 			for k in inv.contents():
 				Game.add_item(k, inv.contents()[k])

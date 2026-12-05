@@ -32,6 +32,21 @@ func _ready() -> void:
 		else:
 			Game.notify("Speichern geht gerade nicht.")))
 	col.add_child(UI.button("Spiel verlassen", _leave))
+	# Lautstärke: Musik, Geräusche, Umgebung (wird gespeichert)
+	var vol := GridContainer.new()
+	vol.columns = 2
+	vol.add_theme_constant_override("h_separation", 12)
+	for b in [["Music", "Musik"], ["SFX", "Geräusche"], ["Ambience", "Umgebung"]]:
+		vol.add_child(UI.label(b[1], 18, Color(0.95, 0.8, 0.6)))
+		var sl := HSlider.new()
+		sl.custom_minimum_size = Vector2(220, 24)
+		sl.min_value = 0.0
+		sl.max_value = 1.0
+		sl.step = 0.05
+		sl.value = Sfx.volumes[b[0]]
+		sl.value_changed.connect(func(v): Sfx.set_volume(b[0], v))
+		vol.add_child(sl)
+	col.add_child(vol)
 	var cheat := UI.button("Alles freischalten + 10000 Gold + 100 von allem", _unlock_all)
 	cheat.add_theme_font_size_override("font_size", 18)
 	col.add_child(cheat)

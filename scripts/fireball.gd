@@ -125,6 +125,8 @@ func setup(from: Vector3, to: Vector3, speed: float, dmg: float) -> void:
 	light.light_energy = 2.5
 	add_child(light)
 	body_entered.connect(_on_body)
+	Sfx.play("fire_whoosh", from, 0.0)
+	Sfx.loop(self, "fire_loop", -2.0, 5.0)
 
 
 func _physics_process(delta: float) -> void:
@@ -155,6 +157,10 @@ func _explode() -> void:
 	done = true
 	set_deferred("monitoring", false)
 	var at := global_position
+	Sfx.play("explosion", at, 4.0, 0.06, 0.0)
+	for c in get_children():
+		if c is AudioStreamPlayer3D:
+			c.stop()
 	# Schaden im Umkreis: Spieler, Bewohner, Arbeiter, Bauwerke (halb)
 	for g in ["player", "inhabitants", "workers", "structures"]:
 		for n in get_tree().get_nodes_in_group(g):

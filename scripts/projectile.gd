@@ -104,6 +104,12 @@ func _on_body(b: Node) -> void:
 	while n and not n.has_method("take_damage"):
 		n = n.get_parent()
 	if n and n != self:
+		if n.is_in_group("structures"):
+			Sfx.play("hit_wood", global_position, -6.0, 0.1, 0.1)
+		elif color.b > 0.6 and color.r > 0.5:
+			Sfx.play("magic_hit", global_position, -4.0, 0.1, 0.1)
+		else:
+			Sfx.play("arrow_hit", global_position, -4.0, 0.1, 0.05)
 		if not hit_enemies or n.is_in_group("enemies") or n.is_in_group("animals"):   # Pfeile verletzen nur Gegner (und Wild)
 			if n.is_in_group("player"):
 				n.take_damage(damage, global_position - velocity)
@@ -126,6 +132,7 @@ func _is_headshot(e: Node) -> bool:
 
 ## Einschlag mit Flächenschaden: alle Gegner im Radius, nach außen schwächer.
 func _explode() -> void:
+	Sfx.play("explosion", global_position, 0.0, 0.1, 0.05)
 	for e in get_tree().get_nodes_in_group("enemies"):
 		var d: float = e.global_position.distance_to(global_position)
 		if d < splash + 0.8 and e.hp > 0:

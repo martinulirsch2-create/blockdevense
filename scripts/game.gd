@@ -220,6 +220,7 @@ func add_xp(id: String, amount := 1.0) -> void:
 		skill_lv[id] = lv
 		notify("%s: Stufe %d" % [SKILLS[id].name, lv])
 		skill_up.emit(id, lv)
+		Sfx.ui("levelup", -4.0)
 	skill_xp[id] = xp
 
 
@@ -291,6 +292,8 @@ func count(id: String) -> int:
 func add_item(id: String, amount: int = 1) -> void:
 	inventory[id] = count(id) + amount
 	inventory_changed.emit()
+	if amount > 0:
+		Sfx.ui("pickup", -14.0)
 
 
 ## Inventar ordnen: Werkzeuge, Ausrüstung, Rohstoffe, Essen, Saatgut, Rest – je nach Name.
@@ -400,6 +403,8 @@ func cost_text(req: Dictionary) -> String:
 func add_money(amount: int) -> void:
 	money += amount
 	inventory_changed.emit()
+	if amount > 0:
+		Sfx.ui("coin", -6.0)
 
 
 # ------------------------------------------------------------ Werkzeug & Hotbar

@@ -287,6 +287,7 @@ func fire(dir: Vector3) -> bool:
 
 
 func _recoil() -> void:
+	Sfx.play(id if id in ["catapult", "cannon"] else ("bow" if id == "archer_tower" else "ballista"), global_position + Vector3.UP, 0.0 if id != "cannon" else 3.0, 0.06, 0.0)
 	if head == null or id == "archer_tower":
 		return
 	var fx := preload("res://scripts/fx.gd")

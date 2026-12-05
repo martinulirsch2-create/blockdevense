@@ -390,6 +390,7 @@ func _attack() -> void:
 		# Abbauen: wer geübt ist, schlägt schneller zu
 		attack_cd = 0.45 * (1.25 - 0.55 * Game.skill_frac("wood" if looked.item == "wood" else "mining"))
 	_use_stamina(SWING_COST)
+	Sfx.play("swing", global_position + Vector3.UP, -8.0)
 	var tw := create_tween()
 	tw.tween_property(tool_node, "rotation:x", -1.1, 0.1)
 	tw.tween_property(tool_node, "rotation:x", 0.2, 0.25)
@@ -402,12 +403,14 @@ func _attack() -> void:
 		return
 	if n.has_method("chop"):
 		if not item.ends_with("sword"):   # mit Schwertern fällt man keine Bäume
+			Sfx.play("chop" if n.item == "wood" else "mine", ray.get_collision_point(), -3.0)
 			var sk: String = "wood" if n.item == "wood" else "mining"
 			# Leveln durch Tun: anfangs sehr langsam, mit Übung kräftiger und ergiebiger
 			var strength := 0.3 + 1.7 * Game.skill_frac(sk)
 			if n.chop(item, false, null, strength, Game.skill_frac(sk) * 0.6) and (n.item == "wood" or item.ends_with("pickaxe")):
 				Game.add_xp(sk, 1.0)
 	else:
+		Sfx.play("hit", ray.get_collision_point(), -2.0)
 		n.take_damage(DAMAGE.get(item, 5.0) * (1.0 + Game.skill_frac("combat")))
 		Game.add_xp("combat", 1.0)
 		shake = maxf(shake, 0.08)
@@ -483,6 +486,7 @@ func _try_dig() -> bool:
 		return true
 	_use_stamina(SWING_COST * 0.5)
 	Game.add_item("dirt", 1)
+	Sfx.play("mine", p, -6.0, 0.2)
 	Game.notify("+1 Erde")
 	Game.add_xp("digging", 1.0)
 	# Gras abgegraben: kleine Chance auf Samen
@@ -505,6 +509,7 @@ func _shoot() -> void:
 	attack_cd = 0.7
 	_use_stamina(BOW_COST)
 	Game.remove_items({"arrow": 1})
+	Sfx.play("bow", global_position + Vector3.UP, -4.0)
 	var fwd := -cam.global_transform.basis.z
 	var from := cam.global_position + fwd * 0.6
 	var p := Area3D.new()
@@ -533,6 +538,7 @@ func _place() -> void:
 		return
 	Game.remove_items(cost)
 	world.place_structure(ghost_id, ghost_cell, build_rot)
+	Sfx.play("place", ghost.global_position, -4.0)
 
 
 func _demolish() -> void:
@@ -544,6 +550,7 @@ func _demolish() -> void:
 		for k in refund:
 			Game.add_item(k, refund[k])
 		Game.notify("Abgerissen" + ((": +" + Game.cost_text(refund)) if not refund.is_empty() else ""))
+		Sfx.play("demolish", n.global_position, -4.0)
 		world.remove_structure(n)
 
 
@@ -601,6 +608,7 @@ func _eat(item: String) -> void:
 	Game.hunger = minf(100.0, Game.hunger + food)
 	Game.set_player_hp(hp)
 	Game.remove_items({item: 1})
+	Sfx.play("eat", global_position, -4.0)
 	Game.notify("%s gegessen: +%d Leben, +%d Sättigung" % [Game.item_name(item), int(heal), int(food)])
 
 
@@ -617,6 +625,7 @@ func take_damage(amount: float, from := Vector3.INF) -> void:
 		if is_on_floor():
 			velocity.y = 3.5
 	shake = maxf(shake, 0.25)
+	Sfx.play("hurt", global_position, -3.0, 0.08, 0.25)
 	Game.player_hit.emit(amount)
 	if hp <= 0:
 		hp = 100
@@ -643,6 +652,29 @@ func unman() -> void:
 		global_position = manning.exit_pos()
 	manning = null
 	_on_hotbar_changed()
+
+
+var step_t := 0.0
+var fall_v := 0.0
+
+
+## Schritte und Landen hörbar machen.
+func _step_sounds(delta: float, sprinting: bool) -> void:
+	if not is_on_floor():
+		fall_v = minf(fall_v, velocity.y)
+		return
+	if fall_v < -7.0:
+		Sfx.play("land", global_position, -6.0)
+		step_t = 0.0
+	fall_v = 0.0
+	var hv := Vector2(velocity.x, velocity.z).length()
+	if hv < 1.0:
+		step_t = 0.0
+		return
+	step_t -= delta
+	if step_t <= 0.0:
+		step_t = 0.3 if sprinting else 0.45
+		Sfx.play("step", global_position, -16.0 if not sprinting else -12.0, 0.12, 0.0)
 
 
 func _physics_process(delta: float) -> void:
@@ -690,6 +722,7 @@ func _physics_process(delta: float) -> void:
 	velocity.z = v.z + knock.z
 	knock = knock.move_toward(Vector3.ZERO, 16.0 * delta)
 	move_and_slide()
+	_step_sounds(delta, sprinting)
 	_animate_legs(delta)
 	if global_position.y < -20:
 		global_position = SPAWN
@@ -759,6 +792,7 @@ func _drink() -> bool:
 		Game.notify("Du hast keinen Durst.")
 		return false
 	Game.thirst = minf(100.0, Game.thirst + 35.0)
+	Sfx.play("drink", global_position, -4.0)
 	Game.notify("Du trinkst Wasser (Durst %d %%)" % int(Game.thirst))
 	preload("res://scripts/fx.gd").burst(world, global_position + Vector3.UP * 0.3 - global_transform.basis.z * 0.8, Color(0.6, 0.8, 1.0), 8, 1.5, 0.05)
 	return true
@@ -782,6 +816,7 @@ func _cast_rod() -> void:
 	bob.add_child(_box(Vector3(0.08, 0.06, 0.08), Color(0.95, 0.95, 0.95), Vector3(0, 0.08, 0)))
 	world.add_child(bob)
 	bob.global_position = p
+	Sfx.play("plop", p, -4.0)
 	var wait := randf_range(5.0, 11.0) * (1.0 - 0.65 * Game.skill_frac("fishing"))
 	fishing = {"node": bob, "t": wait, "from": global_position, "y": p.y}
 	var tw := create_tween()
@@ -812,6 +847,7 @@ func _update_fishing(delta: float) -> void:
 		Game.add_xp("fishing", 3.0)
 		if randf() < 0.7 + 0.3 * Game.skill_frac("fishing"):
 			Game.add_item("fish", 1)
+			Sfx.play("splash", bob.global_position, -2.0)
 			Game.notify("Ein Fisch hat angebissen: +1 Rohe Fische")
 		else:
 			Game.notify("Der Fisch ist entwischt …")
