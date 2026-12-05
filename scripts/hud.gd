@@ -724,7 +724,19 @@ func _build_worker_rows() -> void:
 	var workers := get_tree().get_nodes_in_group("workers")
 	if workers.is_empty():
 		_label("Du hast noch keine Arbeiter. Der Gesindehändler am Lager verkauft welche.", 17, workers_list)
+	# nach Beruf sortiert (ohne Arbeit zuletzt), innerhalb nach Name
+	var order := ["wood", "stone", "farm", "ballista", ""]
+	workers.sort_custom(func(a, b):
+		var ia := order.find(a.job)
+		var ib := order.find(b.job)
+		return ia < ib if ia != ib else a.worker_name < b.worker_name)
+	var last_job := "-"
 	for w in workers:
+		if w.job != last_job:
+			last_job = w.job
+			var n := workers.filter(func(x): return x.job == w.job).size()
+			var hl := _label("%s (%d)" % [w.JOB_NAMES[w.job] if w.job != "" else "Ohne Arbeit", n], 15, workers_list)
+			hl.add_theme_color_override("font_color", JOB_COLORS.get(w.job, Color(0.75, 0.75, 0.75)))
 		var row := Button.new()
 		row.focus_mode = Control.FOCUS_NONE
 		row.custom_minimum_size = Vector2(0, 34)
@@ -743,9 +755,14 @@ func _build_worker_rows() -> void:
 		jl.custom_minimum_size.x = 96
 		for k in STAT_SHORT:
 			var val: int = w.stats[k]
-			var sl := _label("%s %d" % [STAT_SHORT[k], val], 12, h)
-			sl.custom_minimum_size.x = 44
+			var sb := HBoxContainer.new()
+			sb.add_theme_constant_override("separation", 2)
+			sb.custom_minimum_size.x = 46
+			sb.tooltip_text = STAT_LONG[k]
+			sb.add_child(_stat_icon(k))
+			var sl := _label(str(val), 14, sb)
 			sl.add_theme_color_override("font_color", _stat_color(val))
+			h.add_child(sb)
 		var hp_l := _label("", 13, h)
 		hp_l.custom_minimum_size.x = 58
 		hp_l.add_theme_color_override("font_color", Color(1, 0.55, 0.5))
@@ -767,6 +784,41 @@ func _ignore_mouse(n: Node) -> void:
 		n.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for c in n.get_children():
 		_ignore_mouse(c)
+
+
+## Kleines Symbol für einen Wert: Zielscheibe (Genauigkeit), Stiefel (Tempo),
+## Holzscheit (Holz), Stein (Stein), Ähre (Anbau).
+func _stat_icon(k: String) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size = Vector2(20, 20)
+	c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.draw.connect(func():
+		match k:
+			"accuracy":
+				c.draw_circle(Vector2(10, 10), 8, Color(0.9, 0.25, 0.2))
+				c.draw_circle(Vector2(10, 10), 5.5, Color(0.95, 0.95, 0.9))
+				c.draw_circle(Vector2(10, 10), 3, Color(0.9, 0.25, 0.2))
+			"speed":
+				var boot := PackedVector2Array([Vector2(5, 2), Vector2(11, 2), Vector2(11, 12), Vector2(18, 14), Vector2(18, 18), Vector2(5, 18)])
+				c.draw_colored_polygon(boot, Color(0.55, 0.38, 0.22))
+				c.draw_line(Vector2(0, 8), Vector2(4, 8), Color(0.9, 0.9, 0.9), 1.5)
+				c.draw_line(Vector2(1, 12), Vector2(4, 12), Color(0.9, 0.9, 0.9), 1.5)
+			"wood":
+				c.draw_rect(Rect2(2, 6, 13, 9), Color(0.5, 0.31, 0.14))
+				c.draw_circle(Vector2(15, 10.5), 5, Color(0.78, 0.6, 0.36))
+				c.draw_arc(Vector2(15, 10.5), 2.5, 0, TAU, 10, Color(0.45, 0.3, 0.15), 1.0)
+			"stone":
+				var pts := PackedVector2Array([Vector2(2, 17), Vector2(5, 6), Vector2(11, 2), Vector2(18, 8), Vector2(17, 17)])
+				c.draw_colored_polygon(pts, Color(0.6, 0.6, 0.63))
+				c.draw_polyline(pts + PackedVector2Array([pts[0]]), Color(0.3, 0.3, 0.32), 1.2)
+			"farm":
+				c.draw_line(Vector2(10, 19), Vector2(10, 4), Color(0.75, 0.6, 0.2), 1.5)
+				for i in 3:
+					c.draw_circle(Vector2(7.5, 6 + i * 4), 2.2, Color(0.95, 0.8, 0.3))
+					c.draw_circle(Vector2(12.5, 6 + i * 4), 2.2, Color(0.95, 0.8, 0.3))
+	)
+	return c
 
 
 func _stat_color(val: int) -> Color:
@@ -819,7 +871,11 @@ func _build_worker_detail(w: Node) -> void:
 	sg.add_theme_constant_override("h_separation", 12)
 	workers_list.add_child(sg)
 	for k in STAT_LONG:
-		_label(STAT_LONG[k], 14, sg).custom_minimum_size.x = 90
+		var nh := HBoxContainer.new()
+		nh.custom_minimum_size.x = 120
+		nh.add_child(_stat_icon(k))
+		_label(STAT_LONG[k], 14, nh)
+		sg.add_child(nh)
 		var row := HBoxContainer.new()
 		row.add_child(_dots(w.stats[k], 6.0))
 		_label(" %d" % w.stats[k], 14, row)
@@ -1142,6 +1198,7 @@ func _refresh_shop() -> void:
 			var r := HBoxContainer.new()
 			r.add_theme_constant_override("separation", 6)
 			v.add_child(r)
+			r.add_child(_stat_icon(k))
 			var sl := _label(STAT_LONG.get(k, k), 13, r)
 			sl.custom_minimum_size.x = 82
 			sl.modulate.a = 0.85

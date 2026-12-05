@@ -20,7 +20,16 @@ func _ready() -> void:
 	main.trickle_timer = 9999.0
 	for e in get_tree().get_nodes_in_group("enemies"):
 		e.free()
+	await get_tree().create_timer(0.7).timeout
+	var before := {}
+	for id in main.plot_markers:
+		before[id] = main.plot_markers[id].visible
 	main.pause_menu._unlock_all()
+	await get_tree().create_timer(0.7).timeout
+	var after := {}
+	for id in main.plot_markers:
+		after[id] = main.plot_markers[id].visible
+	print("TEST markers before_unlock=", before, " after_unlock=", after)
 	var p = main.player
 	# 1) Lager von oben: feste Plätze am Boden
 	p.global_position = Vector3(0.5, main.CAMP_H + 9.0, 9.0)
@@ -33,6 +42,8 @@ func _ready() -> void:
 	main.place_structure("ammo_depot", main.plot_cell("ammo_depot"), 0)
 	main.place_structure("workbench", main.plot_cell("workbench"), 0)
 	var store = main.structures[sc]
+	await get_tree().create_timer(0.7).timeout
+	print("TEST marker_after_build storage=", main.plot_markers["storage"].visible, " workbench=", main.plot_markers["workbench"].visible)
 	print("TEST storage built=", main.plot_built("storage"), " again_ok=", main.can_place("storage", sc, Vector3.ZERO), " slots=", store.inv.size())
 	# 2) Füllstand: leer, halb, voll – und Ausbaustufen
 	var look := func():

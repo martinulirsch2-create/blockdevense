@@ -271,7 +271,7 @@ func _plan_ruins() -> void:
 	# Ruinen: zufällige Richtungen (mit Abstand zueinander) und Entfernungen
 	ruins = [
 		{"r": rng.randf_range(75, 95), "blueprint": "torch", "loot": {"wood": 6, "stone": 4, "stick": 4}, "guards": ["skeleton", "skeleton", "rat", "rat", "orc"]},
-		{"r": rng.randf_range(105, 125), "blueprint": "spikes", "loot": {"stone": 8, "iron": 2}, "guards": ["cultist", "orc_archer", "skeleton", "orc", "spider", "wolf"]},
+		{"r": rng.randf_range(105, 125), "blueprint": "spikes", "loot": {"stone": 8, "iron": 2}, "guards": ["cultist", "cultist", "orc_archer", "skeleton", "orc", "spider", "wolf"]},
 		{"r": rng.randf_range(140, 165), "blueprint": "stone_block", "loot": {"stone": 12, "iron": 4}, "guards": ["dwarf", "cultist", "skeleton", "wraith", "dwarf", "wraith", "troll"]},
 	]
 	var a0 := rng.randf() * TAU
@@ -2099,6 +2099,7 @@ func _make_plots() -> void:
 		l.position = Vector3(n / 2.0, 0.02, n / 2.0)
 		root.add_child(l)
 		plot_markers[id] = root
+		root.visible = false
 
 
 # ---------------------------------------------------------------- Munitionskisten
@@ -2738,8 +2739,6 @@ func _on_structure_destroyed(s: Node) -> void:
 		_refresh_palisades(s.cells[0])
 	if s.id in ["rampart", "ladder"]:
 		_refresh_ramparts(s.cells[0])
-	if s.id in PLOTS and plot_markers.has(s.id):
-		plot_markers[s.id].visible = true
 	nav_cache.clear()
 
 
@@ -2834,8 +2833,21 @@ func _edge_pos(angle: float) -> Vector3:
 	return Vector3(x, h_at(floori(x), floori(z)) + 0.5, z)
 
 
+var _plot_tick := 0.0
+
+
+## Platzmarkierung nur zeigen, wenn man das Bauwerk schon bauen kann (Bauplan da, noch nicht gebaut).
+func _update_plot_markers() -> void:
+	for id in plot_markers:
+		plot_markers[id].visible = id in Game.blueprints and not plot_built(id)
+
+
 func _process(delta: float) -> void:
 	t += delta
+	_plot_tick -= delta
+	if _plot_tick <= 0.0:
+		_plot_tick = 0.5
+		_update_plot_markers()
 	if fire_light:
 		fire_light.light_energy = 2.3 + sin(t * 11.0) * 0.25 + sin(t * 23.0) * 0.15
 	_advance_time(delta)
