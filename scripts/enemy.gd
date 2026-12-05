@@ -22,7 +22,7 @@ const STATS := {
 	"spider": {"hp": 55.0, "speed": 4.2, "damage": 8.0, "height": 1.0, "radius": 0.5, "scale": 1.0, "scene": "res://assets/models/spider.glb", "name": "Riesenspinne", "reach": 1.8, "blood": Color(0.35, 0.5, 0.1)},
 	"wraith": {"hp": 70.0, "speed": 3.4, "damage": 10.0, "height": 2.2, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/wraith.glb", "name": "Schattengeist", "reach": 1.9, "blood": Color(0.5, 0.95, 0.85)},
 	"chief": {"hp": 1500.0, "speed": 1.8, "damage": 32.0, "height": 4.2, "radius": 1.0, "scale": 1.5, "scene": "res://assets/models/orc_chief.glb", "name": "Ork-Häuptling", "reach": 3.0, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
-	"ram": {"hp": 140.0, "speed": 2.4, "damage": 22.0, "height": 2.3, "radius": 0.95, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Rammbock", "ram": true, "reach": 2.3},
+	"ram": {"hp": 140.0, "speed": 2.4, "damage": 22.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Rammbock", "ram": true, "reach": 2.7},
 	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.75, "radius": 0.33, "scale": 1.0, "scene": "res://assets/models/rat.glb", "name": "Riesenratte", "reach": 1.3},
 }
 const CAST_RANGE := 12.0       # Kultisten zaubern aus dieser Entfernung
@@ -602,22 +602,30 @@ func _give_club(m: Node3D) -> void:
 	ba.add_child(club)
 
 
-## Zwei Orks nebeneinander, dazwischen der Stamm mit Eisenkappe unter den Armen.
+## Zwei Orks hintereinander, der Stamm mit Eisenkappe rechts unter ihren Armen.
 func _make_ram(s: Dictionary) -> void:
 	model = Node3D.new()
 	add_child(model)
 	for i in 2:
 		var o: Node3D = load(s.scene).instantiate()
 		o.scale = Vector3.ONE * s.scale
-		o.position = Vector3(-0.42 + 0.84 * i, 0, -0.35)
+		o.position = Vector3(0, 0, RAM_Z[i])
 		model.add_child(o)
 		var ap := AnimUtil.setup(o)
 		if i == 0:
 			anim = ap
 		else:
 			anim2 = ap
+	for z in RAM_Z:   # Kollision für beide Träger
+		var cs := CollisionShape3D.new()
+		var cap := CapsuleShape3D.new()
+		cap.radius = s.radius
+		cap.height = s.height
+		cs.shape = cap
+		cs.position = Vector3(0, s.height / 2, z)
+		add_child(cs)
 	ram_log = Node3D.new()
-	ram_log.position = Vector3(0, RAM_Y, 0.45)
+	ram_log.position = Vector3(RAM_X, RAM_Y, 0.35)
 	model.add_child(ram_log)
 	var wood := StandardMaterial3D.new()
 	wood.albedo_color = Color(0.42, 0.28, 0.14)
@@ -625,7 +633,7 @@ func _make_ram(s: Dictionary) -> void:
 	var lm := CylinderMesh.new()
 	lm.top_radius = 0.19
 	lm.bottom_radius = 0.22
-	lm.height = 2.6
+	lm.height = 3.2
 	lm.material = wood
 	var log_mi := MeshInstance3D.new()
 	log_mi.mesh = lm
@@ -643,9 +651,9 @@ func _make_ram(s: Dictionary) -> void:
 	var cap := MeshInstance3D.new()
 	cap.mesh = cm
 	cap.rotation.x = PI / 2
-	cap.position.z = 1.3
+	cap.position.z = 1.6
 	ram_log.add_child(cap)
-	for z in [-0.6, 0.5]:   # Eisenringe
+	for z in [-1.0, 0.0, 1.0]:   # Eisenringe
 		var rm := TorusMesh.new()
 		rm.inner_radius = 0.19
 		rm.outer_radius = 0.25
@@ -656,7 +664,9 @@ func _make_ram(s: Dictionary) -> void:
 		ring.position.z = z
 		ram_log.add_child(ring)
 
-const RAM_Y := 1.22   # Höhe des Stamms (unter den Armen)
+const RAM_Y := 1.19   # Höhe des Stamms (unter dem rechten Arm)
+const RAM_X := -0.58  # rechte Seite der Träger
+const RAM_Z := [0.8, -0.8]   # vorderer und hinterer Träger
 
 
 ## Anlauf, Stoß gegen das Bauwerk. An einer Mauer zerbricht der Stamm.
@@ -668,7 +678,7 @@ func _ram_hit(target: Node) -> void:
 	if hp <= 0 or ram_broken or not is_instance_valid(target):
 		model.position.z = 0.0
 		return
-	var tip := global_position + Vector3.UP * RAM_Y + global_basis.z * 2.3
+	var tip := global_position + global_basis * Vector3(RAM_X, RAM_Y, 2.4)
 	if target.is_in_group("structures"):
 		target.take_damage(damage * 10.0)   # Rammbock: Mauern und Tore zerbrechen schnell
 		FxLib.burst(get_parent(), tip, Color(0.55, 0.45, 0.3), 24, 4.0, 0.09)
@@ -710,7 +720,7 @@ func _break_ram(tip: Vector3) -> void:
 		piece.add_child(cs)
 		world.add_child(piece)
 		var along := randf_range(-1.0, 1.0) if big else randf_range(0.4, 1.0)
-		piece.global_position = global_position + Vector3.UP * RAM_Y + global_basis.z * (0.45 + along * 1.2)
+		piece.global_position = global_position + global_basis * Vector3(RAM_X, RAM_Y, 0.35 + along * 1.5)
 		piece.global_basis = global_basis * Basis(Vector3.UP, randf_range(-0.6, 0.6))
 		piece.apply_central_impulse(Vector3(randf_range(-2, 2), randf_range(1.5, 4.0), randf_range(-2, 2)) * (1.0 if big else 0.4))
 		piece.apply_torque_impulse(Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.3)
@@ -720,7 +730,7 @@ func _break_ram(tip: Vector3) -> void:
 	# Träger werden zu normalen Orks mit Keulen. Der Rammbock zählt als Gegner, bis beide tot sind.
 	ram_left = 2
 	for i in 2:
-		var o = world._spawn_enemy("orc", global_position + global_basis * Vector3(-0.42 + 0.84 * i, 0.1, -0.35))
+		var o = world._spawn_enemy("orc", global_position + global_basis * Vector3(0, 0.1, RAM_Z[i]))
 		o.rotation.y = rotation.y
 		o.killed.connect(_on_carrier_killed)
 	remove_from_group("enemies")

@@ -146,6 +146,7 @@ func _mat(col: Color) -> StandardMaterial3D:
 ## grip: Griffstelle im Werkzeug, shoulder: Schulter in Kamera-Koordinaten.
 ## Der Arm hängt am Werkzeug und schwingt mit.
 const HAND_ROLL := 0.0
+const HAND_SIZE := 0.8
 
 
 func _add_arm(parent: Node3D, grip_local: Vector3, shoulder: Vector3) -> void:
@@ -167,7 +168,7 @@ func _add_arm(parent: Node3D, grip_local: Vector3, shoulder: Vector3) -> void:
 	var h: Node3D = load("res://assets/models/items/hand_r.glb").instantiate()
 	h.position = Vector3(0, 0, -length)
 	h.rotation.z = HAND_ROLL
-	h.scale = Vector3.ONE * 0.8
+	h.scale = Vector3.ONE * HAND_SIZE
 	for mi in h.find_children("*", "MeshInstance3D", true, false):
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	arm.add_child(h)

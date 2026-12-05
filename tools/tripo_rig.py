@@ -187,9 +187,9 @@ def humanoid_anims(rig, kind="melee"):
 
     gait("walk", 32, lambda s: {"upperarm.L": [(X, 22 * s)], "upperarm.R": [(X, -22 * s)],
                                 "forearm.L": [(X, -15)], "forearm.R": [(X, -15)]})
-    if kind == "carrier":   # Stamm unter beiden Armen: Oberarme leicht nach vorn, Unterarme waagrecht
-        gait("carry", 32, lambda s: {"upperarm.L": [(X, -25), (Y, -8)], "upperarm.R": [(X, -25), (Y, 8)],
-                                     "forearm.L": [(X, -70)], "forearm.R": [(X, -70)]})
+    if kind == "carrier":   # Stamm rechts unter dem Arm: rechter Arm klemmt ihn fest, linker schwingt
+        gait("carry", 32, lambda s: {"upperarm.L": [(X, 22 * s)], "forearm.L": [(X, -15)],
+                                     "upperarm.R": [(X, -10), (Y, -10)], "forearm.R": [(X, -50)]})
     # Angriff: rechter Arm holt hoch aus und schlägt nach vorn unten
     act(rig, "attack", {
         1: {"upperarm.R": [], "forearm.R": [], "chest": [], "hips": []},
