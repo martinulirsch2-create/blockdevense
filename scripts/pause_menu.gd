@@ -4,6 +4,8 @@ extends CanvasLayer
 const UI := preload("res://scripts/ui_style.gd")
 
 var root: Control
+const ENEMY_NAMES := {"orc": "Ork", "orc_archer": "Ork-Bogenschütze", "dwarf": "Zwerg", "cultist": "Magier", "skeleton": "Skelett",
+	"troll": "Troll", "wolf": "Wolf", "spider": "Spinne", "wraith": "Geist", "rat": "Ratte"}
 
 
 func _ready() -> void:
@@ -28,6 +30,18 @@ func _ready() -> void:
 	var cheat := UI.button("Alles freischalten + 10000 Gold + 100 von allem", _unlock_all)
 	cheat.add_theme_font_size_override("font_size", 18)
 	col.add_child(cheat)
+	# Testhilfe: Gegner direkt vor dem Spieler erscheinen lassen
+	col.add_child(UI.label("Test: Gegner vor dir erscheinen lassen", 18, Color(0.95, 0.8, 0.6)))
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	col.add_child(grid)
+	for kind in ENEMY_NAMES:
+		var b := UI.button(ENEMY_NAMES[kind], _spawn_test.bind(kind))
+		b.add_theme_font_size_override("font_size", 15)
+		b.custom_minimum_size = Vector2(110, 34)
+		grid.add_child(b)
 	root.visible = false
 
 
@@ -57,6 +71,22 @@ func _unhandled_input(e: InputEvent) -> void:
 func _leave() -> void:
 	get_tree().paused = false
 	get_tree().change_scene_to_file("res://menu.tscn")
+
+
+## Testhilfe: einen Gegner 6 Blöcke vor dem Spieler absetzen (Spiel läuft danach weiter).
+func _spawn_test(kind: String) -> void:
+	var world := get_parent()
+	var p: Node3D = world.player
+	if p == null:
+		return
+	var fwd := -p.global_transform.basis.z
+	fwd.y = 0
+	var pos := p.global_position + fwd.normalized() * 6.0
+	pos.y = world.h_at(floori(pos.x), floori(pos.z)) + 0.5
+	var e: Node = world._spawn_enemy(kind, pos)
+	e.look_at(Vector3(p.global_position.x, pos.y, p.global_position.z))
+	Game.notify("Test: %s erscheint vor dir" % ENEMY_NAMES[kind])
+	close()
 
 
 ## Testhilfe: alle Baupläne, Axt, Händler und 10000 Gold.

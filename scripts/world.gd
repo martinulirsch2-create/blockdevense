@@ -842,6 +842,8 @@ func _cave_tex(x: int, y: int, z: int) -> int:
 func _side_tex(x: int, y: int, z: int, top: int, mm: Dictionary) -> int:
 	if not mm.is_empty() and y < mm.h0 - 3:
 		return _cave_tex(x, y, z)
+	if dug.has(Vector2i(x, z)) and y == top - 1:
+		return Tex.DIRT   # abgegraben: kein Grasrand mehr
 	return _block_tex(y, top)
 
 
@@ -887,6 +889,10 @@ func dig(x: int, z: int) -> String:
 			continue
 		return "Da steht etwas drauf."
 	heights[(x + HALF) + (z + HALF) * SIZE] = h - 1
+	# oberste Schicht war Gras (noch nie gegraben, keine Steinhöhe): Gras verschwindet
+	var had_tufts := _remove_grass(Vector2i(x, z))
+	last_dig_grass = had_tufts or not dug.has(Vector2i(x, z))
+	dug[Vector2i(x, z)] = true
 	var done := {}
 	for d in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 		var key := Vector2i(floori(float(x + d.x + HALF) / CHUNK) * CHUNK - HALF, floori(float(z + d.y + HALF) / CHUNK) * CHUNK - HALF)
@@ -905,7 +911,7 @@ func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
 			var h := h_at(x, z)
 			var mm := mine_at(x, z)
 			var cave: bool = not mm.is_empty() and h < mm.h0 - 1
-			var top_tex := _cave_tex(x, h, z) if cave else Tex.GRASS_TOP   # Höhlenboden aus Stein
+			var top_tex := _cave_tex(x, h, z) if cave else (Tex.DIRT if dug.has(Vector2i(x, z)) else Tex.GRASS_TOP)   # Höhlenboden aus Stein, abgegraben: Erde
 			_quad(st, Vector3(x, h, z), Vector3(x + 1, h, z), Vector3(x + 1, h, z + 1), Vector3(x, h, z + 1), Vector3.UP, _grey(x, h, z, 0.25 if cave else 0.0), top_tex)
 			if mm.is_empty():   # Nachbarzellen einer Höhle zählen für die Wandfarbe mit
 				for nb in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
@@ -1084,6 +1090,7 @@ func _make_lakes() -> void:
 		mi.material_override = water_mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
+		_make_fish(l)
 		# ein paar wilde Gemüsepflanzen am Ufer
 		for i in rng.randi_range(3, 5):
 			var a := rng.randf() * TAU
@@ -1183,6 +1190,67 @@ func nearest_explored_lake(from: Vector3) -> int:
 		if d < best_d:
 			best_d = d
 			best = i
+	return best
+
+
+# ---------------------------------------------------------------- Fische und Angelplätze
+var fishes: Array = []   # {"node", "lake", "a", "r", "spd", "y"}
+
+
+## Ein paar Fische, die im Teich ihre Kreise ziehen.
+func _make_fish(l: Dictionary) -> void:
+	var colors := [Color(0.55, 0.6, 0.68), Color(0.85, 0.5, 0.2), Color(0.45, 0.5, 0.35)]
+	for i in rng.randi_range(3, 6):
+		var f := Node3D.new()
+		var col: Color = colors[rng.randi() % colors.size()]
+		f.add_child(_mesh_box(Vector3(0.1, 0.12, 0.34), _part_mat_plain(col), Vector3.ZERO))
+		f.add_child(_mesh_box(Vector3(0.03, 0.14, 0.1), _part_mat_plain(col.darkened(0.25)), Vector3(0, 0, -0.2)))
+		add_child(f)
+		fishes.append({"node": f, "lake": l, "a": rng.randf() * TAU, "r": rng.randf_range(1.0, maxf(1.5, l.r - 1.5)),
+			"spd": rng.randf_range(0.25, 0.6) * (1 if rng.randf() < 0.5 else -1), "y": rng.randf_range(0.35, 0.8)})
+
+
+func _swim_fish(delta: float) -> void:
+	for f in fishes:
+		f.a += f.spd * delta / f.r
+		var l: Dictionary = f.lake
+		var n: Node3D = f.node
+		n.position = Vector3(l.center.x + cos(f.a) * f.r, l.h - 0.15 - f.y + sin(t * 2.0 + f.r) * 0.05, l.center.y + sin(f.a) * f.r)
+		var tangent := Vector3(-sin(f.a), 0, cos(f.a)) * signf(f.spd)
+		n.rotation.y = atan2(tangent.x, tangent.z)
+
+
+var fish_taken := {}   # Zelle -> Angler, damit nicht zwei auf einem Platz stehen
+
+
+## Ein Platz am Ufer (Land direkt neben Wasser) für einen Angler, möglichst nahe an from.
+## Gibt {"pos": Stehplatz, "water": Punkt auf dem Wasser} oder {} zurück.
+func fishing_spot(lake: int, from: Vector3, who: Node = null) -> Dictionary:
+	if lake < 0 or lake >= lakes.size():
+		return {}
+	var l: Dictionary = lakes[lake]
+	var best := {}
+	var best_d := INF
+	var rr := ceili(l.r) + 2
+	for z in range(floori(l.center.y) - rr, floori(l.center.y) + rr + 1):
+		for x in range(floori(l.center.x) - rr, floori(l.center.x) + rr + 1):
+			var c := Vector2i(x, z)
+			if water_level(x + 0.5, z + 0.5) > -INF or farmland.has(c) or structures.has(Vector3i(x, h_at(x, z), z)):
+				continue
+			var taken = fish_taken.get(c)
+			if taken != null and taken != who and is_instance_valid(taken):
+				continue
+			var wet := Vector2i(999999, 0)
+			for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				if water_level(x + d.x + 0.5, z + d.y + 0.5) > -INF:
+					wet = c + d
+			if wet.x == 999999 or absf(h_at(x, z) - (l.h - 0.15)) > 2.0:
+				continue
+			var d2 := Vector2(x + 0.5 - from.x, z + 0.5 - from.z).length()
+			if d2 < best_d:
+				best_d = d2
+				var into := Vector2(wet - c).normalized() * 2.2
+				best = {"cell": c, "pos": Vector3(x + 0.5, h_at(x, z), z + 0.5), "water": Vector3(wet.x + 0.5 + into.x, l.h - 0.15, wet.y + 0.5 + into.y)}
 	return best
 
 
@@ -1338,9 +1406,14 @@ func _make_meadows() -> void:
 			continue
 		var y := float(h_at(floori(px), floori(pz)))
 		var tr := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.7, 1.3)), Vector3(px, y, pz))
+		var gc := Vector2i(floori(px), floori(pz))
+		if not grass_at.has(gc):
+			grass_at[gc] = []
+		grass_at[gc].append(["t", tufts.size()])
 		tufts.append(tr)
 		tuft_cols.append(Color(0.3, 0.55, 0.2).lerp(Color(0.5, 0.65, 0.25), rng.randf()))
 		if rng.randf() < 0.3:
+			grass_at[gc].append(["f", flowers.size()])
 			flowers.append(tr)
 			flower_cols.append(petals[rng.randi() % petals.size()])
 	# Grasbüschel: drei schmale, schräge Halme
@@ -1352,7 +1425,7 @@ func _make_meadows() -> void:
 		var blade := BoxMesh.new()
 		blade.size = Vector3(0.05, 0.42, 0.05)
 		st.append_from(blade, 0, Transform3D(Basis(Vector3(-sin(a), 0, cos(a)), 0.25), off + Vector3(0, 0.2, 0)))
-	_add_multimesh(st.commit(), tufts, tuft_cols)
+	grass_mm["t"] = [_add_multimesh(st.commit(), tufts, tuft_cols)]
 	# Blumen: Stiel + Blüte; die Blütenfarbe kommt pro Exemplar
 	var stem := BoxMesh.new()
 	stem.size = Vector3(0.03, 0.4, 0.03)
@@ -1363,13 +1436,30 @@ func _make_meadows() -> void:
 	var moved: Array[Transform3D] = []
 	for t in flowers:
 		moved.append(t * up)
-	_add_multimesh(stem, moved, green, Vector3(0, 0.2, 0))
+	grass_mm["f"] = [_add_multimesh(stem, moved, green, Vector3(0, 0.2, 0))]
 	var head := BoxMesh.new()
 	head.size = Vector3(0.12, 0.06, 0.12)
-	_add_multimesh(head, moved, flower_cols, Vector3(0, 0.42, 0))
+	grass_mm["f"].append(_add_multimesh(head, moved, flower_cols, Vector3(0, 0.42, 0)))
 
 
-func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], offset := Vector3.ZERO) -> void:
+var grass_at := {}   # Zelle -> [["t"|"f", Index], ...]: Grasbüschel und Blumen darauf
+var grass_mm := {}   # "t" -> [Büschel], "f" -> [Stiele, Blüten]
+var dug := {}        # Zellen, deren Grasschicht schon abgegraben ist
+var last_dig_grass := false   # letzter Spatenstich nahm Gras mit
+
+
+## Gras und Blumen auf dieser Zelle verschwinden (beim Abgraben).
+func _remove_grass(c: Vector2i) -> bool:
+	if not grass_at.has(c):
+		return false
+	for g in grass_at[c]:
+		for mmi in grass_mm.get(g[0], []):
+			mmi.multimesh.set_instance_transform(g[1], Transform3D(Basis().scaled(Vector3.ONE * 0.0001), Vector3(0, -1000, 0)))
+	grass_at.erase(c)
+	return true
+
+
+func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], offset := Vector3.ZERO) -> MultiMeshInstance3D:
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.roughness = 1.0
@@ -1386,6 +1476,7 @@ func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], 
 	mmi.material_override = mat
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mmi)
+	return mmi
 
 
 ## Ein abbaubarer Stein- oder Eisenerzwürfel mit genau passender Hitbox.
@@ -1842,8 +1933,10 @@ func _spawn_merchant() -> void:
 	add_child(m)
 	preload("res://scripts/fx.gd").burst(self, m.position + Vector3.UP, Color(0.8, 0.65, 0.4), 40, 3.0, 0.08)
 	Game.unlock_blueprint("storage")
+	for bp in ["food_storage", "oven", "fishing_rod", "cooked_fish"]:
+		Game.unlock_blueprint(bp)
 	Game.announce("Ein Sklavenhändler hat am Lager seinen Stand aufgebaut – er verkauft Arbeiter!
-Neuer Bauplan: Werkstofflager (fester Platz im Lager – dorthin bringen Arbeiter ihre Rohstoffe)")
+Neue Baupläne: Werkstofflager, Lebensmittellager, Ofen und Angel")
 
 
 func spawn_worker(wname: String, wstats: Dictionary) -> Node:
@@ -1851,6 +1944,9 @@ func spawn_worker(wname: String, wstats: Dictionary) -> Node:
 	w.set_script(WorkerScript)
 	w.worker_name = wname
 	w.stats = wstats.duplicate()
+	for k in ["accuracy", "speed", "wood", "stone", "farm", "cook", "fish"]:
+		if not w.stats.has(k):
+			w.stats[k] = randi_range(2, 5)
 	w.idle_spot = free_idle_spot()
 	w.position = w.idle_spot + Vector3.UP * 0.3
 	add_child(w)
@@ -2012,6 +2108,9 @@ func in_safe_zone(cell: Vector3i) -> bool:
 	return cell.x >= -SAFE_ZONE and cell.x < SAFE_ZONE and cell.z >= -SAFE_ZONE and cell.z < SAFE_ZONE
 
 
+const WALLS := ["palisade", "stone_wall", "rampart", "gate"]
+
+
 func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
 	if id in PLOTS:   # Lager und Werkstätten: nur auf ihrem festen Platz, nur einmal
 		return cell == plot_cell(id) and not plot_built(id)
@@ -2022,6 +2121,10 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
 		if structures.has(c) or c.y < h_at(c.x, c.z):
 			return false
 		if c == pc or c == pc + Vector3i.UP:
+			return false
+	if id in WALLS:   # keine Palisade/Mauer auf eine andere Palisade/Mauer
+		var under = structures.get(cell + Vector3i.DOWN)
+		if under != null and is_instance_valid(under) and under.id in WALLS:
 			return false
 	if id in ["palisade", "spikes", "torch", "gate", "pit_trap", "storage", "ladder", "ammo_box"]:
 		# braucht festen Boden darunter
@@ -2044,6 +2147,8 @@ const PLOTS := {
 	"storage": {"cell": Vector2i(3, 3), "size": 2, "label": "Werkstofflager"},
 	"ammo_depot": {"cell": Vector2i(-5, -5), "size": 2, "label": "Munitionslager"},
 	"workbench": {"cell": Vector2i(4, -5), "size": 1, "label": "Werkbank"},
+	"food_storage": {"cell": Vector2i(5, 0), "size": 1, "label": "Lebensmittel"},
+	"oven": {"cell": Vector2i(5, -2), "size": 1, "label": "Ofen"},
 }
 var plot_markers := {}
 
@@ -2120,7 +2225,7 @@ func snap_down(cell: Vector3i) -> Vector3i:
 	return c
 
 
-const STORE_SLOTS := {"storage": 9, "ammo_depot": 18, "ammo_box": 4}
+const STORE_SLOTS := {"storage": 9, "ammo_depot": 18, "ammo_box": 4, "food_storage": 12}
 const STORAGE_LEVELS := [9, 18, 27]   # Plätze je Ausbaustufe des Werkstofflagers
 const STORAGE_UPGRADE := [{"wood": 16, "stone": 6}, {"wood": 24, "stone": 12, "iron": 4}]
 const AMMO_ITEMS := ["arrow", "stone_ball"]
@@ -2185,6 +2290,11 @@ func refresh_store(s: Node) -> void:
 				var kind: String = kinds[i % kinds.size()]
 				var p := Vector3(-0.6 + (i % 3) * 0.6, 0.12 + (i / 6) * 0.5, -0.45 + ((i / 3) % 2) * 0.9)
 				parts.append_array(_pile(kind, p))
+		"food_storage":
+			var n := ceili(f * 8.0) if f > 0.0 else 0
+			for i in n:
+				var kind: String = kinds[i % kinds.size()]
+				parts.append_array(_pile(kind, Vector3(-0.22 + (i % 2) * 0.44, 0.11 + (i / 2 % 2) * 0.52 + (i / 4) * 0.0, -0.05), 0.75))
 		"ammo_box":
 			var n := ceili(f * 4.0) if f > 0.0 else 0
 			for i in n:
@@ -2228,6 +2338,11 @@ func _pile(kind: String, p: Vector3, sc := 1.0) -> Array:
 				b.position = p + Vector3(-0.1 + i * 0.1, 0.1, 0) * sc
 				_part_mat(b, Color(0.45, 0.45, 0.47))
 				out.append(b)
+		"fish", "cooked_fish":
+			var fc := Color(0.55, 0.6, 0.68) if kind == "fish" else Color(0.72, 0.45, 0.2)
+			for i in 2:
+				out.append(_part_box(Vector3(0.36, 0.08, 0.12) * sc, fc, p + Vector3(0, 0.05 + i * 0.08, -0.06 + i * 0.1) * sc))
+				out.append(_part_box(Vector3(0.06, 0.1, 0.12) * sc, fc.darkened(0.2), p + Vector3(-0.2, 0.05 + i * 0.08, -0.06 + i * 0.1) * sc))
 		"wheat", "potato", "carrot", "seed_wheat", "seed_potato", "seed_carrot", "bread", "baked_potato":
 			out.append(_part_box(Vector3(0.3, 0.3, 0.26) * sc, Color(0.75, 0.65, 0.45), p + Vector3(0, 0.15, 0) * sc))
 			out.append(_part_box(Vector3(0.1, 0.06, 0.1) * sc, Color(0.55, 0.42, 0.25), p + Vector3(0, 0.33, 0) * sc))
@@ -2290,6 +2405,28 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			if ghost:
 				for px in [-0.9, 0.9]:
 					root.add_child(_part_box(Vector3(0.1, 1.3, 1.9), col.darkened(0.3), Vector3(px, 0.65, 0)))
+		"food_storage":
+			# Vorratsregal: Rückwand, zwei Böden, Pfosten, kleines Dach (Ware setzt refresh_store)
+			root.add_child(_part_box(Vector3(0.96, 1.5, 0.06), col.darkened(0.2), Vector3(0, 0.75, -0.27)))
+			for y in [0.08, 0.6, 1.1]:
+				root.add_child(_part_box(Vector3(0.96, 0.06, 0.56), col, Vector3(0, y, 0)))
+			for px in [-0.45, 0.45]:
+				for pz in [-0.25, 0.25]:
+					root.add_child(_part_box(Vector3(0.07, 1.55, 0.07), col.darkened(0.35), Vector3(px, 0.78, pz)))
+			var rf := _part_box(Vector3(1.1, 0.06, 0.75), Color(0.55, 0.25, 0.15), Vector3(0, 1.6, 0.02))
+			rf.rotation.x = 0.15
+			root.add_child(rf)
+		"oven":
+			# gemauerter Ofen mit Feueröffnung und Schornstein
+			var st := Color(0.4, 0.37, 0.35)
+			root.add_child(_part_box(Vector3(0.96, 0.55, 0.96), st.darkened(0.1), Vector3(0, 0.275, 0)))
+			root.add_child(_part_box(Vector3(0.84, 0.4, 0.84), st, Vector3(0, 0.75, 0)))
+			root.add_child(_part_box(Vector3(0.6, 0.18, 0.6), st.lightened(0.05), Vector3(0, 1.04, 0)))
+			root.add_child(_part_box(Vector3(0.2, 0.35, 0.2), st.darkened(0.25), Vector3(0.2, 1.3, -0.2)))
+			root.add_child(_part_box(Vector3(0.44, 0.3, 0.04), Color(0.08, 0.05, 0.04), Vector3(0, 0.4, 0.47)))
+			var glow := _part_box(Vector3(0.36, 0.1, 0.03), Color(0.9, 0.4, 0.1), Vector3(0, 0.3, 0.48))
+			glow.name = "Glow"
+			root.add_child(glow)
 		"ammo_box":
 			# offene Kiste
 			root.add_child(_part_box(Vector3(0.7, 0.06, 0.6), col.darkened(0.2), Vector3(0, 0.03, 0)))
@@ -2551,6 +2688,10 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 			box.size = Vector3(2, 1.3, 2)
 		"ammo_box":
 			box.size = Vector3(0.75, 0.5, 0.65)
+		"food_storage":
+			box.size = Vector3(1, 1.6, 0.6)
+		"oven":
+			box.size = Vector3(1, 1.3, 1)
 		"ladder":
 			box.size = Vector3(0.9, 1.0, 0.25)
 			s.collision_layer = 2   # man geht hindurch; klettern übernimmt der Spieler selbst
@@ -2585,6 +2726,15 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		area.add_child(acs)
 		s.add_child(area)
 		s.spike_area = area
+	if id == "oven":
+		s.add_to_group("ovens")
+		var fire := OmniLight3D.new()
+		fire.name = "OvenFire"
+		fire.light_color = Color(1, 0.55, 0.2)
+		fire.light_energy = 0.0
+		fire.omni_range = 4
+		fire.position = Vector3(0, 0.45, 0.6)
+		s.add_child(fire)
 	if id == "torch":
 		var light := OmniLight3D.new()
 		light.light_color = Color(1, 0.65, 0.3)
@@ -2594,8 +2744,10 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		s.add_child(light)
 	if id in STORE_SLOTS:
 		s.inv = Inv.new(STORE_SLOTS[id])
-		s.add_to_group({"storage": "storages", "ammo_depot": "ammo_depots", "ammo_box": "ammo_boxes"}[id])
-		if id != "storage":
+		s.add_to_group({"storage": "storages", "ammo_depot": "ammo_depots", "ammo_box": "ammo_boxes", "food_storage": "food_storages"}[id])
+		if id == "food_storage":
+			s.inv.allowed = Game.FOOD_ITEMS
+		elif id != "storage":
 			s.inv.allowed = AMMO_ITEMS
 		s.inv.changed.connect(refresh_store.bind(s))
 	if id == "ammo_box":
@@ -2720,8 +2872,12 @@ func _rebuild_palisade(s: Node) -> void:
 
 ## Steht eine Werkbank in Reichweite?
 func near_workbench(pos: Vector3, dist := 5.0) -> bool:
+	return near_structure("workbench", pos, dist)
+
+
+func near_structure(sid: String, pos: Vector3, dist := 5.0) -> bool:
 	for s in get_tree().get_nodes_in_group("structures"):
-		if s.id == "workbench" and s.global_position.distance_to(pos) < dist:
+		if s.id == sid and s.global_position.distance_to(pos) < dist:
 			return true
 	return false
 
@@ -2852,6 +3008,7 @@ func _process(delta: float) -> void:
 		fire_light.light_energy = 2.3 + sin(t * 11.0) * 0.25 + sin(t * 23.0) * 0.15
 	_advance_time(delta)
 	_update_waves(delta)
+	_swim_fish(delta)
 	_discover_mines()
 	for c in clouds:
 		c.position.x += CLOUD_SPEED * delta

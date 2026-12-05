@@ -49,6 +49,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	farmer.job = "farm"
 	lumber.job = "wood"
+	lumber.area = {"circle": Vector2.ZERO, "r": 60.0}
 	farmer.target = null
 	lumber.target = null
 	var saplings0 := Game.count("sapling")

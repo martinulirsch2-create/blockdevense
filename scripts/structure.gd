@@ -23,6 +23,10 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if id == "oven":   # Feuer glimmt aus, wenn der Koch nicht nachlegt
+		var fire := get_node_or_null("OvenFire")
+		if fire and fire.light_energy > 0.0:
+			fire.light_energy = maxf(0.0, fire.light_energy - delta * 0.8)
 	if door:
 		_update_door(delta)
 	if spike_area == null:
@@ -61,6 +65,8 @@ func repair_cost() -> Dictionary:
 func get_prompt() -> String:
 	if inv != null:
 		return "[E] %s öffnen  (%d %% voll)" % [Game.BLUEPRINTS[id].name.get_slice(" (", 0), int(inv.fill() * 100.0)]
+	if id == "oven":
+		return "[E] Am Ofen kochen"
 	if id == "workbench":
 		return "[E] Werkbank benutzen" + ("  (beschädigt %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
 	if hp >= max_hp - 0.5:
@@ -76,6 +82,10 @@ func interact(p: Node) -> void:
 	if id == "workbench":
 		if p.get("hud"):
 			p.hud.open_workbench()
+		return
+	if id == "oven":
+		if p.get("hud"):
+			p.hud.open_oven()
 		return
 	if hp >= max_hp - 0.5:
 		return

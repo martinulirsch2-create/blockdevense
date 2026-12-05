@@ -60,8 +60,10 @@ func _ready() -> void:
 	var w = main.spawn_worker("Hagen", {"accuracy": 3, "speed": 9, "wood": 4, "stone": 9, "farm": 2})
 	w.global_position = door - md * 2 + Vector3.UP * 0.5
 	w.set_job("stone", true)
+	w.set_area({"mine": 0})
 	var w2 = main.spawn_worker("Ida", {"accuracy": 8, "speed": 5, "wood": 9, "stone": 3, "farm": 4})
 	w2.set_job("wood", true)
+	w2.set_area({"circle": Vector2.ZERO, "r": 60.0})
 	main.spawn_worker("Otto", {"accuracy": 5, "speed": 5, "wood": 2, "stone": 2, "farm": 9}).set_job("farm", true)
 	var reached := false
 	for i in 60:

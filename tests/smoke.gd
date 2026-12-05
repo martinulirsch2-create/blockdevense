@@ -211,6 +211,7 @@ func _ready() -> void:
 	var w = get_tree().get_nodes_in_group("workers")[0]
 	print("TEST new_worker job='", w.job, "' idle_spot=", w.idle_spot)
 	w.set_job("wood", true)
+	w.set_area({"circle": Vector2(0, 6), "r": 40.0})
 	w.global_position = Vector3(0, main.h_at(0, 6) + 0.5, 6)
 	await get_tree().physics_frame
 	var tree_t: Node3D = w._find_target()   # direkt daneben absetzen: Laufweg hängt von Wald/Wiese ab

@@ -47,6 +47,10 @@ var tired_jump := false  # Sprung ohne Ausdauer: niedrig und träge
 var shake := 0.0
 var knock := Vector3.ZERO   # Rückstoß durch Treffer, klingt ab
 var build_rot := 0   # Drehung des Bauplans in 90°-Schritten (R)
+var fishing := {}    # ausgeworfene Angel: {"node": Schwimmer, "t": Wartezeit, "from": Standort}
+var starve_t := 0.0  # Hunger/Durst bei 0: kostet regelmäßig Leben
+const HUNGER_RATE := 100.0 / 1500.0   # in 25 Minuten von satt auf hungrig
+const THIRST_RATE := 100.0 / 900.0    # in 15 Minuten durstig
 # Eigener Körper: Arme vor der Kamera, Beine sieht man beim Runterschauen
 const SKIN := Color(0.72, 0.5, 0.36)
 const SHIRT := Color(0.36, 0.42, 0.25)
@@ -106,6 +110,7 @@ func _make_axe() -> void:
 	tools["iron_sword"] = _sword_model(IRON, Color(0.55, 0.45, 0.2))
 	tools["hoe"] = _hoe_model()
 	tools["shovel"] = _shovel_model()
+	tools["fishing_rod"] = _rod_model()
 	# Bogen: gebogener Holzstab mit Sehne, links vor der Kamera
 	bow = Node3D.new()
 	bow.position = Vector3(0.3, -0.25, -0.55)
@@ -224,6 +229,15 @@ func _hoe_model() -> Node3D:
 	return n
 
 
+func _rod_model() -> Node3D:
+	var n := _tool_root()
+	var stick := _box(Vector3(0.03, 1.3, 0.03), Color(0.5, 0.36, 0.2), Vector3(0, 0.5, -0.25))
+	stick.rotation.x = -0.5
+	n.add_child(stick)
+	n.add_child(_box(Vector3(0.06, 0.08, 0.06), Color(0.35, 0.35, 0.38), Vector3(0, 0.05, 0.02)))   # Rolle
+	return n
+
+
 func _shovel_model() -> Node3D:
 	var n := _tool_root()
 	n.add_child(_box(Vector3(0.04, 0.7, 0.04), Color(0.45, 0.3, 0.15), Vector3(0, 0.22, 0)))
@@ -318,6 +332,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		var target = _target()
 		if target:
 			target.interact(self)
+		elif _can_drink():
+			_drink()
 	elif e is InputEventKey and e.pressed and not e.echo:
 		if e.physical_keycode == KEY_ESCAPE:
 			get_viewport().set_input_as_handled()
@@ -350,6 +366,9 @@ func _attack() -> void:
 	if item == "bow":
 		_shoot()
 		return
+	if item == "fishing_rod" and Game.count(item) > 0:
+		_cast_rod()
+		return
 	if Game.EDIBLE.has(item) and Game.count(item) > 0:
 		_eat(item)
 		return
@@ -374,6 +393,10 @@ func _attack() -> void:
 	if tool_node == null or attack_cd > 0 or stamina < SWING_COST:
 		return
 	attack_cd = 0.45
+	var looked: Node = ray.get_collider() if _hit_distance() <= 2.8 else null
+	if looked and looked.has_method("chop") and not item.ends_with("sword"):
+		# Abbauen: wer geübt ist, schlägt schneller zu
+		attack_cd = 0.45 * (1.25 - 0.55 * Game.skill_frac("wood" if looked.item == "wood" else "mining"))
 	_use_stamina(SWING_COST)
 	var tw := create_tween()
 	tw.tween_property(tool_node, "rotation:x", -1.1, 0.1)
@@ -387,9 +410,14 @@ func _attack() -> void:
 		return
 	if n.has_method("chop"):
 		if not item.ends_with("sword"):   # mit Schwertern fällt man keine Bäume
-			n.chop(item)
+			var sk: String = "wood" if n.item == "wood" else "mining"
+			# Leveln durch Tun: anfangs sehr langsam, mit Übung kräftiger und ergiebiger
+			var strength := 0.3 + 1.7 * Game.skill_frac(sk)
+			if n.chop(item, false, null, strength, Game.skill_frac(sk) * 0.6) and (n.item == "wood" or item.ends_with("pickaxe")):
+				Game.add_xp(sk, 1.0)
 	else:
-		n.take_damage(DAMAGE.get(item, 5.0))
+		n.take_damage(DAMAGE.get(item, 5.0) * (1.0 + Game.skill_frac("combat")))
+		Game.add_xp("combat", 1.0)
 		shake = maxf(shake, 0.08)
 
 
@@ -453,7 +481,7 @@ func _try_dig() -> bool:
 	if n == null or not (n.get_parent() is MeshInstance3D and n.get_parent().get_parent() and n.get_parent().get_parent().name == "Terrain"):
 		return false
 	var p := ray.get_collision_point() - ray.get_collision_normal() * 0.1
-	attack_cd = 0.45
+	attack_cd = 0.45 * (1.25 - 0.55 * Game.skill_frac("digging"))
 	var tw := create_tween()
 	tw.tween_property(tools["shovel"], "rotation:x", -1.0, 0.1)
 	tw.tween_property(tools["shovel"], "rotation:x", 0.2, 0.25)
@@ -464,6 +492,12 @@ func _try_dig() -> bool:
 	_use_stamina(SWING_COST * 0.5)
 	Game.add_item("dirt", 1)
 	Game.notify("+1 Erde")
+	Game.add_xp("digging", 1.0)
+	# Gras abgegraben: kleine Chance auf Samen
+	if world.last_dig_grass and randf() < 0.1 + 0.15 * Game.skill_frac("digging"):
+		var sid: String = ["seed_wheat", "seed_potato", "seed_carrot"].pick_random()
+		Game.add_item(sid, 1)
+		Game.notify("Im Gras gefunden: +1 %s" % Game.item_name(sid))
 	preload("res://scripts/fx.gd").burst(world, p, Color(0.42, 0.3, 0.18), 10, 2.0, 0.06)
 	return true
 
@@ -485,7 +519,8 @@ func _shoot() -> void:
 	p.set_script(preload("res://scripts/projectile.gd"))
 	p.hit_enemies = true
 	get_tree().current_scene.add_child(p)
-	p.setup(from, from + fwd * 50.0, 38.0, ARROW_DAMAGE, Color(0.6, 0.45, 0.25), 0.06, false)
+	p.setup(from, from + fwd * 50.0, 38.0, ARROW_DAMAGE * (1.0 + Game.skill_frac("archery")), Color(0.6, 0.45, 0.25), 0.06, false)
+	Game.add_xp("archery", 0.5)
 	var tw := create_tween()
 	tw.tween_property(bow, "position:z", -0.45, 0.06)
 	tw.tween_property(bow, "position:z", -0.55, 0.2)
@@ -563,16 +598,18 @@ func _update_ghost() -> void:
 func _eat(item: String) -> void:
 	if attack_cd > 0:
 		return
-	if hp >= 100:
-		Game.notify("Du bist schon bei vollem Leben.")
+	if hp >= 100 and Game.hunger >= 98.0:
+		Game.notify("Du bist satt und bei vollem Leben.")
 		attack_cd = 0.4
 		return
 	attack_cd = 0.6
 	var heal: float = Game.EDIBLE[item]
+	var food: float = Game.NUTRITION.get(item, 5.0)
 	hp = minf(100.0, hp + heal)
+	Game.hunger = minf(100.0, Game.hunger + food)
 	Game.set_player_hp(hp)
 	Game.remove_items({item: 1})
-	Game.notify("%s gegessen: +%d Leben" % [Game.item_name(item), int(heal)])
+	Game.notify("%s gegessen: +%d Leben, +%d Sättigung" % [Game.item_name(item), int(heal), int(food)])
 
 
 func take_damage(amount: float, from := Vector3.INF) -> void:
@@ -648,7 +685,8 @@ func _physics_process(delta: float) -> void:
 	var dir := Vector2.ZERO if Game.ui_open else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var sprinting := Input.is_action_pressed("sprint") and dir != Vector2.ZERO and not exhausted
 	if sprinting:
-		_use_stamina(SPRINT_COST * delta)
+		_use_stamina(SPRINT_COST * delta * (1.0 - 0.5 * Game.skill_frac("endurance")))
+		Game.add_xp("endurance", delta * 0.4)
 		if stamina <= 0:
 			exhausted = true
 	_regen_stamina(delta)
@@ -664,13 +702,126 @@ func _physics_process(delta: float) -> void:
 	if global_position.y < -20:
 		global_position = SPAWN
 		velocity = Vector3.ZERO
-	if hp < 100:
-		hp = minf(100, hp + delta / 60.0)   # 1 Leben pro Minute
+	_hunger_thirst(delta, sprinting)
+	if hp < 100 and Game.hunger > 30.0 and Game.thirst > 30.0:
+		hp = minf(100, hp + delta / 60.0)   # 1 Leben pro Minute (nur satt und getrunken)
 		Game.set_player_hp(hp)
+	_update_fishing(delta)
 	_update_ghost()
 	if hud:
 		var t = _target()
-		hud.set_prompt(t.get_prompt() if t else "")
+		var pr: String = t.get_prompt() if t else ""
+		if pr == "" and Game.thirst < 99.0 and _can_drink():
+			pr = "[E] Wasser trinken"
+		hud.set_prompt(pr)
+
+
+## Hunger und Durst sinken langsam (beim Sprinten schneller). Bei 0 kostet es Leben.
+func _hunger_thirst(delta: float, sprinting: bool) -> void:
+	var k := 1.8 if sprinting else 1.0
+	Game.hunger = maxf(0.0, Game.hunger - HUNGER_RATE * k * delta)
+	Game.thirst = maxf(0.0, Game.thirst - THIRST_RATE * k * delta)
+	if Game.hunger <= 0.0 or Game.thirst <= 0.0:
+		starve_t += delta
+		if starve_t >= 3.0:
+			starve_t = 0.0
+			take_damage(2.0)
+			Game.notify("Du verdurstest!" if Game.thirst <= 0.0 else "Du verhungerst!")
+	else:
+		starve_t = 0.0
+
+
+## Punkt auf dem Wasser, auf den der Spieler schaut (bis max_d weit), sonst INF.
+func _water_point(max_d := 12.0) -> Vector3:
+	if world == null:
+		return Vector3.INF
+	var from := cam.global_position
+	var fwd := -cam.global_transform.basis.z
+	var q := PhysicsRayQueryParameters3D.create(from, from + fwd * max_d, 1, [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var limit: float = max_d if hit.is_empty() else from.distance_to(hit.position) + 0.05
+	var d := 0.4
+	while d <= limit:
+		var p := from + fwd * d
+		var wl: float = world.water_level(p.x, p.z)
+		if wl > -INF and p.y <= wl + 0.02:
+			return Vector3(p.x, wl, p.z)
+		d += 0.2
+	return Vector3.INF
+
+
+## Trinken geht (noch) nur am See: im Wasser stehen oder aufs Wasser schauen.
+func _can_drink() -> bool:
+	if world == null:
+		return false
+	if global_position.y + 0.4 > world.water_level(global_position.x, global_position.z) and _water_point(3.5) == Vector3.INF:
+		return false
+	return true
+
+
+func _drink() -> void:
+	if attack_cd > 0:
+		return
+	attack_cd = 0.5
+	if Game.thirst >= 99.0:
+		Game.notify("Du hast keinen Durst.")
+		return
+	Game.thirst = minf(100.0, Game.thirst + 35.0)
+	Game.notify("Du trinkst Wasser aus dem See (Durst %d %%)" % int(Game.thirst))
+	preload("res://scripts/fx.gd").burst(world, global_position + Vector3.UP * 0.3 - global_transform.basis.z * 0.8, Color(0.6, 0.8, 1.0), 8, 1.5, 0.05)
+
+
+## Angel auswerfen (oder wieder einholen). Fische beißen nach einer Weile von selbst an.
+func _cast_rod() -> void:
+	if attack_cd > 0:
+		return
+	attack_cd = 0.5
+	if not fishing.is_empty():
+		_stop_fishing()
+		Game.notify("Angel eingeholt.")
+		return
+	var p := _water_point(12.0)
+	if p == Vector3.INF:
+		Game.notify("Wirf die Angel auf das Wasser eines Teichs aus.")
+		return
+	var bob := Node3D.new()
+	bob.add_child(_box(Vector3(0.12, 0.08, 0.12), Color(0.9, 0.15, 0.1), Vector3(0, 0.02, 0)))
+	bob.add_child(_box(Vector3(0.08, 0.06, 0.08), Color(0.95, 0.95, 0.95), Vector3(0, 0.08, 0)))
+	world.add_child(bob)
+	bob.global_position = p
+	var wait := randf_range(5.0, 11.0) * (1.0 - 0.65 * Game.skill_frac("fishing"))
+	fishing = {"node": bob, "t": wait, "from": global_position, "y": p.y}
+	var tw := create_tween()
+	tw.tween_property(tools["fishing_rod"], "rotation:x", -0.9, 0.12)
+	tw.tween_property(tools["fishing_rod"], "rotation:x", 0.2, 0.3)
+	Game.notify("Angel ausgeworfen – warte, bis ein Fisch anbeißt …")
+
+
+func _stop_fishing() -> void:
+	if not fishing.is_empty() and is_instance_valid(fishing.node):
+		fishing.node.queue_free()
+	fishing = {}
+
+
+func _update_fishing(delta: float) -> void:
+	if fishing.is_empty():
+		return
+	var bob: Node3D = fishing.node
+	if not is_instance_valid(bob) or Game.selected_item() != "fishing_rod" or global_position.distance_to(fishing.from) > 3.0:
+		_stop_fishing()
+		return
+	fishing.t -= delta
+	bob.global_position.y = fishing.y + sin(Time.get_ticks_msec() * 0.004) * 0.03
+	if fishing.t <= 0.0:
+		var p := bob.global_position
+		_stop_fishing()
+		preload("res://scripts/fx.gd").burst(world, p, Color(0.7, 0.85, 1.0), 12, 2.0, 0.06)
+		Game.add_xp("fishing", 3.0)
+		if randf() < 0.7 + 0.3 * Game.skill_frac("fishing"):
+			Game.add_item("fish", 1)
+			Game.notify("Ein Fisch hat angebissen: +1 Rohe Fische")
+		else:
+			Game.notify("Der Fisch ist entwischt …")
 
 
 func _use_stamina(amount: float) -> void:

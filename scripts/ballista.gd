@@ -31,6 +31,9 @@ var head: Node3D
 var bolt: Node3D          # eingelegter Bolzen (Armbrüste): verschwindet beim Schuss, kommt beim Nachladen wieder
 var aim_dir := Vector3.FORWARD
 var idle_t := 0.0
+var seat_yaw := NAN     # Richtung (von der Mitte aus), in der der Schütze steht: folgt dem Zielen
+var seen: Node3D = null # zuletzt gefundener, sichtbarer Gegner
+var scan_at := 0        # ms: dann wird wieder gesucht
 var w: Dictionary
 
 
@@ -87,11 +90,37 @@ func interact(p: Node) -> void:
 		p.unman()
 
 
-## Platz hinter dem Geschütz, an dem der Schütze steht.
+## Platz hinter dem Geschütz, an dem der Schütze steht. Ein Arbeiter wandert mit,
+## wenn das Geschütz sich dreht (bleibt immer hinter der Waffe); der Spieler steht fest.
+## Am Boden steht er auf dem, was wirklich unter ihm ist (nie in der Luft).
 func seat() -> Vector3:
-	var back := global_transform.basis.z   # fest, damit der Schütze beim Zielen nicht wandert
+	var back := global_transform.basis.z
+	if id != "cannon" and operator and is_instance_valid(operator) and not operator.is_in_group("player") and not is_nan(seat_yaw):
+		back = Vector3(sin(seat_yaw), 0, cos(seat_yaw))
 	back.y = 0
-	return global_position + back.normalized() * w.seat_back + Vector3.UP * w.seat_h
+	var p: Vector3 = global_position + back.normalized() * w.seat_back + Vector3.UP * w.seat_h
+	if w.seat_h <= 0.0:
+		p.y = _ground_y(p)
+	return p
+
+
+## Höhe des Bodens (Gelände oder Block) unter p, ohne das Geschütz selbst.
+func _ground_y(p: Vector3) -> float:
+	var q := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 1.2, p + Vector3.DOWN * 3.0, 1, [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return hit.position.y if not hit.is_empty() else p.y
+
+
+## Sieht das Geschütz diesen Gegner (kein Block, keine Mauer dazwischen)?
+func can_see(e: Node3D) -> bool:
+	var to: Vector3 = e.global_position + Vector3.UP * 1.0
+	var from := _muzzle()
+	var dir := (to - from).normalized()
+	var ex := [get_rid()]
+	if _box():
+		ex.append(ammo_box.get_rid())
+	var q := PhysicsRayQueryParameters3D.create(from + dir * 0.6, to, 1, ex)
+	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 
 
 ## Wo man nach dem Verlassen steht (beim Turm: unten neben dem Turm).
@@ -103,6 +132,9 @@ func exit_pos() -> Vector3:
 
 func _process(delta: float) -> void:
 	cd -= delta
+	# Schützenplatz dreht sich langsam mit der Waffe mit
+	var behind := atan2(-aim_dir.x, -aim_dir.z)
+	seat_yaw = behind if is_nan(seat_yaw) else lerp_angle(seat_yaw, behind, minf(1.0, 5.0 * delta))
 	if bolt:
 		bolt.visible = cd < w.cd * 0.25
 	if operator == null or not is_instance_valid(operator):
@@ -153,17 +185,29 @@ func _launch_dir(target: Vector3) -> Vector3:
 	return (flat.normalized() * cos(ang) + Vector3.UP * sin(ang)).normalized()
 
 
+## Nächster Gegner in Reichweite, den das Geschütz auch sieht (nicht durch Blöcke).
+## Wird nur alle 0,25 s neu gesucht.
 func _nearest_enemy() -> Node3D:
-	var best: Node3D = null
-	var best_d: float = w.range
+	var now := Time.get_ticks_msec()
+	if not is_instance_valid(seen) or seen.hp <= 0:
+		seen = null   # Ziel ist weg (spätestens nach 0,25 s wird neu gesucht)
+	if now < scan_at:
+		return seen
+	scan_at = now + 250
+	var cands: Array = []
 	for e in get_tree().get_nodes_in_group("enemies"):
 		if e.hp <= 0:
 			continue
 		var d := global_position.distance_to(e.global_position)
-		if d < best_d and d > 2.0:
-			best_d = d
-			best = e
-	return best
+		if d < w.range and d > 2.0:
+			cands.append([d, e])
+	cands.sort_custom(func(a, b): return a[0] < b[0])
+	seen = null
+	for i in mini(cands.size(), 8):
+		if can_see(cands[i][1]):
+			seen = cands[i][1]
+			break
+	return seen
 
 
 func _muzzle() -> Vector3:

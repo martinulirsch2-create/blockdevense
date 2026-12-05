@@ -13,16 +13,19 @@ extends CharacterBody3D
 const AnimUtil := preload("res://scripts/anim_util.gd")
 const FxLib := preload("res://scripts/fx.gd")
 const Inv := preload("res://scripts/inv.gd")
-const JOBS := ["", "wood", "stone", "farm", "ballista"]
-const JOB_NAMES := {"": "ohne Arbeit", "wood": "Holzfäller", "stone": "Steinhauer", "farm": "Bauer", "ballista": "Schütze"}
-const WORK_RADIUS := {"wood": 60.0, "stone": 70.0, "farm": 200.0, "ballista": 120.0}
+const JOBS := ["", "wood", "stone", "farm", "fish", "cook", "ballista"]
+const JOB_NAMES := {"": "ohne Arbeit", "wood": "Holzfäller", "stone": "Steinhauer", "farm": "Bauer", "fish": "Angler", "cook": "Koch", "ballista": "Schütze"}
+const WORK_RADIUS := {"wood": 60.0, "stone": 70.0, "farm": 200.0, "ballista": 120.0, "fish": 200.0, "cook": 60.0}
+## Werkzeuge, die zum Beruf passen (nur dann gibt es einen Werkzeugplatz)
+const JOB_TOOLS := {"wood": ["axe", "iron_axe"], "stone": ["pickaxe", "iron_pickaxe"], "farm": ["hoe"], "fish": ["fishing_rod"]}
+const ARMOR_SLOTS := ["head", "chest", "legs", "feet"]
 const GROUPS := {"wood": "harvest_wood", "stone": "harvest_stone", "farm": "crops", "ballista": "ballistas"}
 const CARRY_MAX := 6     # so viel trägt ein Arbeiter, dann geht er zum Lager
 const SEEDS := ["seed_wheat", "seed_potato", "seed_carrot"]
 const WorkPose := preload("res://scripts/work_pose.gd")
 
 var worker_name := "Arbeiter"
-var stats := {"accuracy": 5, "speed": 5, "wood": 5, "stone": 5, "farm": 5}
+var stats := {"accuracy": 5, "speed": 5, "wood": 5, "stone": 5, "farm": 5, "cook": 5, "fish": 5}
 var job := ""
 var target: Node3D = null
 var manning: Node = null
@@ -65,6 +68,7 @@ var path_t := 0.0
 var moving := false
 var restock_t := 0.0
 var ammo_check_t := 0.0
+var _at_work := false   # steht am Arbeitsplatz (Ufer, Ofen)
 
 
 func _ready() -> void:
@@ -176,37 +180,67 @@ func interact(p: Node) -> void:
 		p.hud.open_worker(self)
 
 
-## Was der Arbeiter gerade tut (für die Arbeiterübersicht).
+## Was der Arbeiter gerade tut (kurz, für Übersicht und Detailansicht).
 func activity() -> String:
 	if hp <= 0:
 		return "gefallen"
 	if not errand.is_empty():
 		if errand.get("kind") == "ammo":
-			return "holt %s für die Munitionskiste" % Game.item_name(errand.id)
-		return "holt %s aus dem Lager" % Game.item_name(errand.id)
+			return "füllt Munitionskiste auf"
+		return "holt %s" % Game.item_name(errand.id)
 	if manning and is_instance_valid(manning):
 		return "bedient %s" % manning.w.name
 	if delivering:
 		if store_full:
-			return "wartet: Werkstofflager voll (ausbauen!)"
-		return "bringt %s zum %s" % [_carry_text(), "Lager" if _storage() else "Lagerfeuer (kein Lager gebaut!)"]
+			return "Lager voll – wartet"
+		return "bringt %s weg" % _carry_text()
 	if job == "":
-		return "wartet am Lagerfeuer auf Arbeit"
+		return "wartet am Lagerfeuer"
+	var why := _missing()
+	if why != "":
+		return why
 	if target == null:
-		if job == "farm" and not _can_sow() and _seed_source() == null:
-			return "braucht Samen (ins Werkstofflager oder in seine Tasche legen)"
-		if job == "farm" and gear.tool != "hoe":
-			return "sucht Arbeit (ohne Hacke keine neuen Felder)"
-		if job == "farm" and farm_lake() < 0:
-			return "sucht Arbeit (noch kein Teich erkundet)"
-		return "sucht Arbeit" if job != "ballista" else "wartet auf ein freies Geschütz"
+		return "sucht Arbeit" if job != "ballista" else "wartet auf ein Geschütz"
 	if job == "farm" and target.is_in_group("till_marks"):
-		return "legt ein Feld am %s an" % get_parent().lakes[farm_lake()].name if farm_lake() >= 0 else "legt ein Feld an"
-	var t := {"wood": "fällt Bäume", "stone": "haut Stein" + ((" in " + get_parent().mines[target.get_meta("mine")].name) if target.is_in_group("mine_veins") else ""), "farm": "bestellt die Felder", "ballista": "geht zum Geschütz"}
+		return "legt ein Feld an"
+	var t := {"wood": "fällt Bäume", "stone": "haut Stein", "farm": "bestellt die Felder", "ballista": "geht zum Geschütz",
+		"fish": "angelt", "cook": "kocht am Ofen" if _at_work else "geht zum Ofen"}
 	var s: String = t[job]
+	if job == "fish" and not _at_work:
+		s = "geht zum Ufer"
 	if not carry.is_empty():
 		s += " (trägt %s)" % _carry_text()
 	return s
+
+
+## Was fehlt, damit er arbeiten kann (kurz), sonst "".
+func _missing() -> String:
+	var world := get_parent()
+	match job:
+		"wood":
+			if not area.has("circle"):
+				return "braucht Arbeitsbereich (Karte M)"
+		"stone":
+			if not area.has("circle") and not area.has("mine"):
+				return "braucht Arbeitsbereich (Karte M)"
+		"farm":
+			if target == null and not _can_sow() and _seed_source() == null:
+				return "braucht Samen"
+			if target == null and farm_lake() < 0:
+				return "kein Teich erkundet"
+		"fish":
+			if gear.tool != "fishing_rod":
+				return "braucht eine Angel"
+			if fish_lake() < 0:
+				return "kein Teich erkundet"
+		"cook":
+			if get_tree().get_nodes_in_group("ovens").is_empty():
+				return "braucht einen Ofen"
+			if _food_store() == null:
+				return "braucht Lebensmittellager"
+			if target == null and _raw_in_bag() == "" and _raw_in_store() == "":
+				return "nichts zu kochen"
+	return ""
 
 
 func _carry_text() -> String:
@@ -221,7 +255,7 @@ func set_area(a: Dictionary) -> void:
 	area = a
 	if a.has("mine") and job != "stone":
 		set_job("stone", true)
-	elif a.has("lake") and job != "farm":
+	elif a.has("lake") and job not in ["farm", "fish"]:
 		set_job("farm", true)
 	_drop_target()
 	target = null
@@ -232,10 +266,13 @@ func set_job(j: String, quiet := false) -> void:
 	_release()
 	_drop_target()
 	errand = {}
-	if (area.has("mine") and j != "stone") or (area.has("lake") and j != "farm"):
+	if (area.has("mine") and j != "stone") or (area.has("lake") and j not in ["farm", "fish"]) or (area.has("circle") and j not in ["wood", "stone"]):
 		area = {}
 	job = j
 	target = null
+	_at_work = false
+	if gear.tool != "" and gear.tool not in JOB_TOOLS.get(job, []):
+		unequip("tool")   # Werkzeug passt nicht zum neuen Beruf: zurück in den Vorrat
 	_update_label()
 	if quiet:
 		return
@@ -245,8 +282,12 @@ func set_job(j: String, quiet := false) -> void:
 	var extra := ""
 	if job == "farm":
 		extra = " Ich brauche Samen (aus dem Werkstofflager)" + (" und eine Hacke für neue Felder." if gear.tool != "hoe" else ".")
-	elif job == "wood":
-		extra = " Für jeden Baum pflanze ich einen Setzling nach, wenn wir welche haben."
+	elif job in ["wood", "stone"] and area.is_empty():
+		extra = " Zeig mir auf der Karte (M), wo ich arbeiten soll."
+	elif job == "fish":
+		extra = " Gib mir eine Angel, dann bringe ich Fische ins Lebensmittellager."
+	elif job == "cook":
+		extra = " Ich brate am Ofen, was im Lebensmittellager liegt."
 	elif job == "ballista":
 		extra = " Leitern komme ich hoch; in Pausen fülle ich die Munitionskiste auf."
 	Game.say("%s: Jawohl, ich bin jetzt %s.%s" % [worker_name, JOB_NAMES[job], extra])
@@ -286,7 +327,7 @@ func _physics_process(delta: float) -> void:
 	if not errand.is_empty():
 		_do_errand(delta)
 	elif delivering:
-		var store := _storage()
+		var store := _drop_store()
 		var spot: Vector3 = store.global_position if store else Vector3(0, world.CAMP_H, 0)
 		if _go(spot, 1.7 if store else 1.9, delta):
 			_deliver()
@@ -305,9 +346,11 @@ func _physics_process(delta: float) -> void:
 				delivering = true   # nichts mehr zu tun: Rest abliefern
 		if target:
 			var tp := target.global_position
-			var reach := 1.5 if job != "ballista" else 1.3
-			if _go(tp, reach, delta, 1.4 if job == "ballista" else 2.5):
-				rotation.y = lerp_angle(rotation.y, atan2(tp.x - global_position.x, tp.z - global_position.z), 8 * delta)
+			var reach: float = {"ballista": 1.3, "fish": 0.35, "cook": 1.3}.get(job, 1.5)
+			_at_work = _go(tp, reach, delta, 1.4 if job == "ballista" else 2.5)
+			if _at_work:
+				var look: Vector3 = target.get_meta("look") if target.has_meta("look") else tp
+				rotation.y = lerp_angle(rotation.y, atan2(look.x - global_position.x, look.z - global_position.z), 8 * delta)
 				_work(delta)
 		elif errand.is_empty():
 			_go(idle_spot, 0.2, delta, 1.0)   # nichts zu tun: zurück ans Feuer
@@ -395,8 +438,50 @@ func _storage() -> Node3D:
 	return all[0] if not all.is_empty() else null
 
 
+## Lebensmittellager (gebautes Bauwerk), oder null.
+func _food_store() -> Node3D:
+	var all := get_tree().get_nodes_in_group("food_storages")
+	return all[0] if not all.is_empty() else null
+
+
+## Wohin er seine Last bringt: Angler und Koch ins Lebensmittellager, sonst ins Werkstofflager.
+func _drop_store() -> Node3D:
+	if job in ["fish", "cook"] and _food_store():
+		return _food_store()
+	return _storage()
+
+
+## Rohes Essen in der Tasche, das reicht, um eine Portion zu kochen ("" = nichts).
+func _raw_in_bag() -> String:
+	for k in Game.COOK:
+		if bag.count(k) >= Game.COOK[k][1]:
+			return k
+	return ""
+
+
+func _raw_in_store() -> String:
+	var fs := _food_store()
+	if fs == null:
+		return ""
+	for k in Game.COOK:
+		if fs.inv.count(k) >= Game.COOK[k][1]:
+			return k
+	return ""
+
+
+## Teich des Anglers: zugewiesen oder der nächste erkundete.
+func fish_lake() -> int:
+	if area.has("lake"):
+		return area.lake
+	return get_parent().nearest_explored_lake(global_position)
+
+
+func _nearest_oven() -> Node3D:
+	return _nearest(get_tree().get_nodes_in_group("ovens"))
+
+
 func _deliver() -> void:
-	var store := _storage()
+	var store := _drop_store()
 	var brought := {}
 	for k in carry.keys():
 		var n: int = carry[k]
@@ -419,7 +504,7 @@ func _deliver() -> void:
 		var now := Time.get_ticks_msec()
 		if now - last_alert > 15000:
 			last_alert = now
-			Game.alert("Werkstofflager voll! %s wartet – Lager leeren oder ausbauen (E am Lager)." % worker_name)
+			Game.alert("%s voll! %s wartet – Lager leeren oder ausbauen (E am Lager)." % [Game.BLUEPRINTS[store.id].name.get_slice(" (", 0) if store else "Lager", worker_name])
 		return
 	delivering = false
 	_refresh_bundle()
@@ -558,6 +643,12 @@ func _make_tools() -> void:
 	tools["farm"] = _tool([[Vector3(0.035, 0.7, 0.035), wood, Vector3(0, 0.25, 0)], [Vector3(0.14, 0.1, 0.025), stone, Vector3(0, 0.57, 0.06)]])
 	tools["ballista"] = Node3D.new()
 	tool_holder.add_child(tools["ballista"])
+	# Angel: langer Stock schräg nach vorn, Schnur hängt herab
+	tools["fish"] = _tool([[Vector3(0.03, 1.5, 0.03), wood.lightened(0.1), Vector3(0, 0.6, 0.3)], [Vector3(0.006, 0.9, 0.006), Color(0.9, 0.9, 0.85), Vector3(0, 0.95, 0.95)]])
+	tools["fish"].get_child(0).rotation.x = 0.55
+	tools["fish"].get_child(1).rotation.x = -0.2
+	# Koch: Kochlöffel
+	tools["cook"] = _tool([[Vector3(0.03, 0.45, 0.03), wood, Vector3(0, 0.15, 0)], [Vector3(0.09, 0.03, 0.12), wood.lightened(0.1), Vector3(0, 0.38, 0.03)]])
 	# Bogen in der linken Hand (nur am Bogenturm sichtbar)
 	var att_l := BoneAttachment3D.new()
 	att_l.bone_name = "wrist.L"
@@ -644,13 +735,27 @@ func _job_tool() -> String:
 		return gear.tool
 	if job == "stone" and gear.tool in ["pickaxe", "iron_pickaxe"]:
 		return gear.tool
+	if job == "fish" and gear.tool == "fishing_rod":
+		return gear.tool
 	return ""
 
 
 ## Gegenstand aus dem Vorrat des Spielers anlegen (alter Gegenstand kommt zurück).
+## Ausrüstungsplätze, die für seinen Beruf Sinn ergeben (Rüstung immer, Werkzeug nur wenn er eins braucht).
+func gear_slots() -> Array:
+	return ARMOR_SLOTS + (["tool"] if JOB_TOOLS.has(job) else [])
+
+
+func can_equip(id: String) -> bool:
+	var slot := Game.gear_slot(id)
+	if slot in ARMOR_SLOTS:
+		return true
+	return slot == "tool" and id in JOB_TOOLS.get(job, [])
+
+
 func equip(id: String) -> bool:
 	var slot := Game.gear_slot(id)
-	if slot == "" or Game.count(id) <= 0:
+	if slot == "" or Game.count(id) <= 0 or not can_equip(id):
 		return false
 	Game.remove_items({id: 1})
 	if gear[slot] != "":
@@ -786,7 +891,10 @@ func _update_pose(delta: float, moving: bool) -> void:
 	var working := target != null and not moving and not delivering and manning == null and job != "ballista" and velocity.length() < 0.1
 	var want := 0.0
 	var bend := 0.0
-	if working:
+	if working and job == "fish":
+		working = false
+		want = 0.25   # Angel ruhig vor sich halten
+	elif working:
 		var t := work_t
 		want = lerpf(0.0, 1.0, t / 0.75) if t < 0.75 else lerpf(1.0, -0.35, (t - 0.75) / 0.25)
 		bend = 1.0 if job == "farm" else 0.3
@@ -799,7 +907,11 @@ func _drop_target() -> void:
 	if target and is_instance_valid(target) and target.is_in_group("till_marks"):
 		get_parent().till_marks.erase(target.get_meta("cell"))
 		target.queue_free()
+	if target and is_instance_valid(target) and target.is_in_group("fish_spots"):
+		get_parent().fish_taken.erase(target.get_meta("cell"))
+		target.queue_free()
 	target = null
+	_at_work = false
 
 
 ## Samen aus der Tasche (die häufigste Sorte).
@@ -839,6 +951,10 @@ func _target_ok() -> bool:
 			return target.is_in_group("till_marks") and _can_till()
 		"ballista":
 			return target.is_in_group("ballistas") and (target.operator == null or target.operator == self)
+		"fish":
+			return target.is_in_group("fish_spots") and gear.tool == "fishing_rod"
+		"cook":
+			return target.is_in_group("ovens") and _raw_in_bag() != ""
 		"":
 			return false
 		_:
@@ -896,7 +1012,37 @@ func _find_target() -> Node3D:
 			return _nearest(get_tree().get_nodes_in_group("crops").filter(func(c): return c.ripe))
 		"ballista":
 			return _nearest(get_tree().get_nodes_in_group("ballistas").filter(func(b): return b.operator == null))
+		"fish":
+			if gear.tool != "fishing_rod":
+				return null
+			var spot: Dictionary = world.fishing_spot(fish_lake(), global_position, self)
+			if spot.is_empty():
+				return null
+			var mark := Node3D.new()
+			mark.add_to_group("fish_spots")
+			mark.set_meta("cell", spot.cell)
+			mark.set_meta("look", spot.water)
+			mark.position = spot.pos
+			world.add_child(mark)
+			world.fish_taken[spot.cell] = self
+			return mark
+		"cook":
+			var oven := _nearest_oven()
+			if oven == null or _food_store() == null:
+				return null
+			if _raw_in_bag() != "":
+				return oven
+			var raw := _raw_in_store()
+			if raw != "":   # erst Rohes aus dem Lebensmittellager holen
+				errand = {"kind": "fetch", "from": _food_store(), "to": null, "id": raw, "n": 6 if raw == "wheat" else 4, "stage": 0}
+			return null
+		"wood":
+			if not area.has("circle"):
+				return null   # Holzfäller arbeiten nur in ihrem Bereich
+			return _nearest(get_tree().get_nodes_in_group(GROUPS[job]).filter(func(n): return n.hp > 0))
 		"stone":
+			if not area.has("circle") and not area.has("mine"):
+				return null   # Steinhauer arbeiten nur in ihrem Bereich
 			# Steinquellen bekannter Höhlen zuerst: die werden nie leer
 			var known := get_tree().get_nodes_in_group("mine_veins").filter(func(n): return area.has("mine") or world.mines[n.get_meta("mine")].discovered)
 			var vein := _nearest(known)
@@ -913,6 +1059,43 @@ func _work(delta: float) -> void:
 			target.operator = self
 			manning = target
 			return
+		"fish":
+			work_t += delta * (0.1 + stats.fish * 0.025)
+			if work_t >= 1.0:
+				work_t = 0.0
+				var look: Vector3 = target.get_meta("look")
+				FxLib.burst(get_parent(), look + Vector3.UP * 0.1, Color(0.7, 0.85, 1.0), 8, 1.5, 0.05)
+				if randf() < 0.75:   # nicht jeder Biss hängt
+					carry["fish"] = carry.get("fish", 0) + 1
+					_refresh_bundle()
+					if _carried() >= CARRY_MAX:
+						delivering = true
+						_drop_target()
+		"cook":
+			var fire: Node = target.get_node_or_null("OvenFire")
+			if fire:
+				fire.light_energy = 1.6 + sin(clock * 9.0) * 0.25
+			var glow: Node = target.get_node_or_null("Glow")
+			if glow:
+				glow.set_meta("lit", clock)
+			work_t += delta * (0.12 + stats.cook * 0.03)
+			if work_t >= 1.0:
+				work_t = 0.0
+				var raw := _raw_in_bag()
+				if raw != "":
+					var r: Array = Game.COOK[raw]
+					bag.take(raw, r[1])
+					carry[r[0]] = carry.get(r[0], 0) + 1
+					_refresh_bundle()
+					FxLib.burst(get_parent(), target.global_position + Vector3(0, 1.4, 0), Color(0.8, 0.8, 0.8), 6, 1.0, 0.06)
+				if _raw_in_bag() == "" or _carried() >= CARRY_MAX:
+					for k in Game.COOK:   # Reste (z. B. 2 Weizen) wieder zurückbringen
+						var left: int = bag.count(k)
+						if left > 0:
+							bag.take(k, left)
+							carry[k] = carry.get(k, 0) + left
+					delivering = true
+					target = null
 		"farm":
 			work_t += delta * (0.25 + stats.farm * 0.08)
 			if work_t >= 1.0:

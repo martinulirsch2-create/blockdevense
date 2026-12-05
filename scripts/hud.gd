@@ -204,7 +204,7 @@ func _make_hotbar() -> void:
 
 
 func _make_inventory() -> void:
-	inv_panel = _panel(660, 430)
+	inv_panel = _panel(680, 500)
 	inv_panel.offset_top -= 55   # oberhalb der Hotbar, damit man hineinziehen kann
 	inv_panel.offset_bottom -= 55
 	# Aus der Hotbar zurück ins Inventar ziehen = Platz leeren
@@ -213,18 +213,128 @@ func _make_inventory() -> void:
 		func(_p, d): Game.clear_hotbar_slot(d.from))
 	var v := VBoxContainer.new()
 	inv_panel.add_child(v)
-	var title := _label("Inventar", 26, v)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# Reiter: Inventar | Fähigkeiten
+	var tabs := HBoxContainer.new()
+	tabs.alignment = BoxContainer.ALIGNMENT_CENTER
+	tabs.add_theme_constant_override("separation", 8)
+	v.add_child(tabs)
+	var group := ButtonGroup.new()
+	for tab in [["items", "Inventar"], ["skills", "Fähigkeiten"]]:
+		var b := Button.new()
+		b.text = tab[1]
+		b.toggle_mode = true
+		b.button_group = group
+		b.button_pressed = tab[0] == inv_tab
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(150, 36)
+		b.add_theme_font_size_override("font_size", 18)
+		var tid: String = tab[0]
+		b.pressed.connect(func(): inv_tab = tid; _refresh_inventory())
+		tabs.add_child(b)
+	inv_items = VBoxContainer.new()
+	inv_items.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(inv_items)
 	inv_grid = GridContainer.new()
 	inv_grid.columns = 6
 	inv_grid.add_theme_constant_override("h_separation", 8)
 	inv_grid.add_theme_constant_override("v_separation", 8)
 	var center := CenterContainer.new()
 	center.add_child(inv_grid)
-	v.add_child(center)
-	inv_info = _label("", 16, v)
-	inv_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_label("Ziehen oder Shift+Klick: zwischen Inventar und Hotbar verschieben · Tab / Esc: schließen", 14, v).modulate.a = 0.6
+	inv_items.add_child(center)
+	var bottom := HBoxContainer.new()
+	bottom.add_theme_constant_override("separation", 10)
+	inv_items.add_child(bottom)
+	inv_info = _label("", 16, bottom)
+	inv_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inv_info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bottom.add_child(_make_trash())
+	inv_skills = VBoxContainer.new()
+	inv_skills.add_theme_constant_override("separation", 6)
+	inv_skills.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(inv_skills)
+	inv_hint = _label("", 14, v)
+	inv_hint.modulate.a = 0.6
+	Game.skill_up.connect(func(_id, _lv):
+		if inv_panel.visible and inv_tab == "skills":
+			_refresh_inventory())
+
+
+var inv_tab := "items"
+var inv_items: VBoxContainer
+var inv_skills: VBoxContainer
+var inv_hint: Label
+
+
+## Mülleimer: Gegenstand hineinziehen = wegwerfen (der ganze Stapel).
+func _make_trash() -> Control:
+	var t := Panel.new()
+	t.custom_minimum_size = Vector2(64, 64)
+	t.tooltip_text = "Mülleimer: Gegenstand hierher ziehen, um ihn wegzuwerfen"
+	t.add_theme_stylebox_override("panel", _style(Color(0.16, 0.1, 0.08), Color(0.6, 0.3, 0.22)))
+	var icon := Control.new()
+	_place(icon, Control.PRESET_FULL_RECT, 0, 0, 0, 0)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.draw.connect(func():
+		var m := Color(0.7, 0.72, 0.75)
+		icon.draw_colored_polygon(PackedVector2Array([Vector2(18, 22), Vector2(46, 22), Vector2(43, 54), Vector2(21, 54)]), m.darkened(0.2))
+		for x in [25, 32, 39]:
+			icon.draw_line(Vector2(x, 27), Vector2(x, 50), m.darkened(0.5), 2)
+		icon.draw_rect(Rect2(15, 16, 34, 5), m)
+		icon.draw_rect(Rect2(27, 11, 10, 5), m))
+	t.add_child(icon)
+	t.set_drag_forwarding(Callable(),
+		func(_p, d): return d is Dictionary and d.has("id"),
+		func(_p, d): _trash(d))
+	return t
+
+
+func _trash(d: Dictionary) -> void:
+	var id: String = d.id
+	if id == "axe" and Game.has_axe:
+		Game.has_axe = false
+		if "axe" in Game.hotbar:
+			Game.clear_hotbar_slot(Game.hotbar.find("axe"))
+		Game.inventory_changed.emit()
+		Game.notify("Holzaxt weggeworfen")
+	elif Game.count(id) > 0:
+		var n := Game.count(id)
+		Game.remove_items({id: n})
+		Game.notify("%d %s weggeworfen" % [n, Game.item_name(id)])
+	elif d.has("from"):   # Bauplan aus der Hotbar: nur den Platz leeren
+		Game.clear_hotbar_slot(d.from)
+	_refresh_inventory()
+
+
+## Reiter "Fähigkeiten": jede Fähigkeit mit Stufe (1-100), Fortschritt und Wirkung.
+func _build_skills() -> void:
+	for c in inv_skills.get_children():
+		c.queue_free()
+	var head := _label("Du wirst besser, indem du es tust: jeder Hieb, jeder Fang, jeder Spatenstich zählt.", 15, inv_skills)
+	head.modulate.a = 0.8
+	for sid in Game.SKILLS:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		inv_skills.add_child(row)
+		var nl := _label(Game.SKILLS[sid].name, 17, row)
+		nl.custom_minimum_size.x = 140
+		nl.add_theme_color_override("font_color", Color(1, 0.92, 0.75))
+		var lv := Game.skill(sid)
+		var ll := _label("%d / %d" % [lv, Game.SKILL_MAX], 16, row)
+		ll.custom_minimum_size.x = 76
+		ll.add_theme_color_override("font_color", Color(0.95, 0.8, 0.4))
+		var frac: float = 1.0 if lv >= Game.SKILL_MAX else Game.skill_xp.get(sid, 0.0) / Game.skill_need(lv)
+		var bar := Control.new()
+		bar.custom_minimum_size = Vector2(170, 14)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bar.tooltip_text = "Fortschritt bis zur nächsten Stufe"
+		bar.draw.connect(func():
+			bar.draw_rect(Rect2(Vector2.ZERO, bar.size), Color(0.1, 0.08, 0.06))
+			bar.draw_rect(Rect2(Vector2.ZERO, Vector2(bar.size.x * (lv - 1) / float(Game.SKILL_MAX - 1), bar.size.y * 0.35)), Color(0.95, 0.75, 0.3, 0.8))
+			bar.draw_rect(Rect2(0, bar.size.y * 0.45, bar.size.x * frac, bar.size.y * 0.55), Color(0.45, 0.8, 0.45))
+			bar.draw_rect(Rect2(Vector2.ZERO, bar.size), Color(0.5, 0.4, 0.25), false, 1.0))
+		row.add_child(bar)
+		var il := _label(Game.SKILLS[sid].info, 13, row)
+		il.modulate.a = 0.7
 
 
 var bench_mode := false   # true: Werkbank-Menü (E an der Werkbank), nur Werkbank-Rezepte
@@ -273,6 +383,14 @@ func toggle_build_menu() -> void:
 		_open_build(false)
 
 
+## Ofen (E): Baumenü gleich bei der Nahrung.
+func open_oven() -> void:
+	close_menus()
+	build_cat = "Nahrung"
+	_open_build(false)
+	build_title.text = "Ofen – Kochen"
+
+
 ## Werkbank (E): zeigt nur, was man an der Werkbank herstellen kann.
 func open_workbench() -> void:
 	close_menus()
@@ -309,7 +427,7 @@ func close_menus() -> void:
 
 # ------------------------------------------------------------ Karte (M): Einsatzgebiete
 const MAP_PX := 560.0
-const JOB_COLORS := {"wood": Color(0.65, 0.42, 0.2), "stone": Color(0.75, 0.75, 0.8), "farm": Color(0.95, 0.85, 0.3), "ballista": Color(0.9, 0.3, 0.25)}
+const JOB_COLORS := {"wood": Color(0.65, 0.42, 0.2), "stone": Color(0.75, 0.75, 0.8), "farm": Color(0.95, 0.85, 0.3), "ballista": Color(0.9, 0.3, 0.25), "fish": Color(0.4, 0.7, 0.95), "cook": Color(0.95, 0.55, 0.3)}
 var map_panel: PanelContainer
 var map_view: Control
 var map_tex: ImageTexture
@@ -648,9 +766,9 @@ func _draw_map() -> void:
 
 
 # ------------------------------------------------------------ Arbeiterübersicht (G)
-const JOB_BUTTONS := [["", "Keine"], ["wood", "Holz"], ["stone", "Stein"], ["farm", "Bauer"], ["ballista", "Schütze"]]
-const STAT_SHORT := {"accuracy": "Gen", "speed": "Tem", "wood": "Hol", "stone": "Ste", "farm": "Anb"}
-const STAT_LONG := {"accuracy": "Genauigkeit", "speed": "Tempo", "wood": "Holz", "stone": "Stein", "farm": "Anbau"}
+const JOB_BUTTONS := [["", "Keine"], ["wood", "Holz"], ["stone", "Stein"], ["farm", "Bauer"], ["fish", "Angler"], ["cook", "Koch"], ["ballista", "Schütze"]]
+const STAT_SHORT := {"accuracy": "Gen", "speed": "Tem", "wood": "Hol", "stone": "Ste", "farm": "Anb", "fish": "Ang", "cook": "Koc"}
+const STAT_LONG := {"accuracy": "Genauigkeit", "speed": "Tempo", "wood": "Holz", "stone": "Stein", "farm": "Anbau", "fish": "Angeln", "cook": "Kochen"}
 var workers_panel: PanelContainer
 var workers_list: VBoxContainer
 var workers_summary: Label
@@ -725,7 +843,7 @@ func _build_worker_rows() -> void:
 	if workers.is_empty():
 		_label("Du hast noch keine Arbeiter. Der Sklavenhändler am Lager verkauft welche.", 17, workers_list)
 	# nach Beruf sortiert (ohne Arbeit zuletzt), innerhalb nach Name
-	var order := ["wood", "stone", "farm", "ballista", ""]
+	var order := ["wood", "stone", "farm", "fish", "cook", "ballista", ""]
 	workers.sort_custom(func(a, b):
 		var ia := order.find(a.job)
 		var ib := order.find(b.job)
@@ -749,15 +867,15 @@ func _build_worker_rows() -> void:
 		_place(h, Control.PRESET_FULL_RECT, 10, 0, -10, 0)
 		row.add_child(h)
 		var nl := _label(w.worker_name, 16, h)
-		nl.custom_minimum_size.x = 120
+		nl.custom_minimum_size.x = 100
 		nl.add_theme_color_override("font_color", Color(1, 0.92, 0.75))
 		var jl := _label("", 14, h)
-		jl.custom_minimum_size.x = 96
+		jl.custom_minimum_size.x = 84
 		for k in STAT_SHORT:
-			var val: int = w.stats[k]
+			var val: int = w.stats.get(k, 1)
 			var sb := HBoxContainer.new()
 			sb.add_theme_constant_override("separation", 2)
-			sb.custom_minimum_size.x = 46
+			sb.custom_minimum_size.x = 40
 			sb.tooltip_text = STAT_LONG[k]
 			sb.add_child(_stat_icon(k))
 			var sl := _label(str(val), 14, sb)
@@ -818,6 +936,16 @@ func _stat_icon(k: String) -> Control:
 				for i in 3:
 					c.draw_circle(Vector2(7.5, 6 + i * 4), 2.2, Color(0.95, 0.8, 0.3))
 					c.draw_circle(Vector2(12.5, 6 + i * 4), 2.2, Color(0.95, 0.8, 0.3))
+			"fish":
+				var body := PackedVector2Array([Vector2(1, 10), Vector2(6, 5), Vector2(13, 5), Vector2(16, 10), Vector2(13, 15), Vector2(6, 15)])
+				c.draw_colored_polygon(body, Color(0.45, 0.68, 0.9))
+				c.draw_colored_polygon(PackedVector2Array([Vector2(15, 10), Vector2(20, 5), Vector2(20, 15)]), Color(0.35, 0.55, 0.8))
+				c.draw_circle(Vector2(5, 9), 1.2, Color(0.1, 0.1, 0.15))
+			"cook":
+				c.draw_colored_polygon(PackedVector2Array([Vector2(3, 8), Vector2(17, 8), Vector2(15, 17), Vector2(5, 17)]), Color(0.45, 0.45, 0.5))
+				c.draw_rect(Rect2(1, 7, 18, 2.5), Color(0.6, 0.6, 0.65))
+				for i in 3:
+					c.draw_arc(Vector2(6 + i * 4, 4), 2, PI * 0.5, PI * 1.5, 6, Color(0.9, 0.9, 0.9, 0.8), 1.2)
 	)
 	return c
 
@@ -847,7 +975,7 @@ func _dots(val: int, r := 4.5) -> Control:
 ## Ausführliche Ansicht: Werte, Beruf, Ausrüstung (6 Plätze), Tasche und dein Vorrat.
 func _build_worker_detail(w: Node) -> void:
 	workers_title.text = w.worker_name
-	workers_hint.text = "Klick auf Ausrüstung/Tasche: zurück in den Vorrat · Klick auf deinen Vorrat: anlegen bzw. in die Tasche (Rechtsklick: 1 Stück) · E / Esc: schließen"
+	workers_hint.text = "Klick: anlegen / zurücklegen · Rechtsklick: 1 Stück · E / Esc: schließen"
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 12)
 	workers_list.add_child(top)
@@ -878,8 +1006,8 @@ func _build_worker_detail(w: Node) -> void:
 		_label(STAT_LONG[k], 14, nh)
 		sg.add_child(nh)
 		var row := HBoxContainer.new()
-		row.add_child(_dots(w.stats[k], 6.0))
-		_label(" %d" % w.stats[k], 14, row)
+		row.add_child(_dots(w.stats.get(k, 1), 6.0))
+		_label(" %d" % w.stats.get(k, 1), 14, row)
 		sg.add_child(row)
 	# Beruf
 	var jh := HBoxContainer.new()
@@ -892,7 +1020,7 @@ func _build_worker_detail(w: Node) -> void:
 		b.toggle_mode = true
 		b.button_pressed = w.job == jb[0]
 		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(90, 34)
+		b.custom_minimum_size = Vector2(80, 34)
 		var jid: String = jb[0]
 		b.pressed.connect(func():
 			if is_instance_valid(w) and w.is_alive():
@@ -911,7 +1039,7 @@ func _build_worker_detail(w: Node) -> void:
 	gg.add_theme_constant_override("h_separation", 6)
 	gg.add_theme_constant_override("v_separation", 6)
 	gv.add_child(gg)
-	for slot in Game.GEAR:
+	for slot in w.gear_slots():
 		var it: String = w.gear[slot]
 		var sl: String = slot
 		gg.add_child(_slot(it, 1 if it != "" else 0, Game.GEAR_NAMES[slot], func(_b):
@@ -940,7 +1068,9 @@ func _build_worker_detail(w: Node) -> void:
 	_label("Dein Vorrat", 16, workers_list)
 	workers_list.add_child(_player_grid(func(id, btn):
 		if Game.is_gear(id):
-			if w.equip(id):
+			if not w.can_equip(id):
+				Game.notify("%s passt nicht zum Beruf %s." % [Game.item_name(id), w.JOB_NAMES[w.job]])
+			elif w.equip(id):
 				Game.notify("%s legt %s an" % [w.worker_name, Game.item_name(id)])
 		else:
 			var n: int = 1 if btn == MOUSE_BUTTON_RIGHT else mini(Game.count(id), 64)
@@ -1245,15 +1375,14 @@ func _refresh_inventory() -> void:
 	items = items.filter(func(it): return not Game.hotbar.has(it[0]))   # liegt schon in der Hotbar
 	for i in 18:
 		inv_grid.add_child(_tile(items[i][0], items[i][1]) if i < items.size() else _tile("", 0))
-	var info := []
-	if items.is_empty():
-		info.append("Noch nichts gesammelt.")
-	info.append("Gold: %d" % Game.money)
-	var names := []
-	for b in Game.blueprints:
-		names.append(Game.BLUEPRINTS[b].name)
-	info.append("Baupläne: " + (", ".join(PackedStringArray(names)) if not names.is_empty() else "keine"))
-	inv_info.text = "\n".join(PackedStringArray(info))
+	inv_info.text = ("Noch nichts gesammelt.   " if items.is_empty() else "") + "Gold: %d" % Game.money
+	inv_items.visible = inv_tab == "items"
+	inv_skills.visible = inv_tab == "skills"
+	if inv_tab == "skills":
+		_build_skills()
+		inv_hint.text = "Fähigkeiten steigen von 1 bis 100 · Tab / Esc: schließen"
+	else:
+		inv_hint.text = "Ziehen oder Shift+Klick: in die Hotbar · in den Mülleimer ziehen: wegwerfen · Tab / Esc: schließen"
 
 
 ## Eine Inventarkachel: Symbol, Name, Anzahl oben rechts.
@@ -1519,6 +1648,34 @@ func _draw_icon(c: Control, id: String) -> void:
 			var m := _metal(id).darkened(0.15)
 			for bx in [6, 26]:
 				c.draw_colored_polygon(PackedVector2Array([Vector2(bx, 14), Vector2(bx + 9, 14), Vector2(bx + 9, 34), Vector2(bx + 17, 36), Vector2(bx + 17, 42), Vector2(bx, 42)]), m)
+		"fish", "cooked_fish":
+			var fc := Color(0.55, 0.65, 0.78) if id == "fish" else Color(0.75, 0.45, 0.18)
+			c.draw_colored_polygon(PackedVector2Array([Vector2(4, 26), Vector2(14, 15), Vector2(30, 14), Vector2(36, 24), Vector2(30, 34), Vector2(14, 34)]), fc)
+			c.draw_colored_polygon(PackedVector2Array([Vector2(34, 24), Vector2(46, 14), Vector2(46, 34)]), fc.darkened(0.2))
+			c.draw_circle(Vector2(12, 22), 2.2, Color(0.1, 0.1, 0.12))
+			if id == "cooked_fish":
+				for x in [18, 24, 30]:
+					c.draw_line(Vector2(x, 17), Vector2(x - 3, 31), Color(0.4, 0.2, 0.08), 2)
+		"fishing_rod":
+			c.draw_line(Vector2(8, 44), Vector2(38, 4), Color(0.5, 0.36, 0.2), 3)
+			c.draw_line(Vector2(38, 4), Vector2(40, 30), Color(0.9, 0.9, 0.85), 1)
+			c.draw_circle(Vector2(14, 36), 4, Color(0.4, 0.4, 0.45))
+			c.draw_rect(Rect2(37, 30, 6, 5), Color(0.9, 0.15, 0.1))
+		"oven":
+			var st := Color(0.6, 0.55, 0.52)
+			c.draw_rect(Rect2(6, 18, 36, 26), st)
+			c.draw_rect(Rect2(10, 10, 28, 10), st.lightened(0.08))
+			c.draw_rect(Rect2(30, 2, 7, 10), st.darkened(0.3))
+			c.draw_rect(Rect2(16, 28, 16, 12), Color(0.1, 0.06, 0.04))
+			c.draw_rect(Rect2(18, 35, 12, 4), Color(0.95, 0.5, 0.15))
+		"food_storage":
+			var wd2 := Color(0.6, 0.42, 0.22)
+			c.draw_rect(Rect2(8, 6, 32, 38), wd2.darkened(0.2))
+			for y in [18, 31]:
+				c.draw_rect(Rect2(8, y, 32, 3), wd2)
+			c.draw_circle(Vector2(17, 14), 4, Color(0.78, 0.52, 0.22))
+			c.draw_rect(Rect2(25, 23, 10, 7), Color(0.55, 0.65, 0.78))
+			c.draw_circle(Vector2(20, 38), 4, Color(0.62, 0.45, 0.25))
 		"storage", "ammo_depot", "ammo_box":
 			var wd := Color(0.6, 0.42, 0.22)
 			c.draw_rect(Rect2(6, 14, 36, 28), wd)
@@ -1538,7 +1695,8 @@ func _metal(id: String) -> Color:
 func _craft(id: String) -> void:
 	var p = get_tree().get_first_node_in_group("player")
 	var near: bool = bench_mode or (p != null and p.world != null and p.world.near_workbench(p.global_position))
-	var err := Game.craft(id, near)
+	var near_oven: bool = p != null and p.world != null and p.world.near_structure("oven", p.global_position)
+	var err := Game.craft(id, near, near_oven)
 	Game.notify(err if err != "" else "Hergestellt: " + Game.BLUEPRINTS[id].name)
 	_refresh_build()
 
@@ -1563,6 +1721,9 @@ func _build_tile(id: String, bp: Dictionary, info: RichTextLabel) -> Button:
 	if bp.get("bench", false):
 		lines.append("[color=#f2cc73]Nur an der Werkbank[/color]")
 		plain.append("Nur an der Werkbank")
+	if bp.get("oven", false):
+		lines.append("[color=#f2cc73]Nur am Ofen[/color]")
+		plain.append("Nur am Ofen")
 	lines.append("[color=#bbbbbb]Klick: %s[/color]" % ("herstellen" if is_item else "in die Hotbar, dann bauen"))
 	b.tooltip_text = "
 ".join(PackedStringArray(plain))
@@ -1721,7 +1882,39 @@ func _make_hurt_overlay() -> void:
 	add_child(hurt)
 
 
+var needs: Control
+
+
+## Zwei schmale Balken über der Lebenskugel: Hunger (Keule) und Durst (Tropfen).
+func _make_needs() -> void:
+	needs = Control.new()
+	_place(needs, Control.PRESET_BOTTOM_LEFT, 20, -222, 190, -174)
+	needs.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	needs.draw.connect(_draw_needs)
+	add_child(needs)
+
+
+func _draw_needs() -> void:
+	var rows := [[Game.hunger, Color(0.9, 0.6, 0.25), "hunger"], [Game.thirst, Color(0.35, 0.65, 1.0), "thirst"]]
+	for i in 2:
+		var val: float = rows[i][0]
+		var col: Color = rows[i][1]
+		var y := 4.0 + i * 24.0
+		# Symbol
+		if rows[i][2] == "hunger":
+			needs.draw_circle(Vector2(10, y + 9), 6, Color(0.75, 0.4, 0.2))
+			needs.draw_line(Vector2(13, y + 12), Vector2(19, y + 18), Color(0.95, 0.92, 0.85), 3)
+		else:
+			needs.draw_colored_polygon(PackedVector2Array([Vector2(10, y), Vector2(16, y + 11), Vector2(10, y + 18), Vector2(4, y + 11)]), Color(0.4, 0.7, 1.0))
+		var r := Rect2(26, y + 3, 140, 12)
+		needs.draw_rect(r.grow(2), Color(0.08, 0.06, 0.04, 0.85))
+		var c := col if val > 25.0 else col.lerp(Color(1, 0.2, 0.15), 0.5 + 0.5 * sin(time * 6.0))
+		needs.draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(val / 100.0, 0.0, 1.0), r.size.y)), c)
+		needs.draw_rect(r, Color(0.4, 0.3, 0.18), false, 1.5)
+
+
 func _make_orb() -> void:
+	_make_needs()
 	orb = Control.new()
 	_place(orb, Control.PRESET_BOTTOM_LEFT, 18, -168, 168, -18)
 	orb.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1863,6 +2056,7 @@ func _process(delta: float) -> void:
 			_update_worker_rows()
 	clock.text = Game.clock_text
 	orb.queue_redraw()
+	needs.queue_redraw()
 	compass.queue_redraw()
 	hurt_flash = maxf(0.0, hurt_flash - delta * 2.2)
 	var low := pow(clampf(1.0 - Game.player_hp / 100.0, 0.0, 1.0), 1.3) * 1.1

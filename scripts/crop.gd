@@ -71,7 +71,10 @@ func get_prompt() -> String:
 
 
 func interact(_player: Node) -> void:
-	harvest(false)
+	if not ripe:
+		return
+	harvest(false, randi_range(1, 2) + (1 if randf() < Game.skill_frac("farming") * 0.7 else 0))
+	Game.add_xp("farming", 2.0)
 
 
 ## Gibt Ertrag; amount > 0 überschreibt die Menge (Bauern mit hohem Anbau-Wert).

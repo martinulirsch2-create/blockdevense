@@ -48,13 +48,21 @@ const ITEM_NAMES := {
 	"seed_wheat": "Weizensamen",
 	"seed_potato": "Saatkartoffeln",
 	"seed_carrot": "Karottensamen",
+	"fish": "Rohe Fische",
+	"cooked_fish": "Gebratener Fisch",
+	"fishing_rod": "Angel",
 }
 ## Essbares: Heilung beim Essen (Linksklick mit dem Essen in der Hand)
-const EDIBLE := {"carrot": 6.0, "potato": 4.0, "baked_potato": 15.0, "bread": 25.0}
+const EDIBLE := {"carrot": 6.0, "potato": 4.0, "baked_potato": 15.0, "bread": 25.0, "fish": 2.0, "cooked_fish": 20.0}
+## Wie satt das Essen macht (Hunger 0-100)
+const NUTRITION := {"carrot": 10.0, "potato": 8.0, "baked_potato": 30.0, "bread": 40.0, "fish": 8.0, "cooked_fish": 35.0}
+## Was der Koch (und der Ofen) daraus macht: roh -> [gekocht, so viele rohe für 1 Stück]
+const COOK := {"fish": ["cooked_fish", 1], "potato": ["baked_potato", 1], "wheat": ["bread", 3]}
+const FOOD_ITEMS := ["fish", "cooked_fish", "potato", "baked_potato", "wheat", "bread", "carrot"]
 ## Werkzeuge/Waffen: einzeln in der Hotbar, ohne Stückzahl
 ## Rohstoffe (gibt der Alles-Knopf je 100 Mal)
 const RESOURCES := ["wood", "stone", "stick", "pebble", "iron", "copper_ore", "dirt", "arrow", "stone_ball",
-	"wheat", "potato", "carrot", "sapling", "seed_wheat", "seed_potato", "seed_carrot"]
+	"wheat", "potato", "carrot", "sapling", "seed_wheat", "seed_potato", "seed_carrot", "fish"]
 ## Ausrüstung für Arbeiter: welche Gegenstände in welchen Platz passen
 ## (4 Rüstungsplätze, ein Werkzeug, eine Waffe)
 const GEAR := {
@@ -62,7 +70,7 @@ const GEAR := {
 	"chest": ["copper_armor", "armor"],
 	"legs": ["copper_legs", "iron_legs"],
 	"feet": ["copper_boots", "iron_boots"],
-	"tool": ["hoe", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "shovel"],
+	"tool": ["hoe", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "shovel", "fishing_rod"],
 	"weapon": ["sword", "iron_sword"],
 }
 const GEAR_NAMES := {"head": "Kopf", "chest": "Brust", "legs": "Beine", "feet": "Füße", "tool": "Werkzeug", "weapon": "Waffe"}
@@ -81,7 +89,7 @@ static func gear_slot(id: String) -> String:
 
 static func is_gear(id: String) -> bool:
 	return gear_slot(id) != ""
-const TOOLS := ["axe", "pickaxe", "bow", "sword", "iron_axe", "iron_pickaxe", "iron_sword", "hoe", "shovel"]
+const TOOLS := ["axe", "pickaxe", "bow", "sword", "iron_axe", "iron_pickaxe", "iron_sword", "hoe", "shovel", "fishing_rod"]
 
 ## Alle Baupläne. Sichtbar im Baumenü erst, wenn freigeschaltet.
 const BLUEPRINTS := {
@@ -128,6 +136,10 @@ const BLUEPRINTS := {
 	"storage": {"name": "Werkstofflager (fester Platz im Lager, ausbaubar)", "cat": "Handwerk", "cost": {"wood": 8}, "hp": 300.0, "color": Color(0.5, 0.35, 0.18)},
 	"ammo_depot": {"name": "Großes Munitionslager (fester Platz im Lager)", "cat": "Verteidigung", "cost": {"wood": 12, "stone": 6}, "hp": 300.0, "color": Color(0.45, 0.32, 0.18)},
 	"ammo_box": {"name": "Munitionskiste (dockt an Geschütze an)", "cat": "Verteidigung", "cost": {"wood": 4}, "hp": 90.0, "color": Color(0.55, 0.4, 0.2)},
+	"food_storage": {"name": "Lebensmittellager (fester Platz im Lager)", "cat": "Nahrung", "cost": {"wood": 10}, "hp": 250.0, "color": Color(0.55, 0.4, 0.22)},
+	"oven": {"name": "Ofen (fester Platz im Lager)", "cat": "Nahrung", "cost": {"stone": 10, "wood": 2}, "hp": 300.0, "color": Color(0.55, 0.5, 0.48)},
+	"fishing_rod": {"name": "Angel", "cat": "Werkzeug", "cost": {"stick": 3, "wood": 1}, "item": "fishing_rod"},
+	"cooked_fish": {"name": "Gebratener Fisch (am Ofen)", "cat": "Nahrung", "cost": {"fish": 1, "wood": 1}, "item": "cooked_fish", "oven": true},
 }
 const CATEGORIES := ["Blöcke", "Verteidigung", "Licht", "Handwerk", "Werkzeug", "Waffen", "Rüstung", "Nahrung"]
 const HOTBAR_SIZE := 9
@@ -145,6 +157,53 @@ var player_stamina := STAMINA_MAX
 var wave_text := ""
 var clock_text := ""   # Tageszeit, von der Welt gesetzt
 var ui_open := false
+var hunger := 100.0   # 100 = satt, 0 = verhungert (kostet Leben)
+var thirst := 100.0   # 100 = getrunken, 0 = verdurstet (kostet Leben)
+
+## Fähigkeiten des Spielers (Leveln durch Tun, Stufe 1-100)
+const SKILLS := {
+	"wood": {"name": "Holzfällen", "info": "schneller Bäume fällen, mehr Holz"},
+	"mining": {"name": "Bergbau", "info": "schneller Stein abbauen, mehr Erz"},
+	"digging": {"name": "Graben", "info": "schneller graben, öfter Samen"},
+	"farming": {"name": "Ackerbau", "info": "größere Ernte"},
+	"fishing": {"name": "Angeln", "info": "Fische beißen schneller an"},
+	"cooking": {"name": "Kochen", "info": "manchmal eine Portion extra"},
+	"combat": {"name": "Nahkampf", "info": "mehr Schaden mit Schwert und Werkzeug"},
+	"archery": {"name": "Bogenschießen", "info": "mehr Schaden mit dem Bogen"},
+	"endurance": {"name": "Ausdauer", "info": "Sprinten kostet weniger Kraft"},
+}
+const SKILL_MAX := 100
+signal skill_up(id: String, level: int)
+var skill_xp := {}   # id -> Erfahrung auf der aktuellen Stufe
+var skill_lv := {}   # id -> Stufe (1-100)
+
+
+func skill(id: String) -> int:
+	return skill_lv.get(id, 1)
+
+
+## Erfahrung für die nächste Stufe: wächst langsam mit der Stufe.
+func skill_need(level: int) -> float:
+	return 3.0 + level * 0.5
+
+
+## 0 bei Stufe 1, 1 bei Stufe 100.
+func skill_frac(id: String) -> float:
+	return (skill(id) - 1) / float(SKILL_MAX - 1)
+
+
+func add_xp(id: String, amount := 1.0) -> void:
+	var lv := skill(id)
+	if lv >= SKILL_MAX:
+		return
+	var xp: float = skill_xp.get(id, 0.0) + amount
+	while xp >= skill_need(lv) and lv < SKILL_MAX:
+		xp -= skill_need(lv)
+		lv += 1
+		skill_lv[id] = lv
+		notify("%s: Stufe %d" % [SKILLS[id].name, lv])
+		skill_up.emit(id, lv)
+	skill_xp[id] = xp
 
 
 func _ready() -> void:
@@ -176,6 +235,10 @@ func reset() -> void:
 	selected = 0
 	player_hp = 100.0
 	player_stamina = STAMINA_MAX
+	hunger = 100.0
+	thirst = 100.0
+	skill_xp.clear()
+	skill_lv.clear()
 	wave_text = ""
 	ui_open = false
 
@@ -274,15 +337,22 @@ func set_hotbar_slot(i: int, id: String) -> void:
 
 ## Gegenstand herstellen (Spitzhacke, Bogen, Pfeile). Gibt eine Fehlermeldung
 ## zurück oder "" bei Erfolg.
-func craft(id: String, near_bench: bool) -> String:
+func craft(id: String, near_bench: bool, near_oven := false) -> String:
 	var bp: Dictionary = BLUEPRINTS[id]
 	if bp.get("bench", false) and not near_bench:
 		return "Dafür brauchst du eine Werkbank in der Nähe."
+	if bp.get("oven", false) and not near_oven:
+		return "Das geht nur an einem Ofen."
 	# mehrere Werkzeuge und Rüstungen gehen: die Arbeiter brauchen auch welche
 	if not has_items(bp.cost):
 		return "Nicht genug Material: " + cost_text(bp.cost)
 	remove_items(bp.cost)
-	add_item(bp.item, bp.get("amount", 1))
+	var amount: int = bp.get("amount", 1)
+	if bp.cat == "Nahrung":   # Kochen: übt und gibt manchmal eine Portion extra
+		add_xp("cooking", 2.0)
+		if randf() < skill_frac("cooking") * 0.5:
+			amount += 1
+	add_item(bp.item, amount)
 	if bp.item == "armor" and count("armor") == 1:
 		announce("Eisenbrustpanzer angelegt: du nimmst 35 % weniger Schaden.")
 	if bp.item in TOOLS:   # nur Werkzeuge und Waffen kommen in die Hotbar, alles andere ins Inventar

@@ -11,8 +11,8 @@ const NAMES := ["Hagen", "Berthold", "Gunda", "Ida", "Otto", "Wigand", "Hilde", 
 	"Leopold", "Luitpold", "Mathilde", "Meinhard", "Notburga", "Oda", "Ortwin", "Radegund", "Reinhold", "Richardis",
 	"Rotraut", "Sieghard", "Sigrun", "Swanhild", "Tankred", "Theoderich", "Udo", "Ulrike", "Volker", "Waltraud",
 	"Wendelin", "Wilburg", "Wolfram", "Yrsa", "Zeno", "Kriemhild", "Gunther", "Ute", "Rüdiger", "Hildegard"]
-const STAT_KEYS := ["accuracy", "speed", "wood", "stone", "farm"]
-const STAT_NAMES := {"accuracy": "Genauigkeit", "speed": "Geschwindigkeit", "wood": "Holz", "stone": "Stein", "farm": "Anbau"}
+const STAT_KEYS := ["accuracy", "speed", "wood", "stone", "farm", "fish", "cook"]
+const STAT_NAMES := {"accuracy": "Genauigkeit", "speed": "Geschwindigkeit", "wood": "Holz", "stone": "Stein", "farm": "Anbau", "fish": "Angeln", "cook": "Kochen"}
 const WOOD := Color(0.45, 0.3, 0.15)
 const OFFER_COUNT := 6
 const RESTOCK_TIME := 180.0   # alle 3 Minuten neue Arbeiter
