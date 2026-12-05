@@ -363,6 +363,22 @@ func _hit_distance() -> float:
 	return ray.get_collision_point().distance_to(cam.global_position) if ray.is_colliding() else INF
 
 
+## Linksklick gedrückt halten: an Baum oder Stein immer weiter zuschlagen.
+func _hold_mine() -> void:
+	if attack_cd > 0 or manning or ghost_id != "" or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		return
+	if not Input.is_action_pressed("attack"):
+		return
+	var item := Game.selected_item()
+	if not tools.has(item) or not tools[item].visible or item.ends_with("sword"):
+		return
+	var n: Node = ray.get_collider() if ray.is_colliding() and _hit_distance() <= 2.8 else null
+	while n and not n.has_method("chop"):
+		n = n.get_parent()
+	if n:
+		_attack()
+
+
 func _attack() -> void:
 	var item := Game.selected_item()
 	if item == "bow":
@@ -792,6 +808,7 @@ func _ground_kind() -> String:
 
 func _physics_process(delta: float) -> void:
 	attack_cd -= delta
+	_hold_mine()
 	if manning:
 		if not is_instance_valid(manning):
 			unman()

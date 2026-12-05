@@ -570,7 +570,7 @@ func _advance_time(delta: float) -> void:
 		if not game_over and Game.has_axe:
 			_start_wave()   # Punkt Mitternacht: große Welle
 	if before < 20.0 and hour >= 20.0:
-		Game.announce("Die Nacht bricht herein... Mehr Gegner streifen umher!")
+		Game.announce("Die Nacht bricht herein")
 	if before < 22.0 and hour >= 22.0 and not game_over and Game.has_axe:
 		_ring_bell()
 	if before < 6.0 and hour >= 6.0:
@@ -649,7 +649,7 @@ func _plan_ruins() -> void:
 		mines.append(m)
 	# Seen
 	for i in 7:
-		var spot := _free_spot(28.0, 185.0, 24.0)
+		var spot := _free_spot(50.0, 50.0, 24.0) if i == 0 else _free_spot(85.0, 185.0, 24.0)
 		lakes.append({"center": spot, "r": rng.randf_range(5.5, 10.0), "name": "Teich %d" % (i + 1)})
 
 
@@ -1921,10 +1921,20 @@ func plant_crop(item: String, p: Vector3) -> bool:
 
 
 ## Setzling pflanzen; wächst nach einer Weile zu einem Baum heran.
+## Grasboden: keine Höhle, nicht abgegraben, kein Pechboden, nicht im Wasser.
+func is_grass(x: int, z: int) -> bool:
+	if not mine_at(x, z).is_empty() or dug.has(Vector2i(x, z)) or pitch_soil(x, z) > 0:
+		return false
+	for l in lakes:
+		if Vector2(x + 0.5 - l.center.x, z + 0.5 - l.center.y).length() < l.r + 1.0:
+			return false
+	return true
+
+
 func plant_sapling(p: Vector3) -> bool:
 	var cx := floori(p.x)
 	var cz := floori(p.z)
-	if absf(p.y - h_at(cx, cz)) > 0.3 or farmland.has(Vector2i(cx, cz)) or not _ground_free(cx, cz, 2.2):
+	if absf(p.y - h_at(cx, cz)) > 0.3 or farmland.has(Vector2i(cx, cz)) or not is_grass(cx, cz) or not _ground_free(cx, cz, 2.2):
 		return false
 	var s := StaticBody3D.new()
 	s.set_script(preload("res://scripts/sapling.gd"))
@@ -1946,7 +1956,7 @@ func _make_trees_and_rocks() -> void:
 		tries += 1
 		var x := rng.randi_range(-HALF + 6, HALF - 7)
 		var z := rng.randi_range(-HALF + 6, HALF - 7)
-		if Vector2(x, z).length() < CAMP_FLAT + 3 or _near_ruin(x, z, 10) or _near_site(x, z) or pitch_soil(x, z) > 0:
+		if Vector2(x, z).length() < CAMP_FLAT + 3 or _near_ruin(x, z, 10) or _near_site(x, z) or not is_grass(x, z):
 			continue
 		var v := veg_noise.get_noise_2d(x, z)
 		if rng.randf() >= (1.0 if v > FOREST else (0.0 if v < MEADOW else 0.1)):
@@ -4102,6 +4112,9 @@ func _make_clouds() -> void:
 
 func _update_waves(delta: float) -> void:
 	if game_over or not Game.has_axe:
+		Game.set_wave_text("")
+		return
+	if Game.waves_done < 1:   # vor der ersten Welle (am ersten Tag) bleibt es ruhig
 		Game.set_wave_text("")
 		return
 	trickle_timer -= delta * (1.5 if is_night else 1.0)   # nachts etwas öfter
