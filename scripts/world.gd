@@ -164,7 +164,7 @@ var rng := RandomNumberGenerator.new()
 var fire_light: OmniLight3D
 var player
 var t := 0.0
-const DAY_LENGTH := 900.0   # Sekunden für einen ganzen Tag (24 Stunden)
+const DAY_LENGTH := 1200.0  # Sekunden für einen ganzen Tag (24 Stunden)
 var hour := 8.0
 var day_count := 1
 var is_night := false
