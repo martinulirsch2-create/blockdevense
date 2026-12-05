@@ -1,0 +1,343 @@
+extends Node
+## Globaler Spielzustand (Autoload "Game"): Inventar, Geld, Hotbar,
+## Baupläne, Aufträge, Leben des Spielers und Meldungen.
+
+signal inventory_changed
+signal hotbar_changed
+signal message(text: String)       # jemand spricht -> Dialogfeld
+signal notified(text: String)      # kleine Meldung am Rand (+1 Holz ...)
+signal announced(text: String)     # große Ansage (Welle!)
+signal quest_changed
+signal status_changed
+signal alerted(text: String)      # Warnung oben (NPC wird angegriffen)
+signal player_hit(amount: float)  # Spieler getroffen -> roter Blitz
+
+const ITEM_NAMES := {
+	"stick": "Stöcke",
+	"pebble": "Kieselsteine",
+	"wood": "Holz",
+	"stone": "Stein",
+	"iron": "Eisen",
+	"pickaxe": "Steinspitzhacke",
+	"bow": "Bogen",
+	"sword": "Holzschwert",
+	"arrow": "Pfeile",
+	"iron_axe": "Eisenaxt",
+	"iron_pickaxe": "Eisenspitzhacke",
+	"iron_sword": "Eisenschwert",
+	"armor": "Eisenrüstung",
+	"wheat": "Weizen",
+	"potato": "Kartoffeln",
+	"carrot": "Karotten",
+	"bread": "Brot",
+	"baked_potato": "Ofenkartoffeln",
+	"hoe": "Hacke",
+	"sapling": "Setzlinge",
+	"seed_wheat": "Weizensamen",
+	"seed_potato": "Saatkartoffeln",
+	"seed_carrot": "Karottensamen",
+}
+## Essbares: Heilung beim Essen (Linksklick mit dem Essen in der Hand)
+const EDIBLE := {"carrot": 6.0, "potato": 4.0, "baked_potato": 15.0, "bread": 25.0}
+## Werkzeuge/Waffen: einzeln in der Hotbar, ohne Stückzahl
+const TOOLS := ["axe", "pickaxe", "bow", "sword", "iron_axe", "iron_pickaxe", "iron_sword", "hoe"]
+
+## Alle Baupläne. Sichtbar im Baumenü erst, wenn freigeschaltet.
+const BLUEPRINTS := {
+	"wood_block": {"name": "Holzblock", "cat": "Blöcke", "cost": {"wood": 2}, "hp": 80.0, "color": Color(0.55, 0.38, 0.2)},
+	"stone_block": {"name": "Steinblock", "cat": "Blöcke", "cost": {"stone": 2}, "hp": 220.0, "color": Color(0.5, 0.5, 0.52)},
+	"palisade": {"name": "Holzpalisade", "cat": "Verteidigung", "cost": {"wood": 4}, "hp": 150.0, "color": Color(0.45, 0.3, 0.15)},
+	"spikes": {"name": "Spitzpfähle", "cat": "Verteidigung", "cost": {"wood": 3}, "hp": 60.0, "color": Color(0.5, 0.35, 0.18)},
+	"torch": {"name": "Fackel", "cat": "Licht", "cost": {"wood": 1, "stick": 1}, "hp": 20.0, "color": Color(0.9, 0.6, 0.2)},
+	"workbench": {"name": "Werkbank", "cat": "Handwerk", "cost": {"wood": 6, "stone": 2}, "hp": 120.0, "color": Color(0.5, 0.34, 0.18)},
+	# Gegenstände: werden hergestellt statt gebaut ("item"); "bench" = nur an einer Werkbank
+	"pickaxe": {"name": "Steinspitzhacke", "cat": "Werkzeug", "cost": {"wood": 2, "stick": 2, "stone": 3}, "item": "pickaxe", "bench": true},
+	"hoe": {"name": "Hacke", "cat": "Werkzeug", "cost": {"wood": 2, "stick": 2, "stone": 1}, "item": "hoe", "bench": true},
+	"sword": {"name": "Holzschwert", "cat": "Waffen", "cost": {"wood": 3, "stick": 1}, "item": "sword"},
+	"bow": {"name": "Bogen", "cat": "Waffen", "cost": {"wood": 3, "stick": 3}, "item": "bow", "bench": true},
+	"iron_axe": {"name": "Eisenaxt", "cat": "Werkzeug", "cost": {"iron": 3, "stick": 2}, "item": "iron_axe", "bench": true},
+	"iron_pickaxe": {"name": "Eisenspitzhacke", "cat": "Werkzeug", "cost": {"iron": 3, "stick": 2}, "item": "iron_pickaxe", "bench": true},
+	"iron_sword": {"name": "Eisenschwert", "cat": "Waffen", "cost": {"iron": 5, "wood": 1}, "item": "iron_sword", "bench": true},
+	"armor": {"name": "Eisenrüstung", "cat": "Rüstung", "cost": {"iron": 8}, "item": "armor", "bench": true},
+	"ballista": {"name": "Armbrustgeschütz", "cat": "Verteidigung", "cost": {"wood": 8, "iron": 3, "stick": 4}, "hp": 220.0, "color": Color(0.45, 0.3, 0.15)},
+	"crossbow_tower": {"name": "Armbrustturm", "cat": "Verteidigung", "cost": {"wood": 16, "stone": 6, "iron": 2, "stick": 4}, "hp": 320.0, "color": Color(0.45, 0.3, 0.15)},
+	"catapult": {"name": "Katapult", "cat": "Verteidigung", "cost": {"wood": 14, "stone": 8, "stick": 6}, "hp": 260.0, "color": Color(0.48, 0.33, 0.17)},
+	"cannon": {"name": "Kanone", "cat": "Verteidigung", "cost": {"wood": 6, "iron": 10, "stone": 4}, "hp": 300.0, "color": Color(0.42, 0.28, 0.14)},
+	"bread": {"name": "Brot", "cat": "Nahrung", "cost": {"wheat": 3}, "item": "bread"},
+	"baked_potato": {"name": "Ofenkartoffeln (2 Stück)", "cat": "Nahrung", "cost": {"potato": 2, "wood": 1}, "item": "baked_potato", "amount": 2},
+	"sticks": {"name": "Stöcke (4 Stück)", "cat": "Handwerk", "cost": {"wood": 1}, "item": "stick", "amount": 4, "bench": true},
+	"pebbles": {"name": "Kieselsteine (3 Stück)", "cat": "Handwerk", "cost": {"stone": 1}, "item": "pebble", "amount": 3, "bench": true},
+	"arrows": {"name": "Pfeile (5 Stück)", "cat": "Waffen", "cost": {"stick": 2, "pebble": 1}, "item": "arrow", "amount": 5},
+}
+const CATEGORIES := ["Blöcke", "Verteidigung", "Licht", "Handwerk", "Werkzeug", "Waffen", "Rüstung", "Nahrung"]
+const HOTBAR_SIZE := 9
+
+var inventory: Dictionary = {}
+var money: int = 0
+var has_axe := false
+var blueprints: Array[String] = []
+var hotbar: Array[String] = []
+var selected := 0
+var quests: Dictionary = {}
+var player_hp := 100.0
+const STAMINA_MAX := 150.0
+var player_stamina := STAMINA_MAX
+var wave_text := ""
+var clock_text := ""   # Tageszeit, von der Welt gesetzt
+var ui_open := false
+
+
+func _ready() -> void:
+	_add_action("move_forward", KEY_W)
+	_add_action("move_back", KEY_S)
+	_add_action("move_left", KEY_A)
+	_add_action("move_right", KEY_D)
+	_add_action("jump", KEY_SPACE)
+	_add_action("sprint", KEY_SHIFT)
+	_add_action("interact", KEY_E)
+	_add_action("inventory", KEY_TAB)
+	_add_action("build_menu", KEY_F)
+	_add_mouse_action("attack", MOUSE_BUTTON_LEFT)
+	_add_mouse_action("demolish", MOUSE_BUTTON_RIGHT)
+	reset()
+
+
+func reset() -> void:
+	inventory.clear()
+	money = 0
+	has_axe = false
+	blueprints.clear()
+	quests.clear()
+	hotbar.clear()
+	hotbar.resize(HOTBAR_SIZE)
+	hotbar.fill("")
+	selected = 0
+	player_hp = 100.0
+	player_stamina = STAMINA_MAX
+	wave_text = ""
+	ui_open = false
+
+
+func _add_action(action: String, key: Key) -> void:
+	if InputMap.has_action(action):
+		return
+	InputMap.add_action(action)
+	var ev := InputEventKey.new()
+	ev.physical_keycode = key
+	InputMap.action_add_event(action, ev)
+
+
+func _add_mouse_action(action: String, button: MouseButton) -> void:
+	if InputMap.has_action(action):
+		return
+	InputMap.add_action(action)
+	var mb := InputEventMouseButton.new()
+	mb.button_index = button
+	InputMap.action_add_event(action, mb)
+
+
+# ------------------------------------------------------------ Inventar
+func item_name(id: String) -> String:
+	return ITEM_NAMES.get(id, id)
+
+
+func count(id: String) -> int:
+	return inventory.get(id, 0)
+
+
+func add_item(id: String, amount: int = 1) -> void:
+	inventory[id] = count(id) + amount
+	inventory_changed.emit()
+
+
+func has_items(req: Dictionary) -> bool:
+	for id in req:
+		if count(id) < req[id]:
+			return false
+	return true
+
+
+func remove_items(req: Dictionary) -> void:
+	for id in req:
+		inventory[id] = count(id) - req[id]
+		if inventory[id] <= 0 and id in hotbar:
+			hotbar[hotbar.find(id)] = ""   # aufgebraucht: Hotbarplatz wird frei
+			hotbar_changed.emit()
+	inventory_changed.emit()
+
+
+func cost_text(req: Dictionary) -> String:
+	var parts := []
+	for id in req:
+		parts.append("%d %s" % [req[id], item_name(id)])
+	return ", ".join(PackedStringArray(parts))
+
+
+func add_money(amount: int) -> void:
+	money += amount
+	inventory_changed.emit()
+
+
+# ------------------------------------------------------------ Werkzeug & Hotbar
+func give_axe() -> void:
+	has_axe = true
+	if "axe" not in hotbar:
+		put_in_hotbar("axe")
+	inventory_changed.emit()
+
+
+func put_in_hotbar(id: String) -> void:
+	var idx := hotbar.find(id)
+	if idx == -1:
+		if hotbar[selected] == "" :
+			idx = selected
+		else:
+			idx = hotbar.find("")
+			if idx == -1:
+				idx = selected if hotbar[selected] != "axe" else HOTBAR_SIZE - 1
+		hotbar[idx] = id
+	selected = idx
+	hotbar_changed.emit()
+
+
+## Legt einen Gegenstand auf einen bestimmten Hotbarplatz (per Ziehen).
+## Liegt er schon woanders in der Hotbar, wird er dorthin verschoben.
+func set_hotbar_slot(i: int, id: String) -> void:
+	var old := hotbar.find(id)
+	if old != -1:
+		hotbar[old] = ""
+	hotbar[i] = id
+	hotbar_changed.emit()
+
+
+## Gegenstand herstellen (Spitzhacke, Bogen, Pfeile). Gibt eine Fehlermeldung
+## zurück oder "" bei Erfolg.
+func craft(id: String, near_bench: bool) -> String:
+	var bp: Dictionary = BLUEPRINTS[id]
+	if bp.get("bench", false) and not near_bench:
+		return "Dafür brauchst du eine Werkbank in der Nähe."
+	if (bp.item in TOOLS or bp.item == "armor") and count(bp.item) > 0:
+		return "Du hast schon: " + item_name(bp.item)
+	if not has_items(bp.cost):
+		return "Nicht genug Material: " + cost_text(bp.cost)
+	remove_items(bp.cost)
+	add_item(bp.item, bp.get("amount", 1))
+	if bp.item == "armor":
+		announce("Eisenrüstung angelegt: du nimmst 35 % weniger Schaden.")
+	if bp.item in TOOLS or bp.item == "arrow" or EDIBLE.has(bp.item):
+		var free := hotbar.find("")
+		if bp.item not in hotbar and free != -1:
+			hotbar[free] = bp.item
+			hotbar_changed.emit()
+	return ""
+
+
+## Ersten freien Hotbarplatz belegen (Shift+Klick im Inventar).
+func quick_to_hotbar(id: String) -> void:
+	if id in hotbar:
+		return
+	var free := hotbar.find("")
+	if free != -1:
+		set_hotbar_slot(free, id)
+
+
+## Tauscht zwei Hotbarplätze.
+func swap_hotbar(a: int, b: int) -> void:
+	var t := hotbar[a]
+	hotbar[a] = hotbar[b]
+	hotbar[b] = t
+	hotbar_changed.emit()
+
+
+func clear_hotbar_slot(i: int) -> void:
+	hotbar[i] = ""
+	hotbar_changed.emit()
+
+
+func select_slot(i: int) -> void:
+	selected = clampi(i, 0, HOTBAR_SIZE - 1)
+	hotbar_changed.emit()
+
+
+func selected_item() -> String:
+	return hotbar[selected]
+
+
+func slot_name(id: String) -> String:
+	if id == "axe":
+		return "Holzaxt"
+	if id in TOOLS:
+		return item_name(id)
+	if BLUEPRINTS.has(id):
+		return BLUEPRINTS[id].name
+	return "%s
+%d" % [item_name(id), count(id)]
+
+
+# ------------------------------------------------------------ Baupläne
+func unlock_blueprint(id: String) -> bool:
+	if id != "" and id not in blueprints:
+		blueprints.append(id)
+		if id == "workbench":   # Werkbank bringt die Grundrezepte gleich mit
+			for extra in ["sticks", "pebbles"]:
+				if extra not in blueprints:
+					blueprints.append(extra)
+		inventory_changed.emit()
+		return true
+	return false
+
+
+# ------------------------------------------------------------ Aufträge & Status
+func set_quest(giver: String, need: Dictionary) -> void:
+	if need.is_empty():
+		quests.erase(giver)
+	else:
+		quests[giver] = need
+	quest_changed.emit()
+
+
+## Die HUD-Kugel liest Leben und Ausdauer jedes Bild selbst.
+func set_player_hp(hp: float) -> void:
+	player_hp = hp
+
+
+func set_wave_text(text: String) -> void:
+	if text != wave_text:
+		wave_text = text
+		status_changed.emit()
+
+
+func set_ui_open(open: bool) -> void:
+	ui_open = open
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if open else Input.MOUSE_MODE_CAPTURED
+
+
+## Jemand spricht (Dialogfeld unten).
+func say(text: String) -> void:
+	message.emit(text)
+
+
+## Kleine Randmeldung (Aufsammeln, Holz ...).
+func notify(text: String) -> void:
+	notified.emit(text)
+
+
+## Große Ansage in der Bildmitte (Wellen, Truhen ...).
+func announce(text: String) -> void:
+	announced.emit(text)
+
+
+func alert(text: String) -> void:
+	alerted.emit(text)
+
+
+## F11: Vollbild an/aus (gilt überall, auch in Menüs).
+func _input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_F11:
+		get_viewport().set_input_as_handled()
+		if Engine.is_embedded_in_editor():
+			notify("Vollbild geht nur im eigenen Fenster (im Godot-Editor die Einbettung ausschalten).")
+			return
+		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+		get_viewport().set_input_as_handled()

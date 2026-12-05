@@ -1,0 +1,525 @@
+extends CharacterBody3D
+## Ego-Spieler.
+## WASD/Maus/Leertaste/Shift, E interagieren, 1-9 oder Mausrad: Hotbar,
+## Linksklick: Axt schwingen oder Bauplan setzen, Rechtsklick: Bauwerk abreißen,
+## Tab: Inventar, F: Baumenü.
+
+const SPEED := 5.0
+const SPRINT := 8.5
+const JUMP := 8.0
+const SENS := 0.0025
+## Schaden je Werkzeug/Waffe
+const DAMAGE := {"hoe": 4.0, "axe": 5.0, "pickaxe": 8.0, "sword": 12.0, "iron_axe": 12.0, "iron_pickaxe": 10.0, "iron_sword": 24.0}
+const REACH := 3.0
+const BUILD_REACH := 6.0
+const SPAWN := Vector3(0.5, 6, 6)
+const STAMINA_MAX := 150.0   # wie Game.STAMINA_MAX
+const SPRINT_COST := 20.0   # pro Sekunde
+const JUMP_COST := 12.0
+const SWING_COST := 10.0
+const STAMINA_REGEN := 28.0
+const REGEN_DELAY := 0.7
+
+var cam: Camera3D
+var ray: RayCast3D
+var axe: Node3D
+var pickaxe: Node3D
+var sword: Node3D
+var bow: Node3D
+var tools := {}   # Gegenstands-ID -> Modell vor der Kamera
+var manning: Node = null   # bemanntes Armbrustgeschütz
+const IRON := Color(0.72, 0.74, 0.78)
+const ARROW_DAMAGE := 22.0
+const BOW_COST := 6.0
+var ghost: Node3D
+var ghost_id := ""
+var ghost_cell := Vector3i.ZERO
+var ghost_ok := false
+var hud
+var world
+var gravity := 25.0  # stärker als Standard (9.8)
+var hp := 100.0
+var attack_cd := 0.0
+var stamina := STAMINA_MAX
+var regen_wait := 0.0
+var exhausted := false   # leer gelaufen: erst ab 25 wieder sprinten
+var tired_jump := false  # Sprung ohne Ausdauer: niedrig und träge
+var shake := 0.0
+var knock := Vector3.ZERO   # Rückstoß durch Treffer, klingt ab
+var build_rot := 0   # Drehung des Bauplans in 90°-Schritten (R)
+
+
+func _ready() -> void:
+	add_to_group("player")
+	collision_mask = 1 | 4
+	var col := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.35
+	cap.height = 1.8
+	col.shape = cap
+	col.position.y = 0.9
+	add_child(col)
+	cam = Camera3D.new()
+	cam.position.y = 1.6
+	cam.fov = 75
+	cam.far = 300
+	add_child(cam)
+	cam.current = true
+	ray = RayCast3D.new()
+	ray.target_position = Vector3(0, 0, -BUILD_REACH)
+	ray.collision_mask = 1 | 2 | 4
+	ray.add_exception(self)
+	cam.add_child(ray)
+	_make_axe()
+	Game.hotbar_changed.connect(_on_hotbar_changed)
+	Game.inventory_changed.connect(_on_hotbar_changed)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _make_axe() -> void:
+	# Primitive Holzaxt (Stein als Klinge) und Eisenaxt
+	axe = _axe_model(Color(0.5, 0.5, 0.48))
+	tools["axe"] = axe
+	tools["iron_axe"] = _axe_model(IRON)
+	# Spitzhacken: Stiel mit spitzem Kopf nach beiden Seiten
+	pickaxe = _pick_model(Color(0.45, 0.45, 0.47))
+	tools["pickaxe"] = pickaxe
+	tools["iron_pickaxe"] = _pick_model(IRON)
+	# Schwerter: Griff, Parierstange und Klinge
+	sword = _sword_model(Color(0.62, 0.46, 0.26), Color(0.42, 0.28, 0.14))
+	tools["sword"] = sword
+	tools["iron_sword"] = _sword_model(IRON, Color(0.55, 0.45, 0.2))
+	tools["hoe"] = _hoe_model()
+	# Bogen: gebogener Holzstab mit Sehne, links vor der Kamera
+	bow = Node3D.new()
+	bow.position = Vector3(0.3, -0.25, -0.55)
+	bow.rotation = Vector3(0, 0.1, 0.25)
+	cam.add_child(bow)
+	for i in 7:
+		var a := lerpf(-0.9, 0.9, i / 6.0)
+		var seg := _box(Vector3(0.03, 0.15, 0.03), Color(0.45, 0.3, 0.14), Vector3(0, sin(a) * 0.45, -cos(a) * 0.12 + 0.12))
+		seg.rotation.x = -a * 0.6
+		bow.add_child(seg)
+	bow.add_child(_box(Vector3(0.006, 0.7, 0.006), Color(0.9, 0.88, 0.8), Vector3(0, 0, 0.14)))
+	bow.add_child(_box(Vector3(0.015, 0.015, 0.5), Color(0.6, 0.45, 0.25), Vector3(0, 0, -0.05)))   # eingelegter Pfeil
+	_on_hotbar_changed()
+
+
+func _tool_root() -> Node3D:
+	var n := Node3D.new()
+	n.position = Vector3(0.42, -0.45, -0.6)
+	n.rotation = Vector3(0.2, 0.3, 0.15)
+	n.scale = Vector3.ONE * 0.8
+	n.visible = false
+	cam.add_child(n)
+	return n
+
+
+func _axe_model(head: Color) -> Node3D:
+	var n := _tool_root()
+	n.add_child(_box(Vector3(0.045, 0.6, 0.045), Color(0.42, 0.28, 0.14), Vector3(0, 0.2, 0)))
+	n.add_child(_box(Vector3(0.06, 0.14, 0.2), head, Vector3(0, 0.45, -0.08)))
+	n.add_child(_box(Vector3(0.07, 0.05, 0.07), Color(0.6, 0.5, 0.3), Vector3(0, 0.45, 0)))
+	return n
+
+
+func _hoe_model() -> Node3D:
+	var n := _tool_root()
+	n.add_child(_box(Vector3(0.04, 0.75, 0.04), Color(0.45, 0.3, 0.15), Vector3(0, 0.25, 0)))
+	n.add_child(_box(Vector3(0.05, 0.04, 0.12), Color(0.4, 0.4, 0.42), Vector3(0, 0.6, -0.05)))
+	n.add_child(_box(Vector3(0.16, 0.12, 0.025), Color(0.5, 0.5, 0.52), Vector3(0, 0.55, -0.11)))
+	return n
+
+
+func _pick_model(head: Color) -> Node3D:
+	var n := _tool_root()
+	n.add_child(_box(Vector3(0.045, 0.62, 0.045), Color(0.42, 0.28, 0.14), Vector3(0, 0.2, 0)))
+	n.add_child(_box(Vector3(0.05, 0.07, 0.42), head, Vector3(0, 0.48, 0)))
+	for z in [-0.24, 0.24]:
+		var tip := _box(Vector3(0.035, 0.05, 0.1), head.lightened(0.1), Vector3(0, 0.46, z))
+		tip.rotation.x = 0.35 if z < 0 else -0.35
+		n.add_child(tip)
+	n.add_child(_box(Vector3(0.07, 0.06, 0.07), Color(0.6, 0.5, 0.3), Vector3(0, 0.47, 0)))
+	return n
+
+
+func _sword_model(blade: Color, guard: Color) -> Node3D:
+	var n := _tool_root()
+	n.add_child(_box(Vector3(0.04, 0.16, 0.04), Color(0.3, 0.2, 0.1), Vector3(0, 0.0, 0)))
+	n.add_child(_box(Vector3(0.05, 0.04, 0.2), guard, Vector3(0, 0.09, 0)))
+	n.add_child(_box(Vector3(0.03, 0.62, 0.08), blade, Vector3(0, 0.42, 0)))
+	return n
+
+
+func _box(size: Vector3, color: Color, pos: Vector3) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	bm.material = m
+	mi.mesh = bm
+	mi.position = pos
+	return mi
+
+
+func _on_hotbar_changed() -> void:
+	var item := Game.selected_item()
+	for id in tools:
+		tools[id].visible = item == id and (Game.has_axe if id == "axe" else Game.count(id) > 0)
+	bow.visible = item == "bow" and Game.count("bow") > 0
+	# Nur Bauwerke haben eine Bauvorschau (Gegenstände wie Bogen nicht)
+	var bp := item if Game.BLUEPRINTS.has(item) and not Game.BLUEPRINTS[item].has("item") else ""
+	if bp != ghost_id:
+		if ghost:
+			ghost.queue_free()
+			ghost = null
+		ghost_id = bp
+		if bp != "" and world:
+			ghost = world.make_visual(bp, true)
+			world.add_child(ghost)
+			ghost.visible = false
+
+
+func _unhandled_input(e: InputEvent) -> void:
+	if e.is_action_pressed("inventory"):
+		hud.toggle_inventory()
+		return
+	if e.is_action_pressed("build_menu"):
+		hud.toggle_build_menu()
+		return
+	if Game.ui_open:
+		if e is InputEventKey and e.pressed and e.physical_keycode == KEY_ESCAPE:
+			hud.close_menus()
+		return
+	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		rotate_y(-e.relative.x * SENS)
+		cam.rotate_x(-e.relative.y * SENS)
+		cam.rotation.x = clamp(cam.rotation.x, -1.5, 1.5)
+	elif e.is_action_pressed("interact") and manning:
+		unman()
+	elif e.is_action_pressed("attack") and manning:
+		manning.fire(-cam.global_transform.basis.z)
+	elif e.is_action_pressed("interact"):
+		var target = _target()
+		if target:
+			target.interact(self)
+	elif e is InputEventKey and e.pressed and not e.echo:
+		if e.physical_keycode == KEY_ESCAPE:
+			get_viewport().set_input_as_handled()
+			if world.pause_menu:
+				world.pause_menu.open()
+		elif e.physical_keycode == KEY_R and ghost_id != "":
+			build_rot = (build_rot + 1) % 4
+		elif e.physical_keycode >= KEY_1 and e.physical_keycode <= KEY_9:
+			Game.select_slot(e.physical_keycode - KEY_1)
+	elif e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		var d := -1 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1
+		Game.select_slot(wrapi(Game.selected + d, 0, Game.HOTBAR_SIZE))
+	elif e.is_action_pressed("attack"):
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		elif ghost_id != "":
+			_place()
+		else:
+			_attack()
+	elif e.is_action_pressed("demolish"):
+		_demolish()
+
+
+func _hit_distance() -> float:
+	return ray.get_collision_point().distance_to(cam.global_position) if ray.is_colliding() else INF
+
+
+func _attack() -> void:
+	var item := Game.selected_item()
+	if item == "bow":
+		_shoot()
+		return
+	if Game.EDIBLE.has(item) and Game.count(item) > 0:
+		_eat(item)
+		return
+	if item.begins_with("seed_") and Game.count(item) > 0:
+		_plant(item)
+		return
+	if item == "sapling" and Game.count(item) > 0:
+		_plant(item)
+		return
+	if item == "hoe" and Game.count("hoe") > 0 and attack_cd <= 0 and _try_till():
+		return
+	var tool_node: Node3D = tools[item] if tools.has(item) and tools[item].visible else null
+	if tool_node == null or attack_cd > 0 or stamina < SWING_COST:
+		return
+	attack_cd = 0.45
+	_use_stamina(SWING_COST)
+	var tw := create_tween()
+	tw.tween_property(tool_node, "rotation:x", -1.1, 0.1)
+	tw.tween_property(tool_node, "rotation:x", 0.2, 0.25)
+	if _hit_distance() > 2.8:
+		return
+	var n: Node = ray.get_collider()
+	while n and not (n.has_method("take_damage") or n.has_method("chop")):
+		n = n.get_parent()
+	if n == null or n.is_in_group("inhabitants") or n.is_in_group("workers") or n.is_in_group("structures"):
+		return
+	if n.has_method("chop"):
+		if not item.ends_with("sword"):   # mit Schwertern fällt man keine Bäume
+			n.chop(item)
+	else:
+		n.take_damage(DAMAGE.get(item, 5.0))
+		shake = maxf(shake, 0.08)
+
+
+## Boden vor dem Spieler (frei, eben, nah)? Gibt den Punkt zurück oder INF.
+func _ground_point() -> Vector3:
+	if _hit_distance() > 4.5:
+		return Vector3.INF
+	var hit: Node = ray.get_collider()
+	if hit == null or ray.get_collision_normal().y < 0.7 or hit.has_method("chop") 			or hit.has_method("take_damage") or hit.is_in_group("structures") or hit.is_in_group("crops"):
+		return Vector3.INF
+	return ray.get_collision_point()
+
+
+## Linksklick mit Samen (auf einen Acker) oder Setzling (auf freien Boden).
+func _plant(seed: String) -> void:
+	if attack_cd > 0:
+		return
+	attack_cd = 0.35
+	var p := _ground_point()
+	if seed == "sapling":
+		if p != Vector3.INF and world.plant_sapling(p):
+			Game.remove_items({seed: 1})
+			Game.notify("Setzling gepflanzt – in 5 Minuten steht hier ein Baum.")
+		else:
+			Game.notify("Setzlinge brauchen freien Boden mit etwas Abstand zu anderen Bäumen.")
+		return
+	if p != Vector3.INF and world.plant_crop(seed.trim_prefix("seed_"), p):
+		Game.remove_items({seed: 1})
+		Game.notify("%s gesät – in 3 Minuten erntereif." % Game.item_name(seed))
+	elif p != Vector3.INF and not world.farmland.has(Vector2i(floori(p.x), floori(p.z))):
+		Game.notify("Säen geht nur auf einem Acker – lege ihn mit der Hacke an.")
+	else:
+		Game.notify("Hier ist schon etwas gesät.")
+
+
+## Hacke: Acker anlegen. Gibt false zurück, wenn kein passender Boden anvisiert ist
+## (dann schlägt die Hacke ganz normal zu).
+func _try_till() -> bool:
+	var p := _ground_point()
+	if p == Vector3.INF or not world.till(p):
+		return false
+	attack_cd = 0.4
+	_use_stamina(SWING_COST * 0.5)
+	var tw := create_tween()
+	tw.tween_property(tools["hoe"], "rotation:x", -1.1, 0.1)
+	tw.tween_property(tools["hoe"], "rotation:x", 0.2, 0.25)
+	return true
+
+
+## Bogen: einen Pfeil in Blickrichtung schießen.
+func _shoot() -> void:
+	if Game.count("bow") <= 0 or attack_cd > 0 or stamina < BOW_COST:
+		return
+	if Game.count("arrow") <= 0:
+		Game.notify("Keine Pfeile – stelle welche im Baumenü her (F)")
+		attack_cd = 0.5
+		return
+	attack_cd = 0.7
+	_use_stamina(BOW_COST)
+	Game.remove_items({"arrow": 1})
+	var fwd := -cam.global_transform.basis.z
+	var from := cam.global_position + fwd * 0.6
+	var p := Area3D.new()
+	p.set_script(preload("res://scripts/projectile.gd"))
+	p.hit_enemies = true
+	get_tree().current_scene.add_child(p)
+	p.setup(from, from + fwd * 50.0, 38.0, ARROW_DAMAGE, Color(0.6, 0.45, 0.25), 0.06, false)
+	var tw := create_tween()
+	tw.tween_property(bow, "position:z", -0.45, 0.06)
+	tw.tween_property(bow, "position:z", -0.55, 0.2)
+
+
+func _place() -> void:
+	if not ghost_ok:
+		return
+	var cost: Dictionary = Game.BLUEPRINTS[ghost_id].cost
+	if not Game.has_items(cost):
+		Game.notify("Nicht genug Material: " + Game.cost_text(cost))
+		return
+	Game.remove_items(cost)
+	world.place_structure(ghost_id, ghost_cell, build_rot)
+
+
+func _demolish() -> void:
+	if _hit_distance() > BUILD_REACH:
+		return
+	var n: Node = ray.get_collider()
+	if n and n.is_in_group("structures"):
+		var refund: Dictionary = n.get_demolish_refund()
+		for k in refund:
+			Game.add_item(k, refund[k])
+		Game.notify("Abgerissen" + ((": +" + Game.cost_text(refund)) if not refund.is_empty() else ""))
+		world.remove_structure(n)
+
+
+func _update_ghost() -> void:
+	if ghost == null:
+		return
+	var hit = ray.get_collider() if ray.is_colliding() else null
+	if hit == null or hit.is_in_group("enemies") or hit.is_in_group("inhabitants"):
+		ghost.visible = false
+		ghost_ok = false
+		return
+	var p := ray.get_collision_point() + ray.get_collision_normal() * 0.5
+	ghost_cell = Vector3i(floori(p.x), floori(p.y), floori(p.z))
+	ghost.position = Vector3(ghost_cell) + Vector3(0.5, 0, 0.5)
+	ghost.rotation.y = build_rot * PI / 2
+	ghost.visible = true
+	ghost_ok = world.can_place(ghost_id, ghost_cell, global_position)
+	var affordable := Game.has_items(Game.BLUEPRINTS[ghost_id].cost)
+	world.tint_ghost(ghost, ghost_ok and affordable)
+
+
+## from: Position des Angreifers (für den Rückstoß), INF = keiner.
+## Essen aus der Hand: heilt sofort.
+func _eat(item: String) -> void:
+	if attack_cd > 0:
+		return
+	if hp >= 100:
+		Game.notify("Du bist schon bei vollem Leben.")
+		attack_cd = 0.4
+		return
+	attack_cd = 0.6
+	var heal: float = Game.EDIBLE[item]
+	hp = minf(100.0, hp + heal)
+	Game.set_player_hp(hp)
+	Game.remove_items({item: 1})
+	Game.notify("%s gegessen: +%d Leben" % [Game.item_name(item), int(heal)])
+
+
+func take_damage(amount: float, from := Vector3.INF) -> void:
+	if Game.count("armor") > 0:
+		amount *= 0.65   # Eisenrüstung
+	hp -= amount
+	if from != Vector3.INF:
+		var push := global_position - from
+		push.y = 0
+		knock = push.normalized() * (4.0 + amount * 0.25)
+		if is_on_floor():
+			velocity.y = 3.5
+	shake = maxf(shake, 0.25)
+	Game.player_hit.emit(amount)
+	if hp <= 0:
+		hp = 100
+		global_position = SPAWN
+		velocity = Vector3.ZERO
+		Game.announce("Du wurdest niedergeschlagen!")
+	Game.set_player_hp(hp)
+
+
+## Geschütz bemannen: Spieler steht fest dahinter und zielt mit der Maus.
+func man(b: Node) -> void:
+	manning = b
+	b.operator = self
+	for t in tools.values():
+		t.visible = false
+	bow.visible = false
+	Game.notify("Geschütz bemannt – Linksklick schießt, E verlässt")
+
+
+func unman() -> void:
+	if manning and is_instance_valid(manning):
+		manning.operator = null
+		global_position = manning.exit_pos()
+	manning = null
+	_on_hotbar_changed()
+
+
+func _physics_process(delta: float) -> void:
+	attack_cd -= delta
+	if manning:
+		if not is_instance_valid(manning):
+			unman()
+		else:
+			velocity = Vector3.ZERO
+			global_position = manning.seat()
+			_regen_stamina(delta)
+			return
+	if not is_on_floor():
+		# erschöpfter Sprung: träge und langsam, reicht aber noch für einen Block
+		velocity.y -= gravity * (0.55 if tired_jump else 1.0) * delta
+	elif Input.is_action_pressed("jump") and not Game.ui_open:
+		tired_jump = exhausted or stamina < JUMP_COST
+		if tired_jump:
+			velocity.y = 5.6
+		else:
+			velocity.y = JUMP
+			_use_stamina(JUMP_COST)
+	else:
+		tired_jump = false
+	var dir := Vector2.ZERO if Game.ui_open else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var sprinting := Input.is_action_pressed("sprint") and dir != Vector2.ZERO and not exhausted
+	if sprinting:
+		_use_stamina(SPRINT_COST * delta)
+		if stamina <= 0:
+			exhausted = true
+	_regen_stamina(delta)
+	var speed := SPRINT if sprinting else SPEED
+	if world and global_position.y + 0.3 < world.water_level(global_position.x, global_position.z):
+		speed *= 0.55   # im Wasser waten
+	var v := (transform.basis * Vector3(dir.x, 0, dir.y)) * speed
+	velocity.x = v.x + knock.x
+	velocity.z = v.z + knock.z
+	knock = knock.move_toward(Vector3.ZERO, 16.0 * delta)
+	move_and_slide()
+	if global_position.y < -20:
+		global_position = SPAWN
+		velocity = Vector3.ZERO
+	if hp < 100:
+		hp = minf(100, hp + delta / 60.0)   # 1 Leben pro Minute
+		Game.set_player_hp(hp)
+	_update_ghost()
+	if hud:
+		var t = _target()
+		hud.set_prompt(t.get_prompt() if t else "")
+
+
+func _use_stamina(amount: float) -> void:
+	stamina = maxf(0.0, stamina - amount)
+	if stamina <= 0.0:
+		exhausted = true   # leer: kein Sprint und nur noch schwache Sprünge bis 25
+	regen_wait = REGEN_DELAY
+	Game.player_stamina = stamina
+
+
+func _regen_stamina(delta: float) -> void:
+	if tired_jump:
+		return   # erschöpfter Sprung: erst nach der Landung erholen
+	if regen_wait > 0:
+		regen_wait -= delta
+	elif stamina < STAMINA_MAX:
+		stamina = minf(STAMINA_MAX, stamina + STAMINA_REGEN * delta)
+		Game.player_stamina = stamina
+	if exhausted and stamina >= 25.0:
+		exhausted = false
+
+
+func _process(delta: float) -> void:
+	# Kamerawackeln bei Treffern
+	if shake > 0:
+		shake = maxf(0.0, shake - delta)
+		var k := shake * 0.25
+		cam.h_offset = randf_range(-k, k)
+		cam.v_offset = randf_range(-k, k)
+	elif cam.h_offset != 0.0:
+		cam.h_offset = 0.0
+		cam.v_offset = 0.0
+
+
+func _target() -> Node:
+	if _hit_distance() > REACH:
+		return null
+	var n: Node = ray.get_collider()
+	while n and not n.has_method("interact"):
+		n = n.get_parent()
+	return n

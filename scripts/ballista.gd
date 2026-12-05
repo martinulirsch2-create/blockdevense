@@ -1,0 +1,182 @@
+extends "res://scripts/structure.gd"
+## Bemannbare Geschütze: Armbrustgeschütz, Armbrustturm, Katapult und Kanone.
+## Sie schießen nur, wenn jemand sie bedient.
+## Spieler: E zum Bemannen, Linksklick schießt in Blickrichtung, E zum Verlassen.
+## Arbeiter: zielen selbst auf den nächsten Gegner; Genauigkeit bestimmt die Streuung.
+
+## range: Reichweite für Arbeiter · cd: Nachladezeit · speed/gravity: Flugbahn
+## splash: Flächenschaden-Radius · seat_h: Höhe des Schützenplatzes · yaw_only: Kopf kippt nicht
+const WEAPONS := {
+	"ballista": {"range": 38.0, "cd": 1.4, "damage": 45.0, "speed": 48.0, "gravity": 0.0, "splash": 0.0,
+		"radius": 0.1, "color": Color(0.35, 0.25, 0.15), "seat_h": 0.0, "seat_back": 1.1, "yaw_only": false, "name": "Armbrustgeschütz"},
+	"crossbow_tower": {"range": 48.0, "cd": 0.75, "damage": 28.0, "speed": 55.0, "gravity": 0.0, "splash": 0.0,
+		"radius": 0.07, "color": Color(0.35, 0.25, 0.15), "seat_h": 3.1, "seat_back": 0.55, "yaw_only": false, "name": "Armbrustturm"},
+	"catapult": {"range": 55.0, "cd": 4.5, "damage": 70.0, "speed": 34.0, "gravity": 20.0, "splash": 3.5,
+		"radius": 0.32, "color": Color(0.5, 0.48, 0.45), "seat_h": 0.0, "seat_back": 1.6, "yaw_only": true, "name": "Katapult"},
+	"cannon": {"range": 45.0, "cd": 3.0, "damage": 90.0, "speed": 62.0, "gravity": 6.0, "splash": 2.2,
+		"radius": 0.18, "color": Color(0.12, 0.12, 0.13), "seat_h": 0.0, "seat_back": 1.3, "yaw_only": false, "name": "Kanone"},
+}
+
+var operator: Node = null
+var cd := 0.0
+var head: Node3D
+var w: Dictionary
+
+
+func _ready() -> void:
+	super._ready()
+	add_to_group("ballistas")   # Arbeiter mit dem Beruf "Schütze" bedienen alle Geschütze
+	w = WEAPONS.get(id, WEAPONS.ballista)
+	head = get_node_or_null("Head")
+
+
+func get_prompt() -> String:
+	if operator == null:
+		return "[E] %s bemannen" % w.name
+	if operator.is_in_group("player"):
+		return "[E] Verlassen · Linksklick: schießen" + ("  (hoch zielen für weite Würfe)" if w.gravity > 10 else "")
+	return "Bemannt von %s" % operator.worker_name
+
+
+func interact(p: Node) -> void:
+	if operator == null:
+		p.man(self)
+	elif operator == p:
+		p.unman()
+
+
+## Platz hinter dem Geschütz, an dem der Schütze steht.
+func seat() -> Vector3:
+	var back := global_transform.basis.z   # fest, damit der Schütze beim Zielen nicht wandert
+	back.y = 0
+	return global_position + back.normalized() * w.seat_back + Vector3.UP * w.seat_h
+
+
+## Wo man nach dem Verlassen steht (beim Turm: unten neben dem Turm).
+func exit_pos() -> Vector3:
+	var back := global_transform.basis.z
+	back.y = 0
+	return global_position + back.normalized() * (w.seat_back + 0.9) + Vector3.UP * 0.2
+
+
+func _process(delta: float) -> void:
+	cd -= delta
+	if operator == null or not is_instance_valid(operator):
+		operator = null
+		return
+	if operator.is_in_group("player"):
+		_aim(-operator.cam.global_transform.basis.z)
+		return
+	# Arbeiter: Ziel suchen und schießen
+	var target := _nearest_enemy()
+	if target == null:
+		return
+	var aim_at := target.global_position + Vector3.UP * 0.9
+	var dir := _launch_dir(aim_at)
+	_aim(dir)
+	if cd <= 0:
+		var acc: float = operator.stats.accuracy
+		var spread := deg_to_rad((11.0 - acc) * (1.3 if w.splash == 0.0 else 0.8))
+		dir = dir.rotated(Vector3.UP, randf_range(-spread, spread))
+		var side := dir.cross(Vector3.UP).normalized()
+		if side.length() > 0.1:
+			dir = dir.rotated(side, randf_range(-spread, spread) * 0.5)
+		fire(dir)
+
+
+## Abschussrichtung, die bei der Flugbahn das Ziel trifft (flacher Bogen).
+func _launch_dir(target: Vector3) -> Vector3:
+	var from := _muzzle()
+	var to := target - from
+	var g: float = w.gravity
+	if g <= 0.01:
+		return to.normalized()
+	var flat := Vector3(to.x, 0, to.z)
+	var x := flat.length()
+	var y := to.y
+	var s: float = w.speed
+	var disc := s * s * s * s - g * (g * x * x + 2.0 * y * s * s)
+	var ang := PI / 4.0   # außer Reichweite: so weit wie möglich
+	if disc >= 0.0 and x > 0.01:
+		ang = atan2(s * s - sqrt(disc), g * x)
+	return (flat.normalized() * cos(ang) + Vector3.UP * sin(ang)).normalized()
+
+
+func _nearest_enemy() -> Node3D:
+	var best: Node3D = null
+	var best_d: float = w.range
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.hp <= 0:
+			continue
+		var d := global_position.distance_to(e.global_position)
+		if d < best_d and d > 2.0:
+			best_d = d
+			best = e
+	return best
+
+
+func _muzzle() -> Vector3:
+	if head == null:
+		return global_position + Vector3.UP * (1.0 + w.seat_h)
+	var fwd := -head.global_transform.basis.z
+	if w.yaw_only:
+		return head.global_position + Vector3.UP * 0.9 + fwd * 0.3
+	return head.global_position + fwd * 0.9
+
+
+func _aim(dir: Vector3) -> void:
+	if head == null or dir.length() < 0.01:
+		return
+	if w.yaw_only:
+		dir.y = 0
+		if dir.length() < 0.01:
+			return
+	head.global_basis = Basis.looking_at(dir.normalized(), Vector3.UP)
+
+
+## Abfeuern (Spieler oder Arbeiter). Gibt false zurück, wenn noch nachgeladen wird.
+func fire(dir: Vector3) -> bool:
+	if cd > 0:
+		return false
+	cd = w.cd
+	_aim(dir)
+	var from := _muzzle()
+	var p := Area3D.new()
+	p.set_script(preload("res://scripts/projectile.gd"))
+	p.hit_enemies = true
+	p.source = self
+	p.fall = w.gravity
+	p.splash = w.splash
+	if w.gravity > 0.0:
+		p.life = 8.0
+	get_tree().current_scene.add_child(p)
+	var heavy: bool = w.splash > 0.0
+	p.setup(from, from + dir * 60.0, w.speed, w.damage, w.color, w.radius, false, heavy)
+	_recoil()
+	return true
+
+
+func _recoil() -> void:
+	if head == null:
+		return
+	var fx := preload("res://scripts/fx.gd")
+	match id:
+		"catapult":
+			var arm := head.get_node_or_null("Arm")
+			if arm:
+				var tw := create_tween()
+				tw.tween_property(arm, "rotation:x", -1.6, 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+				tw.tween_property(arm, "rotation:x", 0.0, 1.8)
+		"cannon":
+			var muzzle := head.global_position - head.global_transform.basis.z * 1.0
+			fx.burst(self, muzzle, Color(1, 0.75, 0.3), 18, 4.0, 0.1)
+			fx.burst(self, muzzle, Color(0.5, 0.5, 0.5), 14, 1.5, 0.14)
+			var tw := create_tween()
+			tw.tween_property(head, "position:z", head.position.z + 0.25, 0.05)
+			tw.tween_property(head, "position:z", head.position.z, 0.5)
+			if operator and operator.is_in_group("player"):
+				operator.shake = maxf(operator.shake, 0.35)
+		_:
+			var tw := create_tween()
+			tw.tween_property(head, "position:y", head.position.y - 0.06, 0.05)
+			tw.tween_property(head, "position:y", head.position.y, 0.25)

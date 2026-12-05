@@ -1,0 +1,219 @@
+extends StaticBody3D
+## Gesindehändler (verkauft Arbeiter) mit Marktstand, an Seiten und Rückseite verschalt. Erscheint, wenn der alte Mann alles
+## gelehrt hat. Verkauft Arbeiter und Baupläne gegen Gold.
+
+const AnimUtil := preload("res://scripts/anim_util.gd")
+const NAMES := ["Hagen", "Berthold", "Gunda", "Ida", "Otto", "Wigand", "Hilde", "Ruprecht", "Adela", "Konrad",
+	"Mechthild", "Eberhard", "Liutgard", "Gisbert", "Walburga", "Ansgar", "Frieda", "Bruno", "Irmgard", "Lambert"]
+const STAT_KEYS := ["accuracy", "speed", "wood", "stone", "farm"]
+const STAT_NAMES := {"accuracy": "Genauigkeit", "speed": "Geschwindigkeit", "wood": "Holz", "stone": "Stein", "farm": "Anbau"}
+const WOOD := Color(0.45, 0.3, 0.15)
+
+var offers: Array = []
+var lantern: OmniLight3D
+var t := 0.0
+
+
+## Vorne (+Z) ist die Kundenseite mit der Theke, der Händler steht dahinter.
+func _ready() -> void:
+	# Stand: vier Pfosten, Theke, Rückwand-Regal, gestreiftes Stoffdach
+	for px in [-1.1, 1.1]:
+		for pz in [-0.6, 0.6]:
+			add_child(_box(Vector3(0.12, 2.3 if pz < 0 else 2.0, 0.12), WOOD.darkened(0.2), Vector3(px, 1.15 if pz < 0 else 1.0, pz)))
+	add_child(_box(Vector3(2.4, 0.12, 0.6), WOOD, Vector3(0, 0.95, 0.55)))            # Thekenplatte
+	add_child(_box(Vector3(2.3, 0.85, 0.08), WOOD.darkened(0.3), Vector3(0, 0.45, 0.82)))   # Thekenfront
+	add_child(_box(Vector3(2.3, 0.08, 0.35), WOOD, Vector3(0, 1.45, -0.55)))           # Regalbrett hinten
+	for i in 8:   # Stoffdach in Rot und Beige, leicht geneigt
+		var stripe := _box(Vector3(0.3, 0.05, 1.6), Color(0.7, 0.12, 0.1) if i % 2 == 0 else Color(0.92, 0.85, 0.68), Vector3(-1.05 + i * 0.3, 2.2, 0.05))
+		stripe.rotation.x = -0.18
+		add_child(stripe)
+	for i in 8:   # Zackensaum vorne
+		var flap := _box(Vector3(0.28, 0.18, 0.03), Color(0.7, 0.12, 0.1) if i % 2 == 0 else Color(0.92, 0.85, 0.68), Vector3(-1.05 + i * 0.3, 1.97, 0.86))
+		add_child(flap)
+	# Bretterwände links, rechts und hinten: von dort sieht man den Händler nicht
+	for i in 9:   # Rückwand aus senkrechten Brettern
+		add_child(_box(Vector3(0.25, 2.25, 0.06), WOOD.darkened(0.1 + 0.08 * (i % 3)), Vector3(-1.0 + i * 0.25, 1.12, -0.7)))
+	for sx in [-1.17, 1.17]:
+		for i in 7:   # Seitenwände bis zur Theke
+			add_child(_box(Vector3(0.06, 2.05, 0.23), WOOD.darkened(0.05 + 0.08 * (i % 3)), Vector3(sx, 1.03, -0.57 + i * 0.23)))
+		add_child(_box(Vector3(0.08, 0.1, 1.6), WOOD.darkened(0.35), Vector3(sx, 1.6, 0.1)))   # Querlatte
+	# Schild über der Theke: was hier verkauft wird
+	var sign_board := _box(Vector3(1.7, 0.36, 0.05), Color(0.78, 0.66, 0.45), Vector3(0, 2.32, 0.88))
+	add_child(sign_board)
+	var sign_text := Label3D.new()
+	sign_text.text = "ARBEITER ZU VERKAUFEN"
+	sign_text.font_size = 40
+	sign_text.pixel_size = 0.0035
+	sign_text.modulate = Color(0.25, 0.12, 0.05)
+	sign_text.outline_size = 0
+	sign_text.position = Vector3(0, 2.32, 0.91)
+	add_child(sign_text)
+	# Waren auf der Theke und im Regal
+	add_child(_box(Vector3(0.3, 0.22, 0.25), Color(0.75, 0.6, 0.3), Vector3(-0.75, 1.12, 0.5)))   # Kiste
+	for i in 3:   # Äpfel
+		add_child(_sphere(0.06, Color(0.75, 0.15, 0.1), Vector3(-0.85 + i * 0.1, 1.26, 0.5)))
+	add_child(_cyl(0.07, 0.09, 0.26, Color(0.3, 0.45, 0.6), Vector3(0.3, 1.14, 0.55)))    # Krug
+	add_child(_cyl(0.05, 0.06, 0.18, Color(0.5, 0.2, 0.45), Vector3(0.5, 1.1, 0.48)))     # Fläschchen
+	add_child(_box(Vector3(0.28, 0.04, 0.2), Color(0.85, 0.8, 0.65), Vector3(0.85, 1.03, 0.55)))   # Pergament
+	add_child(_box(Vector3(0.04, 0.06, 0.2), Color(0.55, 0.15, 0.12), Vector3(0.85, 1.07, 0.55)))  # Siegelband
+	for i in 4:
+		add_child(_box(Vector3(0.2, 0.22, 0.2), [Color(0.6, 0.4, 0.2), Color(0.4, 0.4, 0.45), Color(0.3, 0.5, 0.3), Color(0.7, 0.6, 0.4)][i], Vector3(-0.8 + i * 0.5, 1.6, -0.55)))
+	# Säcke und Fass neben dem Stand
+	add_child(_sphere(0.28, Color(0.72, 0.62, 0.42), Vector3(1.45, 0.28, 0.4)))
+	add_child(_sphere(0.22, Color(0.68, 0.58, 0.38), Vector3(1.5, 0.22, -0.2)))
+	var barrel := _cyl(0.28, 0.28, 0.7, WOOD, Vector3(-1.5, 0.35, 0.3))
+	add_child(barrel)
+	for y in [0.12, 0.58]:
+		add_child(_cyl(0.29, 0.29, 0.05, Color(0.3, 0.3, 0.32), Vector3(-1.5, y, 0.3)))
+	# Laterne am Pfosten
+	add_child(_box(Vector3(0.14, 0.2, 0.14), Color(1.0, 0.75, 0.35), Vector3(1.1, 1.75, 0.75)))
+	lantern = OmniLight3D.new()
+	lantern.light_color = Color(1.0, 0.75, 0.4)
+	lantern.light_energy = 1.2
+	lantern.omni_range = 5.0
+	lantern.position = Vector3(1.1, 1.75, 0.75)
+	add_child(lantern)
+	# Der Händler: Figur mit breitkrempigem Hut, Umhang und Geldbeutel
+	var figure := Node3D.new()
+	figure.position = Vector3(0, 0, -0.1)
+	add_child(figure)
+	var model: Node3D = load("res://assets/models/old_man.glb").instantiate()
+	model.scale = Vector3.ONE * 1.05
+	figure.add_child(model)
+	AnimUtil.setup(model)
+	# Hut am Kopfknochen, damit er der Animation folgt
+	var hat := Color(0.25, 0.12, 0.3)
+	var hat_root: Node3D = figure
+	var skel: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0] if not model.find_children("*", "Skeleton3D", true, false).is_empty() else null
+	var hat_off := Vector3(0, 1.8, 0)
+	if skel and skel.find_bone("head") >= 0:
+		var ba := BoneAttachment3D.new()
+		ba.bone_name = "head"
+		skel.add_child(ba)
+		hat_root = ba
+		hat_off = Vector3(0, 0.2, 0.01)
+	var brim := _cyl(0.42, 0.42, 0.04, hat, hat_off)
+	hat_root.add_child(brim)
+	hat_root.add_child(_cyl(0.17, 0.2, 0.22, hat, hat_off + Vector3(0, 0.12, 0)))
+	hat_root.add_child(_cyl(0.205, 0.205, 0.05, Color(0.8, 0.65, 0.2), hat_off + Vector3(0, 0.04, 0)))
+	var feather := _box(Vector3(0.03, 0.32, 0.06), Color(0.2, 0.55, 0.35), hat_off + Vector3(0.17, 0.2, 0.05))
+	feather.rotation.z = -0.5
+	hat_root.add_child(feather)
+	figure.add_child(_box(Vector3(0.5, 0.8, 0.05), Color(0.5, 0.1, 0.12), Vector3(0, 0.95, -0.22)))   # Umhang
+	figure.add_child(_sphere(0.08, Color(0.8, 0.65, 0.2), Vector3(0.22, 0.9, 0.12)))                 # Geldbeutel
+	var label := Label3D.new()
+	label.text = "Gesindehändler
+Knechte · Mägde · Baupläne"
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.font_size = 48
+	label.pixel_size = 0.004
+	label.outline_size = 10
+	label.modulate = Color(1.0, 0.85, 0.5)
+	label.position.y = 2.95
+	add_child(label)
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(2.4, 1.9, 1.65)
+	cs.shape = box
+	cs.position = Vector3(0, 0.95, 0.1)
+	add_child(cs)
+	for i in 3:
+		offers.append(make_offer())
+
+
+func _process(delta: float) -> void:
+	t += delta
+	lantern.light_energy = 1.1 + sin(t * 7.0) * 0.08 + sin(t * 2.3) * 0.06   # flackert
+
+
+## Ein Arbeiter-Angebot mit zufälligen Werten (1-10), einer Stärke und Preis.
+func make_offer() -> Dictionary:
+	var stats := {}
+	for k in STAT_KEYS:
+		stats[k] = randi_range(1, 6)
+	var best: String = STAT_KEYS[randi() % STAT_KEYS.size()]
+	stats[best] = mini(10, stats[best] + randi_range(3, 5))
+	var total := 0
+	for k in stats:
+		total += stats[k]
+	return {"name": NAMES[randi() % NAMES.size()], "stats": stats, "price": 10 + total * 2 + stats[best] * 2}
+
+
+func get_prompt() -> String:
+	return "[E] Arbeiter beim Gesindehändler kaufen"
+
+
+func interact(p: Node) -> void:
+	Game.say("Gesindehändler: Seid gegrüßt! Kräftige Knechte und fleißige Mägde, frisch angeworben – und ein paar feine Baupläne. Alles für gutes Gold.")
+	p.hud.open_shop(self)
+
+
+## Baupläne für Geschütze, die man noch nicht hat.
+const PLANS := {"crossbow_tower": 120, "catapult": 180, "cannon": 260}
+
+
+func plan_offers() -> Array:
+	var out := []
+	for id in PLANS:
+		if id not in Game.blueprints:
+			out.append({"id": id, "price": PLANS[id]})
+	return out
+
+
+func buy_plan(id: String) -> bool:
+	if Game.money < PLANS[id] or id in Game.blueprints:
+		return false
+	Game.add_money(-PLANS[id])
+	Game.unlock_blueprint(id)
+	Game.announce("Neuer Bauplan: %s" % Game.BLUEPRINTS[id].name)
+	return true
+
+
+## Kaufen: gibt true zurück, wenn genug Gold da war.
+func buy(i: int) -> bool:
+	var o: Dictionary = offers[i]
+	if Game.money < o.price:
+		return false
+	Game.add_money(-o.price)
+	get_parent().spawn_worker(o.name, o.stats)
+	offers[i] = make_offer()
+	return true
+
+
+func _apply(mi: MeshInstance3D, c: Color, pos: Vector3) -> MeshInstance3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = 0.9
+	mi.material_override = m
+	mi.position = pos
+	return mi
+
+
+func _box(size: Vector3, c: Color, pos: Vector3) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var b := BoxMesh.new()
+	b.size = size
+	mi.mesh = b
+	return _apply(mi, c, pos)
+
+
+func _cyl(top: float, bottom: float, h: float, c: Color, pos: Vector3) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = top
+	cm.bottom_radius = bottom
+	cm.height = h
+	cm.radial_segments = 10
+	mi.mesh = cm
+	return _apply(mi, c, pos)
+
+
+func _sphere(r: float, c: Color, pos: Vector3) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = r
+	sm.height = r * 2
+	sm.radial_segments = 10
+	sm.rings = 5
+	mi.mesh = sm
+	return _apply(mi, c, pos)
