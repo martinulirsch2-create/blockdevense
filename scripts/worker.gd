@@ -13,11 +13,12 @@ extends CharacterBody3D
 const AnimUtil := preload("res://scripts/anim_util.gd")
 const FxLib := preload("res://scripts/fx.gd")
 const Inv := preload("res://scripts/inv.gd")
-const JOBS := ["", "wood", "stone", "farm", "fish", "cook", "ballista"]
-const JOB_NAMES := {"": "ohne Arbeit", "wood": "Holzfäller", "stone": "Steinhauer", "farm": "Bauer", "fish": "Angler", "cook": "Koch", "ballista": "Schütze"}
-const WORK_RADIUS := {"wood": 60.0, "stone": 70.0, "farm": 200.0, "ballista": 120.0, "fish": 200.0, "cook": 60.0}
+const JOBS := ["", "wood", "stone", "farm", "fish", "cook", "ballista", "pitch"]
+const JOB_NAMES := {"": "ohne Arbeit", "wood": "Holzfäller", "stone": "Steinhauer", "farm": "Bauer", "fish": "Angler", "cook": "Koch", "ballista": "Schütze", "pitch": "Pechsammler"}
+const WORK_RADIUS := {"wood": 60.0, "stone": 70.0, "farm": 200.0, "ballista": 120.0, "fish": 200.0, "cook": 60.0, "pitch": 260.0}
+const PITCH_CARRY := 4   # so viel Pech passt in einen Eimer-Gang
 ## Werkzeuge, die zum Beruf passen (nur dann gibt es einen Werkzeugplatz)
-const JOB_TOOLS := {"wood": ["axe", "iron_axe"], "stone": ["pickaxe", "iron_pickaxe"], "farm": ["hoe"], "fish": ["fishing_rod"]}
+const JOB_TOOLS := {"wood": ["axe", "iron_axe"], "stone": ["pickaxe", "iron_pickaxe"], "farm": ["hoe"], "fish": ["fishing_rod"], "pitch": ["bucket"]}
 const ARMOR_SLOTS := ["head", "chest", "legs", "feet"]
 const GROUPS := {"wood": "harvest_wood", "stone": "harvest_stone", "farm": "crops", "ballista": "ballistas"}
 const CARRY_MAX := 6     # so viel trägt ein Arbeiter, dann geht er zum Lager
@@ -276,7 +277,8 @@ func activity() -> String:
 	if job == "farm" and target.is_in_group("till_marks"):
 		return "legt ein Feld an"
 	var t := {"wood": "fällt Bäume", "stone": "haut Stein", "farm": "bestellt die Felder", "ballista": "geht zum Geschütz",
-		"fish": "angelt", "cook": "kocht am Ofen" if _at_work else "geht zum Ofen"}
+		"fish": "angelt", "cook": "kocht am Ofen" if _at_work else "geht zum Ofen",
+		"pitch": "schöpft Pech" if _at_work else "geht zur Pechquelle"}
 	var s: String = t[job]
 	if job == "fish" and not _at_work:
 		s = "geht zum Ufer"
@@ -305,6 +307,13 @@ func _missing() -> String:
 				return "braucht eine Angel"
 			if fish_lake() < 0:
 				return "kein Teich erkundet"
+		"pitch":
+			if gear.tool != "bucket":
+				return "braucht einen Eimer"
+			if _known_pits().is_empty():
+				return "keine Pechquelle entdeckt"
+			if target == null and _known_pits().filter(func(p): return p.charges > 0).is_empty():
+				return "Pechquellen leer – wartet"
 		"cook":
 			if get_tree().get_nodes_in_group("ovens").is_empty():
 				return "braucht einen Ofen"
@@ -358,6 +367,8 @@ func set_job(j: String, quiet := false) -> void:
 		extra = " Zeig mir auf der Karte (M), wo ich arbeiten soll."
 	elif job == "fish":
 		extra = " Gib mir eine Angel, dann bringe ich Fische ins Lebensmittellager."
+	elif job == "pitch":
+		extra = " Gib mir einen Eimer, dann hole ich Pech von den entdeckten Pechquellen. Der Weg ist weit und gefährlich!"
 	elif job == "cook":
 		extra = " Ich brate am Ofen, was im Lebensmittellager liegt."
 	elif job == "ballista":
@@ -428,7 +439,7 @@ func _physics_process(delta: float) -> void:
 				delivering = true   # nichts mehr zu tun: Rest abliefern
 		if target:
 			var tp := target.global_position
-			var reach: float = {"ballista": 1.3, "fish": 0.35, "cook": 1.3}.get(job, 1.5)
+			var reach: float = {"ballista": 1.3, "fish": 0.35, "cook": 1.3, "pitch": 3.3}.get(job, 1.5)
 			_at_work = _go(tp, reach, delta, 1.4 if job == "ballista" else 2.5)
 			if _at_work:
 				var look: Vector3 = target.get_meta("look") if target.has_meta("look") else tp
@@ -731,6 +742,8 @@ func _make_tools() -> void:
 	tools["fish"] = _tool([[Vector3(0.03, 1.5, 0.03), wood.lightened(0.1), Vector3(0, 0.6, 0.3)], [Vector3(0.006, 0.9, 0.006), Color(0.9, 0.9, 0.85), Vector3(0, 0.95, 0.95)]])
 	tools["fish"].get_child(0).rotation.x = 0.55
 	tools["fish"].get_child(1).rotation.x = -0.2
+	# Pechsammler: Holzeimer mit Henkel, innen schwarz
+	tools["pitch"] = _tool([[Vector3(0.2, 0.22, 0.2), wood, Vector3(0, -0.12, 0.05)], [Vector3(0.21, 0.025, 0.21), Color(0.25, 0.25, 0.27), Vector3(0, -0.06, 0.05)], [Vector3(0.17, 0.01, 0.17), Color(0.03, 0.025, 0.02), Vector3(0, -0.005, 0.05)], [Vector3(0.015, 0.16, 0.015), Color(0.25, 0.25, 0.27), Vector3(0, 0.06, 0.05)]])
 	# Koch: Kochlöffel
 	tools["cook"] = _tool([[Vector3(0.03, 0.45, 0.03), wood, Vector3(0, 0.15, 0)], [Vector3(0.09, 0.03, 0.12), wood.lightened(0.1), Vector3(0, 0.38, 0.03)]])
 	# Bogen in der linken Hand (nur am Bogenturm sichtbar)
@@ -808,12 +821,13 @@ func _refresh_bundle() -> void:
 		c.queue_free()
 	var n := mini(_carried(), CARRY_MAX)
 	var stone := not carry.has("wood")   # Stein und Erz als Brocken, Holz als Scheite
+	var tarry := carry.has("pitch")
 	for i in n:
 		var mi := MeshInstance3D.new()
 		var bm := BoxMesh.new()
 		bm.size = Vector3(0.12, 0.12, 0.12) if stone else Vector3(0.36, 0.08, 0.08)
 		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(0.5, 0.5, 0.52) if stone else Color(0.45, 0.3, 0.15)
+		m.albedo_color = Color(0.04, 0.035, 0.03) if tarry else (Color(0.5, 0.5, 0.52) if stone else Color(0.45, 0.3, 0.15))
 		bm.material = m
 		mi.mesh = bm
 		mi.position = Vector3((i % 2) * 0.13 - 0.06, (i / 2) * 0.1, 0) if stone else Vector3(0, i * 0.085 - 0.2, 0)
@@ -1044,6 +1058,8 @@ func _target_ok() -> bool:
 			return target.is_in_group("ballistas") and (target.operator == null or target.operator == self)
 		"fish":
 			return target.is_in_group("fish_spots") and gear.tool == "fishing_rod"
+		"pitch":
+			return target.is_in_group("pitch_pits") and target.charges > 0 and gear.tool == "bucket"
 		"cook":
 			return target.is_in_group("ovens") and _raw_in_bag() != ""
 		"":
@@ -1105,6 +1121,10 @@ func _find_target() -> Node3D:
 			return _nearest(get_tree().get_nodes_in_group("crops").filter(func(c): return c.ripe))
 		"ballista":
 			return _nearest(get_tree().get_nodes_in_group("ballistas").filter(func(b): return b.operator == null))
+		"pitch":
+			if gear.tool != "bucket":
+				return null
+			return _nearest(_known_pits().filter(func(p): return p.charges > 0))
 		"fish":
 			if gear.tool != "fishing_rod":
 				return null
@@ -1146,8 +1166,25 @@ func _find_target() -> Node3D:
 			return _nearest(get_tree().get_nodes_in_group(GROUPS[job]).filter(func(n): return n.hp > 0))
 
 
+## Pechquellen, die der Spieler schon entdeckt hat.
+func _known_pits() -> Array:
+	return get_tree().get_nodes_in_group("pitch_pits").filter(func(p): return p.spot.get("found", false))
+
+
 func _work(delta: float) -> void:
 	match job:
+		"pitch":
+			work_t += delta * (0.3 + stats.speed * 0.04)
+			if work_t >= 1.0:
+				work_t = 0.0
+				if target.charges > 0:
+					target.charges -= 1
+					carry["pitch"] = carry.get("pitch", 0) + (2 if randf() < 0.4 else 1)
+					Sfx.play("pitch_pour", target.global_position, -6.0)
+					_refresh_bundle()
+				if _carried() >= PITCH_CARRY or target.charges <= 0:
+					delivering = true
+					target = null
 		"ballista":
 			target.operator = self
 			manning = target

@@ -47,7 +47,36 @@ func _ready() -> void:
 			await get_tree().create_timer(0.4).timeout
 			_shot("camp")
 	pit.interact(p)
+	print("TEST without bucket pitch=", Game.count("pitch"))
+	Game.add_item("bucket", 1)
 	pit.interact(p)
+	pit.interact(p)
+	# Gift: Spieler steht mitten im Pech
+	var hp_before: float = p.hp
+	p.global_position = c + Vector3.UP * -0.6
+	pit.poison_t = 0.0
+	await get_tree().process_frame
+	await get_tree().process_frame
+	print("TEST poison hp ", int(hp_before), " -> ", int(p.hp), " slow=", p.tar_slow > 0.0)
+	p.global_position = c - out * 4.0 + Vector3.UP
+	# Arbeiter als Pechsammler
+	var w = null
+	for n in get_tree().get_nodes_in_group("workers"):
+		w = n
+	if w == null:
+		w = main.spawn_worker("Testarbeiter", {"accuracy": 5, "speed": 8, "wood": 5, "stone": 5, "farm": 5, "cook": 5, "fish": 5}, true)
+	if w:
+		w.global_position = c - out * 6.0 + Vector3.UP
+		Game.add_item("bucket", 1)
+		w.set_job("pitch", true)
+		print("TEST worker missing before equip: ", w._missing())
+		w.equip("bucket")
+		pit.spot.found = true
+		for i in 240:
+			await get_tree().physics_frame
+		print("TEST worker activity=", w.activity(), " carry=", w.carry, " pit charges=", pit.charges)
+	else:
+		print("TEST no worker available")
 	print("TEST pitch=", Game.count("pitch"), " charges=", pit.charges, " bp after pit=", "pitch_nose" in Game.blueprints)
 	# Truhe an der fernsten Quelle
 	for ch in main.get_children():

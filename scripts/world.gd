@@ -431,6 +431,7 @@ func save_game(auto := false) -> bool:
 		"player": {"pos": player.global_position, "rot": player.rotation.y, "hp": player.hp},
 		"merchant": has_node("Haendler")}
 	d.mines = mines.map(func(m): return m.discovered)
+	d.pitch_found = pitch_spots.map(func(ps): return ps.found)
 	var npcs := {}
 	for n in get_tree().get_nodes_in_group("inhabitants"):
 		npcs[n.npc_name] = {"stage": n.stage, "talked": n.talked, "hp": n.hp}
@@ -490,6 +491,9 @@ func _load_rest(d: Dictionary) -> void:
 	var md: Array = d.get("mines", [])
 	for i in mini(md.size(), mines.size()):
 		mines[i].discovered = md[i]
+	var pf: Array = d.get("pitch_found", [])
+	for i in mini(pf.size(), pitch_spots.size()):
+		pitch_spots[i].found = pf[i]
 	if d.get("merchant", false):
 		_spawn_merchant(true)
 	var npcs: Dictionary = d.get("npcs", {})
@@ -2156,7 +2160,7 @@ func _make_pitch_pits() -> void:
 			for dz in range(-4, 5):
 				if Vector2(c.x + dx + 0.5, c.y + dz + 0.5).distance_to(mid) < PITCH_R:
 					cells.append(Vector2i(c.x + dx, c.y + dz))
-		preload("res://scripts/pitch.gd").make_pit(self, Vector3(mid.x, ps.h, mid.y), cells, ps.h - 0.15)
+		preload("res://scripts/pitch.gd").make_pit(self, Vector3(mid.x, ps.h, mid.y), cells, ps.h - 0.15, ps)
 		preload("res://scripts/pitch_deco.gd").decorate(self, ps, k == far)
 		if k == far:
 			var out := mid.normalized()

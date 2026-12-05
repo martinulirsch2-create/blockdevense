@@ -442,7 +442,7 @@ func close_menus() -> void:
 
 # ------------------------------------------------------------ Karte (M): Einsatzgebiete
 const MAP_PX := 560.0
-const JOB_COLORS := {"wood": Color(0.65, 0.42, 0.2), "stone": Color(0.75, 0.75, 0.8), "farm": Color(0.95, 0.85, 0.3), "ballista": Color(0.9, 0.3, 0.25), "fish": Color(0.4, 0.7, 0.95), "cook": Color(0.95, 0.55, 0.3)}
+const JOB_COLORS := {"wood": Color(0.65, 0.42, 0.2), "stone": Color(0.75, 0.75, 0.8), "farm": Color(0.95, 0.85, 0.3), "ballista": Color(0.9, 0.3, 0.25), "fish": Color(0.4, 0.7, 0.95), "cook": Color(0.95, 0.55, 0.3), "pitch": Color(0.35, 0.3, 0.25)}
 var map_panel: PanelContainer
 var map_view: Control
 var map_tex: ImageTexture
@@ -796,7 +796,7 @@ func _draw_map() -> void:
 
 
 # ------------------------------------------------------------ Arbeiterübersicht (G)
-const JOB_BUTTONS := [["", "Keine"], ["wood", "Holz"], ["stone", "Stein"], ["farm", "Bauer"], ["fish", "Angler"], ["cook", "Koch"], ["ballista", "Schütze"]]
+const JOB_BUTTONS := [["", "Keine"], ["wood", "Holz"], ["stone", "Stein"], ["farm", "Bauer"], ["fish", "Angler"], ["cook", "Koch"], ["ballista", "Schütze"], ["pitch", "Pech"]]
 const STAT_SHORT := {"accuracy": "Gen", "speed": "Tem", "wood": "Hol", "stone": "Ste", "farm": "Anb", "fish": "Ang", "cook": "Koc"}
 const STAT_LONG := {"accuracy": "Genauigkeit", "speed": "Tempo", "wood": "Holz", "stone": "Stein", "farm": "Anbau", "fish": "Angeln", "cook": "Kochen"}
 var workers_panel: PanelContainer

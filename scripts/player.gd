@@ -658,6 +658,7 @@ func unman() -> void:
 
 
 var step_t := 0.0
+var tar_slow := 0.0   # > 0: steckt im Pech
 var fall_v := 0.0
 
 
@@ -720,6 +721,9 @@ func _physics_process(delta: float) -> void:
 	var speed := SPRINT if sprinting else SPEED
 	if world and global_position.y + 0.3 < world.water_level(global_position.x, global_position.z):
 		speed *= 0.55   # im Wasser waten
+	if tar_slow > 0.0:
+		tar_slow -= delta
+		speed *= 0.4    # zähes Pech
 	var v := (transform.basis * Vector3(dir.x, 0, dir.y)) * speed
 	velocity.x = v.x + knock.x
 	velocity.z = v.z + knock.z

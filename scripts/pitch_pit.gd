@@ -1,4 +1,6 @@
 extends StaticBody3D
+
+const FxLib := preload("res://scripts/fx.gd")
 ## Pechquelle: ein kleiner, in den Boden eingelassener Pechtümpel (wie ein Teich, nur
 ## schwarz, zäh und ölig schillernd). Mit E schöpft man Pech. Nur wenige Ladungen,
 ## die langsam nachquellen.
@@ -37,11 +39,17 @@ var refill_t := 0.0
 var bubbles: Array[MeshInstance3D] = []
 var spots: Array[Vector3] = []   # wo Blasen aufsteigen
 var t := 0.0
+var spot: Dictionary = {}       # Eintrag aus world.pitch_spots (found = entdeckt)
+var surface_y := 0.0
+var radius := 2.7
+var poison_t := 0.0
+var warned := false
 
 
 ## cells: Felder des Tümpels (Vector2i), y: Höhe der Oberfläche (Weltkoordinate).
 func build(cells: Array, y: float) -> void:
 	add_to_group("pitch_pits")
+	surface_y = y
 	collision_layer = 2   # nur der Blick trifft es (für E), man watet hindurch
 	collision_mask = 0
 	var st := SurfaceTool.new()
@@ -102,6 +110,10 @@ func _process(delta: float) -> void:
 			bubbles[i].position = s
 			# wächst langsam, platzt am Ende
 			bubbles[i].scale = Vector3.ONE * (ph * 1.4 if ph < 0.85 else 0.0)
+	poison_t -= delta
+	if poison_t <= 0.0:
+		poison_t = 1.0
+		_poison()
 	if charges < MAX:
 		refill_t += delta
 		if refill_t >= REFILL:
@@ -112,10 +124,42 @@ func _process(delta: float) -> void:
 func get_prompt() -> String:
 	if charges <= 0:
 		return "Pechquelle – leer, quillt langsam nach"
-	return "[E] Pech schöpfen  (Pechquelle: %d/%d)" % [charges, MAX]
+	if Game.count("bucket") <= 0:
+		return "Pechquelle – zum Schöpfen brauchst du einen Eimer"
+	return "[E] Pech mit dem Eimer schöpfen  (Pechquelle: %d/%d)" % [charges, MAX]
 
 
-func interact(_p: Node) -> void:
+## Giftige Dämpfe: wer im Pech steht, wird langsam und verliert Leben.
+func _poison() -> void:
+	var c := global_position
+	for g in ["player", "enemies", "workers"]:
+		for n in get_tree().get_nodes_in_group(g):
+			if not (n is Node3D) or not n.has_method("take_damage"):
+				continue
+			var d: Vector3 = n.global_position - c
+			if Vector2(d.x, d.z).length() > radius - 0.15 or n.global_position.y > surface_y + 0.5:
+				continue
+			if g == "player":
+				n.tar_slow = 1.2
+				n.take_damage(4.0)
+				if not warned:
+					warned = true
+					Game.notify("Giftige Pechdämpfe! Raus aus dem Pech!")
+			elif g == "enemies":
+				if n.hp > 0:
+					n.slowed = 1.2
+					n.take_damage(4.0)
+			elif n.is_alive():
+				n.take_damage(3.0)
+			FxLib.burst(get_parent(), n.global_position + Vector3.UP * 0.4, Color(0.35, 0.45, 0.15), 6, 1.2, 0.06)
+	if warned and get_tree().get_first_node_in_group("player") and get_tree().get_first_node_in_group("player").global_position.distance_to(c) > radius + 4.0:
+		warned = false
+
+
+func interact(p: Node) -> void:
+	if p.is_in_group("player") and Game.count("bucket") <= 0:
+		Game.notify("Du brauchst einen Eimer zum Schöpfen (Werkbank).")
+		return
 	if charges <= 0:
 		Game.notify("Die Pechquelle ist leer – komm später wieder.")
 		return

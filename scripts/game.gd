@@ -58,6 +58,7 @@ const ITEM_NAMES := {
 	"fur_vest": "Fellweste",
 	"fur_boots": "Fellstiefel",
 	"pitch": "Pech",
+	"bucket": "Eimer",
 	"fire_arrow": "Brandpfeile",
 }
 ## Essbares: Heilung beim Essen (Linksklick mit dem Essen in der Hand)
@@ -78,7 +79,7 @@ const GEAR := {
 	"chest": ["fur_vest", "copper_armor", "armor"],
 	"legs": ["copper_legs", "iron_legs"],
 	"feet": ["fur_boots", "copper_boots", "iron_boots"],
-	"tool": ["hoe", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "shovel", "fishing_rod"],
+	"tool": ["hoe", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "shovel", "fishing_rod", "bucket"],
 	"weapon": ["sword", "iron_sword"],
 }
 const GEAR_NAMES := {"head": "Kopf", "chest": "Brust", "legs": "Beine", "feet": "Füße", "tool": "Werkzeug", "weapon": "Waffe"}
@@ -154,6 +155,7 @@ const BLUEPRINTS := {
 	"fur_boots": {"name": "Fellstiefel", "cat": "Rüstung", "cost": {"hide": 2}, "item": "fur_boots", "bench": true},
 	"well": {"name": "Brunnen (Wasser zum Trinken)", "cat": "Nahrung", "cost": {"stone": 12, "wood": 4}, "hp": 400.0, "color": Color(0.5, 0.5, 0.52)},
 	"water_barrel": {"name": "Wasserfass (Regen füllt es)", "cat": "Nahrung", "cost": {"wood": 6}, "hp": 120.0, "color": Color(0.5, 0.34, 0.17)},
+	"bucket": {"name": "Eimer (zum Pechschöpfen)", "cat": "Werkzeug", "cost": {"wood": 4, "iron": 1}, "item": "bucket", "bench": true},
 	"fire_arrows": {"name": "Brandpfeile (5 Stück, setzen Gegner in Brand)", "cat": "Waffen", "cost": {"arrow": 5, "pitch": 1}, "item": "fire_arrow", "amount": 5, "bench": true},
 	"pitch_nose": {"name": "Pechnase (gießt brennendes Pech, auf Mauern)", "cat": "Verteidigung", "cost": {"wood": 6, "iron": 2, "pitch": 2}, "hp": 200.0, "color": Color(0.42, 0.29, 0.15)},
 	"watchtower": {"name": "Wachturm mit Glocke (warnt vor Wellen)", "cat": "Verteidigung", "cost": {"wood": 14, "stone": 4}, "hp": 300.0, "color": Color(0.5, 0.34, 0.17)},
@@ -519,7 +521,7 @@ func slot_name(id: String) -> String:
 # ------------------------------------------------------------ Baupläne
 ## Diese Baupläne bekommt man zusammen mit einem anderen dazu.
 const BLUEPRINT_EXTRAS := {
-	"workbench": ["sticks", "pebbles", "shovel", "dirt_block", "hoe", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "fur_vest", "fur_boots", "water_barrel"],
+	"workbench": ["sticks", "pebbles", "shovel", "dirt_block", "hoe", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "fur_vest", "fur_boots", "water_barrel", "bucket"],
 	"armor": ["iron_helmet", "iron_legs", "iron_boots"],
 	"palisade": ["gate", "archer_tower", "watchtower"],
 	"spikes": ["pit_trap"],
