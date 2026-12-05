@@ -7,6 +7,8 @@ func _ready() -> void:
 	add_child(main)
 	await get_tree().process_frame
 	main.pause_menu._unlock_all()
+	Game.add_item("arrow", 50)
+	Game.add_item("stone_ball", 50)
 	print("TEST unlock money=", Game.money, " plans=", Game.blueprints.size(), "/", Game.BLUEPRINTS.size(), " merchant=", main.has_node("Haendler"))
 	var p = main.player
 	var base := Vector3i(8, 0, 4)

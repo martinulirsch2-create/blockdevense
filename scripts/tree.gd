@@ -9,6 +9,7 @@ var bonus := 2
 var chip_h := 1.0   # Höhe, an der die Splitter fliegen
 var every := 2      # nur jeder so-vielte Schlag gibt Rohstoff
 var hits := 0
+var endless := false   # Steinader in der Mine: wird nie leer
 
 
 func _ready() -> void:
@@ -16,8 +17,9 @@ func _ready() -> void:
 
 
 ## tool: Werkzeug-ID. Eisenwerkzeuge zählen doppelt. quiet: keine Meldungen
-## (für Arbeiter). Gibt false zurück, wenn das Werkzeug nicht passt.
-func chop(tool := "axe", quiet := false) -> bool:
+## (für Arbeiter). bag: Ertrag landet dort statt im Lager (Arbeiter tragen ihn erst hin).
+## Gibt false zurück, wenn das Werkzeug nicht passt.
+func chop(tool := "axe", quiet := false, bag = null) -> bool:
 	var chips := Color(0.55, 0.38, 0.2) if item == "wood" else Color(0.5, 0.5, 0.5)
 	var fx := preload("res://scripts/fx.gd")
 	if item != "wood" and not tool.ends_with("pickaxe"):
@@ -29,10 +31,11 @@ func chop(tool := "axe", quiet := false) -> bool:
 		return false
 	var power := 2 if tool.begins_with("iron") else 1
 	for i in power:
-		hp -= 1
+		if not endless:
+			hp -= 1
 		hits += 1
 		if hp > 0 and hits % every == 0:
-			Game.add_item(item, 1)
+			_give(bag, item, 1)
 			if not quiet:
 				Game.notify("+1 %s" % Game.item_name(item))
 		if hp <= 0:
@@ -43,16 +46,16 @@ func chop(tool := "axe", quiet := false) -> bool:
 		tw.tween_property(self, "rotation:z", 0.04, 0.05)
 		tw.tween_property(self, "rotation:z", 0.0, 0.1)
 		return true
-	Game.add_item(item, bonus)
+	_give(bag, item, bonus)
 	if not quiet:
 		Game.notify("+%d %s" % [bonus, Game.item_name(item)])
 	if item == "wood":
 		var n := randi_range(1, 2)
-		Game.add_item("sapling", n)
+		_give(bag, "sapling", n)
 		if not quiet:
 			Game.notify("+%d Setzlinge" % n)
 	if item == "stone" and randf() < 0.25:
-		Game.add_item("iron", 1)
+		_give(bag, "iron", 1)
 		if not quiet:
 			Game.notify("+1 Eisen")
 	collision_layer = 0
@@ -64,3 +67,10 @@ func chop(tool := "axe", quiet := false) -> bool:
 	tw.tween_property(self, "scale", Vector3(0.01, 0.01, 0.01), 0.3 if item == "stone" else 0.4)
 	tw.tween_callback(queue_free)
 	return true
+
+
+func _give(bag, id: String, n: int) -> void:
+	if bag is Dictionary:
+		bag[id] = bag.get(id, 0) + n
+	else:
+		Game.add_item(id, n)

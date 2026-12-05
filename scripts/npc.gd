@@ -93,7 +93,8 @@ func interact(_player: Node) -> void:
 		extra = "\n[Primitive Holzaxt erhalten – linke Maustaste: Bäume fällen und kämpfen]"
 	if reward.has("item"):
 		Game.add_item(reward.item, 1)
-		Game.quick_to_hotbar(reward.item)
+		if reward.item in Game.TOOLS:
+			Game.quick_to_hotbar(reward.item)   # nur Werkzeuge und Waffen kommen in die Hotbar
 		extra = "
 [%s erhalten]" % Game.item_name(reward.item)
 	if reward.has("gold"):

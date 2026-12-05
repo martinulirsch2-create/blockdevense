@@ -9,7 +9,7 @@ const SPRINT := 8.5
 const JUMP := 8.0
 const SENS := 0.0025
 ## Schaden je Werkzeug/Waffe
-const DAMAGE := {"hoe": 4.0, "axe": 5.0, "pickaxe": 8.0, "sword": 12.0, "iron_axe": 12.0, "iron_pickaxe": 10.0, "iron_sword": 24.0}
+const DAMAGE := {"shovel": 4.0, "hoe": 4.0, "axe": 5.0, "pickaxe": 8.0, "sword": 12.0, "iron_axe": 12.0, "iron_pickaxe": 10.0, "iron_sword": 24.0}
 const REACH := 3.0
 const BUILD_REACH := 6.0
 const SPAWN := Vector3(0.5, 6, 6)
@@ -105,6 +105,7 @@ func _make_axe() -> void:
 	tools["sword"] = sword
 	tools["iron_sword"] = _sword_model(IRON, Color(0.55, 0.45, 0.2))
 	tools["hoe"] = _hoe_model()
+	tools["shovel"] = _shovel_model()
 	# Bogen: gebogener Holzstab mit Sehne, links vor der Kamera
 	bow = Node3D.new()
 	bow.position = Vector3(0.3, -0.25, -0.55)
@@ -223,6 +224,14 @@ func _hoe_model() -> Node3D:
 	return n
 
 
+func _shovel_model() -> Node3D:
+	var n := _tool_root()
+	n.add_child(_box(Vector3(0.04, 0.7, 0.04), Color(0.45, 0.3, 0.15), Vector3(0, 0.22, 0)))
+	n.add_child(_box(Vector3(0.16, 0.04, 0.04), Color(0.45, 0.3, 0.15), Vector3(0, -0.13, 0)))   # Griff
+	n.add_child(_box(Vector3(0.17, 0.22, 0.025), Color(0.55, 0.55, 0.58), Vector3(0, 0.66, -0.02)))   # Blatt
+	return n
+
+
 func _pick_model(head: Color) -> Node3D:
 	var n := _tool_root()
 	n.add_child(_box(Vector3(0.045, 0.62, 0.045), Color(0.42, 0.28, 0.14), Vector3(0, 0.2, 0)))
@@ -281,6 +290,12 @@ func _on_hotbar_changed() -> void:
 func _unhandled_input(e: InputEvent) -> void:
 	if e.is_action_pressed("inventory"):
 		hud.toggle_inventory()
+		return
+	if e.is_action_pressed("workers_menu"):
+		hud.toggle_workers()
+		return
+	if e.is_action_pressed("map"):
+		hud.toggle_map()
 		return
 	if e.is_action_pressed("build_menu"):
 		hud.toggle_build_menu()
@@ -343,6 +358,8 @@ func _attack() -> void:
 		_plant(item)
 		return
 	if item == "hoe" and Game.count("hoe") > 0 and attack_cd <= 0 and _try_till():
+		return
+	if item == "shovel" and Game.count("shovel") > 0 and attack_cd <= 0 and stamina >= SWING_COST * 0.5 and _try_dig():
 		return
 	var tool_node: Node3D = tools[item] if tools.has(item) and tools[item].visible else null
 	if tool_node == null and hand.visible and attack_cd <= 0:
@@ -417,6 +434,29 @@ func _try_till() -> bool:
 	var tw := create_tween()
 	tw.tween_property(tools["hoe"], "rotation:x", -1.1, 0.1)
 	tw.tween_property(tools["hoe"], "rotation:x", 0.2, 0.25)
+	return true
+
+
+## Schaufel: angeschauten Erdblock abgraben (gibt 1 Erde).
+func _try_dig() -> bool:
+	if _hit_distance() > REACH + 1.0:
+		return false
+	var n: Node = ray.get_collider()
+	if n == null or not (n.get_parent() is MeshInstance3D and n.get_parent().get_parent() and n.get_parent().get_parent().name == "Terrain"):
+		return false
+	var p := ray.get_collision_point() - ray.get_collision_normal() * 0.1
+	attack_cd = 0.45
+	var tw := create_tween()
+	tw.tween_property(tools["shovel"], "rotation:x", -1.0, 0.1)
+	tw.tween_property(tools["shovel"], "rotation:x", 0.2, 0.25)
+	var why: String = world.dig(floori(p.x), floori(p.z))
+	if why != "":
+		Game.notify(why)
+		return true
+	_use_stamina(SWING_COST * 0.5)
+	Game.add_item("dirt", 1)
+	Game.notify("+1 Erde")
+	preload("res://scripts/fx.gd").burst(world, p, Color(0.42, 0.3, 0.18), 10, 2.0, 0.06)
 	return true
 
 

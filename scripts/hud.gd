@@ -8,6 +8,7 @@ const ICON_COLORS := {
 	"stick": Color(0.6, 0.42, 0.22), "pebble": Color(0.62, 0.62, 0.6), "wood": Color(0.5, 0.31, 0.14),
 	"stone": Color(0.47, 0.47, 0.5), "iron": Color(0.78, 0.8, 0.85), "axe": Color(0.55, 0.38, 0.2),
 	"pickaxe": Color(0.5, 0.5, 0.52), "bow": Color(0.5, 0.33, 0.15), "sword": Color(0.62, 0.46, 0.26), "wood_block": Color(0.55, 0.38, 0.2), "stone_block": Color(0.5, 0.5, 0.52), "palisade": Color(0.5, 0.34, 0.17), "spikes": Color(0.55, 0.4, 0.22), "workbench": Color(0.55, 0.37, 0.19), "arrow": Color(0.6, 0.45, 0.25),
+	"dirt_block": Color(0.45, 0.32, 0.2), "stone_wall": Color(0.52, 0.52, 0.54),
 }
 const HURT_SHADER := """
 shader_type canvas_item;
@@ -271,7 +272,417 @@ func close_menus() -> void:
 	build_panel.hide()
 	if shop_panel:
 		shop_panel.hide()
+	if workers_panel:
+		workers_panel.hide()
+	if map_panel:
+		map_panel.hide()
 	Game.set_ui_open(false)
+
+
+# ------------------------------------------------------------ Karte (M): Einsatzgebiete
+const MAP_PX := 560.0
+const JOB_COLORS := {"wood": Color(0.65, 0.42, 0.2), "stone": Color(0.75, 0.75, 0.8), "farm": Color(0.95, 0.85, 0.3), "ballista": Color(0.9, 0.3, 0.25)}
+var map_panel: PanelContainer
+var map_view: Control
+var map_tex: ImageTexture
+var fog_tex: ImageTexture
+var map_workers: VBoxContainer
+var map_info: Label
+var map_sel: Node = null
+var map_radius := 18.0
+var map_mouse := Vector2(-1, -1)
+var map_tick := 0.0
+
+
+func toggle_map() -> void:
+	var show := map_panel == null or not map_panel.visible
+	close_menus()
+	if not show:
+		return
+	var world := get_parent()
+	if map_panel == null:
+		map_panel = _panel(MAP_PX + 330, MAP_PX + 70)
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 12)
+		map_panel.add_child(h)
+		map_view = Control.new()
+		map_view.custom_minimum_size = Vector2(MAP_PX, MAP_PX)
+		map_view.mouse_filter = Control.MOUSE_FILTER_STOP
+		map_view.draw.connect(_draw_map)
+		map_view.gui_input.connect(_map_input)
+		map_view.mouse_exited.connect(func():
+			map_mouse = Vector2(-1, -1)
+			map_view.queue_redraw())
+		h.add_child(map_view)
+		var side := VBoxContainer.new()
+		side.custom_minimum_size.x = 290
+		side.add_theme_constant_override("separation", 6)
+		h.add_child(side)
+		var title := _label("Karte – Einsatzgebiete", 22, side)
+		title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
+		_label("Arbeiter wählen:", 14, side).modulate.a = 0.7
+		var scroll := ScrollContainer.new()
+		scroll.custom_minimum_size.y = 300
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		side.add_child(scroll)
+		map_workers = VBoxContainer.new()
+		map_workers.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(map_workers)
+		map_info = _label("", 14, side)
+		map_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		map_info.custom_minimum_size.x = 280
+		var help := _label("Linksklick: Einsatzkreis setzen (Holz/Stein)\nMausrad: Kreis größer/kleiner\nKlick auf eine Höhle: Arbeiter dorthin schicken\nRechtsklick: Gebiet aufheben\nM/Esc: schließen", 13, side)
+		help.modulate.a = 0.65
+	if map_tex == null:
+		map_tex = ImageTexture.create_from_image(_map_image(world))
+	# Nebel: nur erkundete Gegenden sind sichtbar
+	if world.fog.is_empty():
+		world.reveal(0, 0, world.REVEAL_R)
+	var fog_img := Image.create_from_data(world.SIZE, world.SIZE, false, Image.FORMAT_LA8, world.fog)
+	if fog_tex == null:
+		fog_tex = ImageTexture.create_from_image(fog_img)
+	else:
+		fog_tex.update(fog_img)
+	_map_worker_buttons()
+	map_panel.show()
+	Game.set_ui_open(true)
+
+
+## Geländebild: Höhe als Helligkeit, Wald dunkler, Seen blau, Höhlengänge grau.
+func _map_image(world: Node) -> Image:
+	var n: int = world.SIZE
+	var half: int = world.HALF
+	var img := Image.create(n, n, false, Image.FORMAT_RGB8)
+	for z in n:
+		for x in n:
+			var wx := x - half
+			var wz := z - half
+			var h: int = world.h_at(wx, wz)
+			var c := Color(0.32, 0.5, 0.22).lightened(clampf((h - 4) * 0.035, -0.3, 0.45))
+			if world.veg_noise.get_noise_2d(wx, wz) > world.FOREST:
+				c = c.darkened(0.35)
+			img.set_pixel(x, z, c)
+	for l in world.lakes:
+		var r := ceili(l.r)
+		for dz in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if Vector2(dx, dz).length() < l.r:
+					var px: int = int(l.center.x) + dx + half
+					var pz: int = int(l.center.y) + dz + half
+					if px >= 0 and pz >= 0 and px < n and pz < n:
+						img.set_pixel(px, pz, Color(0.25, 0.45, 0.75))
+	return img
+
+
+func _world_to_map(p: Vector2) -> Vector2:
+	var world := get_parent()
+	return (p + Vector2(world.HALF, world.HALF)) * (MAP_PX / world.SIZE)
+
+
+func _map_to_world(m: Vector2) -> Vector2:
+	var world := get_parent()
+	return m / (MAP_PX / world.SIZE) - Vector2(world.HALF, world.HALF)
+
+
+func _map_worker_buttons() -> void:
+	for c in map_workers.get_children():
+		c.queue_free()
+	var workers := get_tree().get_nodes_in_group("workers")
+	if workers.is_empty():
+		_label("Noch keine Arbeiter.", 15, map_workers)
+		map_sel = null
+	elif map_sel == null or not is_instance_valid(map_sel) or map_sel not in workers:
+		map_sel = workers[0]
+	for w in workers:
+		var b := Button.new()
+		b.text = "%s – %s" % [w.worker_name, w.JOB_NAMES[w.job]]
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.focus_mode = Control.FOCUS_NONE
+		b.toggle_mode = true
+		b.button_pressed = w == map_sel
+		b.add_theme_color_override("font_color", JOB_COLORS[w.job].lightened(0.3))
+		var worker = w
+		b.pressed.connect(func():
+			map_sel = worker
+			_map_worker_buttons())
+		map_workers.add_child(b)
+	_map_update_info()
+	map_view.queue_redraw()
+
+
+func _map_update_info() -> void:
+	if map_sel == null or not is_instance_valid(map_sel):
+		map_info.text = "Kaufe Arbeiter beim Gesindehändler am Lager."
+		return
+	var a: Dictionary = map_sel.area
+	var where := "frei um das Lager"
+	if a.has("circle"):
+		where = "Kreis (%d m)" % int(a.r)
+	elif a.has("mine"):
+		where = get_parent().mines[a.mine].name
+	map_info.text = "%s (%s)\nGebiet: %s\n%s" % [map_sel.worker_name, map_sel.JOB_NAMES[map_sel.job], where, map_sel.activity()]
+
+
+# Kartensymbole
+func _sym_camp(v: Control, p: Vector2) -> void:
+	var tent := PackedVector2Array([p + Vector2(-9, 6), p + Vector2(0, -9), p + Vector2(9, 6)])
+	v.draw_colored_polygon(tent, Color(0.85, 0.75, 0.55))
+	v.draw_polyline(tent + PackedVector2Array([tent[0]]), Color(0.3, 0.2, 0.1), 1.5)
+	v.draw_colored_polygon(PackedVector2Array([p + Vector2(-2, 6), p + Vector2(0, 0), p + Vector2(2, 6)]), Color(0.3, 0.2, 0.1))
+	v.draw_circle(p + Vector2(10, 4), 3.0, Color(1, 0.55, 0.1))
+	v.draw_circle(p + Vector2(10, 3), 1.5, Color(1, 0.9, 0.4))
+
+
+func _sym_storage(v: Control, p: Vector2) -> void:
+	var r := Rect2(p - Vector2(5, 5), Vector2(10, 10))
+	v.draw_rect(r, Color(0.62, 0.42, 0.2))
+	v.draw_rect(r, Color(0.25, 0.15, 0.07), false, 1.5)
+	v.draw_line(r.position, r.end, Color(0.25, 0.15, 0.07), 1.2)
+	v.draw_line(Vector2(r.position.x, r.end.y), Vector2(r.end.x, r.position.y), Color(0.25, 0.15, 0.07), 1.2)
+
+
+func _sym_ruin(v: Control, p: Vector2) -> void:
+	var stone := Color(0.72, 0.72, 0.68)
+	v.draw_rect(Rect2(p + Vector2(-9, 7), Vector2(18, 3)), stone.darkened(0.3))
+	for col in [[-7, 12], [-1, 7], [5, 10]]:
+		v.draw_rect(Rect2(p + Vector2(col[0], 7 - col[1]), Vector2(4, col[1])), stone)
+		v.draw_rect(Rect2(p + Vector2(col[0], 7 - col[1]), Vector2(4, col[1])), Color(0.25, 0.25, 0.25), false, 1.0)
+
+
+## Felshügel mit dunklem Höhleneingang; accent färbt den Rand (hell = Steinquelle, lila = Kristallhöhle).
+func _sym_cave(v: Control, p: Vector2, accent: Color, hover: bool) -> void:
+	var s := 1.25 if hover else 1.0
+	var hill := PackedVector2Array([p + Vector2(-11, 7) * s, p + Vector2(-7, -3) * s, p + Vector2(-2, -8) * s, p + Vector2(4, -7) * s, p + Vector2(9, -1) * s, p + Vector2(11, 7) * s])
+	v.draw_colored_polygon(hill, Color(0.45, 0.43, 0.4))
+	v.draw_polyline(hill + PackedVector2Array([hill[0]]), accent, 1.5)
+	var mouth := PackedVector2Array()
+	for i in 9:
+		var a := PI + i * PI / 8.0
+		mouth.append(p + Vector2(cos(a) * 4.5, 7 + sin(a) * 6.0))
+	v.draw_colored_polygon(mouth, Color(0.05, 0.05, 0.07))
+
+
+## Höhle unter dem Mauszeiger (nur entdeckte), sonst -1.
+func _map_mine_at(mp: Vector2) -> int:
+	var mines: Array = get_parent().mines
+	for i in mines.size():
+		if mines[i].discovered and _world_to_map(_mine_flat(mines[i])).distance_to(mp) < 11.0:
+			return i
+	return -1
+
+
+func _mine_flat(m: Dictionary) -> Vector2:
+	var d: Vector3 = get_parent().mine_door(m)
+	return Vector2(d.x, d.z)
+
+
+func _map_input(e: InputEvent) -> void:
+	if e is InputEventMouseMotion:
+		map_mouse = e.position
+		map_view.queue_redraw()
+		return
+	if not (e is InputEventMouseButton and e.pressed):
+		return
+	map_view.accept_event()
+	if e.button_index == MOUSE_BUTTON_WHEEL_UP:
+		map_radius = minf(60.0, map_radius + 2.0)
+	elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		map_radius = maxf(6.0, map_radius - 2.0)
+	elif map_sel and is_instance_valid(map_sel):
+		if e.button_index == MOUSE_BUTTON_RIGHT:
+			map_sel.set_area({})
+			Game.notify("%s arbeitet wieder frei um das Lager" % map_sel.worker_name)
+		elif e.button_index == MOUSE_BUTTON_LEFT:
+			var mi := _map_mine_at(e.position)
+			if mi >= 0:
+				map_sel.set_area({"mine": mi})
+				Game.notify("%s geht in %s" % [map_sel.worker_name, get_parent().mines[mi].name])
+			elif not _map_explored(e.position):
+				Game.notify("Dieses Gebiet hast du noch nicht erkundet.")
+			elif map_sel.job in ["wood", "stone"]:
+				map_sel.set_area({"circle": _map_to_world(e.position), "r": map_radius})
+				Game.notify("%s: neues Einsatzgebiet" % map_sel.worker_name)
+			else:
+				Game.notify("Kreise gibt es für Holzfäller und Steinhauer – oder klick auf eine Höhle")
+		_map_worker_buttons()
+	map_view.queue_redraw()
+
+
+func _map_explored(mp: Vector2) -> bool:
+	var w := _map_to_world(mp)
+	return get_parent().is_explored(floori(w.x), floori(w.y))
+
+
+func _draw_map() -> void:
+	var world := get_parent()
+	var v := map_view
+	var k: float = MAP_PX / world.SIZE
+	var full := Rect2(Vector2.ZERO, Vector2(MAP_PX, MAP_PX))
+	v.draw_texture_rect(map_tex, full, false)
+	v.draw_texture_rect(fog_tex, full, false)
+	var font := ThemeDB.fallback_font
+	# Lager mit Schutzzone
+	var camp := _world_to_map(Vector2.ZERO)
+	var zone: float = world.SAFE_ZONE * k
+	v.draw_rect(Rect2(camp - Vector2(zone, zone), Vector2(zone, zone) * 2), Color(1, 0.9, 0.4, 0.8), false, 1.0)
+	_sym_camp(v, camp)
+	for s in get_tree().get_nodes_in_group("storages"):
+		_sym_storage(v, _world_to_map(Vector2(s.global_position.x, s.global_position.z)))
+	# Ruinen und Kristallhöhlen, sobald erkundet
+	for r in world.ruins:
+		if world.is_explored(r.center.x, r.center.y):
+			var rp := _world_to_map(Vector2(r.center))
+			_sym_ruin(v, rp)
+			v.draw_string(font, rp + Vector2(11, 5), "Ruine", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.9, 0.8))
+	for c in world.caves:
+		if world.is_explored(c.center.x, c.center.y):
+			var cp := _world_to_map(Vector2(c.center))
+			_sym_cave(v, cp, Color(0.7, 0.45, 1.0), false)
+			v.draw_string(font, cp + Vector2(12, 5), "Kristallhöhle", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.9, 0.8, 1.0))
+	# Höhlen mit Steinquelle (nur entdeckte): anklickbar
+	for i in world.mines.size():
+		var m: Dictionary = world.mines[i]
+		if not m.discovered:
+			continue
+		var mp := _world_to_map(_mine_flat(m))
+		_sym_cave(v, mp, Color(0.85, 0.85, 0.95), mp.distance_to(map_mouse) < 11.0)
+		v.draw_string(font, mp + Vector2(12, 5), m.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.95, 0.95, 1.0))
+	# Einsatzkreise und Höhlenzuweisungen
+	for w in get_tree().get_nodes_in_group("workers"):
+		var sel: bool = w == map_sel
+		var col: Color = JOB_COLORS[w.job]
+		var wp := _world_to_map(Vector2(w.global_position.x, w.global_position.z))
+		if w.area.has("circle"):
+			var cp := _world_to_map(w.area.circle)
+			v.draw_circle(cp, w.area.r * k, Color(col, 0.18 if sel else 0.08))
+			v.draw_arc(cp, w.area.r * k, 0, TAU, 48, Color(col, 0.95 if sel else 0.45), 2.0 if sel else 1.0)
+		elif w.area.has("mine") and sel:
+			v.draw_dashed_line(wp, _world_to_map(_mine_flat(world.mines[w.area.mine])), Color(col, 0.9), 2.0, 5.0)
+	for w in get_tree().get_nodes_in_group("workers"):
+		var wp := _world_to_map(Vector2(w.global_position.x, w.global_position.z))
+		var sel: bool = w == map_sel
+		v.draw_circle(wp, 5.0 if sel else 3.5, JOB_COLORS[w.job])
+		v.draw_arc(wp, 5.0 if sel else 3.5, 0, TAU, 12, Color.WHITE if sel else Color.BLACK, 1.5)
+		if sel:
+			v.draw_string(font, wp + Vector2(7, -6), w.worker_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+	# Spieler als Pfeil in Blickrichtung
+	var pl = world.player
+	if pl:
+		var pp := _world_to_map(Vector2(pl.global_position.x, pl.global_position.z))
+		var fwd: Vector3 = -pl.global_transform.basis.z
+		var f := Vector2(fwd.x, fwd.z).normalized()
+		var r := Vector2(-f.y, f.x)
+		v.draw_colored_polygon(PackedVector2Array([pp + f * 8, pp - f * 5 + r * 5, pp - f * 5 - r * 5]), Color.WHITE)
+	# Vorschau des Kreises am Mauszeiger
+	if map_mouse.x >= 0 and map_sel and is_instance_valid(map_sel) and map_sel.job in ["wood", "stone"] and _map_mine_at(map_mouse) < 0:
+		v.draw_arc(map_mouse, map_radius * k, 0, TAU, 48, Color(1, 1, 1, 0.7), 1.5)
+
+
+# ------------------------------------------------------------ Arbeiterübersicht (G)
+const JOB_BUTTONS := [["wood", "Holz"], ["stone", "Stein"], ["farm", "Bauer"], ["ballista", "Schütze"]]
+var workers_panel: PanelContainer
+var workers_list: VBoxContainer
+var workers_summary: Label
+var worker_rows := {}   # Arbeiter -> {"activity": Label, "buttons": {job: Button}, "hp": Label}
+var workers_tick := 0.0
+
+
+func toggle_workers() -> void:
+	var show := workers_panel == null or not workers_panel.visible
+	close_menus()
+	if not show:
+		return
+	if workers_panel == null:
+		workers_panel = _panel(860, 620)
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 8)
+		workers_panel.add_child(v)
+		var title := _label("Deine Arbeiter", 24, v)
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
+		workers_summary = _label("", 15, v)
+		workers_summary.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var scroll := ScrollContainer.new()
+		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		v.add_child(scroll)
+		workers_list = VBoxContainer.new()
+		workers_list.add_theme_constant_override("separation", 8)
+		workers_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(workers_list)
+		_label("Klick auf einen Beruf weist ihn zu · Holz- und Steinarbeiter bringen ihren Ertrag ins Lager · G/Esc: schließen", 13, v).modulate.a = 0.6
+	_build_worker_rows()
+	workers_panel.show()
+	Game.set_ui_open(true)
+
+
+func _build_worker_rows() -> void:
+	for c in workers_list.get_children():
+		c.queue_free()
+	worker_rows.clear()
+	var workers := get_tree().get_nodes_in_group("workers")
+	if workers.is_empty():
+		_label("Du hast noch keine Arbeiter. Der Gesindehändler am Lager verkauft welche.", 17, workers_list)
+	for w in workers:
+		var row := PanelContainer.new()
+		row.add_theme_stylebox_override("panel", _style(Color(0.2, 0.14, 0.08, 0.9), Color(0.5, 0.38, 0.22)))
+		workers_list.add_child(row)
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 12)
+		row.add_child(h)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.add_theme_constant_override("separation", 0)
+		h.add_child(info)
+		var top := HBoxContainer.new()
+		info.add_child(top)
+		_label(w.worker_name, 20, top).add_theme_color_override("font_color", Color(1, 0.92, 0.75))
+		var hp_l := _label("", 15, top)
+		hp_l.add_theme_color_override("font_color", Color(1, 0.55, 0.5))
+		var s: Dictionary = w.stats
+		_label("Genauigkeit %d · Tempo %d · Holz %d · Stein %d · Anbau %d" % [s.accuracy, s.speed, s.wood, s.stone, s.farm], 13, info).modulate.a = 0.75
+		var act := _label("", 15, info)
+		act.add_theme_color_override("font_color", Color(0.75, 0.9, 0.65))
+		var btns := {}
+		for jb in JOB_BUTTONS:
+			var b := Button.new()
+			b.text = jb[1]
+			b.custom_minimum_size = Vector2(78, 44)
+			b.focus_mode = Control.FOCUS_NONE
+			b.toggle_mode = true
+			var job_id: String = jb[0]
+			var worker = w
+			b.pressed.connect(func():
+				if is_instance_valid(worker) and worker.is_alive():
+					worker.set_job(job_id, true)
+				_update_worker_rows())
+			h.add_child(b)
+			btns[job_id] = b
+		worker_rows[w] = {"activity": act, "buttons": btns, "hp": hp_l}
+	_update_worker_rows()
+
+
+## Nur Texte und Knopfzustände auffrischen (Zeilen bleiben, damit Klicks nicht verloren gehen).
+func _update_worker_rows() -> void:
+	var counts := {}
+	for w in worker_rows:
+		if not is_instance_valid(w) or not w.is_alive():
+			worker_rows[w].activity.text = "gefallen"
+			for b in worker_rows[w].buttons.values():
+				b.disabled = true
+			continue
+		counts[w.job] = counts.get(w.job, 0) + 1
+		var r: Dictionary = worker_rows[w]
+		r.activity.text = w.activity()
+		r.hp.text = "  ♥ %d/%d" % [ceili(w.hp), int(w.MAX_HP)]
+		for j in r.buttons:
+			r.buttons[j].set_pressed_no_signal(j == w.job)
+	var parts := []
+	for jb in JOB_BUTTONS:
+		parts.append("%s: %d" % [jb[1], counts.get(jb[0], 0)])
+	workers_summary.text = "%s   ·   Lager gebaut: %d   ·   Pfeile: %d   ·   Steinkugeln: %d" % [
+		"  ".join(PackedStringArray(parts)), get_tree().get_nodes_in_group("storages").size(),
+		Game.count("arrow"), Game.count("stone_ball")]
 
 
 # ------------------------------------------------------------ Händler
@@ -553,7 +964,20 @@ func _draw_icon(c: Control, id: String) -> void:
 			c.draw_colored_polygon(PackedVector2Array([Vector2(6, 34), Vector2(10, 18), Vector2(24, 12), Vector2(38, 18), Vector2(42, 34)]), Color(0.78, 0.52, 0.22))
 			for x in [16, 24, 32]:
 				c.draw_line(Vector2(x - 3, 20), Vector2(x + 3, 28), Color(0.95, 0.8, 0.5), 2)
-		"wood_block", "stone_block":
+		"shovel":
+			c.draw_line(Vector2(12, 44), Vector2(30, 14), Color(0.45, 0.3, 0.15), 4)
+			c.draw_line(Vector2(8, 44), Vector2(16, 44), Color(0.45, 0.3, 0.15), 4)
+			c.draw_colored_polygon(PackedVector2Array([Vector2(26, 14), Vector2(34, 2), Vector2(44, 8), Vector2(36, 20)]), Color(0.6, 0.6, 0.64))
+		"dirt":
+			c.draw_circle(Vector2(24, 30), 15, Color(0.36, 0.25, 0.15))
+			c.draw_circle(Vector2(18, 24), 10, Color(0.45, 0.32, 0.2))
+			c.draw_circle(Vector2(31, 26), 8, Color(0.42, 0.3, 0.18))
+			c.draw_circle(Vector2(20, 22), 2, Color(0.3, 0.2, 0.12))
+		"stone_ball":
+			for pt in [Vector2(16, 34), Vector2(32, 34), Vector2(24, 20)]:
+				c.draw_circle(pt, 9, Color(0.35, 0.35, 0.37))
+				c.draw_circle(pt - Vector2(1, 1), 7, Color(0.58, 0.58, 0.6))
+		"wood_block", "stone_block", "dirt_block", "stone_wall":
 			var top := PackedVector2Array([Vector2(24, 4), Vector2(44, 14), Vector2(24, 24), Vector2(4, 14)])
 			c.draw_colored_polygon(top, col.lightened(0.25))
 			c.draw_colored_polygon(PackedVector2Array([Vector2(4, 14), Vector2(24, 24), Vector2(24, 46), Vector2(4, 36)]), col)
@@ -898,6 +1322,17 @@ func _draw_orb() -> void:
 
 func _process(delta: float) -> void:
 	time += delta
+	if map_panel and map_panel.visible:
+		map_tick -= delta
+		if map_tick <= 0:
+			map_tick = 0.25
+			map_view.queue_redraw()
+			_map_update_info()
+	if workers_panel and workers_panel.visible:
+		workers_tick -= delta
+		if workers_tick <= 0:
+			workers_tick = 0.5
+			_update_worker_rows()
 	clock.text = Game.clock_text
 	orb.queue_redraw()
 	compass.queue_redraw()

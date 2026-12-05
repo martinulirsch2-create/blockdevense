@@ -202,10 +202,11 @@ func _ready() -> void:
 	w.global_position = Vector3(0, main.h_at(0, 6) + 0.5, 6)
 	await get_tree().physics_frame
 	var tree_t: Node3D = w._find_target()   # direkt daneben absetzen: Laufweg hängt von Wald/Wiese ab
-	w.global_position = tree_t.global_position + Vector3(1.2, 0.5, 0)
+	var beside: Vector3 = tree_t.global_position + Vector3(1.2, 0, 0)
+	w.global_position = Vector3(beside.x, main.h_at(floori(beside.x), floori(beside.z)) + 0.6, beside.z)
 	var wood0 := Game.count("wood")
 	await get_tree().create_timer(15.0).timeout
-	print("TEST worker job=", w.job, " target=", w.target != null, " wood_gain=", Game.count("wood") - wood0, " pos=", w.global_position)
+	print("TEST worker job=", w.job, " target=", w.target != null, " wood_gain=", Game.count("wood") - wood0, " carry=", w.carry, " pos=", w.global_position)
 	# Geschütz: Arbeiter bemannt und schießt
 	main.place_structure("ballista", Vector3i(-6, main.h_at(-6, 6), 6), 0)
 	w.interact(player)
@@ -227,7 +228,8 @@ func _ready() -> void:
 	w.take_damage(100)
 	await get_tree().process_frame
 	print("TEST worker dead=", not w.is_alive(), " in_group=", w.is_in_group("workers"), " ballista_free=", main.get_tree().get_nodes_in_group("ballistas").all(func(b): return b.operator != w))
-	orc2.take_damage(9999)
+	if is_instance_valid(orc2):
+		orc2.take_damage(9999)
 	print("TEST clock=", Game.clock_text)
 	var alerts := []
 	Game.alerted.connect(func(t): alerts.append(t))

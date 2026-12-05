@@ -84,7 +84,6 @@ func harvest(quiet: bool, amount := 0) -> int:
 	Game.add_item(seed, 1)   # jede Ernte gibt auch Saatgut
 	if not quiet:
 		Game.notify("+%d %s, +1 %s" % [n, Game.item_name(item), Game.item_name(seed)])
-		Game.quick_to_hotbar(seed)
 		if Game.unlock_blueprint("hoe"):
 			Game.announce("Neuer Bauplan: Hacke – lege damit Äcker an und säe dort")
 	if planted:   # Acker-Pflanze: geerntet ist geerntet, der Acker wird wieder frei

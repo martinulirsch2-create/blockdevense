@@ -135,6 +135,20 @@ var env: Environment
 var sky_mat: ProceduralSkyMaterial
 var ruins: Array = []
 var caves: Array = []
+## Höhlen wie in Minecraft: ein rauer, unzerstörbarer Gang, der mit 45° nach unten führt
+## und dabei mal links, mal rechts abbiegt; ganz unten eine Halle mit einer Steinquelle
+## aus Blöcken, die nie leer werden. Je Höhle: path = Mittellinie (Zellen, oben -> unten,
+## letzte = Hallenmitte), cells = Zelle -> Vector2i(Boden, Decke) relativ zu h0,
+## index = Zelle -> Wegstück, zone = Zelle -> Abstand zur Höhle (für ebenen Boden darüber),
+## h0 = Bodenhöhe am Eingang, discovered = Eingang gefunden (erst dann auf der Karte).
+var mines: Array = []
+## Erkundete Karte (M): je Zelle zwei Bytes (Grauwert, Deckkraft des Nebels).
+const REVEAL_R := 28
+var fog := PackedByteArray()
+var last_reveal := Vector3(INF, 0, INF)
+const MINE_COUNT := 4
+const MINE_STEPS := 18    # Gangstücke; jedes geht 1 Block nach vorn und 1 nach unten
+const MINE_HALF := 4      # halbe Hallenbreite
 var lakes: Array = []
 var water_mat: StandardMaterial3D
 var structures: Dictionary = {}   # Vector3i -> Bauwerk
@@ -165,6 +179,8 @@ func _ready() -> void:
 	_make_player()
 	_make_ruins()   # nach dem Spieler: Wächter brauchen ihn als Ziel
 	_make_caves()
+	for i in mines.size():
+		_make_mine(mines[i], i)
 	pause_menu = CanvasLayer.new()
 	pause_menu.set_script(preload("res://scripts/pause_menu.gd"))
 	add_child(pause_menu)
@@ -270,6 +286,26 @@ func _plan_ruins() -> void:
 		var spot := _free_spot(95.0, 175.0, 30.0)
 		c.center = Vector2i(roundi(spot.x), roundi(spot.y))
 		caves.append(c)
+	# Höhlen: die erste nah am Lager, die übrigen weiter draußen
+	for i in MINE_COUNT:
+		var m := {}
+		for attempt in 60:
+			var md: Vector2i = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)][rng.randi() % 4]
+			var start: Vector2i
+			if i == 0:
+				start = md * 22 + Vector2i(-md.y, md.x) * rng.randi_range(-8, 8)   # Gang führt vom Lager weg
+			else:
+				var spot := _free_spot(60.0, 150.0, 45.0)
+				start = Vector2i(roundi(spot.x), roundi(spot.y))
+			m = _gen_mine(start, md)
+			if not m.is_empty() and m.cells.keys().all(func(q): return Vector2(q).length() > 17.0):
+				break   # nicht unter dem Lager hindurch
+			m = {}
+		if m.is_empty():
+			continue
+		m.discovered = false
+		m.name = "Höhle %d" % (i + 1)
+		mines.append(m)
 	# Seen
 	for i in 7:
 		var spot := _free_spot(28.0, 185.0, 24.0)
@@ -285,8 +321,8 @@ func _free_spot(rmin: float, rmax: float, gap: float) -> Vector2:
 		var p := Vector2(cos(a) * r, sin(a) * r)
 		best = p
 		var ok := true
-		for o in ruins + caves + lakes:
-			if o.has("center") and Vector2(o.center).distance_to(p) < gap:
+		for o in ruins + caves + lakes + mines:
+			if o.has("center") and Vector2(o.center).distance_to(p) < gap + (16.0 if o in mines else 0.0):
 				ok = false
 				break
 		if ok:
@@ -313,6 +349,8 @@ func _make_heights() -> void:
 	noise.fractal_octaves = 3
 	for r in ruins + caves:
 		r.h = roundi(_noise_h(noise, r.center.x, r.center.y))
+	for m in mines:
+		m.h0 = maxi(CAMP_H, roundi(_noise_h(noise, m.start.x, m.start.y)))
 	for l in lakes:
 		l.h = maxi(3, roundi(_noise_h(noise, l.center.x, l.center.y)))
 	heights.resize(SIZE * SIZE)
@@ -344,10 +382,196 @@ func _make_heights() -> void:
 					h = l.h
 				elif ld < l.r + 8:
 					h = lerpf(l.h, h, (ld - l.r - 3) / 5.0)
+			for m in mines:
+				h = _mine_height(m, x, z, h)
 			var edge := maxf(absf(x + 0.5), absf(z + 0.5))
 			if edge > HALF - 8:
 				h += (edge - (HALF - 8)) * 1.6   # Hügelrand als Weltgrenze
-			heights[(x + HALF) + (z + HALF) * SIZE] = maxi(1, roundi(h))
+			var lowest := -99 if not mine_at(x, z).is_empty() else 1   # nur Höhlen dürfen tiefer liegen
+			heights[(x + HALF) + (z + HALF) * SIZE] = maxi(lowest, roundi(h))
+
+
+## Gang planen: Schritt für Schritt vorwärts und eine Stufe tiefer, alle 2-4 Schritte
+## links oder rechts abbiegen, stellenweise doppelt breit. Der Gang darf sich selbst
+## nicht berühren. Gibt {} zurück, wenn es nicht passt (dann neuer Versuch).
+func _gen_mine(start: Vector2i, dir: Vector2i) -> Dictionary:
+	var cells := {}
+	var index := {}
+	var path: Array = []
+	var p := start
+	var d := dir
+	var run := 0
+	var next_turn := rng.randi_range(2, 4)
+	var near_old := func(q: Vector2i, step: int) -> bool:
+		for n in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i.ZERO]:
+			if index.has(q + n) and index[q + n] < step - 1:
+				return true
+		return false
+	for step in MINE_STEPS + 1:
+		if near_old.call(p, step):
+			return {}
+		var depth := step + 1
+		var last := step == MINE_STEPS
+		path.append(p)
+		index[p] = step
+		cells[p] = Vector2i(-depth, -depth + 3 + (1 if rng.randf() < 0.35 else 0))
+		if step > 1 and not last and rng.randf() < 0.45:   # rau: stellenweise breiter
+			var q: Vector2i = p + Vector2i(-d.y, d.x) * (1 if rng.randf() < 0.5 else -1)
+			if not index.has(q) and not near_old.call(q, step):
+				index[q] = step
+				cells[q] = Vector2i(-depth, -depth + 3)
+		if last:
+			break
+		run += 1
+		if run >= next_turn:
+			d = Vector2i(-d.y, d.x) if rng.randf() < 0.5 else Vector2i(d.y, -d.x)
+			run = 0
+			next_turn = rng.randi_range(2, 4)
+		p += d
+	# Halle geradeaus hinter dem letzten Gangstück
+	var floor_rel := -(MINE_STEPS + 1)
+	var c := p + d * (MINE_HALF + 1)
+	var hall: Array = []
+	for dz in range(-MINE_HALF, MINE_HALF + 1):
+		for dx in range(-MINE_HALF, MINE_HALF + 1):
+			var q := c + Vector2i(dx, dz)
+			if index.has(q) or near_old.call(q, MINE_STEPS):
+				return {}
+			hall.append(q)
+	for q in hall:
+		index[q] = MINE_STEPS + 1
+		cells[q] = Vector2i(floor_rel, floor_rel + 5 + (1 if rng.randf() < 0.3 else 0))
+	path.append(c)
+	# Umgebung: Abstand jeder Zelle zur Höhle (bis 8), damit der Boden darüber eben ist
+	var zone := {}
+	var lo := Vector2i(1 << 20, 1 << 20)
+	var hi := -lo
+	for q in cells:
+		lo = Vector2i(mini(lo.x, q.x), mini(lo.y, q.y))
+		hi = Vector2i(maxi(hi.x, q.x), maxi(hi.y, q.y))
+		for dz in range(-8, 9):
+			for dx in range(-8, 9):
+				var r := Vector2i(q.x + dx, q.y + dz)
+				var dist := maxi(absi(dx), absi(dz))
+				if dist < zone.get(r, 99):
+					zone[r] = dist
+	var mid := Vector2(lo + hi) / 2.0
+	return {"start": start, "dir": dir, "path": path, "cells": cells, "index": index, "zone": zone,
+		"hall": hall, "center": mid, "lo": lo - Vector2i(8, 8), "hi": hi + Vector2i(8, 8)}
+
+
+## Höhle, deren Gang/Halle diese Zelle enthält (oder {}).
+func mine_at(x: int, z: int) -> Dictionary:
+	var q := Vector2i(x, z)
+	for m in mines:
+		if m.cells.has(q):
+			return m
+	return {}
+
+
+## Gelände um die Höhle: eben auf Eingangshöhe, Gang und Halle ausgehoben.
+func _mine_height(m: Dictionary, x: int, z: int, h: float) -> float:
+	if x < m.lo.x or x > m.hi.x or z < m.lo.y or z > m.hi.y:
+		return h
+	var q := Vector2i(x, z)
+	if m.cells.has(q):
+		return m.h0 + m.cells[q].x
+	if not m.zone.has(q):
+		return h
+	var d: int = m.zone[q]
+	if d <= 2:
+		return m.h0
+	return lerpf(m.h0, h, (d - 2) / 6.0)
+
+
+## Höhle, in deren Gang/Halle der Punkt unten steht (oder {}).
+func in_mine(p: Vector3) -> Dictionary:
+	var m := mine_at(floori(p.x), floori(p.z))
+	if not m.is_empty() and p.y < m.h0 - 0.4:
+		return m
+	return {}
+
+
+func _cell_point(m: Dictionary, q: Vector2i) -> Vector3:
+	var f: int = m.h0 + m.cells[q].x if m.cells.has(q) else m.h0
+	return Vector3(q.x + 0.5, f, q.y + 0.5)
+
+
+## Vor dem Höhleneingang (oben, eine Zelle vor dem ersten Gangstück).
+func mine_door(m: Dictionary) -> Vector3:
+	return _cell_point(m, m.path[0] - m.dir)
+
+
+## Nächster Wegpunkt von from nach to: in Höhlen hinein und heraus geht es nur den Gang entlang.
+func route(from: Vector3, to: Vector3) -> Vector3:
+	var fm := in_mine(from)
+	var tm := in_mine(to)
+	if fm.is_empty() and tm.is_empty():
+		return to
+	if not fm.is_empty() and fm != tm:
+		# erst hinauf und hinaus
+		var fi: int = fm.index[Vector2i(floori(from.x), floori(from.z))]
+		return mine_door(fm) - Vector3(fm.dir.x, 0, fm.dir.y) if fi <= 1 else _cell_point(fm, fm.path[mini(fi - 2, fm.path.size() - 1)])
+	var m := tm
+	var last: int = m.path.size() - 1
+	var ti: int = m.index[Vector2i(floori(to.x), floori(to.z))]
+	if fm.is_empty():
+		var door := mine_door(m)
+		if Vector2(from.x - door.x, from.z - door.z).length() < 1.3 or m.index.get(Vector2i(floori(from.x), floori(from.z)), 99) <= 1:
+			return _cell_point(m, m.path[1])   # am Eingang: hinab
+		return door
+	var fi: int = m.index[Vector2i(floori(from.x), floori(from.z))]
+	if fi < ti - 1:
+		return _cell_point(m, m.path[mini(fi + 2, last)])
+	if fi > ti + 1:
+		return _cell_point(m, m.path[maxi(fi - 2, 0)])
+	return to
+
+
+## Umgebung des Spielers auf der Karte aufdecken und Höhlen dort als entdeckt markieren.
+func _discover_mines() -> void:
+	if player == null:
+		return
+	var pp: Vector3 = player.global_position
+	if Vector2(pp.x - last_reveal.x, pp.z - last_reveal.z).length() > 3.0:
+		last_reveal = pp
+		reveal(floori(pp.x), floori(pp.z), REVEAL_R)
+	# Höhlen erscheinen erst auf der Karte, wenn man den Eingang gefunden hat
+	for m in mines:
+		if not m.discovered and _found(pp, mine_door(m), 7.0):
+			m.discovered = true
+			Game.announce("%s gefunden! Auf der Karte (M) kannst du Arbeiter dorthin schicken." % m.name)
+	for c in caves:
+		var door := Vector3(c.center.x + 0.5, c.h, c.center.y + 0.5)
+		if not c.get("found", false) and _found(pp, door, 11.0):
+			c.found = true
+			Game.notify("Kristallhöhle auf der Karte eingetragen")
+
+
+func _found(pp: Vector3, door: Vector3, r: float) -> bool:
+	return Vector2(pp.x - door.x, pp.z - door.z).length() < r and absf(pp.y - door.y) < 6.0
+
+
+func reveal(cx: int, cz: int, r: int) -> void:
+	if fog.is_empty():
+		fog.resize(SIZE * SIZE * 2)
+		for i in SIZE * SIZE:
+			fog[i * 2] = 28
+			fog[i * 2 + 1] = 255
+	for z in range(maxi(cz - r, -HALF), mini(cz + r + 1, HALF)):
+		for x in range(maxi(cx - r, -HALF), mini(cx + r + 1, HALF)):
+			var d := Vector2(x - cx, z - cz).length()
+			if d <= r:
+				var i := ((x + HALF) + (z + HALF) * SIZE) * 2 + 1
+				var a := 0 if d < r - 4 else int((d - (r - 4)) / 4.0 * 255)   # weicher Rand
+				if a < fog[i]:
+					fog[i] = a
+
+
+func is_explored(x: int, z: int) -> bool:
+	if fog.is_empty() or x < -HALF or x >= HALF or z < -HALF or z >= HALF:
+		return false
+	return fog[((x + HALF) + (z + HALF) * SIZE) * 2 + 1] < 128
 
 
 func h_at(x: int, z: int) -> int:
@@ -405,13 +629,53 @@ func _make_terrain() -> void:
 			_make_chunk(holder, cx, cz)
 
 
+var chunks := {}   # Vector2i(x0, z0) -> MeshInstance3D eines Geländestücks
+
+
+## Schaufel: oberste Erdschicht an dieser Zelle abgraben. Gibt "" oder einen Grund zurück.
+func dig(x: int, z: int) -> String:
+	var h := h_at(x, z)
+	if h <= 1:
+		return "Darunter ist fester Fels."
+	if in_safe_zone(Vector3i(x, h, z)):
+		return "Im Lager wird nicht gegraben."
+	if _near_site(x + 0.5, z + 0.5):
+		return "Hier ist der Boden zu hart (Höhle oder See)."
+	if structures.has(Vector3i(x, h, z)) or farmland.has(Vector2i(x, z)):
+		return "Da steht etwas drauf."
+	var q := PhysicsShapeQueryParameters3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.8, 0.7, 0.8)
+	q.shape = box
+	q.transform = Transform3D(Basis(), Vector3(x + 0.5, h + 0.4, z + 0.5))
+	q.collision_mask = 1 | 2
+	for r in get_world_3d().direct_space_state.intersect_shape(q, 8):
+		var c: Node = r.collider
+		if c.get_parent() is MeshInstance3D and c.get_parent().get_parent() and c.get_parent().get_parent().name == "Terrain":
+			continue   # das Gelände selbst
+		if c.is_in_group("player") or c.is_in_group("workers"):
+			continue
+		return "Da steht etwas drauf."
+	heights[(x + HALF) + (z + HALF) * SIZE] = h - 1
+	var done := {}
+	for d in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var key := Vector2i(floori(float(x + d.x + HALF) / CHUNK) * CHUNK - HALF, floori(float(z + d.y + HALF) / CHUNK) * CHUNK - HALF)
+		if not done.has(key) and chunks.has(key):
+			done[key] = true
+			chunks[key].queue_free()
+			_make_chunk(chunks[key].get_parent(), key.x, key.y)
+	return ""
+
+
 func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for z in range(z0, z0 + CHUNK):
 		for x in range(x0, x0 + CHUNK):
 			var h := h_at(x, z)
-			_quad(st, Vector3(x, h, z), Vector3(x + 1, h, z), Vector3(x + 1, h, z + 1), Vector3(x, h, z + 1), Vector3.UP, _grey(x, h, z), Tex.GRASS_TOP)
+			var mm := mine_at(x, z)
+			var top_tex := Tex.STONE if not mm.is_empty() and h < mm.h0 - 1 else Tex.GRASS_TOP   # Höhlenboden aus Stein
+			_quad(st, Vector3(x, h, z), Vector3(x + 1, h, z), Vector3(x + 1, h, z + 1), Vector3(x, h, z + 1), Vector3.UP, _grey(x, h, z), top_tex)
 			# Seitenflächen nur wo der Nachbar niedriger ist
 			for y in range(h_at(x + 1, z), h):
 				_quad(st, Vector3(x + 1, y, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y + 1, z + 1), Vector3(x + 1, y, z + 1), Vector3.RIGHT, _grey(x, y, z, 0.1), _block_tex(y, h))
@@ -426,6 +690,7 @@ func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
 	mi.mesh = mesh
 	mi.material_override = _block_material()
 	holder.add_child(mi)
+	chunks[Vector2i(x0, z0)] = mi
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
 	var shape := mesh.create_trimesh_shape()
@@ -507,14 +772,15 @@ func _dirt_px(n: float, px: int, py: int) -> Color:
 	return c
 
 
-func _cube(st: SurfaceTool, p: Vector3, col: Color, s := 1.0, tex := Tex.PLAIN) -> void:
+## top_tex: eigene Kachel für die Oberseite (-1 = wie der Rest).
+func _cube(st: SurfaceTool, p: Vector3, col: Color, s := 1.0, tex := Tex.PLAIN, top_tex := -1) -> void:
 	var o := p + Vector3.ONE * (1.0 - s) * 0.5
 	var a := o
 	var b := o + Vector3(s, 0, 0)
 	var c := o + Vector3(s, 0, s)
 	var d := o + Vector3(0, 0, s)
 	var up := Vector3(0, s, 0)
-	_quad(st, a + up, b + up, c + up, d + up, Vector3.UP, col, tex)
+	_quad(st, a + up, b + up, c + up, d + up, Vector3.UP, col, tex if top_tex < 0 else top_tex)
 	_quad(st, a, d, c, b, Vector3.DOWN, col.darkened(0.3), tex)
 	_quad(st, b, b + up, c + up, c, Vector3.RIGHT, col.darkened(0.1), tex)
 	_quad(st, d, d + up, a + up, a, Vector3.LEFT, col.darkened(0.1), tex)
@@ -524,6 +790,9 @@ func _cube(st: SurfaceTool, p: Vector3, col: Color, s := 1.0, tex := Tex.PLAIN) 
 
 ## Liegt der Punkt in einem See (mit Ufer) oder an einer Höhle?
 func _near_site(x: float, z: float) -> bool:
+	for m in mines:
+		if m.zone.has(Vector2i(floori(x), floori(z))):
+			return true
 	for l in lakes:
 		if Vector2(x - l.center.x, z - l.center.y).length() < l.r + 4:
 			return true
@@ -1012,6 +1281,90 @@ func _make_caves() -> void:
 			e.aggro_range = 9.0
 
 
+## Gestein über Gang und Halle (bis hinauf zur Oberfläche), Grubenlampen und die
+## Steinquelle: Blöcke an den Hallenwänden, die man abbauen kann, die aber nie verschwinden.
+func _make_mine(mine: Dictionary, index: int) -> void:
+	var mat := _block_material()
+	var h0: int = mine.h0
+	var body := StaticBody3D.new()
+	body.name = "Mine%d" % (index + 1)
+	add_child(body)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for q: Vector2i in mine.cells:
+		var ceil_y: int = h0 + mine.cells[q].y
+		if ceil_y >= h0:
+			continue   # Eingang: oben offen
+		for y in range(ceil_y, h0):
+			# oberste Schicht Gras, darunter Erde, dann rauer Stein
+			var top := Tex.GRASS_TOP if y == h0 - 1 else -1
+			var tex := Tex.GRASS_SIDE if y == h0 - 1 else (Tex.DIRT if y >= h0 - 3 else Tex.STONE)
+			_cube(st, Vector3(q.x, y, q.y), _grey(q.x, y, q.y, 0.05), 1.0, tex, top)
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(1, h0 - ceil_y, 1)
+		cs.shape = box
+		cs.position = Vector3(q.x + 0.5, (ceil_y + h0) / 2.0, q.y + 0.5)
+		body.add_child(cs)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	body.add_child(mi)
+	# Grubenlampen: im Gang jede vierte Stufe, in der Halle in den Ecken
+	var lamp_at: Array = []
+	for i in range(3, mine.path.size() - 1, 4):
+		lamp_at.append(mine.path[i])
+	var hc: Vector2i = mine.path[-1]
+	for cx in [-MINE_HALF + 1, MINE_HALF - 1]:
+		for cz in [-MINE_HALF + 1, MINE_HALF - 1]:
+			lamp_at.append(hc + Vector2i(cx, cz))
+	for q in lamp_at:
+		var light := OmniLight3D.new()
+		light.light_color = Color(1, 0.7, 0.35)
+		light.light_energy = 1.3
+		light.omni_range = 7.0
+		light.position = _cell_point(mine, q) + Vector3.UP * 2.0
+		add_child(light)
+		add_child(_mesh_box(Vector3(0.18, 0.22, 0.18), _glow_mat(Color(1, 0.7, 0.3)), light.position + Vector3.UP * 0.2))
+	# Steinquelle: jeder zweite Block am Hallenrand (außer am Zugang)
+	var entry: Vector2i = mine.path[-2]
+	var k := 0
+	for q: Vector2i in mine.hall:
+		var edge := absi(q.x - hc.x) == MINE_HALF or absi(q.y - hc.y) == MINE_HALF
+		if not edge or Vector2(q - entry).length() < 2.5:
+			continue
+		k += 1
+		if k % 2 == 0:
+			continue
+		var vein := _rock_cube(mat, q.x, h0 + mine.cells[q].x, q.y)
+		vein.endless = true
+		vein.hp = 1000
+		vein.add_to_group("mine_veins")
+		vein.set_meta("mine", index)
+		for c2 in vein.get_children():   # Quellsteine bläulich, leicht schimmernd
+			if c2 is MeshInstance3D:
+				c2.material_override = _vein_mat()
+
+
+var _vein_material: StandardMaterial3D
+
+
+func _vein_mat() -> StandardMaterial3D:
+	if _vein_material == null:
+		_vein_material = _block_material().duplicate()
+		_vein_material.albedo_color = Color(0.75, 0.78, 0.9)
+		_vein_material.emission_enabled = true
+		_vein_material.emission = Color(0.15, 0.17, 0.25)
+	return _vein_material
+
+
+func _part_mat_plain(col: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = 0.95
+	return m
+
+
 func _glow_mat(col: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
@@ -1200,7 +1553,9 @@ func _spawn_merchant() -> void:
 	m.rotation.y = atan2(-m.position.x, -m.position.z)   # Ladentheke zeigt zum Lagerfeuer
 	add_child(m)
 	preload("res://scripts/fx.gd").burst(self, m.position + Vector3.UP, Color(0.8, 0.65, 0.4), 40, 3.0, 0.08)
-	Game.announce("Ein Gesindehändler hat am Lager seinen Stand aufgebaut – er verkauft Arbeiter!")
+	Game.unlock_blueprint("storage")
+	Game.announce("Ein Gesindehändler hat am Lager seinen Stand aufgebaut – er verkauft Arbeiter!
+Neuer Bauplan: Lager (dorthin bringen Arbeiter ihre Rohstoffe)")
 
 
 func spawn_worker(wname: String, wstats: Dictionary) -> Node:
@@ -1310,7 +1665,7 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
 			return false
 		if c == pc or c == pc + Vector3i.UP:
 			return false
-	if id in ["palisade", "spikes", "torch", "gate", "pit_trap"]:
+	if id in ["palisade", "spikes", "torch", "gate", "pit_trap", "storage"]:
 		# braucht festen Boden darunter
 		var below := cell + Vector3i.DOWN
 		if below.y >= h_at(cell.x, cell.z) and not structures.has(below):
@@ -1324,7 +1679,7 @@ func make_visual(id: String, ghost := false) -> Node3D:
 	var root := Node3D.new()
 	var col: Color = Game.BLUEPRINTS[id].color
 	match id:
-		"wood_block", "stone_block":
+		"wood_block", "stone_block", "dirt_block":
 			root.add_child(_part_box(Vector3(1, 1, 1), col, Vector3(0, 0.5, 0)))
 		"palisade":
 			for i in 3:
@@ -1362,6 +1717,23 @@ func make_visual(id: String, ghost := false) -> Node3D:
 				door.add_child(_part_box(Vector3(0.78, 0.1, 0.13), Color(0.22, 0.22, 0.24), Vector3(0.38, y, 0)))   # Eisenbänder
 			door.add_child(_part_box(Vector3(0.08, 0.08, 0.16), Color(0.22, 0.22, 0.24), Vector3(0.62, 0.95, 0)))   # Griff
 			root.add_child(door)
+		"storage":
+			# offener Schuppen: Pfosten, Pultdach, Kisten, Holzstapel und Steinhaufen
+			var dark := col.darkened(0.3)
+			for px in [-0.45, 0.45]:
+				root.add_child(_part_box(Vector3(0.1, 1.5, 0.1), dark, Vector3(px, 0.75, -0.45)))
+				root.add_child(_part_box(Vector3(0.1, 1.2, 0.1), dark, Vector3(px, 0.6, 0.45)))
+			var roof := _part_box(Vector3(1.15, 0.08, 1.2), Color(0.55, 0.25, 0.15), Vector3(0, 1.38, 0))
+			roof.rotation.x = -0.25
+			root.add_child(roof)
+			root.add_child(_part_box(Vector3(0.45, 0.4, 0.45), col.lightened(0.1), Vector3(-0.22, 0.2, -0.2)))
+			root.add_child(_part_box(Vector3(0.35, 0.3, 0.35), col, Vector3(-0.22, 0.55, -0.2)))
+			for i in 3:
+				var lg := _part_cyl(0.08, 0.08, 0.5, Color(0.45, 0.3, 0.15), Vector3(0.25, 0.08 + i * 0.15, -0.25 + (i % 2) * 0.08))
+				lg.rotation.x = PI / 2
+				root.add_child(lg)
+			root.add_child(_part_box(Vector3(0.3, 0.22, 0.3), Color(0.5, 0.5, 0.52), Vector3(0.22, 0.11, 0.25)))
+			root.add_child(_part_box(Vector3(0.2, 0.15, 0.2), Color(0.55, 0.55, 0.57), Vector3(0.18, 0.3, 0.22)))
 		"pit_trap":
 			# Grube mit Pfählen, dünn mit Ästen abgedeckt
 			root.add_child(_part_box(Vector3(0.96, 0.04, 0.96), Color(0.1, 0.07, 0.05), Vector3(0, 0.02, 0)))
@@ -1554,6 +1926,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 			box.size = Vector3(1, 2, 0.5)
 		"stone_wall":
 			box.size = Vector3(1, 2, 1)
+		"storage":
+			box.size = Vector3(1, 1.4, 1)
 		"gate":
 			box.size = Vector3(1, 2.1, 0.4)
 			s.collision_layer = 8   # nur Gegner prallen ab, Spieler und Arbeiter gehen durch
@@ -1599,6 +1973,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		light.omni_range = 7
 		light.position.y = 1.4
 		s.add_child(light)
+	if id == "storage":
+		s.add_to_group("storages")
 	s.cells = _cells_for(id, cell)
 	for c in s.cells:
 		structures[c] = s
@@ -1734,6 +2110,7 @@ func _process(delta: float) -> void:
 		fire_light.light_energy = 2.3 + sin(t * 11.0) * 0.25 + sin(t * 23.0) * 0.15
 	_advance_time(delta)
 	_update_waves(delta)
+	_discover_mines()
 	for c in clouds:
 		c.position.x += CLOUD_SPEED * delta
 		if c.position.x > CLOUD_LIMIT:

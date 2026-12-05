@@ -22,6 +22,9 @@ const ITEM_NAMES := {
 	"bow": "Bogen",
 	"sword": "Holzschwert",
 	"arrow": "Pfeile",
+	"stone_ball": "Steinkugeln",
+	"dirt": "Erde",
+	"shovel": "Schaufel",
 	"iron_axe": "Eisenaxt",
 	"iron_pickaxe": "Eisenspitzhacke",
 	"iron_sword": "Eisenschwert",
@@ -40,11 +43,12 @@ const ITEM_NAMES := {
 ## Essbares: Heilung beim Essen (Linksklick mit dem Essen in der Hand)
 const EDIBLE := {"carrot": 6.0, "potato": 4.0, "baked_potato": 15.0, "bread": 25.0}
 ## Werkzeuge/Waffen: einzeln in der Hotbar, ohne Stückzahl
-const TOOLS := ["axe", "pickaxe", "bow", "sword", "iron_axe", "iron_pickaxe", "iron_sword", "hoe"]
+const TOOLS := ["axe", "pickaxe", "bow", "sword", "iron_axe", "iron_pickaxe", "iron_sword", "hoe", "shovel"]
 
 ## Alle Baupläne. Sichtbar im Baumenü erst, wenn freigeschaltet.
 const BLUEPRINTS := {
 	"wood_block": {"name": "Holzblock", "cat": "Blöcke", "cost": {"wood": 2}, "hp": 80.0, "color": Color(0.55, 0.38, 0.2)},
+	"dirt_block": {"name": "Erdblock", "cat": "Blöcke", "cost": {"dirt": 2}, "hp": 45.0, "color": Color(0.45, 0.32, 0.2)},
 	"stone_block": {"name": "Steinblock", "cat": "Blöcke", "cost": {"stone": 2}, "hp": 220.0, "color": Color(0.5, 0.5, 0.52)},
 	"palisade": {"name": "Holzpalisade", "cat": "Verteidigung", "cost": {"wood": 4}, "hp": 150.0, "color": Color(0.45, 0.3, 0.15)},
 	"spikes": {"name": "Spitzpfähle", "cat": "Verteidigung", "cost": {"wood": 3}, "hp": 60.0, "color": Color(0.5, 0.35, 0.18)},
@@ -55,6 +59,7 @@ const BLUEPRINTS := {
 	"workbench": {"name": "Werkbank", "cat": "Handwerk", "cost": {"wood": 6, "stone": 2}, "hp": 120.0, "color": Color(0.5, 0.34, 0.18)},
 	# Gegenstände: werden hergestellt statt gebaut ("item"); "bench" = nur an einer Werkbank
 	"pickaxe": {"name": "Steinspitzhacke", "cat": "Werkzeug", "cost": {"wood": 2, "stick": 2, "stone": 3}, "item": "pickaxe", "bench": true},
+	"shovel": {"name": "Schaufel (gräbt Erde ab)", "cat": "Werkzeug", "cost": {"wood": 2, "stick": 2, "stone": 1}, "item": "shovel", "bench": true},
 	"hoe": {"name": "Hacke", "cat": "Werkzeug", "cost": {"wood": 2, "stick": 2, "stone": 1}, "item": "hoe", "bench": true},
 	"sword": {"name": "Holzschwert", "cat": "Waffen", "cost": {"wood": 3, "stick": 1}, "item": "sword"},
 	"bow": {"name": "Bogen", "cat": "Waffen", "cost": {"wood": 3, "stick": 3}, "item": "bow", "bench": true},
@@ -71,6 +76,8 @@ const BLUEPRINTS := {
 	"sticks": {"name": "Stöcke (4 Stück)", "cat": "Handwerk", "cost": {"wood": 1}, "item": "stick", "amount": 4, "bench": true},
 	"pebbles": {"name": "Kieselsteine (3 Stück)", "cat": "Handwerk", "cost": {"stone": 1}, "item": "pebble", "amount": 3, "bench": true},
 	"arrows": {"name": "Pfeile (5 Stück)", "cat": "Waffen", "cost": {"stick": 2, "pebble": 1}, "item": "arrow", "amount": 5},
+	"stone_balls": {"name": "Steinkugeln (3 Stück)", "cat": "Waffen", "cost": {"stone": 2}, "item": "stone_ball", "amount": 3, "bench": true},
+	"storage": {"name": "Lager (Arbeiter bringen Rohstoffe hierher)", "cat": "Handwerk", "cost": {"wood": 10, "stone": 2}, "hp": 200.0, "color": Color(0.5, 0.35, 0.18)},
 }
 const CATEGORIES := ["Blöcke", "Verteidigung", "Licht", "Handwerk", "Werkzeug", "Waffen", "Rüstung", "Nahrung"]
 const HOTBAR_SIZE := 9
@@ -100,6 +107,8 @@ func _ready() -> void:
 	_add_action("interact", KEY_E)
 	_add_action("inventory", KEY_TAB)
 	_add_action("build_menu", KEY_F)
+	_add_action("workers_menu", KEY_G)
+	_add_action("map", KEY_M)
 	_add_mouse_action("attack", MOUSE_BUTTON_LEFT)
 	_add_mouse_action("demolish", MOUSE_BUTTON_RIGHT)
 	reset()
@@ -227,7 +236,7 @@ func craft(id: String, near_bench: bool) -> String:
 	add_item(bp.item, bp.get("amount", 1))
 	if bp.item == "armor":
 		announce("Eisenrüstung angelegt: du nimmst 35 % weniger Schaden.")
-	if bp.item in TOOLS or bp.item == "arrow" or EDIBLE.has(bp.item):
+	if bp.item in TOOLS:   # nur Werkzeuge und Waffen kommen in die Hotbar, alles andere ins Inventar
 		var free := hotbar.find("")
 		if bp.item not in hotbar and free != -1:
 			hotbar[free] = bp.item
@@ -280,10 +289,14 @@ func slot_name(id: String) -> String:
 # ------------------------------------------------------------ Baupläne
 ## Diese Baupläne bekommt man zusammen mit einem anderen dazu.
 const BLUEPRINT_EXTRAS := {
-	"workbench": ["sticks", "pebbles"],
+	"workbench": ["sticks", "pebbles", "shovel", "dirt_block"],
 	"palisade": ["gate"],
 	"spikes": ["pit_trap"],
 	"stone_block": ["stone_wall"],
+	"ballista": ["arrows"],
+	"crossbow_tower": ["arrows"],
+	"catapult": ["stone_balls"],
+	"cannon": ["stone_balls"],
 }
 
 

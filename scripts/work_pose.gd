@@ -1,0 +1,28 @@
+extends SkeletonModifier3D
+## Arbeitsbewegung der Arbeiter (das Modell hat nur Stehen und Gehen):
+## hebt den rechten Arm mit dem Werkzeug und schlägt zu. swing: 0 = Ruhe,
+## 1 = ausgeholt, negativ = durchgeschlagen. Läuft nach der Animation.
+
+var swing := 0.0
+var bend := 0.0   # Oberkörper nach vorn beugen (Hacken, Ernten)
+var _ids := {}
+
+
+func _process_modification_with_delta(_delta: float) -> void:
+	var sk := get_skeleton()
+	if sk == null or (absf(swing) < 0.01 and bend < 0.01):
+		return
+	if _ids.is_empty():
+		for b in ["upperarm01.R", "lowerarm01.R", "spine03", "upperarm01.L"]:
+			_ids[b] = sk.find_bone(b)
+	_turn(sk, "upperarm01.R", Vector3.RIGHT, swing * 2.3)
+	_turn(sk, "lowerarm01.R", Vector3.RIGHT, maxf(swing, 0.0) * 0.9)
+	_turn(sk, "upperarm01.L", Vector3.RIGHT, swing * 0.6)
+	_turn(sk, "spine03", Vector3.RIGHT, bend * 0.5 - swing * 0.12)
+
+
+func _turn(sk: Skeleton3D, bone: String, axis: Vector3, angle: float) -> void:
+	var i: int = _ids.get(bone, -1)
+	if i < 0:
+		return
+	sk.set_bone_pose_rotation(i, sk.get_bone_pose_rotation(i) * Quaternion(axis, angle))

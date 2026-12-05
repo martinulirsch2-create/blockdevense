@@ -1,23 +1,29 @@
 extends "res://scripts/structure.gd"
 ## Bemannbare Geschütze: Armbrustgeschütz, Armbrustturm, Katapult und Kanone.
-## Sie schießen nur, wenn jemand sie bedient.
+## Sie schießen nur, wenn jemand sie bedient – und nur mit Munition aus dem Lager:
+## Armbrüste verschießen Pfeile, Katapult und Kanone Steinkugeln.
+## Die Kanone dreht sich als Ganzes, ihr Rohr kippt nur nach oben/unten.
 ## Spieler: E zum Bemannen, Linksklick schießt in Blickrichtung, E zum Verlassen.
 ## Arbeiter: zielen selbst auf den nächsten Gegner; Genauigkeit bestimmt die Streuung.
 
-## range: Reichweite für Arbeiter · cd: Nachladezeit · speed/gravity: Flugbahn
+## range: Reichweite (Geschosse fliegen kaum weiter) · spread: Grundstreuung in Grad
+## (bei Arbeitern kommt ihre Ungenauigkeit dazu) · cd: Nachladezeit · speed/gravity: Flugbahn
 ## splash: Flächenschaden-Radius · seat_h: Höhe des Schützenplatzes · yaw_only: Kopf kippt nicht
 const WEAPONS := {
-	"ballista": {"range": 38.0, "cd": 1.4, "damage": 45.0, "speed": 48.0, "gravity": 0.0, "splash": 0.0,
+	"ballista": {"range": 26.0, "spread": 2.5, "cd": 1.4, "damage": 45.0, "speed": 48.0, "gravity": 0.0, "splash": 0.0,
 		"radius": 0.1, "color": Color(0.35, 0.25, 0.15), "seat_h": 0.0, "seat_back": 1.1, "yaw_only": false, "name": "Armbrustgeschütz"},
-	"crossbow_tower": {"range": 48.0, "cd": 0.75, "damage": 28.0, "speed": 55.0, "gravity": 0.0, "splash": 0.0,
+	"crossbow_tower": {"range": 32.0, "spread": 3.0, "cd": 0.75, "damage": 28.0, "speed": 55.0, "gravity": 0.0, "splash": 0.0,
 		"radius": 0.07, "color": Color(0.35, 0.25, 0.15), "seat_h": 3.1, "seat_back": 0.55, "yaw_only": false, "name": "Armbrustturm"},
-	"catapult": {"range": 55.0, "cd": 4.5, "damage": 70.0, "speed": 34.0, "gravity": 20.0, "splash": 3.5,
+	"catapult": {"range": 38.0, "spread": 4.0, "cd": 4.5, "damage": 70.0, "speed": 28.0, "gravity": 20.0, "splash": 3.5,
 		"radius": 0.32, "color": Color(0.5, 0.48, 0.45), "seat_h": 0.0, "seat_back": 1.6, "yaw_only": true, "name": "Katapult"},
-	"cannon": {"range": 45.0, "cd": 3.0, "damage": 90.0, "speed": 62.0, "gravity": 6.0, "splash": 2.2,
+	"cannon": {"range": 32.0, "spread": 3.0, "cd": 3.0, "damage": 90.0, "speed": 62.0, "gravity": 6.0, "splash": 2.2,
 		"radius": 0.18, "color": Color(0.12, 0.12, 0.13), "seat_h": 0.0, "seat_back": 1.3, "yaw_only": false, "name": "Kanone"},
 }
 
+const AMMO := {"ballista": "arrow", "crossbow_tower": "arrow", "catapult": "stone_ball", "cannon": "stone_ball"}
+
 var operator: Node = null
+var ammo_warned := -100000   # ms, Drosselung der "keine Munition"-Meldung
 var cd := 0.0
 var head: Node3D
 var w: Dictionary
@@ -30,12 +36,17 @@ func _ready() -> void:
 	head = get_node_or_null("Head")
 
 
+func ammo_id() -> String:
+	return AMMO.get(id, "arrow")
+
+
 func get_prompt() -> String:
+	var ammo := "%s: %d" % [Game.item_name(ammo_id()), Game.count(ammo_id())]
 	if operator == null:
-		return "[E] %s bemannen" % w.name
+		return "[E] %s bemannen  (%s)" % [w.name, ammo]
 	if operator.is_in_group("player"):
-		return "[E] Verlassen · Linksklick: schießen" + ("  (hoch zielen für weite Würfe)" if w.gravity > 10 else "")
-	return "Bemannt von %s" % operator.worker_name
+		return "[E] Verlassen · Linksklick: schießen  (%s)" % ammo + ("  – hoch zielen für weite Würfe" if w.gravity > 10 else "")
+	return "Bemannt von %s  (%s)" % [operator.worker_name, ammo]
 
 
 func interact(p: Node) -> void:
@@ -127,6 +138,14 @@ func _muzzle() -> Vector3:
 func _aim(dir: Vector3) -> void:
 	if head == null or dir.length() < 0.01:
 		return
+	if id == "cannon":
+		# ganze Lafette dreht sich, das Rohr kippt nur
+		var flat := Vector2(dir.x, dir.z)
+		if flat.length() < 0.01:
+			return
+		rotation.y = atan2(-dir.x, -dir.z)
+		head.rotation = Vector3(atan2(dir.y, flat.length()), 0, 0)
+		return
 	if w.yaw_only:
 		dir.y = 0
 		if dir.length() < 0.01:
@@ -138,7 +157,21 @@ func _aim(dir: Vector3) -> void:
 func fire(dir: Vector3) -> bool:
 	if cd > 0:
 		return false
+	if Game.count(ammo_id()) <= 0:
+		cd = 1.0
+		var now := Time.get_ticks_msec()
+		if now - ammo_warned > 6000:
+			ammo_warned = now
+			Game.notify("%s: keine %s mehr im Lager! (Werkbank)" % [w.name, Game.item_name(ammo_id())])
+		return false
+	Game.remove_items({ammo_id(): 1})
 	cd = w.cd
+	# Streuung: kein Schuss geht ganz genau dorthin, wohin gezielt wurde
+	var sp := deg_to_rad(w.spread)
+	dir = dir.rotated(Vector3.UP, randf_range(-sp, sp))
+	var side := dir.cross(Vector3.UP).normalized()
+	if side.length() > 0.1:
+		dir = dir.rotated(side, randf_range(-sp, sp) * 0.6)
 	_aim(dir)
 	var from := _muzzle()
 	var p := Area3D.new()
@@ -147,8 +180,10 @@ func fire(dir: Vector3) -> bool:
 	p.source = self
 	p.fall = w.gravity
 	p.splash = w.splash
-	if w.gravity > 0.0:
-		p.life = 8.0
+	if w.gravity > 10.0:
+		p.life = 8.0   # Wurfbahn: die Reichweite ergibt sich aus Tempo und Schwerkraft
+	else:
+		p.life = w.range * 1.25 / w.speed   # Bolzen und Kugeln fallen hinter der Reichweite ab
 	get_tree().current_scene.add_child(p)
 	var heavy: bool = w.splash > 0.0
 	p.setup(from, from + dir * 60.0, w.speed, w.damage, w.color, w.radius, false, heavy)
