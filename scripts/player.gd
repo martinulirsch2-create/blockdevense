@@ -415,7 +415,11 @@ func _attack() -> void:
 	if looked and looked.has_method("chop") and not item.ends_with("sword"):
 		# Abbauen: wer geübt ist, schlägt schneller zu
 		attack_cd = 0.45 * (1.25 - 0.55 * Game.skill_frac("wood" if looked.item == "wood" else "mining"))
-	_use_stamina(SWING_COST)
+	var cost := SWING_COST
+	if looked and looked.has_method("chop") and not item.ends_with("sword"):
+		# geübte Holzfäller und Steinhauer ermüden weniger (bis zu halbe Kosten)
+		cost *= 1.0 - 0.5 * Game.skill_frac("wood" if looked.item == "wood" else "mining")
+	_use_stamina(cost)
 	Sfx.play("swing", global_position + Vector3.UP, -8.0)
 	var tw := create_tween()
 	tw.tween_property(tool_node, "rotation:x", -1.1, 0.1)

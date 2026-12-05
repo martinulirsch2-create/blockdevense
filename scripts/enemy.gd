@@ -311,6 +311,8 @@ func _physics_process(delta: float) -> void:
 	var moving := false
 	if dist > 0.05:
 		rotation.y = lerp_angle(rotation.y, atan2(to.x, to.z), 8 * delta)
+	if target and (sentry or (ranged and td <= reach)):   # Schützen (auch auf Türmen) drehen sich zum Ziel
+		rotation.y = lerp_angle(rotation.y, atan2(target.global_position.x - global_position.x, target.global_position.z - global_position.z), 8 * delta)
 	var smash: Node = blocker if is_instance_valid(blocker) else (wall_goal if is_instance_valid(wall_goal) else null)
 	if STATS[kind].get("fire", false) and target and attack_cd <= 0 and fire_cd <= 0 and td > 4.5 and td < 24.0:
 		# Häuptling: Feuerbälle aus dem Stab
