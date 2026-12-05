@@ -15,7 +15,7 @@ def seg_dist(p, a, b):
     return np.linalg.norm(p - (a + t[:, None] * ab), axis=1)
 
 
-def rig_mesh(obj_name, name, bones, region):
+def rig_mesh(obj_name, name, bones, region, power=2.0):
     """Rig bauen, Mesh zu name_body machen und Gewichte setzen.
     region(co) -> {bone: Maske (bool-Array)}: wo ein Knochen überhaupt wirken darf."""
     clear(name)
@@ -28,7 +28,7 @@ def rig_mesh(obj_name, name, bones, region):
     return rig, ob
 
 
-def set_weights(ob, rig, bones, region):
+def set_weights(ob, rig, bones, region, power=2.0, post=None):
     ob.vertex_groups.clear()
     for m in list(ob.modifiers):
         ob.modifiers.remove(m)
@@ -41,7 +41,7 @@ def set_weights(ob, rig, bones, region):
     W = np.zeros((n, len(names)))
     for i, (bn, h, t, p) in enumerate(bones):
         d = seg_dist(co, np.array(h), np.array(t))
-        w = 1.0 / (d * d + 1e-5) ** 2
+        w = 1.0 / (d * d + 1e-5) ** power   # kleiner = weichere Übergänge
         m = masks.get(bn)
         if m is not None:
             w = np.where(m, w, 0.0)
@@ -55,6 +55,11 @@ def set_weights(ob, rig, bones, region):
     s = W.sum(1, keepdims=True)
     s[s == 0] = 1
     W /= s
+    if post:   # weiche Übergänge nachträglich (z. B. Schulter -> Rumpf)
+        W = post(co, W, names)
+        s = W.sum(1, keepdims=True)
+        s[s == 0] = 1
+        W /= s
     for i, bn in enumerate(names):
         vg = ob.vertex_groups.new(name=bn)
         idx = np.nonzero(W[:, i] > 0.01)[0]
@@ -97,12 +102,14 @@ def deer_region(co):
     body = (z > 0.5) & ~headzone
     m = {}
     for bn in ["hips", "spine", "tail"]:
-        m[bn] = body & (y > -0.65)
+        m[bn] = (body | ((z > 0.42) & front & (np.abs(x) < 0.05))) & (y > -0.65)
     m["neck"] = body & (y < -0.2) & (z > 0.8)
     m["head"] = headzone | ((y < -0.6) & (z > 1.15))
-    m["fl_up.L"] = legzone & front & leftf
+    # Brustmitte zwischen den Vorderbeinen bleibt am Rumpf (sonst reißt sie beim Laufen)
+    chest_mid = (z > 0.55) & (np.abs(x) < 0.05)
+    m["fl_up.L"] = legzone & front & leftf & ~chest_mid
     m["fl_low.L"] = (z < 0.5) & front & leftf
-    m["fl_up.R"] = legzone & front & ~leftf
+    m["fl_up.R"] = legzone & front & ~leftf & ~chest_mid
     m["fl_low.R"] = (z < 0.5) & front & ~leftf
     m["hl_up.L"] = legzone & ~front & lefth
     m["hl_low.L"] = (z < 0.5) & ~front & lefth
@@ -113,7 +120,36 @@ def deer_region(co):
     return m
 
 
+def deer_blend(co, W, names):
+    """Oberes Bein geht gleitend in den Rumpf über: ab z 0.45 nimmt der Rumpf zu."""
+    z = co[:, 2]
+    t = np.clip((z - 0.45) / 0.4, 0.0, 1.0)
+    t = t * t * (3 - 2 * t)
+    for legs, trunk in [(["fl_up.L", "fl_up.R"], "spine"), (["hl_up.L", "hl_up.R"], "hips")]:
+        ti = names.index(trunk)
+        for ln in legs:
+            li = names.index(ln)
+            moved = W[:, li] * t
+            W[:, li] -= moved
+            W[:, ti] += moved
+    return W
+
+
 # ------------------------------------------------------------------ Hase
+def hare_blend(co, W, names):
+    """Hinterläufe gehen zwischen z 0.05 und 0.16 gleitend in die Hüfte über."""
+    z = co[:, 2]
+    t = np.clip((z - 0.05) / 0.11, 0.0, 1.0)
+    t = t * t * (3 - 2 * t)
+    hi = names.index("hips")
+    for ln in ["thigh.L", "thigh.R"]:
+        li = names.index(ln)
+        moved = W[:, li] * t
+        W[:, li] -= moved
+        W[:, hi] += moved
+    return W
+
+
 HARE_BONES = [
     ("hips", (0, 0.1, 0.14), (0, 0.1, 0.24), None),
     ("spine", (0, 0.1, 0.16), (0, -0.1, 0.2), "hips"),
@@ -141,7 +177,7 @@ def hare_region(co):
     m["ears"] = headzone & (z > 0.37)
     m["fl.L"] = frontleg & left
     m["fl.R"] = frontleg & ~left
-    low = hind & (z < 0.11)   # nur Läufe und Pfoten, der Hintern bleibt an der Hüfte
+    low = hind & (z < 0.17)   # Läufe und Pfoten; nach oben geht es gleitend in die Hüfte über (hare_blend)
     m["thigh.L"] = low & left
     m["foot.L"] = low & left & (z < 0.07)
     m["thigh.R"] = low & ~left
@@ -207,7 +243,7 @@ def deer_anims(rig):
 
     legs = {"FL": ("fl_up.L", "fl_low.L"), "FR": ("fl_up.R", "fl_low.R"), "HL": ("hl_up.L", "hl_low.L"), "HR": ("hl_up.R", "hl_low.R")}
     gait("walk", 32, 20, 35, (0.02, 2), {legs["FL"]: 0.0, legs["HR"]: 0.05, legs["FR"]: 0.5, legs["HL"]: 0.55})
-    gait("run", 16, 38, 55, (0.06, 6), {legs["FL"]: 0.0, legs["FR"]: 0.1, legs["HL"]: 0.5, legs["HR"]: 0.6})
+    gait("run", 16, 30, 50, (0.06, 6), {legs["FL"]: 0.0, legs["FR"]: 0.1, legs["HL"]: 0.5, legs["HR"]: 0.6})
     # Tod: Vorderbeine knicken ein, dann kippt es auf die Seite
     act(rig, "death", {
         1: {"hips": {"rot": [], "loc": (0, 0, 0)}, "fl_up.L": [], "fl_low.L": [], "fl_up.R": [], "fl_low.R": [], "neck": [], "head": []},
@@ -245,3 +281,111 @@ def hare_anims(rig):
         14: {"hips": {"rot": [(Y, 90)], "loc": (0.06, 0, -0.07)}, "ears": [(X, 60)], "head": [(X, -10)], "thigh.L": [(X, -25)], "thigh.R": [(X, -20)]},
         20: {"hips": {"rot": [(Y, 88)], "loc": (0.06, 0, -0.075)}, "ears": [(X, 70)], "head": [(X, -12)], "thigh.L": [(X, -30)], "thigh.R": [(X, -25)]},
     }, 20)
+
+
+# ------------------------------------------------------------------ Aufräumen der Tripo-Netze
+def clean_hare(bm):
+    """Hase (schon gedreht/skaliert, vorne = -Y): Lappen am Maul löschen,
+    abstehende "Kämme" seitlich am Hals flach drücken und mit Fell daneben einfärben."""
+    import bmesh
+    dead = [v for v in bm.verts if 0.024 < abs(v.co.x) < 0.068 and -0.245 < v.co.y < -0.195 and 0.232 < v.co.z < 0.305]
+    bmesh.ops.delete(bm, geom=dead, context="VERTS")
+    # Kämme seitlich am Hals: alles außerhalb der Halswand weg, Löcher klein stopfen
+    comb = [v for v in bm.verts if 0.222 < v.co.z < 0.266 and -0.195 < v.co.y < -0.118 and abs(v.co.x) > 0.044]
+    bmesh.ops.delete(bm, geom=comb, context="VERTS")
+    remove_small_parts(bm, 2000)
+    bnd = set(e for e in bm.edges if e.is_boundary and 0.2 < e.verts[0].co.z < 0.31 and e.verts[0].co.y < -0.1)
+    new = []
+    seen = set()
+    for e in list(bnd):   # jede Randschleife einzeln mit Dreiecken schließen
+        if e in seen:
+            continue
+        loop = [e]
+        seen.add(e)
+        i = 0
+        while i < len(loop):
+            for v in loop[i].verts:
+                for e2 in v.link_edges:
+                    if e2 in bnd and e2 not in seen:
+                        seen.add(e2)
+                        loop.append(e2)
+            i += 1
+        if len(loop) >= 3:
+            new += bmesh.ops.triangle_fill(bm, use_beauty=True, use_dissolve=False, edges=loop)["geom"]
+    faces = [f for f in new if isinstance(f, bmesh.types.BMFace)]
+    for f in faces:
+        f.smooth = True
+    moved = set(v for f in faces for v in f.verts)
+    uv = bm.loops.layers.uv.active
+    if uv is None:
+        return
+    # Fellfarbe: UV einer Stelle am Hals knapp über den Kämmen (je Seite)
+    for side in (1, -1):
+        ref = None
+        best = 1e9
+        for f in bm.faces:
+            if any(v in moved for v in f.verts):
+                continue
+            c = f.calc_center_median()
+            d = (c - Vector((0.05 * side, -0.09, 0.25))).length
+            if d < best:
+                best, ref = d, f
+        ref_uv = ref.loops[0][uv].uv.copy()
+        for f in bm.faces:
+            if f.calc_center_median().x * side > 0 and any(v in moved for v in f.verts):
+                for l in f.loops:
+                    l[uv].uv = ref_uv
+
+
+def remove_small_parts(bm, min_verts):
+    import bmesh
+    seen = set()
+    small = []
+    for v in bm.verts:
+        if v in seen:
+            continue
+        comp = [v]
+        seen.add(v)
+        i = 0
+        while i < len(comp):
+            for e in comp[i].link_edges:
+                o = e.other_vert(comp[i])
+                if o not in seen:
+                    seen.add(o)
+                    comp.append(o)
+            i += 1
+        if len(comp) < min_verts:
+            small += comp
+    bmesh.ops.delete(bm, geom=small, context="VERTS")
+
+
+def rebuild_body(name, src_obj, clean, target_verts, bones, region, power=2.0, post=None):
+    """Original-Netz (gedreht, skaliert, verschweißt) aufräumen, verkleinern und als
+    name_body ins Rig setzen; Material und Gewichte bleiben/werden neu gesetzt."""
+    import bmesh
+    me = src_obj.data.copy()
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    if clean:
+        clean(bm)
+    bm.to_mesh(me)
+    bm.free()
+    tmp = bpy.data.objects.new(name + "_tmp", me)
+    bpy.context.scene.collection.objects.link(tmp)
+    for o in bpy.context.view_layer.objects:
+        o.select_set(False)
+    tmp.select_set(True)
+    bpy.context.view_layer.objects.active = tmp
+    m = tmp.modifiers.new("Dec", "DECIMATE")
+    m.ratio = min(1.0, target_verts / len(me.vertices))
+    bpy.ops.object.modifier_apply(modifier="Dec")
+    body = bpy.data.objects[name + "_body"]
+    old = body.data
+    me.materials.clear()
+    me.materials.append(old.materials[0])
+    body.data = me
+    bpy.data.objects.remove(tmp)
+    bpy.data.meshes.remove(old)
+    me.name = name + "_mesh"
+    set_weights(body, bpy.data.objects[name + "_rig"], bones, region, power, post)
+    return body

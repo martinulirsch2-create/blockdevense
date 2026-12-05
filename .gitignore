@@ -5,3 +5,6 @@
 # Blender-Sicherungskopien
 *.blend1
 *.blend2
+
+# Von Blender/Godot ausgepackte Modell-Texturen (stecken schon in den .glb)
+/textures/
