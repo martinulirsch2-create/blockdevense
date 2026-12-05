@@ -1,72 +1,107 @@
 extends StaticBody3D
-## Pechquelle: schwarzer, blubbernder Tümpel weit draußen. Mit E schöpft man Pech.
-## Nur wenige Ladungen, die langsam nachquellen.
+## Pechquelle: ein kleiner, in den Boden eingelassener Pechtümpel (wie ein Teich, nur
+## schwarz, zäh und ölig schillernd). Mit E schöpft man Pech. Nur wenige Ladungen,
+## die langsam nachquellen.
 
 const MAX := 6
 const REFILL := 75.0   # Sekunden pro neue Ladung
 
+const TAR_SHADER := """
+shader_type spatial;
+render_mode specular_schlick_ggx;
+uniform vec3 base : source_color = vec3(0.025, 0.02, 0.016);
+
+float wave(vec2 p, float t) {
+	return sin(p.x * 1.7 + t * 0.35) * 0.5 + sin(p.y * 2.3 - t * 0.27) * 0.5
+		+ sin((p.x + p.y) * 3.1 + t * 0.5) * 0.25;
+}
+
+void fragment() {
+	vec2 p = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xz;
+	float t = TIME;
+	float w = wave(p, t);
+	// zähe, langsame Schlieren: Normale leicht verbogen
+	NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(cos(p.x * 1.7 + t * 0.35) * 0.08, 0.0, cos(p.y * 2.3 - t * 0.27) * 0.08, 0.0)).xyz);
+	// öliger Regenbogenschimmer, nur ganz schwach und fleckig
+	float film = smoothstep(0.55, 1.1, w);
+	vec3 sheen = 0.5 + 0.5 * cos(6.2831 * (w * 0.8 + vec3(0.0, 0.33, 0.67)));
+	ALBEDO = base + sheen * film * 0.06;
+	ROUGHNESS = 0.35 + 0.15 * (1.0 - film);
+	SPECULAR = 0.2;
+	METALLIC = 0.0;
+}
+"""
+
 var charges := MAX
 var refill_t := 0.0
 var bubbles: Array[MeshInstance3D] = []
+var spots: Array[Vector3] = []   # wo Blasen aufsteigen
 var t := 0.0
 
 
-func build() -> void:
+## cells: Felder des Tümpels (Vector2i), y: Höhe der Oberfläche (Weltkoordinate).
+func build(cells: Array, y: float) -> void:
 	add_to_group("pitch_pits")
-	var tar := StandardMaterial3D.new()
-	tar.albedo_color = Color(0.03, 0.025, 0.02)
-	tar.roughness = 0.3
-	tar.metallic_specular = 0.25
-	var pool := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 1.7
-	cm.bottom_radius = 1.5
-	cm.height = 0.25
-	cm.radial_segments = 24
-	cm.material = tar
-	pool.mesh = cm
-	pool.position.y = 0.02
-	add_child(pool)
-	# Rand aus dunklen, verschmierten Steinen
-	var stone := StandardMaterial3D.new()
-	stone.albedo_color = Color(0.2, 0.18, 0.16)
-	for i in 11:
-		var a := TAU * i / 11.0 + randf_range(-0.15, 0.15)
-		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		var s := randf_range(0.3, 0.55)
-		bm.size = Vector3(s, randf_range(0.2, 0.4), s)
-		bm.material = stone
-		mi.mesh = bm
-		mi.position = Vector3(cos(a) * 1.9, 0.08, sin(a) * 1.9)
-		mi.rotation.y = randf() * TAU
-		add_child(mi)
-	# Blasen, die aufsteigen und platzen
-	for i in 5:
+	collision_layer = 2   # nur der Blick trifft es (für E), man watet hindurch
+	collision_mask = 0
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var o := global_position
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for c in cells:
+		var x: float = c.x - o.x
+		var z: float = c.y - o.z
+		var yy := y - o.y
+		st.set_normal(Vector3.UP)
+		for v in [Vector3(x, yy, z), Vector3(x + 1, yy, z), Vector3(x + 1, yy, z + 1), Vector3(x, yy, z), Vector3(x + 1, yy, z + 1), Vector3(x, yy, z + 1)]:
+			st.add_vertex(v)
+		lo = lo.min(Vector2(x, z))
+		hi = hi.max(Vector2(x + 1, z + 1))
+		if randf() < 0.5:
+			spots.append(Vector3(x + randf_range(0.2, 0.8), yy, z + randf_range(0.2, 0.8)))
+	var mat := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = TAR_SHADER
+	mat.shader = sh
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	# Blasen, die träge aufsteigen und platzen
+	var bm := StandardMaterial3D.new()
+	bm.albedo_color = Color(0.03, 0.025, 0.02)
+	bm.roughness = 0.15
+	for i in 7:
 		var b := MeshInstance3D.new()
 		var sm := SphereMesh.new()
-		sm.radius = 0.12
-		sm.height = 0.24
-		sm.material = tar
+		sm.radius = 0.11
+		sm.height = 0.12   # flache Kuppel
+		sm.material = bm
 		b.mesh = sm
 		add_child(b)
 		bubbles.append(b)
 	var cs := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(3.2, 0.3, 3.2)
+	box.size = Vector3(hi.x - lo.x, 0.2, hi.y - lo.y)
 	cs.shape = box
-	cs.position.y = 0.15
+	cs.position = Vector3((lo.x + hi.x) * 0.5, y - o.y - 0.05, (lo.y + hi.y) * 0.5)
 	add_child(cs)
 	Sfx.loop(self, "pitch_loop", -2.0, 3.0)
 
 
 func _process(delta: float) -> void:
 	t += delta
-	for i in bubbles.size():
-		var ph := fmod(t * (0.5 + i * 0.13) + i * 0.37, 1.0)
-		var a := i * 2.4
-		bubbles[i].position = Vector3(cos(a) * 0.9 * (i % 3) / 2.0, 0.12 + ph * 0.1, sin(a) * 0.9 * (i % 3) / 2.0)
-		bubbles[i].scale = Vector3.ONE * (0.3 + ph) * (1.0 if ph < 0.9 else 0.2)
+	if not spots.is_empty():
+		for i in bubbles.size():
+			var period := 2.2 + i * 0.37
+			var ph := fmod(t + i * 0.9, period) / period
+			var k := int((t + i * 0.9) / period) * 7 + i
+			var s: Vector3 = spots[k % spots.size()]
+			bubbles[i].position = s
+			# wächst langsam, platzt am Ende
+			bubbles[i].scale = Vector3.ONE * (ph * 1.4 if ph < 0.85 else 0.0)
 	if charges < MAX:
 		refill_t += delta
 		if refill_t >= REFILL:
@@ -89,7 +124,3 @@ func interact(_p: Node) -> void:
 	Game.add_item("pitch", n)
 	Sfx.play("pitch_pour", global_position, -4.0)
 	Game.notify("+%d Pech" % n)
-	var a := Game.unlock_blueprint("fire_arrows")
-	var b := Game.unlock_blueprint("pitch_nose")
-	if a or b:
-		Game.announce("Pech gefunden!\nNeu: Brandpfeile und Pechnase")

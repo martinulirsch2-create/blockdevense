@@ -163,6 +163,7 @@ const HOTBAR_SIZE := 9
 
 var inventory: Dictionary = {}
 var money: int = 0
+var waves_done := 0   # abgewehrte Wellen (schaltet spätere Aufträge frei)
 var has_axe := false
 var blueprints: Array[String] = []
 var hotbar: Array[String] = []
@@ -249,6 +250,7 @@ func reset() -> void:
 	inventory.clear()
 	money = 0
 	has_axe = false
+	waves_done = 0
 	blueprints.clear()
 	quests.clear()
 	hotbar.clear()
@@ -357,13 +359,14 @@ func write_save(d: Dictionary) -> bool:
 func save_state() -> Dictionary:
 	return {"inventory": inventory.duplicate(), "money": money, "has_axe": has_axe, "blueprints": Array(blueprints),
 		"hotbar": Array(hotbar), "selected": selected, "quests": quests.duplicate(true), "hunger": hunger, "thirst": thirst,
-		"skill_xp": skill_xp.duplicate(), "skill_lv": skill_lv.duplicate()}
+		"skill_xp": skill_xp.duplicate(), "skill_lv": skill_lv.duplicate(), "waves_done": waves_done}
 
 
 func load_state(d: Dictionary) -> void:
 	inventory = d.get("inventory", {})
 	money = d.get("money", 0)
 	has_axe = d.get("has_axe", false)
+	waves_done = d.get("waves_done", 0)
 	blueprints.assign(d.get("blueprints", []))
 	hotbar.assign(d.get("hotbar", []))
 	hotbar.resize(HOTBAR_SIZE)
@@ -520,6 +523,7 @@ const BLUEPRINT_EXTRAS := {
 	"armor": ["iron_helmet", "iron_legs", "iron_boots"],
 	"palisade": ["gate", "archer_tower", "watchtower"],
 	"spikes": ["pit_trap"],
+	"pitch_nose": ["fire_arrows"],
 	"stone_block": ["stone_wall", "rampart", "ladder"],
 	"ballista": ["arrows", "ammo_depot", "ammo_box"],
 	"crossbow_tower": ["arrows", "ammo_depot", "ammo_box"],

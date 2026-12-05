@@ -22,13 +22,31 @@ func _ready() -> void:
 	var c: Vector3 = pit.global_position
 	var out := Vector3(c.x, 0, c.z).normalized()
 	p.global_position = c - out * 4.0 + Vector3.UP
-	p.cam.global_position = c - out * 5.5 + Vector3.UP * 2.6
+	p.cam.global_position = c - out * 6.0 + Vector3.UP * 3.2
 	p.cam.look_at(c + Vector3.UP * 0.2)
 	await get_tree().create_timer(1.0).timeout
 	_shot("pit")
 	pit.interact(p)
 	pit.interact(p)
-	print("TEST pitch=", Game.count("pitch"), " charges=", pit.charges, " bp=", "pitch_nose" in Game.blueprints, "fire_arrows" in Game.blueprints)
+	print("TEST pitch=", Game.count("pitch"), " charges=", pit.charges, " bp after pit=", "pitch_nose" in Game.blueprints)
+	# Truhe an der fernsten Quelle
+	for ch in main.get_children():
+		if ch.get("blueprint") == "pitch_nose":
+			ch.interact(p)
+			print("TEST chest bp=", "pitch_nose" in Game.blueprints, "fire_arrows" in Game.blueprints, " guards near=", get_tree().get_nodes_in_group("enemies").filter(func(e): return e.global_position.distance_to(ch.global_position) < 12).size())
+	# Alter Mann: späterer Auftrag gesperrt, bis genug Wellen überstanden sind
+	var om = null
+	for n in get_tree().get_nodes_in_group("inhabitants"):
+		if n.npc_name == "Alter Mann":
+			om = n
+	om.stage = 5
+	om.talked = false
+	Game.waves_done = 1
+	om.interact(p)
+	print("TEST oldman quests=", om.quests.size(), " gated talked=", om.talked)
+	Game.waves_done = 2
+	om.interact(p)
+	print("TEST oldman open talked=", om.talked)
 	# Pechnase neben der Quelle, Ork läuft darunter
 	var side := Vector3(-out.z, 0, out.x)
 	var nc: Vector3 = c + side * 5.0

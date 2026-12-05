@@ -117,7 +117,43 @@ const OLD_MAN_QUESTS := [
 		"intro": "Draußen gibt es Höhlen, tief im Fels glänzt Eisenerz. Aber sie sind voller Gezücht. Bring mir 4 Eisen, und ich lehre dich, Eisenwerkzeug zu schmieden.",
 		"need": {"iron": 4},
 		"reward": {"blueprint": ["iron_axe", "iron_pickaxe"]},
-		"thanks": "Eisen, gehärtet im Feuer! Eisenaxt und Eisenspitzhacke arbeiten doppelt so schnell. Mehr kann ich dir nicht beibringen ... doch ich spüre, dass bald ein seltsamer Fremder unser Lager besucht.",
+		"thanks": "Eisen, gehärtet im Feuer! Eisenaxt und Eisenspitzhacke arbeiten doppelt so schnell. Ich spüre, dass bald ein seltsamer Fremder unser Lager besucht ... und komm wieder zu mir, wenn ihr ein paar Nächte überstanden habt.",
+		"merchant": true,
+	},
+	{
+		"intro": "Ihr habt zwei Nächte überlebt – nicht schlecht. Aber eure Haut ist dünn. Schmelze mir 4 Kupferbarren und bring 4 Felle, dann fertige ich dir einen Brustpanzer.",
+		"need": {"copper_bar": 4, "hide": 4},
+		"reward": {"item": "copper_armor", "gold": 40},
+		"thanks": "Kupfer auf Leder genietet – trag ihn, er fängt manchen Keulenschlag ab.",
+		"requires_waves": 2,
+	},
+	{
+		"intro": "Holzpalisaden brennen, Steine nicht. Bring mir 30 Stein und 6 Eisen, und ich zeige dir einen Turm, aus dem Armbrüste die Orks auf Abstand halten.",
+		"need": {"stone": 30, "iron": 6},
+		"reward": {"blueprint": "crossbow_tower"},
+		"thanks": "Dicke Mauern unten, Schießscharten oben. Der Armbrustturm schießt von selbst, wenn er Bolzen hat.",
+		"requires_waves": 3,
+	},
+	{
+		"intro": "Mein Großvater erzählte von schwarzem Pech, das weit draußen aus der Erde quillt – fast am Rand der Welt. Schöpfe mir 6 Pech an einer Pechquelle, dann lehre ich dich das alte Burgwissen.",
+		"need": {"pitch": 6},
+		"reward": {"blueprint": "pitch_nose"},
+		"thanks": "Heißes Pech von der Mauer – das hat schon ganze Heere aufgehalten! Und tauch deine Pfeile hinein: Brandpfeile setzen Gegner in Flammen.",
+		"requires_waves": 3,
+	},
+	{
+		"intro": "Bald kommt eine Welle, die wir nicht mit Pfeilen allein aufhalten. Ein Heer marschiert auf vollem Magen: Bring mir 6 gebratenes Fleisch, 4 Brot und 10 Brandpfeile.",
+		"need": {"cooked_meat": 6, "bread": 4, "fire_arrow": 10},
+		"reward": {"blueprint": "catapult", "gold": 60},
+		"thanks": "Damit seid ihr gerüstet. Hier der Plan für ein Katapult – es schleudert Steinkugeln weit über eure Mauern.",
+		"requires_waves": 4,
+	},
+	{
+		"intro": "Der Häuptling der Orks ist gefallen ... doch sein Stamm wird wiederkommen, stärker als je zuvor. Für das letzte Geheimnis brauche ich 15 Eisen, 8 Kupferbarren und 10 Pech.",
+		"need": {"iron": 15, "copper_bar": 8, "pitch": 10},
+		"reward": {"blueprint": "cannon", "gold": 250},
+		"thanks": "Eisen, gegossen um Pulver und Feuer – eine Kanone! Mehr weiß ich nicht. Du bist jetzt der Meister dieses Lagers.",
+		"requires_waves": 5,
 	},
 ]
 
@@ -136,6 +172,7 @@ var env: Environment
 var sky_mat: ProceduralSkyMaterial
 var ruins: Array = []
 var caves: Array = []
+const PITCH_R := 2.7
 var pitch_spots: Array = []   # Pechquellen: [{"center": Vector2i, "found": bool}]
 ## Höhlen wie in Minecraft: ein rauer, unzerstörbarer Gang, der mit 45° nach unten führt
 ## und dabei mal links, mal rechts abbiegt; ganz unten eine Halle mit einer Steinquelle
@@ -441,6 +478,7 @@ func _load_rest(d: Dictionary) -> void:
 	hour = d.get("hour", 8.0)
 	day_count = d.get("day", 1)
 	wave = d.get("wave", 0)
+	Game.waves_done = maxi(Game.waves_done, wave)
 	weather = d.get("weather", "clear")
 	weather_k = 0.0 if weather == "clear" else 1.0
 	for c in dug:
@@ -1997,22 +2035,55 @@ func _flatten_pitch() -> void:
 			var a: float = ps.a + (k + 1) * 0.12 * (1 if k % 2 == 0 else -1)
 			c = Vector2i(roundi(cos(a) * ps.d), roundi(sin(a) * ps.d))
 		ps.center = c
+		# Mulde wie ein kleiner Teich: innen 1 tiefer, flaches Ufer, sanft ins Gelände
 		var h := h_at(c.x, c.y)
-		for dx in range(-3, 4):
-			for dz in range(-3, 4):
+		ps.h = h
+		var mid := Vector2(c.x + 0.5, c.y + 0.5)
+		for dx in range(-8, 9):
+			for dz in range(-8, 9):
 				var x := c.x + dx
 				var z := c.y + dz
-				if x >= -HALF and x < HALF and z >= -HALF and z < HALF:
-					heights[(x + HALF) + (z + HALF) * SIZE] = h
+				if x < -HALF or x >= HALF or z < -HALF or z >= HALF:
+					continue
+				var d := Vector2(x + 0.5, z + 0.5).distance_to(mid)
+				var i := (x + HALF) + (z + HALF) * SIZE
+				if d < PITCH_R:
+					heights[i] = h - 1
+				elif d < PITCH_R + 2.0:
+					heights[i] = h
+				elif d < PITCH_R + 7.0:
+					heights[i] = roundi(lerpf(h, heights[i], (d - PITCH_R - 2.0) / 5.0))
 
 
-## Pechquellen bauen (Boden ist schon eingeebnet). Im Wasser: keine Quelle.
+## Pechquellen bauen (Mulde ist schon gegraben). Die fernste hat eine bewachte Truhe
+## mit dem Bauplan der Pechnase.
 func _make_pitch_pits() -> void:
-	for ps in pitch_spots:
+	var far := -1
+	var far_d := 0.0
+	for k in pitch_spots.size():
+		var d: float = Vector2(pitch_spots[k].center).length()
+		if d > far_d:
+			far_d = d
+			far = k
+	for k in pitch_spots.size():
+		var ps: Dictionary = pitch_spots[k]
 		var c: Vector2i = ps.center
-		if water_level(c.x, c.y) > -INF:
-			continue
-		preload("res://scripts/pitch.gd").make_pit(self, Vector3(c.x + 0.5, h_at(c.x, c.y), c.y + 0.5))
+		var mid := Vector2(c.x + 0.5, c.y + 0.5)
+		var cells := []
+		for dx in range(-4, 5):
+			for dz in range(-4, 5):
+				if Vector2(c.x + dx + 0.5, c.y + dz + 0.5).distance_to(mid) < PITCH_R:
+					cells.append(Vector2i(c.x + dx, c.y + dz))
+		preload("res://scripts/pitch.gd").make_pit(self, Vector3(mid.x, ps.h, mid.y), cells, ps.h - 0.15)
+		if k == far:
+			var out := mid.normalized()
+			var cp := mid + out * (PITCH_R + 1.2)
+			_make_chest(Vector3(floori(cp.x) + 0.5, ps.h, floori(cp.y) + 0.5), {"pitch": 3, "gold": 40}, "pitch_nose")
+			for g in ["cultist", "wraith", "orc"]:
+				var a := rng.randf() * TAU
+				var e = _spawn_enemy(g, Vector3(mid.x + cos(a) * 5.0, ps.h + 0.3, mid.y + sin(a) * 5.0))
+				e.guard = true
+				e.home = Vector3(mid.x, ps.h, mid.y)
 
 
 # ---------------------------------------------------------------- Höhlen
@@ -2363,8 +2434,8 @@ func _make_camp() -> void:
 	# Modelle schauen nach +Z und werden zum Feuer gedreht
 	var old_man = _make_npc(camp, "Alter Mann", "res://assets/models/old_man.glb", 1.2, Vector3(0, 0, -2.2), Vector3(0.9, 1.4, 0.9), 1.75)
 	old_man.quests = OLD_MAN_QUESTS
-	old_man.done_text = "Mehr Weisheit habe ich im Moment nicht für dich. Suche in Ruinen und Höhlen, dort liegt vergessenes Wissen."
-	old_man.all_done.connect(func(_n): _spawn_merchant())
+	old_man.done_text = "Ich habe dich alles gelehrt, was ich weiß. Suche in Ruinen und Höhlen, dort liegt noch mehr vergessenes Wissen."
+	old_man.summon_merchant.connect(func(_n): _spawn_merchant())
 	var boy = _make_npc(camp, "Junge", "res://assets/models/boy.glb", 1.05, Vector3(2.2, 0, -1.0), Vector3(0.6, 1.5, 0.6), 1.75)
 	boy.quests = BOY_QUESTS
 	boy.done_text = "Mehr Aufgaben habe ich gerade nicht. Pass auf uns auf!"
@@ -3756,6 +3827,7 @@ func _on_wave_enemy_killed(_e: Node) -> void:
 	if wave_alive <= 0 and not game_over:
 		var gold := 20 + wave * 10
 		Game.add_money(gold)
+		Game.waves_done = maxi(Game.waves_done, wave)
 		Sfx.ui("victory", -3.0)
 		Game.announce("%s abgewehrt! +%d Gold" % [wave_name(wave), gold])
 

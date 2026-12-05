@@ -7,9 +7,12 @@ extends StaticBody3D
 ##   need: {item_id: menge}
 ##   reward: {"axe": true} / {"gold": n} / {"blueprint": id} / {"item": id}
 ##   requires_axe: (optional) erst wenn der Spieler die Axt hat
+##   requires_waves: (optional) erst wenn so viele Wellen abgewehrt sind
+##   merchant: (optional) danach kommt der Händler ins Lager
 
 signal died(npc: Node)
 signal all_done(npc: Node)   # letzter Auftrag erledigt
+signal summon_merchant(npc: Node)   # Auftrag mit "merchant": der Händler kommt
 
 const AnimUtil := preload("res://scripts/anim_util.gd")
 
@@ -77,6 +80,11 @@ func interact(_player: Node) -> void:
 	if q.get("requires_axe", false) and not Game.has_axe:
 		Game.say("%s: Komm wieder, wenn du ein Werkzeug hast. Vielleicht kann dir der Junge helfen." % npc_name)
 		return
+	var waves: int = q.get("requires_waves", 0)
+	if Game.waves_done < waves:
+		var left := waves - Game.waves_done
+		Game.say("%s: Du bist noch nicht so weit. Übersteht erst %s – dann reden wir weiter." % [npc_name, "noch eine Welle" if left == 1 else "noch %d Wellen" % left])
+		return
 	if not talked:
 		talked = true
 		Game.say("%s: %s" % [npc_name, q.intro])
@@ -95,22 +103,23 @@ func interact(_player: Node) -> void:
 		Game.add_item(reward.item, 1)
 		if reward.item in Game.TOOLS:
 			Game.quick_to_hotbar(reward.item)   # nur Werkzeuge und Waffen kommen in die Hotbar
-		extra = "
-[%s erhalten]" % Game.item_name(reward.item)
+		extra += "\n[%s erhalten]" % Game.item_name(reward.item)
 	if reward.has("gold"):
 		Game.add_money(reward.gold)
-		extra = "\n[+%d Gold]" % reward.gold
+		extra += "\n[+%d Gold]" % reward.gold
 	if reward.has("blueprint"):
 		var ids: Array = reward.blueprint if reward.blueprint is Array else [reward.blueprint]
 		var names := []
 		for id in ids:
 			Game.unlock_blueprint(id)
 			names.append(Game.blueprint_title(id))
-		extra = "\n[Bauplan erhalten: %s – drücke F für das Baumenü]" % ", ".join(PackedStringArray(names))
+		extra += "\n[Bauplan erhalten: %s – drücke F für das Baumenü]" % ", ".join(PackedStringArray(names))
 	Game.say("%s: %s%s" % [npc_name, q.thanks, extra])
 	Game.set_quest(npc_name, {})
 	stage += 1
 	talked = false
+	if q.get("merchant", false):
+		summon_merchant.emit(self)
 	if stage >= quests.size():
 		all_done.emit(self)
 
