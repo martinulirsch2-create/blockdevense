@@ -532,6 +532,15 @@ func _map_image(world: Node) -> Image:
 					var pz: int = int(l.center.y) + dz + half
 					if px >= 0 and pz >= 0 and px < n and pz < n:
 						img.set_pixel(px, pz, Color(0.25, 0.45, 0.75))
+	for ps in world.pitch_spots:   # karger Boden um Pechquellen
+		for dz in range(-16, 17):
+			for dx in range(-16, 17):
+				var wx: int = ps.center.x + dx
+				var wz: int = ps.center.y + dz
+				var lv: int = world.pitch_soil(wx, wz)
+				if lv > 0 and wx + half >= 0 and wz + half >= 0 and wx + half < n and wz + half < n:
+					var base := img.get_pixel(wx + half, wz + half)
+					img.set_pixel(wx + half, wz + half, base.lerp([base, Color(0.5, 0.47, 0.25), Color(0.38, 0.33, 0.28), Color(0.1, 0.08, 0.07)][lv], 0.75))
 	return img
 
 

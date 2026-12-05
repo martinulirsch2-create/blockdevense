@@ -37,8 +37,9 @@ const C_MOSS := Color(0.28, 0.38, 0.2)
 const C_BARK := Color(0.3, 0.2, 0.11)
 const C_LEAF := Color(0.18, 0.4, 0.14)
 # Texturatlas: Kacheln nebeneinander, je TILE_PX Pixel. 0 = weiß (nur Vertexfarbe).
-enum Tex { PLAIN, GRASS_TOP, GRASS_SIDE, DIRT, STONE, LEAVES, BARK, IRON_ORE, CAVE_STONE, GRAVEL, COPPER_ORE }
-const TILES := 11
+enum Tex { PLAIN, GRASS_TOP, GRASS_SIDE, DIRT, STONE, LEAVES, BARK, IRON_ORE, CAVE_STONE, GRAVEL, COPPER_ORE,
+	DEAD_GRASS_TOP, DEAD_GRASS_SIDE, BARREN_TOP, BARREN_SIDE, TAR_SOIL }
+const TILES := 16
 const TILE_PX := 16
 var block_mat: StandardMaterial3D
 # Wolken: blockige Haufen hoch oben, ziehen langsam vorbei
@@ -1285,7 +1286,36 @@ func _side_tex(x: int, y: int, z: int, top: int, mm: Dictionary) -> int:
 		return _cave_tex(x, y, z)
 	if dug.has(Vector2i(x, z)) and y == top - 1:
 		return Tex.DIRT   # abgegraben: kein Grasrand mehr
+	if y == top - 1 and mm.is_empty():
+		var ps := pitch_soil(x, z)
+		if ps > 0:
+			return [Tex.GRASS_SIDE, Tex.DEAD_GRASS_SIDE, Tex.BARREN_SIDE, Tex.TAR_SOIL][ps]
 	return _block_tex(y, top)
+
+
+## Boden rund um eine Pechquelle: 0 = normal, 1 = absterbendes Gras,
+## 2 = kahle, rissige Erde, 3 = pechgetränkter schwarzer Boden. Ränder ausgefranst.
+func pitch_soil(x: int, z: int) -> int:
+	var best := 0
+	for ps in pitch_spots:
+		var dx: float = x + 0.5 - (ps.center.x + 0.5)
+		var dz: float = z + 0.5 - (ps.center.y + 0.5)
+		if absf(dx) > PITCH_R + 13 or absf(dz) > PITCH_R + 13:
+			continue
+		var a := atan2(dz, dx)
+		var hsh := fposmod(sin(x * 12.9898 + z * 78.233) * 43758.5453, 1.0)
+		var d := sqrt(dx * dx + dz * dz) + sin(a * 5.0 + ps.center.x) * 1.1 + sin(a * 3.0 - ps.center.y) * 0.8 + hsh * 1.2
+		var lv := 0
+		if d < PITCH_R + 2.5:
+			lv = 3
+		elif d < PITCH_R + 6.5:
+			lv = 2 if hsh > 0.08 else 3   # vereinzelt Pechflecken weiter draußen
+		elif d < PITCH_R + 10.5:
+			lv = 1 if hsh > 0.25 else 2
+		elif d < PITCH_R + 12.5 and hsh > 0.6:
+			lv = 1
+		best = maxi(best, lv)
+	return best
 
 
 ## Helligkeitsvariation für texturierte Blöcke (Farbe kommt aus der Textur).
@@ -1354,6 +1384,10 @@ func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
 			var mm := mine_at(x, z)
 			var cave: bool = not mm.is_empty() and h < mm.h0 - 1
 			var top_tex := _cave_tex(x, h, z) if cave else (Tex.DIRT if dug.has(Vector2i(x, z)) else Tex.GRASS_TOP)   # Höhlenboden aus Stein, abgegraben: Erde
+			if not cave and not dug.has(Vector2i(x, z)):
+				var ps := pitch_soil(x, z)
+				if ps > 0:
+					top_tex = [Tex.GRASS_TOP, Tex.DEAD_GRASS_TOP, Tex.BARREN_TOP, Tex.TAR_SOIL][ps]
 			_quad(st, Vector3(x, h, z), Vector3(x + 1, h, z), Vector3(x + 1, h, z + 1), Vector3(x, h, z + 1), Vector3.UP, _grey(x, h, z, 0.25 if cave else 0.0), top_tex)
 			if mm.is_empty():   # Nachbarzellen einer Höhle zählen für die Wandfarbe mit
 				for nb in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
@@ -1467,8 +1501,56 @@ func _make_atlas() -> ImageTexture:
 					Tex.BARK:
 						var stripe := 0.25 if px % 4 == 0 else 0.0
 						c = C_BARK.lightened(0.1).darkened(n * 0.2 + stripe)
+					Tex.DEAD_GRASS_TOP:
+						c = _dead_grass_px(n, px, py)
+					Tex.DEAD_GRASS_SIDE:
+						var dedge := 2 + int(r.randf() * 3.0) if px % 2 == 0 else 2 + int(n * 2.0)
+						c = _dead_grass_px(n, px, py) if py < dedge else _dirt_px(n, px, py).darkened(0.08)
+					Tex.BARREN_TOP:
+						c = _barren_px(n, px, py)
+					Tex.BARREN_SIDE:
+						# dünne, harte Kruste oben, darunter ausgelaugte graubraune Erde
+						if py < 2:
+							c = _barren_px(n, px, py).darkened(0.12)
+						else:
+							c = _dirt_px(n, px, py).darkened(0.2).lerp(Color(0.28, 0.23, 0.18), 0.5)
+					Tex.TAR_SOIL:
+						c = _tar_px(n, px, py)
 				img.set_pixel(t * TILE_PX + px, py, c)
 	return ImageTexture.create_from_image(img)
+
+
+## Absterbendes Gras: strohgelb bis olivbraun, mit kahlen Stellen.
+func _dead_grass_px(n: float, px: int, py: int) -> Color:
+	var c := Color(0.4, 0.37, 0.19).lerp(Color(0.3, 0.32, 0.15), fposmod(sin(px * 0.9 + py * 1.7) * 3.1, 1.0) * 0.6).darkened(n * 0.25)
+	if n > 0.88:
+		c = Color(0.5, 0.45, 0.25)          # vertrocknete Halme
+	elif n < 0.12:
+		c = C_DIRT.darkened(0.1 + n)         # nackte Erde
+	return c
+
+
+## Kahle Erde: graubraun, rissig, ein paar Kiesel und schwarze Pechtropfen.
+func _barren_px(n: float, px: int, py: int) -> Color:
+	var c := Color(0.31, 0.25, 0.19).darkened(n * 0.15)
+	# Trockenrisse: krumme Linien
+	var crack := (px == (py * 3 / 4 + 5) % 16 and py < 9) or (py == 10 and px > 6 and px < 15) or (px == 12 - py / 3 and py > 10) or (py == 4 and px < 5)
+	if crack:
+		c = Color(0.14, 0.11, 0.09)
+	elif n > 0.97:
+		c = Color(0.42, 0.38, 0.34)          # Kiesel
+	elif n < 0.05:
+		c = Color(0.06, 0.05, 0.04)          # Pechtropfen
+	return c
+
+
+## Pechgetränkter Boden: fast schwarz, glänzende Flecken, durchscheinende Erde.
+func _tar_px(n: float, px: int, py: int) -> Color:
+	var blob := 0.5 + 0.5 * sin(px * 0.8 + py * 1.1) * cos(py * 0.7 - px * 0.5)
+	var c := Color(0.06, 0.05, 0.04).lerp(Color(0.2, 0.15, 0.1), clampf(blob - 0.55, 0.0, 1.0) * 1.6).darkened(n * 0.3)
+	if n > 0.97:
+		c = Color(0.2, 0.19, 0.18)           # Glanzpunkt
+	return c
 
 
 func _dirt_px(n: float, px: int, py: int) -> Color:
@@ -1802,7 +1884,7 @@ func _make_trees_and_rocks() -> void:
 		tries += 1
 		var x := rng.randi_range(-HALF + 6, HALF - 7)
 		var z := rng.randi_range(-HALF + 6, HALF - 7)
-		if Vector2(x, z).length() < CAMP_FLAT + 3 or _near_ruin(x, z, 10) or _near_site(x, z):
+		if Vector2(x, z).length() < CAMP_FLAT + 3 or _near_ruin(x, z, 10) or _near_site(x, z) or pitch_soil(x, z) > 0:
 			continue
 		var v := veg_noise.get_noise_2d(x, z)
 		if rng.randf() >= (1.0 if v > FOREST else (0.0 if v < MEADOW else 0.1)):
@@ -1851,7 +1933,7 @@ func _make_meadows() -> void:
 		var px := rng.randf_range(-HALF + 3, HALF - 3)
 		var pz := rng.randf_range(-HALF + 3, HALF - 3)
 		var v := veg_noise.get_noise_2d(px, pz)
-		if v > MEADOW + 0.06 or Vector2(px, pz).length() < CAMP_FLAT + 2 or _near_ruin(px, pz, 9) or _near_site(px, pz):
+		if v > MEADOW + 0.06 or Vector2(px, pz).length() < CAMP_FLAT + 2 or _near_ruin(px, pz, 9) or _near_site(px, pz) or pitch_soil(floori(px), floori(pz)) > 0:
 			continue
 		if water_level(px, pz) > -INF:
 			continue
@@ -2075,6 +2157,7 @@ func _make_pitch_pits() -> void:
 				if Vector2(c.x + dx + 0.5, c.y + dz + 0.5).distance_to(mid) < PITCH_R:
 					cells.append(Vector2i(c.x + dx, c.y + dz))
 		preload("res://scripts/pitch.gd").make_pit(self, Vector3(mid.x, ps.h, mid.y), cells, ps.h - 0.15)
+		preload("res://scripts/pitch_deco.gd").decorate(self, ps, k == far)
 		if k == far:
 			var out := mid.normalized()
 			var cp := mid + out * (PITCH_R + 1.2)

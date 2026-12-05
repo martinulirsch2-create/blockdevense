@@ -26,6 +26,26 @@ func _ready() -> void:
 	p.cam.look_at(c + Vector3.UP * 0.2)
 	await get_tree().create_timer(1.0).timeout
 	_shot("pit")
+	# Luftbild: karger Boden in Ringen um die Quelle
+	p.cam.global_position = c - out * 13.0 + Vector3.UP * 12.0
+	p.cam.look_at(c)
+	await get_tree().create_timer(0.4).timeout
+	_shot("pit_area")
+	# Pechsammler-Platz an der fernsten Quelle (dort steht die Truhe)
+	for ch in main.get_children():
+		if ch.get("blueprint") == "pitch_nose":
+			var cc: Vector3 = ch.global_position
+			var fp: Vector3 = Vector3.ZERO
+			for q in pits:
+				if q.global_position.distance_to(cc) < 6.0:
+					fp = q.global_position
+			var o2 := Vector3(fp.x, 0, fp.z).normalized()
+			var sd := Vector3(-o2.z, 0, o2.x)
+			var campp: Vector3 = fp + sd * 5.3
+			p.cam.global_position = campp + o2 * 4.0 + sd * 2.5 + Vector3.UP * 2.5
+			p.cam.look_at(campp + Vector3.UP * 0.4)
+			await get_tree().create_timer(0.4).timeout
+			_shot("camp")
 	pit.interact(p)
 	pit.interact(p)
 	print("TEST pitch=", Game.count("pitch"), " charges=", pit.charges, " bp after pit=", "pitch_nose" in Game.blueprints)
