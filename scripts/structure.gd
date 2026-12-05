@@ -116,7 +116,7 @@ func interact(p: Node) -> void:
 	if id == "pitch_nose" and (hp >= max_hp - 0.5 or get_meta("pitch", 0) < NOSE_MAX and Game.count("pitch") > 0):
 		var n := mini(NOSE_MAX - int(get_meta("pitch", 0)), Game.count("pitch"))
 		if n <= 0:
-			Game.notify("Die Pechnase ist voll." if get_meta("pitch", 0) >= NOSE_MAX else "Kein Pech dabei – schöpfe es an einer Pechquelle weit draußen.")
+			Game.notify("Die Pechnase ist voll." if get_meta("pitch", 0) >= NOSE_MAX else "Kein Pech dabei")
 			return
 		Game.remove_items({"pitch": n})
 		set_meta("pitch", get_meta("pitch", 0) + n)
@@ -125,7 +125,7 @@ func interact(p: Node) -> void:
 		return
 	if id == "water_barrel":
 		if get_meta("water", 0) <= 0:
-			Game.notify("Das Fass ist leer – Regen füllt es wieder.")
+			Game.notify("Fass leer")
 		elif p._drink():
 			set_barrel(get_meta("water", 0) - 1)
 		return

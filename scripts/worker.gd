@@ -409,28 +409,15 @@ func set_job(j: String, quiet := false) -> void:
 	_at_work = false
 	if gear.tool != "" and gear.tool not in JOB_TOOLS.get(job, []):
 		unequip("tool")   # Werkzeug passt nicht zum neuen Beruf: zurück in den Vorrat
+	if gear.weapon != "" and job != "warrior":
+		unequip("weapon")
 	_update_label()
 	if quiet:
 		return
 	if job == "":
-		Game.say("%s: Ich warte am Lagerfeuer." % worker_name)
+		Game.say("%s: ohne Arbeit" % worker_name)
 		return
-	var extra := ""
-	if job == "farm":
-		extra = " Ich brauche Samen (aus dem Werkstofflager)" + (" und eine Hacke für neue Felder." if gear.tool != "hoe" else ".")
-	elif job in ["wood", "stone"] and area.is_empty():
-		extra = " Zeig mir auf der Karte (M), wo ich arbeiten soll."
-	elif job == "fish":
-		extra = " Gib mir eine Angel, dann bringe ich Fische ins Lebensmittellager."
-	elif job == "pitch":
-		extra = " Gib mir einen Eimer, dann hole ich Pech von den entdeckten Pechquellen. Der Weg ist weit und gefährlich!"
-	elif job == "cook":
-		extra = " Ich brate am Ofen, was im Lebensmittellager liegt."
-	elif job == "ballista":
-		extra = " Leitern komme ich hoch; in Pausen fülle ich die Munitionskiste auf."
-	elif job == "warrior":
-		extra = " Ich folge dir und greife jeden Gegner in der Nähe an." + (" Gib mir ein Schwert und Rüstung!" if gear.weapon == "" else "")
-	Game.say("%s: Jawohl, ich bin jetzt %s.%s" % [worker_name, JOB_NAMES[job], extra])
+	Game.say("%s: %s" % [worker_name, JOB_NAMES[job]])
 
 
 func _release() -> void:
@@ -743,9 +730,11 @@ func _check_ammo(delta: float) -> void:
 	if bag.count(aid) > 0:
 		errand = {"kind": "ammo", "from": null, "to": box, "id": aid, "n": n, "stage": 1}
 	else:
-		var depot := _depot_with(aid)
+		var depot = _depot_with(aid)
 		if depot == null:
-			return
+			if Game.count(aid) <= 0:
+				return
+			depot = "camp"   # sonst aus dem Vorrat am Lagerfeuer
 		errand = {"kind": "ammo", "from": depot, "to": box, "id": aid, "n": n, "stage": 0}
 	var t := manning
 	_release()
@@ -930,13 +919,16 @@ func _job_tool() -> String:
 ## Gegenstand aus dem Vorrat des Spielers anlegen (alter Gegenstand kommt zurück).
 ## Ausrüstungsplätze, die für seinen Beruf Sinn ergeben (Rüstung immer, Werkzeug nur wenn er eins braucht).
 func gear_slots() -> Array:
-	return ARMOR_SLOTS + (["tool"] if JOB_TOOLS.has(job) else []) + ["weapon"]
+	# Rüstung hat jeder; Werkzeug nur, wenn der Beruf eins braucht; Schwert nur der Krieger
+	return ARMOR_SLOTS + (["tool"] if JOB_TOOLS.has(job) else []) + (["weapon"] if job == "warrior" else [])
 
 
 func can_equip(id: String) -> bool:
 	var slot := Game.gear_slot(id)
-	if slot in ARMOR_SLOTS or slot == "weapon":   # Schwert darf jeder tragen
+	if slot in ARMOR_SLOTS:
 		return true
+	if slot == "weapon":
+		return job == "warrior"
 	return slot == "tool" and id in JOB_TOOLS.get(job, [])
 
 

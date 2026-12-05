@@ -26,7 +26,7 @@ func chop(tool := "axe", quiet := false, bag = null, strength := 1.0, luck := 0.
 	var fx := preload("res://scripts/fx.gd")
 	if item != "wood" and not tool.ends_with("pickaxe"):
 		if not quiet:
-			Game.notify("%s kannst du nur mit einer Spitzhacke abbauen." % Game.item_name(item))
+			Game.notify("Spitzhacke fehlt")
 		fx.burst(self, global_position + Vector3.UP * chip_h, chips, 4, 1.5, 0.04)
 		return false
 	if hp <= 0:

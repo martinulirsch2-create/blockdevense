@@ -69,17 +69,17 @@ func box_count() -> int:
 	return b.inv.count(ammo_id()) if b else 0
 
 
-## Alles, womit geschossen werden kann: erst die Kiste, dann der Vorrat des Spielers.
+## Geschossen wird nur aus der Munitionskiste – leer heißt: Nachschub holen.
 func ammo_count() -> int:
-	return box_count() + Game.count(ammo_id())
+	return box_count()
 
 
 func get_prompt() -> String:
-	var ammo := "%s: %d" % [Game.item_name(ammo_id()), ammo_count()] + (" · Kiste %d" % box_count() if _box() else "")
+	var ammo := ("Kiste: %d %s" % [box_count(), Game.item_name(ammo_id())]) if _box() else "keine Munitionskiste"
 	if operator == null:
 		return "[E] %s bemannen  (%s)" % [w.name, ammo]
 	if operator.is_in_group("player"):
-		return "[E] Verlassen · Linksklick: schießen  (%s)" % ammo + ("  – hoch zielen für weite Würfe" if w.gravity > 10 else "")
+		return "[E] Verlassen  (%s)" % ammo
 	return "Bemannt von %s  (%s)" % [operator.worker_name, ammo]
 
 
@@ -254,12 +254,9 @@ func fire(dir: Vector3) -> bool:
 		var now := Time.get_ticks_msec()
 		if now - ammo_warned > 6000:
 			ammo_warned = now
-			Game.notify("%s: keine %s mehr im Lager! (Werkbank)" % [w.name, Game.item_name(ammo_id())])
+			Game.notify("%s: Kiste leer" % w.name)
 		return false
-	if box_count() > 0:
-		_box().inv.take(ammo_id(), 1)
-	else:
-		Game.remove_items({ammo_id(): 1})
+	_box().inv.take(ammo_id(), 1)
 	cd = w.cd
 	# Streuung: kein Schuss geht ganz genau dorthin, wohin gezielt wurde
 	var sp := deg_to_rad(w.spread)

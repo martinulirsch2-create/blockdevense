@@ -30,7 +30,7 @@ func interact(_player: Node) -> void:
 		if Game.unlock_blueprint(bp.strip_edges()):
 			found.append(Game.blueprint_title(bp.strip_edges()))
 	if not found.is_empty():
-		Game.announce("Bauplan gefunden: %s\n(F: Baumenü)" % ", ".join(found))
+		Game.announce("Neue Blaupause: %s" % ", ".join(found))
 	else:
 		Game.announce("Truhe geplündert!")
 	if lid:

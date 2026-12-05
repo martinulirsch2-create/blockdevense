@@ -89,6 +89,38 @@ const ARMOR_VALUE := {"fur_vest": 0.07, "fur_boots": 0.02, "copper_helmet": 0.06
 	"iron_helmet": 0.09, "armor": 0.17, "iron_legs": 0.12, "iron_boots": 0.05, "chief_helmet": 0.16}
 
 
+## Rüstung des Spielers (Kopf, Brust, Beine, Füße).
+var player_gear := {"head": "", "chest": "", "legs": "", "feet": ""}
+
+
+func player_armor() -> float:
+	var a := 0.0
+	for k in player_gear:
+		a += ARMOR_VALUE.get(player_gear[k], 0.0)
+	return minf(a, 0.75)
+
+
+## Rüstungsteil aus dem Vorrat anlegen (ein vorher getragenes kommt zurück).
+func equip_player(id: String) -> bool:
+	var slot := gear_slot(id)
+	if not player_gear.has(slot) or count(id) <= 0:
+		return false
+	remove_items({id: 1})
+	if player_gear[slot] != "":
+		add_item(player_gear[slot], 1)
+	player_gear[slot] = id
+	inventory_changed.emit()
+	return true
+
+
+func unequip_player(slot: String) -> void:
+	if player_gear.get(slot, "") == "":
+		return
+	add_item(player_gear[slot], 1)
+	player_gear[slot] = ""
+	inventory_changed.emit()
+
+
 ## Passt der Gegenstand in einen Ausrüstungsplatz? Gibt den Platz zurück (oder "").
 static func gear_slot(id: String) -> String:
 	for slot in GEAR:
@@ -256,6 +288,7 @@ func reset() -> void:
 	has_axe = false
 	waves_done = 0
 	blueprints.clear()
+	player_gear = {"head": "", "chest": "", "legs": "", "feet": ""}
 	quests.clear()
 	hotbar.clear()
 	hotbar.resize(HOTBAR_SIZE)
@@ -363,7 +396,8 @@ func write_save(d: Dictionary) -> bool:
 func save_state() -> Dictionary:
 	return {"inventory": inventory.duplicate(), "money": money, "has_axe": has_axe, "blueprints": Array(blueprints),
 		"hotbar": Array(hotbar), "selected": selected, "quests": quests.duplicate(true), "hunger": hunger, "thirst": thirst,
-		"skill_xp": skill_xp.duplicate(), "skill_lv": skill_lv.duplicate(), "waves_done": waves_done}
+		"skill_xp": skill_xp.duplicate(), "skill_lv": skill_lv.duplicate(), "waves_done": waves_done,
+		"player_gear": player_gear.duplicate()}
 
 
 func load_state(d: Dictionary) -> void:
@@ -383,6 +417,8 @@ func load_state(d: Dictionary) -> void:
 	thirst = d.get("thirst", 100.0)
 	skill_xp = d.get("skill_xp", {})
 	skill_lv = d.get("skill_lv", {})
+	player_gear = {"head": "", "chest": "", "legs": "", "feet": ""}
+	player_gear.merge(d.get("player_gear", {}), true)
 	inventory_changed.emit()
 	hotbar_changed.emit()
 	quest_changed.emit()

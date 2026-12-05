@@ -158,7 +158,7 @@ func _poison() -> void:
 
 func interact(p: Node) -> void:
 	if p.is_in_group("player") and Game.count("bucket") <= 0:
-		Game.notify("Du brauchst einen Eimer zum Schöpfen (Werkbank).")
+		Game.notify("Eimer fehlt")
 		return
 	if charges <= 0:
 		Game.notify("Die Pechquelle ist leer – komm später wieder.")

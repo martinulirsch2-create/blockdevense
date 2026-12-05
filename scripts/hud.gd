@@ -232,13 +232,18 @@ func _make_hotbar() -> void:
 
 
 func _make_inventory() -> void:
-	inv_panel = _panel(680, 500)
+	inv_panel = _panel(800, 500)
 	inv_panel.offset_top -= 55   # oberhalb der Hotbar, damit man hineinziehen kann
 	inv_panel.offset_bottom -= 55
-	# Aus der Hotbar zurück ins Inventar ziehen = Platz leeren
+	# Aus der Hotbar zurück ins Inventar ziehen = Platz leeren; Rüstung ablegen
 	inv_panel.set_drag_forwarding(Callable(),
-		func(_p, d): return d is Dictionary and d.has("from"),
-		func(_p, d): Game.clear_hotbar_slot(d.from))
+		func(_p, d): return d is Dictionary and (d.has("from") or d.has("gear")),
+		func(_p, d):
+			if d.has("gear"):
+				Game.unequip_player(d.gear)
+			else:
+				Game.clear_hotbar_slot(d.from)
+			_refresh_inventory())
 	var v := VBoxContainer.new()
 	inv_panel.add_child(v)
 	# Reiter: Inventar | Fähigkeiten
@@ -267,7 +272,13 @@ func _make_inventory() -> void:
 	inv_grid.add_theme_constant_override("h_separation", 8)
 	inv_grid.add_theme_constant_override("v_separation", 8)
 	var center := CenterContainer.new()
-	center.add_child(inv_grid)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 18)
+	row.add_child(inv_grid)
+	inv_gear = VBoxContainer.new()
+	inv_gear.add_theme_constant_override("separation", 6)
+	row.add_child(inv_gear)
+	center.add_child(row)
 	inv_items.add_child(center)
 	var bottom := HBoxContainer.new()
 	bottom.add_theme_constant_override("separation", 10)
@@ -296,6 +307,48 @@ func _make_inventory() -> void:
 
 
 var inv_tab := "items"
+var inv_gear: VBoxContainer
+
+
+## Rüstungsplätze des Spielers: hineinziehen legt an, herausziehen oder Shift+Klick legt ab.
+func _build_player_gear() -> void:
+	for c in inv_gear.get_children():
+		c.queue_free()
+	for slot in ["head", "chest", "legs", "feet"]:
+		var id: String = Game.player_gear[slot]
+		var t := Panel.new()
+		t.custom_minimum_size = Vector2(70, 70)
+		t.add_theme_stylebox_override("panel", _style(Color(0.16, 0.14, 0.12) if id != "" else Color(0.1, 0.09, 0.08, 0.8), Color(0.6, 0.5, 0.3) if id != "" else Color(0.3, 0.25, 0.18)))
+		t.tooltip_text = Game.item_name(id) if id != "" else Game.GEAR_NAMES[slot]
+		var sl: String = slot
+		if id != "":
+			var icon := Control.new()
+			_place(icon, Control.PRESET_CENTER, -24, -24, 24, 24)
+			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			icon.draw.connect(_draw_icon.bind(icon, id))
+			t.add_child(icon)
+		else:
+			var l := _label(Game.GEAR_NAMES[slot], 12, t)
+			l.modulate.a = 0.4
+			l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		t.set_drag_forwarding(
+			func(_p):
+				if Game.player_gear[sl] == "":
+					return null
+				t.set_drag_preview(_tile(Game.player_gear[sl], 0))
+				return {"id": Game.player_gear[sl], "gear": sl},
+			func(_p, d): return d is Dictionary and d.has("id") and not d.has("gear") and Game.gear_slot(d.id) == sl,
+			func(_p, d):
+				Game.equip_player(d.id)
+				_refresh_inventory())
+		t.gui_input.connect(func(ev):
+			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT and ev.shift_pressed:
+				Game.unequip_player(sl)
+				_refresh_inventory())
+		inv_gear.add_child(t)
 var inv_items: VBoxContainer
 var inv_skills: VBoxContainer
 var inv_hint: Label
@@ -436,7 +489,7 @@ func open_workbench() -> void:
 func _open_build(bench: bool) -> void:
 	bench_mode = bench
 	build_title.text = "Werkbank" if bench else "Baumenü"
-	build_hint.text = "Werkzeuge, Waffen, Rüstung und Munition · E / Esc: schließen" if bench else "Werkbank-Rezepte siehst du mit E an der Werkbank · R dreht beim Bauen · F / Esc: schließen"
+	build_hint.text = ""
 	build_panel.show()
 	_refresh_build()
 	Game.set_ui_open(true)
@@ -719,14 +772,14 @@ func _map_input(e: InputEvent) -> void:
 				Game.notify("%s geht in %s" % [map_sel.worker_name, get_parent().mines[mi].name])
 			elif li >= 0:
 				map_sel.set_area({"lake": li})
-				Game.notify("%s legt jetzt Felder am %s an%s" % [map_sel.worker_name, get_parent().lakes[li].name, "" if map_sel.gear.tool == "hoe" else " (braucht noch eine Hacke!)"])
+				Game.notify("%s: %s%s" % [map_sel.worker_name, get_parent().lakes[li].name, "" if map_sel.gear.tool == "hoe" else " (Hacke fehlt)"])
 			elif not _map_explored(e.position):
-				Game.notify("Dieses Gebiet hast du noch nicht erkundet.")
+				Game.notify("Unerkundet")
 			elif map_sel.job in ["wood", "stone"]:
 				map_sel.set_area({"circle": _map_to_world(e.position), "r": map_radius})
 				Game.notify("%s: neues Einsatzgebiet" % map_sel.worker_name)
 			else:
-				Game.notify("Kreise gibt es für Holzfäller und Steinhauer – oder klick auf eine Höhle oder einen Teich")
+				Game.notify("Nur Höhle oder Teich")
 		_map_worker_buttons()
 	map_view.queue_redraw()
 
@@ -895,7 +948,7 @@ func _build_worker_view() -> void:
 ## Kompakte Übersicht: eine schmale Zeile je Arbeiter, Klick öffnet die Detailansicht.
 func _build_worker_rows() -> void:
 	workers_title.text = "Deine Arbeiter"
-	workers_hint.text = "Klick auf einen Arbeiter: Beruf, Werte, Ausrüstung und Tasche · G / Esc: schließen"
+	workers_hint.text = ""
 	var workers := get_tree().get_nodes_in_group("workers")
 	if workers.is_empty():
 		_label("Du hast noch keine Arbeiter. Der Sklavenhändler am Lager verkauft welche.", 17, workers_list)
@@ -1032,7 +1085,7 @@ func _dots(val: int, r := 4.5) -> Control:
 ## Ausführliche Ansicht: Werte, Beruf, Ausrüstung (6 Plätze), Tasche und dein Vorrat.
 func _build_worker_detail(w: Node) -> void:
 	workers_title.text = w.worker_name
-	workers_hint.text = "Klick: anlegen / zurücklegen · Rechtsklick: 1 Stück · E / Esc: schließen"
+	workers_hint.text = ""
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 12)
 	workers_list.add_child(top)
@@ -1456,14 +1509,15 @@ func _refresh_inventory() -> void:
 	items = items.filter(func(it): return not Game.hotbar.has(it[0]))   # liegt schon in der Hotbar
 	for i in 18:
 		inv_grid.add_child(_tile(items[i][0], items[i][1]) if i < items.size() else _tile("", 0))
-	inv_info.text = ("Noch nichts gesammelt.   " if items.is_empty() else "") + "Gold: %d" % Game.money
+	inv_info.text = "Gold: %d" % Game.money
+	_build_player_gear()
 	inv_items.visible = inv_tab == "items"
 	inv_skills.visible = inv_tab == "skills"
 	if inv_tab == "skills":
 		_build_skills()
-		inv_hint.text = "Fähigkeiten steigen von 1 bis 100 · Tab / Esc: schließen"
+		inv_hint.text = ""
 	else:
-		inv_hint.text = "Ziehen oder Shift+Klick: in die Hotbar · in den Mülleimer ziehen: wegwerfen · Tab / Esc: schließen"
+		inv_hint.text = ""
 
 
 ## Eine Inventarkachel: Symbol, Name, Anzahl oben rechts.
@@ -1479,7 +1533,11 @@ func _tile(id: String, amount: int) -> Panel:
 	t.gui_input.connect(func(ev):
 		# Shift+Linksklick: auf den ersten freien Hotbarplatz
 		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT and ev.shift_pressed:
-			Game.quick_to_hotbar(id))
+			if Game.player_gear.has(Game.gear_slot(id)):   # Rüstung: gleich anlegen
+				Game.equip_player(id)
+				_refresh_inventory()
+			else:
+				Game.quick_to_hotbar(id))
 	var icon := Control.new()
 	_place(icon, Control.PRESET_CENTER_TOP, -24, 10, 24, 58)
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE

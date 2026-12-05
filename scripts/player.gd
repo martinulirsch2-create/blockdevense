@@ -36,6 +36,12 @@ var ghost: Node3D
 var ghost_id := ""
 var ghost_cell := Vector3i.ZERO
 var ghost_ok := false
+## Mauern ziehen: erster Linksklick setzt den Anfang, zweiter baut die ganze Reihe.
+const LINE_IDS := ["stone_wall", "rampart", "palisade"]
+const LINE_MAX := 24
+var line_active := false
+var line_start := Vector3i.ZERO
+var line_ghosts: Array = []
 var hud
 var world
 var gravity := 25.0  # stärker als Standard (9.8)
@@ -279,13 +285,14 @@ func _on_hotbar_changed() -> void:
 	for id in tools:
 		holding = holding or tools[id].visible
 	hand.visible = not holding and manning == null
-	sleeve_mat.albedo_color = Color(0.55, 0.57, 0.6) if Game.count("armor") > 0 else SHIRT
+	sleeve_mat.albedo_color = Color(0.55, 0.57, 0.6) if Game.player_gear.chest != "" else SHIRT
 	# Nur Bauwerke haben eine Bauvorschau (Gegenstände wie Bogen nicht)
 	var bp := item if Game.BLUEPRINTS.has(item) and not Game.BLUEPRINTS[item].has("item") else ""
 	if bp != ghost_id:
 		if ghost:
 			ghost.queue_free()
 			ghost = null
+		_cancel_line()
 		ghost_id = bp
 		if bp != "" and world:
 			ghost = world.make_visual(bp, true)
@@ -331,8 +338,6 @@ func _unhandled_input(e: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			if world.pause_menu:
 				world.pause_menu.open()
-		elif e.physical_keycode == KEY_R and ghost_id != "":
-			build_rot = (build_rot + 1) % 4
 		elif e.physical_keycode >= KEY_1 and e.physical_keycode <= KEY_9:
 			Game.select_slot(e.physical_keycode - KEY_1)
 	elif e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
@@ -346,7 +351,12 @@ func _unhandled_input(e: InputEvent) -> void:
 		else:
 			_attack()
 	elif e.is_action_pressed("demolish"):
-		_demolish()
+		if ghost_id == "":
+			_demolish()
+		elif line_active:
+			_cancel_line()
+		else:
+			build_rot = (build_rot + 1) % 4   # Rechtsklick dreht das Bauwerk
 
 
 func _hit_distance() -> float:
@@ -435,15 +445,15 @@ func _plant(seed: String) -> void:
 	if seed == "sapling":
 		if p != Vector3.INF and world.plant_sapling(p):
 			Game.remove_items({seed: 1})
-			Game.notify("Setzling gepflanzt – in 5 Minuten steht hier ein Baum.")
+			Game.notify("Setzling gepflanzt")
 		else:
-			Game.notify("Setzlinge brauchen freien Boden mit etwas Abstand zu anderen Bäumen.")
+			Game.notify("Zu eng")
 		return
 	if p != Vector3.INF and world.plant_crop(seed.trim_prefix("seed_"), p):
 		Game.remove_items({seed: 1})
-		Game.notify("%s gesät – in 3 Minuten erntereif." % Game.item_name(seed))
+		Game.notify("%s gesät" % Game.item_name(seed))
 	elif p != Vector3.INF and not world.farmland.has(Vector2i(floori(p.x), floori(p.z))):
-		Game.notify("Säen geht nur auf einem Acker – lege ihn mit der Hacke an.")
+		Game.notify("Nur auf Acker")
 	else:
 		Game.notify("Hier ist schon etwas gesät.")
 
@@ -455,7 +465,7 @@ func _try_till() -> bool:
 	if p == Vector3.INF:
 		return false
 	if world.near_water(floori(p.x), floori(p.z)) < 0 and world.water_level(p.x, p.z) == -INF:
-		Game.notify("Felder brauchen Wasser: höchstens 2 Blöcke neben einem Teich.")
+		Game.notify("Zu weit vom Wasser")
 		attack_cd = 0.4
 		return true
 	if not world.till(p):
@@ -504,7 +514,7 @@ func _shoot() -> void:
 		return
 	var fire := Game.count("fire_arrow") > 0   # Brandpfeile werden zuerst verschossen
 	if not fire and Game.count("arrow") <= 0:
-		Game.notify("Keine Pfeile – stelle welche im Baumenü her (F)")
+		Game.notify("Keine Pfeile")
 		attack_cd = 0.5
 		return
 	attack_cd = 0.7
@@ -527,23 +537,95 @@ func _shoot() -> void:
 
 
 func _place() -> void:
+	if ghost_id in LINE_IDS:
+		_place_line()
+		return
 	if not ghost_ok:
-		if ghost.visible and ghost_id in world.PLOTS:
-			Game.notify("%s gibt es nur einmal – auf seinem festen Platz im Lager." % Game.BLUEPRINTS[ghost_id].name.get_slice(" (", 0) if world.plot_built(ghost_id) else "Das gehört auf seinen festen Platz im Lager (markiert am Boden).")
-		elif ghost.visible and ghost_id == "ammo_box":
-			Game.notify("Munitionskisten nur direkt neben ein Geschütz stellen.")
-		elif ghost.visible and ghost_id == "pitch_bucket":
-			Game.notify("Pecheimer nur direkt neben eine Pechnase stellen.")
-		elif ghost.visible and world.in_safe_zone(ghost_cell):
-			Game.notify("Schutzzone am Lager: hier darf nichts gebaut werden.")
 		return
 	var cost: Dictionary = Game.BLUEPRINTS[ghost_id].cost
 	if not Game.has_items(cost):
-		Game.notify("Nicht genug Material: " + Game.cost_text(cost))
+		Game.notify("Fehlt: " + Game.cost_text(cost))
 		return
 	Game.remove_items(cost)
 	world.place_structure(ghost_id, ghost_cell, build_rot)
 	Sfx.play("place", ghost.global_position, -4.0)
+
+
+## Zellen der Mauerreihe vom Anfang bis zur Zielzelle (gerade entlang x oder z, folgt dem Gelände).
+func _line_cells() -> Array:
+	var a := line_start
+	var b := ghost_cell
+	var off: int = a.y - world.h_at(a.x, a.z)
+	var cells := []
+	var along_x := absi(b.x - a.x) >= absi(b.z - a.z)
+	var n := mini(absi(b.x - a.x) if along_x else absi(b.z - a.z), LINE_MAX - 1)
+	var step := signi(b.x - a.x) if along_x else signi(b.z - a.z)
+	for i in n + 1:
+		var x := a.x + (i * step if along_x else 0)
+		var z := a.z + (0 if along_x else i * step)
+		cells.append(Vector3i(x, int(world.h_at(x, z)) + off, z))
+	return cells
+
+
+func _line_rot() -> int:
+	return 0 if absi(ghost_cell.x - line_start.x) >= absi(ghost_cell.z - line_start.z) else 1
+
+
+func _place_line() -> void:
+	if not line_active:
+		if ghost.visible:
+			line_active = true
+			line_start = ghost_cell
+		return
+	var cost: Dictionary = Game.BLUEPRINTS[ghost_id].cost
+	var n := 0
+	for c in _line_cells():
+		if not world.can_place(ghost_id, c, global_position):
+			continue
+		if not Game.has_items(cost):
+			Game.notify("Fehlt: " + Game.cost_text(cost))
+			break
+		Game.remove_items(cost)
+		world.place_structure(ghost_id, c, _line_rot())
+		n += 1
+	if n > 0:
+		Sfx.play("place", ghost.global_position, -4.0)
+	_cancel_line()
+
+
+func _cancel_line() -> void:
+	line_active = false
+	for g in line_ghosts:
+		if is_instance_valid(g):
+			g.queue_free()
+	line_ghosts.clear()
+
+
+func _update_line_ghosts() -> void:
+	var cells := _line_cells()
+	while line_ghosts.size() < cells.size():
+		var g: Node3D = world.make_visual(ghost_id, true)
+		world.add_child(g)
+		line_ghosts.append(g)
+	var cost: Dictionary = Game.BLUEPRINTS[ghost_id].cost
+	var left := {}
+	for k in cost:
+		left[k] = Game.count(k)
+	for i in line_ghosts.size():
+		var g: Node3D = line_ghosts[i]
+		g.visible = i < cells.size()
+		if not g.visible:
+			continue
+		var c: Vector3i = cells[i]
+		g.position = Vector3(c) + Vector3(0.5, 0, 0.5)
+		g.rotation.y = _line_rot() * PI / 2
+		var ok: bool = world.can_place(ghost_id, c, global_position)
+		if ok:
+			for k in cost:
+				left[k] -= cost[k]
+				ok = ok and left[k] >= 0
+		world.tint_ghost(g, ok)
+	ghost.visible = false
 
 
 func _demolish() -> void:
@@ -595,6 +677,8 @@ func _update_ghost() -> void:
 	ghost_ok = world.can_place(ghost_id, ghost_cell, global_position)
 	var affordable := Game.has_items(Game.BLUEPRINTS[ghost_id].cost)
 	world.tint_ghost(ghost, ghost_ok and affordable)
+	if line_active:
+		_update_line_ghosts()
 
 
 ## from: Position des Angreifers (für den Rückstoß), INF = keiner.
@@ -614,14 +698,11 @@ func _eat(item: String) -> void:
 	Game.set_player_hp(hp)
 	Game.remove_items({item: 1})
 	Sfx.play("eat", global_position, -4.0)
-	Game.notify("%s gegessen: +%d Leben, +%d Sättigung" % [Game.item_name(item), int(heal), int(food)])
+	Game.notify("+%d Leben" % int(heal))
 
 
 func take_damage(amount: float, from := Vector3.INF) -> void:
-	if Game.count("armor") > 0:
-		amount *= 0.65   # Eisenrüstung
-	elif Game.count("copper_armor") > 0:
-		amount *= 0.8    # Kupferrüstung
+	amount *= 1.0 - Game.player_armor()   # angelegte Rüstung schützt
 	hp -= amount
 	if from != Vector3.INF:
 		var push := global_position - from
@@ -648,7 +729,6 @@ func man(b: Node) -> void:
 		t.visible = false
 	bow.visible = false
 	hand.visible = false
-	Game.notify("Geschütz bemannt – Linksklick schießt, E verlässt")
 
 
 func unman() -> void:
@@ -845,7 +925,7 @@ func _cast_rod() -> void:
 		return
 	var p := _water_point(12.0)
 	if p == Vector3.INF:
-		Game.notify("Wirf die Angel auf das Wasser eines Teichs aus.")
+		Game.notify("Nur auf Wasser")
 		return
 	var bob := Node3D.new()
 	bob.add_child(_box(Vector3(0.12, 0.08, 0.12), Color(0.9, 0.15, 0.1), Vector3(0, 0.02, 0)))
@@ -858,7 +938,7 @@ func _cast_rod() -> void:
 	var tw := create_tween()
 	tw.tween_property(tools["fishing_rod"], "rotation:x", -0.9, 0.12)
 	tw.tween_property(tools["fishing_rod"], "rotation:x", 0.2, 0.3)
-	Game.notify("Angel ausgeworfen – warte, bis ein Fisch anbeißt …")
+	Game.notify("Angel ausgeworfen")
 
 
 func _stop_fishing() -> void:
