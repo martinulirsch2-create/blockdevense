@@ -1765,6 +1765,12 @@ func _draw_icon(c: Control, id: String) -> void:
 			c.draw_circle(Vector2(17, 14), 4, Color(0.78, 0.52, 0.22))
 			c.draw_rect(Rect2(25, 23, 10, 7), Color(0.55, 0.65, 0.78))
 			c.draw_circle(Vector2(20, 38), 4, Color(0.62, 0.45, 0.25))
+		"pitch_bucket":
+			c.draw_rect(Rect2(12, 16, 24, 26), Color(0.5, 0.34, 0.18))
+			for y in [20, 34]:
+				c.draw_rect(Rect2(11, y, 26, 3), Color(0.3, 0.3, 0.32))
+			c.draw_rect(Rect2(13, 16, 22, 4), Color(0.05, 0.04, 0.03))
+			c.draw_arc(Vector2(24, 16), 12, PI, TAU, 12, Color(0.3, 0.3, 0.32), 2)
 		"storage", "ammo_depot", "ammo_box":
 			var wd := Color(0.6, 0.42, 0.22)
 			c.draw_rect(Rect2(6, 14, 36, 28), wd)

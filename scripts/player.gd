@@ -532,6 +532,8 @@ func _place() -> void:
 			Game.notify("%s gibt es nur einmal – auf seinem festen Platz im Lager." % Game.BLUEPRINTS[ghost_id].name.get_slice(" (", 0) if world.plot_built(ghost_id) else "Das gehört auf seinen festen Platz im Lager (markiert am Boden).")
 		elif ghost.visible and ghost_id == "ammo_box":
 			Game.notify("Munitionskisten nur direkt neben ein Geschütz stellen.")
+		elif ghost.visible and ghost_id == "pitch_bucket":
+			Game.notify("Pecheimer nur direkt neben eine Pechnase stellen.")
 		elif ghost.visible and world.in_safe_zone(ghost_cell):
 			Game.notify("Schutzzone am Lager: hier darf nichts gebaut werden.")
 		return
@@ -575,10 +577,10 @@ func _update_ghost() -> void:
 		if Vector2(p.x - world.structure_center(ghost_id, pc).x, p.z - world.structure_center(ghost_id, pc).z).length() < 3.5:
 			ghost_cell = pc
 		ghost.position = world.structure_center(ghost_id, ghost_cell)
-	elif ghost_id == "ammo_box":
+	elif ghost_id == "ammo_box" or ghost_id == "pitch_bucket":
 		ghost_cell = world.snap_down(ghost_cell)
 		ghost.position = Vector3(ghost_cell) + Vector3(0.5, 0, 0.5)
-		var t = world.turret_next_to(ghost_cell)
+		var t = world.turret_next_to(ghost_cell) if ghost_id == "ammo_box" else world.nose_next_to(ghost_cell)
 		if t:
 			var d: Vector3 = t.global_position - ghost.position
 			ghost.rotation.y = atan2(d.x, d.z)

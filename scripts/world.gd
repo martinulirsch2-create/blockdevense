@@ -163,7 +163,7 @@ var rng := RandomNumberGenerator.new()
 var fire_light: OmniLight3D
 var player
 var t := 0.0
-const DAY_LENGTH := 1200.0   # Sekunden für einen ganzen Tag (24 Stunden)
+const DAY_LENGTH := 900.0   # Sekunden für einen ganzen Tag (24 Stunden)
 var hour := 8.0
 var day_count := 1
 var is_night := false
@@ -567,6 +567,8 @@ func _advance_time(delta: float) -> void:
 	if before < 6.0 and hour >= 6.0:
 		day_count += 1
 		Game.announce("Tag %d bricht an" % day_count)
+		if day_count >= 2 and not has_node("Haendler") and not game_over:
+			_spawn_merchant()
 		if not game_over and Game.has_axe and get_tree().current_scene == self:
 			save_game(true)   # Morgens wird automatisch gespeichert (nicht in Tests)
 	_update_daylight()
@@ -875,7 +877,7 @@ func route(from: Vector3, to: Vector3) -> Vector3:
 ## bis 3 hinab, Mauern nur über Leitern. Bäume, Felsen, Geschütze usw. sind Hindernisse.
 const NAV_BLOCK := -9999
 const WALK_TOP := ["rampart", "stone_wall", "stone_block", "wood_block", "dirt_block"]
-const NAV_PASS := ["gate", "spikes", "torch", "pit_trap", "ladder", "storage", "ammo_box"]
+const NAV_PASS := ["gate", "spikes", "torch", "pit_trap", "ladder", "storage", "ammo_box", "pitch_bucket"]
 var nav_cache := {}    # Vector2i -> Standhöhe (oder NAV_BLOCK)
 var nav_obst := {}     # Vector2i -> true (Bäume, Felsen, Leute)
 var nav_people := {}   # Vector2i -> true: nur Leute (für Gegner kein Hindernis, sie wollen ja zu ihnen)
@@ -2764,7 +2766,7 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
 		var under = structures.get(cell + Vector3i.DOWN)
 		if under != null and is_instance_valid(under) and under.id in WALLS:
 			return false
-	if id in ["palisade", "spikes", "torch", "gate", "pit_trap", "storage", "ladder", "ammo_box"]:
+	if id in ["palisade", "spikes", "torch", "gate", "pit_trap", "storage", "ladder", "ammo_box", "pitch_bucket"]:
 		# braucht festen Boden darunter
 		var below := cell + Vector3i.DOWN
 		if below.y >= h_at(cell.x, cell.z) and not structures.has(below):
@@ -2775,6 +2777,8 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
 		return false   # Leitern nur an Mauern
 	if id == "ammo_box" and turret_next_to(cell) == null:
 		return false   # Munitionskisten nur direkt an einem Geschütz
+	if id == "pitch_bucket" and nose_next_to(cell) == null:
+		return false   # Pecheimer nur direkt an einer Pechnase
 	return true
 
 
@@ -2855,6 +2859,15 @@ func turret_next_to(cell: Vector3i) -> Node:
 	return null
 
 
+## Pechnase direkt neben dieser Zelle (für den Pecheimer), sonst null.
+func nose_next_to(cell: Vector3i) -> Node:
+	for d in PAL_DIRS:
+		var n = structures.get(cell + d)
+		if n != null and is_instance_valid(n) and n.id == "pitch_nose":
+			return n
+	return null
+
+
 ## Zelle bis auf festen Boden absenken (Leitern, Munitionskisten).
 func snap_down(cell: Vector3i) -> Vector3i:
 	var c := cell
@@ -2863,7 +2876,7 @@ func snap_down(cell: Vector3i) -> Vector3i:
 	return c
 
 
-const STORE_SLOTS := {"storage": 9, "ammo_depot": 18, "ammo_box": 4, "food_storage": 12}
+const STORE_SLOTS := {"storage": 9, "ammo_depot": 18, "ammo_box": 4, "food_storage": 12, "pitch_bucket": 2}
 const STORAGE_LEVELS := [9, 18, 27]   # Plätze je Ausbaustufe des Werkstofflagers
 const STORAGE_UPGRADE := [{"wood": 16, "stone": 6}, {"wood": 24, "stone": 12, "iron": 4}]
 const AMMO_ITEMS := ["arrow", "stone_ball"]
@@ -2933,6 +2946,9 @@ func refresh_store(s: Node) -> void:
 			for i in n:
 				var kind: String = kinds[i % kinds.size()]
 				parts.append_array(_pile(kind, Vector3(-0.22 + (i % 2) * 0.44, 0.11 + (i / 2 % 2) * 0.52 + (i / 4) * 0.0, -0.05), 0.75))
+		"pitch_bucket":
+			if f > 0.0:
+				parts.append(_part_cyl(0.24, 0.24, 0.02, Color(0.03, 0.025, 0.02), Vector3(0, 0.08 + 0.4 * f, 0)))
 		"ammo_box":
 			var n := ceili(f * 4.0) if f > 0.0 else 0
 			for i in n:
@@ -3102,6 +3118,14 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			var glow := _part_box(Vector3(0.36, 0.1, 0.03), Color(0.9, 0.4, 0.1), Vector3(0, 0.3, 0.48))
 			glow.name = "Glow"
 			root.add_child(glow)
+		"pitch_bucket":
+			# Holzbottich mit Eisenreifen und Henkel; das Pech darin steigt mit dem Füllstand
+			root.add_child(_part_cyl(0.27, 0.23, 0.5, col, Vector3(0, 0.25, 0)))
+			for y in [0.1, 0.4]:
+				root.add_child(_part_cyl(0.275 - (0.4 - y) * 0.08, 0.275 - (0.4 - y) * 0.08, 0.05, Color(0.25, 0.25, 0.27), Vector3(0, y, 0)))
+			for sx in [-0.27, 0.27]:
+				root.add_child(_part_box(Vector3(0.04, 0.14, 0.04), Color(0.25, 0.25, 0.27), Vector3(sx, 0.55, 0)))
+			root.add_child(_part_box(Vector3(0.58, 0.035, 0.035), Color(0.25, 0.25, 0.27), Vector3(0, 0.63, 0)))
 		"ammo_box":
 			# offene Kiste
 			root.add_child(_part_box(Vector3(0.7, 0.06, 0.6), col.darkened(0.2), Vector3(0, 0.03, 0)))
@@ -3375,6 +3399,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 			box.size = Vector3(2, 1.3, 2)
 		"ammo_box":
 			box.size = Vector3(0.75, 0.5, 0.65)
+		"pitch_bucket":
+			box.size = Vector3(0.6, 0.55, 0.6)
 		"food_storage":
 			box.size = Vector3(1, 1.6, 0.6)
 		"well":
@@ -3447,12 +3473,19 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		s.add_child(light)
 	if id in STORE_SLOTS:
 		s.inv = Inv.new(STORE_SLOTS[id])
-		s.add_to_group({"storage": "storages", "ammo_depot": "ammo_depots", "ammo_box": "ammo_boxes", "food_storage": "food_storages"}[id])
+		s.add_to_group({"storage": "storages", "ammo_depot": "ammo_depots", "ammo_box": "ammo_boxes", "food_storage": "food_storages", "pitch_bucket": "pitch_buckets"}[id])
 		if id == "food_storage":
 			s.inv.allowed = Game.FOOD_ITEMS
+		elif id == "pitch_bucket":
+			s.inv.allowed = ["pitch"]
 		elif id != "storage":
 			s.inv.allowed = AMMO_ITEMS
 		s.inv.changed.connect(refresh_store.bind(s))
+	if id == "pitch_bucket":
+		var nz := nose_next_to(cell)
+		if nz:
+			var dn: Vector3 = nz.global_position - s.position
+			s.rotation.y = atan2(dn.x, dn.z)
 	if id == "ammo_box":
 		var t := turret_next_to(cell)
 		if t:
@@ -3801,37 +3834,60 @@ func _update_waves(delta: float) -> void:
 
 
 ## Gegner der Welle n: die Zusammensetzung wächst mit jeder Welle.
+## Die ersten fünf Wellen sind fest geplant (steigen spürbar an), die fünfte ist der
+## Häuptling mit großem Heer. Danach wächst die Welle nach Formel weiter.
+const WAVE_PLAN := [
+	{"orc": 5, "rat": 2, "orc_archer": 1},
+	{"orc": 5, "rat": 2, "wolf": 4, "skeleton": 2, "orc_archer": 2, "cultist": 1},
+	{"orc": 6, "dwarf": 2, "skeleton": 3, "spider": 2, "orc_archer": 2, "cultist": 2, "wolf": 3, "ram": 1},
+	{"orc": 7, "dwarf": 3, "skeleton": 3, "spider": 2, "orc_archer": 3, "cultist": 2, "wolf": 4, "wraith": 2, "troll": 1, "ram": 1},
+	{"orc": 10, "dwarf": 4, "skeleton": 4, "spider": 3, "orc_archer": 4, "cultist": 3, "wolf": 6, "wraith": 2, "troll": 2, "ram": 2, "chief": 1},
+]
+## Verstärkung, die bei Häuptlingswellen nachrückt (aus einer anderen Richtung).
+const REINFORCE := {"wolf": 4, "orc_archer": 3, "troll": 1, "ram": 1, "cultist": 2}
+const REINFORCE_DELAY := 50.0
+
+
 func _wave_kinds(n: int) -> Array:
 	var kinds := []
-	# langsam: Welle 1 = 4 Orks + 1 Ratte, Skelette ab 2, Kultisten ab 2, Zwerge ab 3
-	for i in 3 + n:
+	if n <= WAVE_PLAN.size():
+		for k in WAVE_PLAN[n - 1]:
+			for i in WAVE_PLAN[n - 1][k]:
+				kinds.append(k)
+		return kinds
+	for i in 5 + n:
 		kinds.append("orc")
 	for i in 1 + int(n / 2.0):
 		kinds.append("rat")
 	for i in maxi(0, n - 2):
 		kinds.append("dwarf")
-	for i in int(n / 2.0):
+	for i in int(n / 2.0) + 1:
 		kinds.append("skeleton")
-	for i in int((n + 1) / 3.0):
+	for i in int((n + 1) / 2.0):
 		kinds.append("cultist")
-	for i in int(n / 2.0):               # Ork-Bogenschützen ab Welle 2
+	for i in int(n / 2.0) + 1:
 		kinds.append("orc_archer")
-	for i in 2 * int(n / 2.0):           # Wolfsrudel ab Welle 2
+	for i in n:
 		kinds.append("wolf")
-	for i in int((n - 1) / 2.0):         # Spinnen ab Welle 3
+	for i in int((n - 1) / 2.0):
 		kinds.append("spider")
-	for i in int((n - 1) / 3.0):         # Schattengeister ab Welle 4
+	for i in int((n - 1) / 3.0):
 		kinds.append("wraith")
-	for i in int((n - 2) / 2.0):         # Höhlentrolle ab Welle 4
+	for i in int((n - 2) / 2.0):
 		kinds.append("troll")
-	for i in int((n - 1) / 2.0):         # Rammböcke ab Welle 3: gehen auf Tore und Mauern
+	for i in int((n - 1) / 2.0):
 		kinds.append("ram")
 	if n % 5 == 0:   # alle 5 Wellen führt ein Ork-Häuptling an
 		kinds.append("chief")
-	elif n > 5:   # später hat jede Welle einen Schwerpunkt: ein paar mehr von einer Art
+	else:   # später hat jede Welle einen Schwerpunkt: ein paar mehr von einer Art
 		for i in 2 + int(n / 4.0):
 			kinds.append(_wave_focus(n))
 	return kinds
+
+
+## Gegner späterer Wellen werden zäher (ab Welle 6 je Welle +8 % Leben).
+func wave_hp_mult(n: int) -> float:
+	return 1.0 + 0.08 * maxi(0, n - 5)
 
 
 ## Schwerpunkt-Gegner ab Welle 6 (reihum, damit die Wellen verschieden sind).
@@ -3872,9 +3928,34 @@ Ein ORK-HÄUPTLING führt sie an!" if boss else ""])
 	Game.wave_dir = Vector3.INF
 	for kind in kinds:
 		var pos := _edge_pos(a0 + rng.randf_range(-0.7, 0.7))
-		var e = _spawn_enemy(kind, pos)
-		e.killed.connect(_on_wave_enemy_killed)
-		wave_alive += 1
+		_wave_spawn(kind, pos)
+	if boss:   # Häuptlingswelle: Verstärkung fällt später von der Seite ein
+		var a1 := a0 + (PI * 0.6 if rng.randf() < 0.5 else -PI * 0.6)
+		var n := 0
+		for k in REINFORCE:
+			n += REINFORCE[k]
+		wave_alive += n   # schon mitzählen, damit die Welle nicht vorher als besiegt gilt
+		var w := wave
+		get_tree().create_timer(REINFORCE_DELAY).timeout.connect(func():
+			if game_over or wave != w:
+				return
+			var deg := fposmod(rad_to_deg(atan2(cos(a1), -sin(a1))), 360.0)
+			Game.announce("Verstärkung! Wölfe, Trolle und ein Rammbock\nfallen aus dem %s ein!" % DIR_NAMES[int(round(deg / 45.0)) % 8])
+			Sfx.ui("horn", 0.0)
+			for k in REINFORCE:
+				for i in REINFORCE[k]:
+					wave_alive -= 1
+					_wave_spawn(k, _edge_pos(a1 + rng.randf_range(-0.4, 0.4))))
+
+
+func _wave_spawn(kind: String, pos: Vector3) -> void:
+	var e = _spawn_enemy(kind, pos)
+	var m := wave_hp_mult(wave)
+	if m > 1.0:
+		e.hp *= m
+		e.set_meta("max_hp", e.hp)
+	e.killed.connect(_on_wave_enemy_killed)
+	wave_alive += 1
 
 
 ## Richtung der nächsten Welle (einmal ausgewürfelt, damit der Wachturm sie vorher kennt).
@@ -3912,7 +3993,7 @@ Die %s kommt um Mitternacht aus dem %s." % [wave_name(wave + 1), dn])
 func _on_wave_enemy_killed(_e: Node) -> void:
 	wave_alive -= 1
 	if wave_alive <= 0 and not game_over:
-		var gold := 20 + wave * 10
+		var gold := 25 + wave * 15
 		Game.add_money(gold)
 		Game.waves_done = maxi(Game.waves_done, wave)
 		Sfx.ui("victory", -3.0)

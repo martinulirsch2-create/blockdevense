@@ -206,9 +206,57 @@ func armor_value() -> float:
 
 
 ## Gegner greifen Arbeiter an (Schützen auf Geschützen besonders oft).
+var fleeing := false
+var fighting := false
+var threat_t := 0.0   # > 0: kurz nach einem Treffer, achtet weiter auf Gegner
+
+
+## Gegner in der Nähe: mit Waffe stellt er sich zum Kampf, ohne Waffe rennt er weg.
+## Gibt true zurück, solange er damit beschäftigt ist.
+func _defend(delta: float) -> bool:
+	threat_t -= delta
+	var r := 11.0 if threat_t > 0.0 else 6.0
+	var foe: Node3D = null
+	var fd := r
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.hp <= 0 or absf(e.global_position.y - global_position.y) > 4.0:
+			continue
+		var d := global_position.distance_to(e.global_position)
+		if d < fd:
+			fd = d
+			foe = e
+	if foe == null:
+		fleeing = false
+		fighting = false
+		return false
+	if gear.weapon != "":
+		fleeing = false
+		fighting = true
+		if _flat(foe.global_position) > 1.6:
+			_go(foe.global_position, 1.5, delta)
+		rotation.y = lerp_angle(rotation.y, atan2(foe.global_position.x - global_position.x, foe.global_position.z - global_position.z), 10 * delta)
+		return true
+	fighting = false
+	if not fleeing:
+		fleeing = true
+		Game.notify("%s hat keine Waffe und flieht!" % worker_name)
+	var world := get_parent()
+	var camp := Vector3(0, world.CAMP_H, 0)
+	var away: Vector3 = global_position - foe.global_position
+	away.y = 0.0
+	var goal: Vector3
+	if camp.distance_to(foe.global_position) > camp.distance_to(global_position) + 2.0 and _flat(camp) > 4.0:
+		goal = camp   # Gegner steht nicht zwischen ihm und dem Lager: heim
+	else:
+		goal = global_position + away.normalized() * 9.0
+	_go(goal, 1.0, delta, 3.0)
+	return true
+
+
 func take_damage(amount: float) -> void:
 	if hp <= 0:
 		return
+	threat_t = 5.0
 	amount *= 1.0 - armor_value()   # Rüstung schützt
 	hp -= amount
 	_update_label()
@@ -255,6 +303,10 @@ func interact(p: Node) -> void:
 func activity() -> String:
 	if hp <= 0:
 		return "gefallen"
+	if fleeing:
+		return "flieht vor Gegnern!"
+	if fighting:
+		return "kämpft!"
 	if not errand.is_empty():
 		if errand.get("kind") == "eat":
 			return "geht essen"
@@ -413,6 +465,11 @@ func _physics_process(delta: float) -> void:
 		pose.aim = 0.0
 	var world := get_parent()
 	moving = false
+	if _defend(delta):
+		move_and_slide()
+		AnimUtil.loop(anim, "walk" if moving else "idle", (1.0 + stats.speed * 0.05) * (1.3 if fleeing else 1.0))
+		_update_pose(delta, moving)
+		return
 	if errand.is_empty() and job != "" and not delivering:
 		_want_food()
 	if errand.get("kind") == "eat":
@@ -461,6 +518,8 @@ func _physics_process(delta: float) -> void:
 			if target and not delivering:
 				ignore[target.get_instance_id()] = clock + 60.0
 				_drop_target()
+			elif delivering and _drop_store():   # Ablage unerreichbar: eine Weile meiden
+				ignore[_drop_store().get_instance_id()] = clock + 120.0
 			elif not errand.is_empty():
 				errand = {}
 	else:
@@ -540,6 +599,14 @@ func _food_store() -> Node3D:
 
 ## Wohin er seine Last bringt: Angler und Koch ins Lebensmittellager, sonst ins Werkstofflager.
 func _drop_store() -> Node3D:
+	if job == "pitch" and carry.has("pitch"):   # Pech zuerst in Pecheimer an den Pechnasen
+		var best: Node3D = null
+		for b in get_tree().get_nodes_in_group("pitch_buckets"):
+			if b.inv.room("pitch") > 0 and ignore.get(b.get_instance_id(), 0.0) <= clock:
+				if best == null or b.global_position.distance_to(global_position) < best.global_position.distance_to(global_position):
+					best = b
+		if best:
+			return best
 	var fs := _food_store()
 	if fs and job in ["fish", "cook", "farm"] and carry.keys().all(func(k): return fs.inv.accepts(k)):
 		return fs   # Essen ins Lebensmittellager

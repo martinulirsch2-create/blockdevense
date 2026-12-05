@@ -128,7 +128,7 @@ Knechte · Mägde · Baupläne"
 	cs.position = Vector3(0, 0.95, 0.1)
 	add_child(cs)
 	for i in OFFER_COUNT:
-		offers.append(make_offer())
+		offers.append(make_offer(i == 0))   # immer ein günstiger Lehrling dabei
 
 
 func _process(delta: float) -> void:
@@ -144,23 +144,25 @@ func restock() -> void:
 	restock_t = RESTOCK_TIME
 	offers.clear()
 	for i in OFFER_COUNT:
-		offers.append(make_offer())
+		offers.append(make_offer(i == 0))   # immer ein günstiger Lehrling dabei
 	if is_instance_valid(hud) and hud.shop_panel and hud.shop_panel.visible and hud.shop_merchant == self:
 		hud._refresh_shop()
 	Game.notify("Der Sklavenhändler hat neue Arbeiter im Angebot")
 
 
 ## Ein Arbeiter-Angebot mit zufälligen Werten (1-10), einer Stärke und Preis.
-func make_offer() -> Dictionary:
+## cheap: ein Lehrling mit schwachen Werten (günstig, damit der erste Arbeiter früh drin ist).
+func make_offer(cheap := false) -> Dictionary:
 	var stats := {}
 	for k in STAT_KEYS:
-		stats[k] = randi_range(1, 6)
+		stats[k] = randi_range(1, 3) if cheap else randi_range(1, 6)
 	var best: String = STAT_KEYS[randi() % STAT_KEYS.size()]
-	stats[best] = mini(10, stats[best] + randi_range(3, 5))
+	stats[best] = mini(10, stats[best] + (randi_range(2, 3) if cheap else randi_range(3, 5)))
 	var total := 0
 	for k in stats:
 		total += stats[k]
-	return {"name": _free_name(), "stats": stats, "price": 10 + total * 2 + stats[best] * 2}
+	# ca. 45-55 Gold für Lehrlinge, 65-100 für gewöhnliche, gute Spezialisten mehr
+	return {"name": _free_name(), "stats": stats, "price": 20 + total + stats[best] * 3}
 
 
 ## Ein Name, den kein Arbeiter und kein anderes Angebot trägt.
@@ -187,7 +189,7 @@ func interact(p: Node) -> void:
 
 
 ## Baupläne für Geschütze, die man noch nicht hat.
-const PLANS := {"crossbow_tower": 120, "catapult": 180, "cannon": 260}
+const PLANS := {"crossbow_tower": 150, "catapult": 220, "cannon": 320}
 
 
 func plan_offers() -> Array:

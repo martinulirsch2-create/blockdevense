@@ -74,7 +74,8 @@ func get_prompt() -> String:
 	if id == "water_barrel":
 		return "[E] Trinken (Fass: %d/%d)" % [get_meta("water", 0), BARREL_MAX]
 	if id == "pitch_nose":
-		return "[E] Pech einfüllen  (Pechnase: %d/%d)" % [get_meta("pitch", 0), NOSE_MAX]
+		var b := _pitch_bucket()
+		return "[E] Pech einfüllen  (Pechnase: %d/%d%s)" % [get_meta("pitch", 0), NOSE_MAX, ("  · Eimer: %d" % b.inv.count("pitch")) if b else ""]
 	if id == "workbench":
 		return "[E] Werkbank benutzen" + ("  (beschädigt %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
 	if hp >= max_hp - 0.5:
@@ -135,6 +136,10 @@ var pour_cd := 0.0
 ## Pechnase: steht ein Gegner darunter oder nah davor, wird brennendes Pech gegossen.
 func _update_pitch_nose(delta: float) -> void:
 	pour_cd -= delta
+	if get_meta("pitch", 0) <= 0:   # leer: aus dem angedockten Pecheimer nachfüllen
+		var b := _pitch_bucket()
+		if b and b.inv.take("pitch", 1) > 0:
+			set_meta("pitch", 1)
 	if pour_cd > 0.0 or get_meta("pitch", 0) <= 0:
 		return
 	pour_cd = 0.3
@@ -150,6 +155,14 @@ func _update_pitch_nose(delta: float) -> void:
 			best = e
 	if best:
 		_pour(best)
+
+
+## Angedockter Pecheimer (steht direkt daneben), sonst null.
+func _pitch_bucket() -> Node:
+	for b in get_tree().get_nodes_in_group("pitch_buckets"):
+		if b.global_position.distance_to(global_position) < 1.6 and b.inv:
+			return b
+	return null
 
 
 func _pour(e: Node3D) -> void:

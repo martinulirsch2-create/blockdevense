@@ -359,7 +359,11 @@ func _physics_process(delta: float) -> void:
 		_loop("walk", walk_speed / 2.6)
 	else:
 		_loop("idle")
-	if global_position.y < -20:
+	if global_position.y < -20:   # aus der Welt gefallen: zählt als besiegt (sonst endet die Welle nie)
+		set_physics_process(false)
+		if hp > 0:
+			hp = 0.0
+			killed.emit(self)
 		queue_free()
 
 
@@ -513,6 +517,8 @@ func _shatter() -> void:
 		get_tree().create_timer(40.0).timeout.connect(piece.queue_free)
 
 
+## Kopfgeld: so viel Gold bringt ein besiegter Gegner.
+const BOUNTY := {"rat": 1, "wolf": 2, "orc": 2, "orc_archer": 3, "skeleton": 3, "cultist": 3, "spider": 3, "dwarf": 4, "wraith": 5, "ram": 6, "troll": 10, "chief": 60}
 const VOICE := {"orc": "grunt", "orc_archer": "grunt", "dwarf": "grunt", "chief": "roar", "troll": "roar", "wolf": "growl", "spider": "hiss", "rat": "squeak", "wraith": "whisper", "skeleton": "bones"}
 
 
@@ -592,6 +598,7 @@ func take_damage(amount: float) -> void:
 	if hp <= 0:
 		set_physics_process(false)
 		collision_layer = 0
+		Game.add_money(BOUNTY.get(kind, 2))
 		if kind == "skeleton":
 			Sfx.play("bones", global_position + Vector3.UP, 0.0)
 		elif kind in ["wolf", "rat", "spider", "wraith"]:
