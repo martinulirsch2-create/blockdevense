@@ -15,7 +15,11 @@ var wait := 0.0
 var flee_t := 0.0
 var flee_from := Vector3.ZERO
 var body: Node3D
-var hop := 0.0
+var anim: AnimationPlayer
+var grazing := false
+
+const AnimUtil := preload("res://scripts/anim_util.gd")
+const MODELS := {"deer": "res://assets/models/deer.glb", "rabbit": "res://assets/models/hare.glb"}
 
 
 func setup(k: String) -> void:
@@ -27,50 +31,16 @@ func _ready() -> void:
 	add_to_group("animals")
 	collision_layer = 4      # Pfeile und Schläge treffen es
 	collision_mask = 1
-	body = Node3D.new()
-	add_child(body)
 	var cs := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	if kind == "deer":
-		var fur := Color(0.55, 0.38, 0.22)
-		body.add_child(_box(Vector3(0.38, 0.4, 0.9), fur, Vector3(0, 0.85, 0)))
-		body.add_child(_box(Vector3(0.2, 0.42, 0.2), fur, Vector3(0, 1.15, 0.45)))   # Hals
-		body.add_child(_box(Vector3(0.2, 0.2, 0.32), fur.lightened(0.05), Vector3(0, 1.38, 0.58)))   # Kopf
-		body.add_child(_box(Vector3(0.12, 0.08, 0.1), Color(0.12, 0.08, 0.05), Vector3(0, 1.36, 0.76)))   # Nase
-		body.add_child(_box(Vector3(0.16, 0.12, 0.08), Color(0.95, 0.92, 0.85), Vector3(0, 0.95, -0.47)))   # Spiegel
-		for sx in [-0.1, 0.1]:   # Geweih
-			body.add_child(_box(Vector3(0.03, 0.3, 0.03), Color(0.85, 0.8, 0.65), Vector3(sx, 1.62, 0.52)))
-			body.add_child(_box(Vector3(0.03, 0.03, 0.14), Color(0.85, 0.8, 0.65), Vector3(sx * 1.3, 1.7, 0.56)))
-		for lx in [-0.13, 0.13]:
-			for lz in [-0.33, 0.33]:
-				var leg := _box(Vector3(0.08, 0.65, 0.08), fur.darkened(0.2), Vector3(lx, 0.33, lz))
-				leg.name = "Leg"
-				body.add_child(leg)
-		box.size = Vector3(0.45, 1.4, 1.0)
-	else:
-		var fur := Color(0.6, 0.55, 0.48)
-		body.add_child(_box(Vector3(0.26, 0.24, 0.4), fur, Vector3(0, 0.18, 0)))
-		body.add_child(_box(Vector3(0.18, 0.18, 0.18), fur, Vector3(0, 0.3, 0.22)))
-		for sx in [-0.05, 0.05]:
-			body.add_child(_box(Vector3(0.05, 0.22, 0.04), fur.lightened(0.1), Vector3(sx, 0.48, 0.2)))
-		body.add_child(_box(Vector3(0.1, 0.1, 0.08), Color(0.95, 0.95, 0.95), Vector3(0, 0.22, -0.22)))
-		box.size = Vector3(0.3, 0.45, 0.5)
+	body = load(MODELS[kind]).instantiate()   # Modell schaut nach +Z, wie die Gegner
+	add_child(body)
+	anim = AnimUtil.setup(body)
+	box.size = Vector3(0.45, 1.4, 1.0) if kind == "deer" else Vector3(0.22, 0.4, 0.45)
 	cs.shape = box
 	cs.position.y = box.size.y / 2
 	add_child(cs)
 	goal = global_position
-
-
-func _box(size: Vector3, col: Color, pos: Vector3) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = size
-	var m := StandardMaterial3D.new()
-	m.albedo_color = col
-	bm.material = m
-	mi.mesh = bm
-	mi.position = pos
-	return mi
 
 
 func _physics_process(delta: float) -> void:
@@ -91,6 +61,7 @@ func _physics_process(delta: float) -> void:
 		wait -= delta
 		if wait <= 0.0 and Vector2(goal.x - global_position.x, goal.z - global_position.z).length() < 0.5:
 			wait = randf_range(2.0, 6.0)
+			grazing = kind == "deer" and randf() < 0.6   # Rehe grasen beim Warten oft
 			var a := randf() * TAU
 			goal = global_position + Vector3(cos(a), 0, sin(a)) * randf_range(3.0, 8.0)
 		if wait <= 0.0:
@@ -101,8 +72,8 @@ func _physics_process(delta: float) -> void:
 		velocity.x = dir.x * spd
 		velocity.z = dir.z * spd
 		rotation.y = lerp_angle(rotation.y, atan2(dir.x, dir.z), 8 * delta)
-		if is_on_floor() and (is_on_wall() or kind == "rabbit"):
-			velocity.y = 6.0 if kind == "rabbit" else 7.5   # Hase hoppelt, Reh springt über Stufen
+		if is_on_floor() and is_on_wall():
+			velocity.y = 6.0 if kind == "rabbit" else 7.5   # über Stufen springen
 	else:
 		velocity.x = 0
 		velocity.z = 0
@@ -113,13 +84,25 @@ func _physics_process(delta: float) -> void:
 		velocity.z = -velocity.z
 		goal = global_position
 	move_and_slide()
-	hop += delta * spd * 3.0
-	if kind == "deer":
-		for c in body.get_children():
-			if c.name.begins_with("Leg"):
-				c.rotation.x = sin(hop + c.position.z * 5.0) * 0.4 * minf(1.0, Vector2(velocity.x, velocity.z).length())
+	_animate()
 	if global_position.y < -30:
 		queue_free()
+
+
+## Passende Animation zur Bewegung: Stehen/Grasen, Gehen, Rennen (Hase: hoppeln).
+func _animate() -> void:
+	var v := Vector2(velocity.x, velocity.z).length()
+	if kind == "rabbit":
+		if v > 0.2:
+			AnimUtil.loop(anim, "hop", clampf(v / 4.0, 0.7, 1.9))
+		else:
+			AnimUtil.loop(anim, "idle")
+	elif v > 3.0:
+		AnimUtil.loop(anim, "run", v / 6.5)
+	elif v > 0.2:
+		AnimUtil.loop(anim, "walk", v / 1.4)
+	else:
+		AnimUtil.loop(anim, "graze" if grazing else "idle")
 
 
 func take_damage(amount: float, _from := Vector3.INF) -> void:
@@ -142,8 +125,8 @@ func take_damage(amount: float, _from := Vector3.INF) -> void:
 	set_physics_process(false)
 	collision_layer = 0
 	remove_from_group("animals")
+	AnimUtil.once(anim, "death")
 	var tw := create_tween()
-	tw.tween_property(self, "rotation:z", PI / 2, 0.35)
-	tw.tween_interval(1.5)
+	tw.tween_interval(3.0)
 	tw.tween_property(self, "scale", Vector3.ONE * 0.01, 0.4)
 	tw.tween_callback(queue_free)

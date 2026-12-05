@@ -189,7 +189,8 @@ def export(name, file):
     body.select_set(True)
     bpy.context.view_layer.objects.active = rig
     bpy.ops.export_scene.gltf(filepath=MODEL_DIR + file, export_format='GLB', use_selection=True,
-                              export_animation_mode='NLA_TRACKS', export_apply=False, export_yup=True)
+                              export_animation_mode='NLA_TRACKS', export_apply=False, export_yup=True,
+                              use_active_scene=True)   # nur die aktuelle Szene, nicht Figuren aus anderen
     rig.location = old
 
 

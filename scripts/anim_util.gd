@@ -1,7 +1,7 @@
 extends RefCounted
 ## Hilfsfunktionen für die Animationen der Figuren-Modelle (aus Blender).
 
-const LOOPING := ["idle", "walk"]
+const LOOPING := ["idle", "walk", "run", "graze", "hop"]
 
 
 static func setup(model: Node) -> AnimationPlayer:
