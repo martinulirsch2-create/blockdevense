@@ -203,9 +203,14 @@ def sfx():
         x = mix(click(0.08, 2000, 9000, 0.012), sum(sine(f * k, 0.4) * env(int(0.4 * SR), 0.0005, 0.06 + j * 0.02) * 0.25
                                                    for j, f in enumerate([1800, 2650, 3900])), thump(180, 0.15, 0.03) * 0.5)
         save("mine_%d" % i, x, rev=(0.5, 0.15))
-    for i in range(3):   # Treffer auf Körper
-        x = mix(thump(85 + 15 * i, 0.25, 0.05), shaped(noise(0.15), 200, 1200) * env(int(0.15 * SR), 0.001, 0.025) * 0.7)
-        save("hit_%d" % i, x, peak=0.75)
+    for i in range(3):   # Treffer: trockenes, kurzes Klatschen/Knacken (kein tiefer Sinus-"Pups")
+        noise(0.15)   # alte Zufallsfolge verbrauchen, damit die übrigen Sounds gleich bleiben
+        n = int(0.16 * SR)
+        k = 1 + 0.12 * (i - 1)
+        snap = shaped(r2.standard_normal(n), 900 * k, 6500) * env(n, 0.0003, 0.006)
+        body = shaped(r2.standard_normal(n), 300 * k, 1600, tilt=-1) * env(n, 0.0006, 0.022) * 0.9
+        low = shaped(r2.standard_normal(n), 120, 380) * env(n, 0.001, 0.018) * 0.6
+        save("hit_%d" % i, mix(snap, body, low, crackle(0.12, 200, 1500, 5000, 0.015) * 0.4), peak=0.6)
     for i in range(2):   # Treffer auf Holzbau
         x = mix(thump(110 + 20 * i, 0.35, 0.07), shaped(noise(0.3), 300, 2500) * env(int(0.3 * SR), 0.001, 0.05) * 0.6)
         save("hit_wood_%d" % i, x, rev=(0.5, 0.2))

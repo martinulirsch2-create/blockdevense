@@ -20,7 +20,7 @@ var music: Array[AudioStreamPlayer] = []
 var amb: Array[AudioStreamPlayer] = []
 var cur_music := 0
 var mood := ""
-var volumes := {"Music": 1.0, "SFX": 1.0, "Ambience": 1.0}
+var volumes := {"Music": 0.5, "SFX": 0.5, "Ambience": 0.5}   # Standard: alles auf 50 %
 
 
 func _ready() -> void:
@@ -204,14 +204,16 @@ func set_volume(bus: String, v: float) -> void:
 	var c := ConfigFile.new()
 	for b in volumes:
 		c.set_value("audio", b, volumes[b])
+	c.set_value("audio", "version", 2)
 	c.save(CFG)
 
 
 func _load_cfg() -> void:
 	var c := ConfigFile.new()
 	c.load(CFG)
+	var old: bool = int(c.get_value("audio", "version", 1)) < 2   # alte Einstellungen: neuer Standard 50 %
 	for b in BUSES:
-		volumes[b] = float(c.get_value("audio", b, 1.0))
+		volumes[b] = 0.5 if old else float(c.get_value("audio", b, 0.5))
 		var i := AudioServer.get_bus_index(b)
 		AudioServer.set_bus_volume_db(i, BUSES[b] + linear_to_db(maxf(volumes[b], 0.0001)))
 		AudioServer.set_bus_mute(i, volumes[b] <= 0.001)

@@ -48,6 +48,7 @@ var label: Label3D
 var player: Node3D
 ## Wächter: bleiben bei home, bis der Spieler näher als aggro_range kommt.
 var guard := false
+var sentry := false   # Schütze auf Turm/Mauer: bleibt auf seinem Posten
 var home := Vector3.ZERO
 var aggro_range := 14.0
 const WANDER_RADIUS := 6.5   # Ruine ist 9x9: Wächter bleiben drin oder knapp davor
@@ -265,6 +266,8 @@ func _pick_target() -> Node3D:
 
 
 func _physics_process(delta: float) -> void:
+	if guard and not alerted and is_instance_valid(player) and global_position.distance_squared_to(player.global_position) > 4900.0:
+		return   # Wächter weit weg und unbemerkt: ruhen (spart Rechenzeit bei vielen Burg-/Lagerwachen)
 	attack_cd -= delta
 	provoked -= delta
 	slowed -= delta
@@ -282,7 +285,12 @@ func _physics_process(delta: float) -> void:
 	var ranged: bool = STATS[kind].get("ranged", false)
 	if ranged and target:
 		reach = STATS[kind].get("range", CAST_RANGE) - 2.0   # Abstand halten und zaubern/schießen
-	if guard and target == null:
+	if sentry:
+		goal = home
+		reach = 0.6
+		if target and ranged:   # vom Posten aus schießen, nicht herunterlaufen
+			reach = 999.0
+	elif guard and target == null:
 		# Herumwandern: zu zufälligen Punkten in/an der Ruine, dort kurz verweilen
 		goal = _wander(delta)
 		walk_speed = speed * 0.45
@@ -290,7 +298,7 @@ func _physics_process(delta: float) -> void:
 	var td := INF   # Abstand zum Ziel (nicht zum nächsten Wegpunkt)
 	if target:
 		td = Vector2(target.global_position.x - global_position.x, target.global_position.z - global_position.z).length()
-	if not (guard and target == null):
+	if not (guard and target == null) and not sentry:
 		var follow := _path_goal(delta, target, reach)
 		if follow != Vector3.INF:   # Wegpunkt um (oder durch) Mauern
 			goal = follow
@@ -323,7 +331,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		velocity.x = 0
 		velocity.z = 0
-		if target and attack_cd <= 0:
+		if target and attack_cd <= 0 and (not sentry or td < STATS[kind].get("range", CAST_RANGE) + 4.0):
 			if ranged:
 				attack_cd = 2.8 if kind == "orc_archer" else 2.2
 				_cast(target)

@@ -25,8 +25,12 @@ func interact(_player: Node) -> void:
 		lines.append("+%d %s" % [loot[id], Game.item_name(id)])
 	for l in lines:
 		Game.notify(l)
-	if blueprint != "" and Game.unlock_blueprint(blueprint):
-		Game.announce("Bauplan gefunden: %s\n(F: Baumenü)" % Game.blueprint_title(blueprint))
+	var found := []
+	for bp in blueprint.split(",", false):   # auch mehrere Baupläne, durch Komma getrennt
+		if Game.unlock_blueprint(bp.strip_edges()):
+			found.append(Game.blueprint_title(bp.strip_edges()))
+	if not found.is_empty():
+		Game.announce("Bauplan gefunden: %s\n(F: Baumenü)" % ", ".join(found))
 	else:
 		Game.announce("Truhe geplündert!")
 	if lid:

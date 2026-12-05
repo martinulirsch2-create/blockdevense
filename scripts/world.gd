@@ -172,7 +172,9 @@ var moon: DirectionalLight3D
 var env: Environment
 var sky_mat: ProceduralSkyMaterial
 var ruins: Array = []
-var caves: Array = []
+var caves: Array = []   # Burgen (hießen früher Kristallhöhlen)
+var camps: Array = []   # Feindlager mit Holzpalisade
+const CAMP_RING := 8.0  # Radius der Palisade
 const PITCH_R := 2.7
 var pitch_spots: Array = []   # Pechquellen: [{"center": Vector2i, "found": bool}]
 ## Höhlen wie in Minecraft: ein rauer, unzerstörbarer Gang, der mit 45° nach unten führt
@@ -189,8 +191,12 @@ var last_reveal := Vector3(INF, 0, INF)
 const MINE_COUNT := 4
 const MINE_ORES := ["stone", "stone", "copper", "iron"]   # was unten in der Halle abgebaut wird
 const MINE_NAMES := {"stone": "Steinhöhle", "copper": "Kupferhöhle", "iron": "Eisenhöhle"}
-const MINE_STEPS := 18    # Gangstücke; jedes geht 1 Block nach vorn und 1 nach unten
-const MINE_HALF := 4      # halbe Hallenbreite
+const MINE_DEPTH := 20.0  # so tief windet sich die Höhlenspirale hinab
+const SPIRAL_R0 := 16.0   # Radius der Spirale am Eingang
+const SPIRAL_R1 := 8.0    # Radius am Ende (vor der Halle)
+const SPIRAL_TURNS := 1.2 # Umdrehungen
+const TUBE_R := 1.5       # Röhre: 3 Blöcke Durchmesser
+const MINE_HALF := 3      # halbe Hallenbreite
 var lakes: Array = []
 var water_mat: StandardMaterial3D
 var structures: Dictionary = {}   # Vector3i -> Bauwerk
@@ -240,6 +246,7 @@ func _ready() -> void:
 	_make_player()
 	_make_ruins()   # nach dem Spieler: Wächter brauchen ihn als Ziel
 	_make_caves()
+	_make_camps()
 	_make_pitch_pits()
 	for i in mines.size():
 		_make_mine(mines[i], i)
@@ -590,30 +597,45 @@ func _plan_ruins() -> void:
 		r.angle = a0 + order[i] * TAU / 3.0 + rng.randf_range(-0.5, 0.5)
 		r.center = Vector2i(roundi(cos(r.angle) * r.r), roundi(sin(r.angle) * r.r))
 	# Höhlen: weit draußen, mit Abstand zu den Ruinen
+	# Burgen: Schatztruhe mit zwei Bauplänen, dazu eine Vorratstruhe
 	var cave_loot := [
-		{"blueprint": "ballista", "loot": {"iron": 8, "gold": 60, "stone": 10}},
-		{"blueprint": "armor", "loot": {"iron": 10, "gold": 80}},
-		{"blueprint": "iron_sword", "loot": {"iron": 12, "gold": 100}},
+		{"blueprint": "ballista,crossbow_tower", "loot": {"iron": 10, "gold": 90, "stone": 30}, "supply": {"wood": 25, "stone": 25, "arrow": 20, "bread": 4}},
+		{"blueprint": "armor,catapult", "loot": {"iron": 14, "gold": 140, "copper_bar": 6}, "supply": {"wood": 30, "stone": 30, "arrow": 25, "cooked_meat": 5}},
+		{"blueprint": "iron_sword,cannon", "loot": {"iron": 20, "gold": 220, "stone": 40}, "supply": {"wood": 35, "stone": 35, "fire_arrow": 15, "cooked_meat": 6}},
 	]
 	for c in cave_loot:
-		var spot := _free_spot(95.0, 175.0, 30.0)
+		var spot := _free_spot(100.0, 172.0, 40.0)
 		c.center = Vector2i(roundi(spot.x), roundi(spot.y))
 		caves.append(c)
+	# je weiter weg, desto stärker die Burg (und desto besser die Beute)
+	var cs: Array = caves.map(func(c): return c.center)
+	cs.sort_custom(func(a, b): return Vector2(a).length() < Vector2(b).length())
+	for i in caves.size():
+		caves[i].center = cs[i]
+	# Feindlager: je weiter draußen, desto mehr und stärkere Gegner
+	var camp_plan := [
+		{"ring": Vector2(60.0, 90.0), "blueprint": "archer_tower", "loot": {"wood": 20, "arrow": 15, "gold": 30, "cooked_meat": 4},
+			"guards": ["orc", "orc", "orc", "orc_archer", "wolf", "wolf", "rat", "rat"]},
+		{"ring": Vector2(85.0, 125.0), "blueprint": "iron_axe", "loot": {"iron": 6, "wood": 20, "gold": 50},
+			"guards": ["orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "cultist"]},
+		{"ring": Vector2(115.0, 155.0), "blueprint": "iron_pickaxe", "loot": {"iron": 8, "stone": 20, "gold": 70},
+			"guards": ["orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "dwarf", "cultist", "troll"]},
+		{"ring": Vector2(140.0, 175.0), "blueprint": "fire_arrows", "loot": {"pitch": 4, "fire_arrow": 10, "iron": 8, "gold": 90},
+			"guards": ["orc", "orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "orc_archer", "wolf", "wolf", "wolf", "cultist", "troll", "troll"]},
+	]
+	for c in camp_plan:
+		var spot := _free_spot(c.ring.x, c.ring.y, 34.0)
+		c.center = Vector2i(roundi(spot.x), roundi(spot.y))
+		camps.append(c)
 	# Höhlen: zwei Steinhöhlen (eine nah am Lager), weiter draußen eine Kupfer-
 	# und ganz weit draußen eine Eisenhöhle
 	for i in MINE_COUNT:
 		var ore: String = MINE_ORES[i]
-		var ring: Vector2 = {"stone": Vector2(60.0, 120.0), "copper": Vector2(125.0, 160.0), "iron": Vector2(155.0, 185.0)}[ore]
+		var ring: Vector2 = {"stone": Vector2(60.0, 120.0), "copper": Vector2(120.0, 150.0), "iron": Vector2(150.0, 175.0)}[ore]
 		var m := {}
 		for attempt in 60:
-			var md: Vector2i = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)][rng.randi() % 4]
-			var start: Vector2i
-			if i == 0:
-				start = md * 22 + Vector2i(-md.y, md.x) * rng.randi_range(-8, 8)   # Gang führt vom Lager weg
-			else:
-				var spot := _free_spot(ring.x, ring.y, 45.0)
-				start = Vector2i(roundi(spot.x), roundi(spot.y))
-			m = _gen_mine(start, md)
+			var spot := _free_spot(42.0, 55.0, 45.0) if i == 0 else _free_spot(ring.x, ring.y, 45.0)   # eine nah am Lager
+			m = _gen_mine(Vector2i(roundi(spot.x), roundi(spot.y)))
 			if not m.is_empty() and m.cells.keys().all(func(q): return Vector2(q).length() > 17.0):
 				break   # nicht unter dem Lager hindurch
 			m = {}
@@ -650,8 +672,9 @@ func _free_spot(rmin: float, rmax: float, gap: float) -> Vector2:
 		var p := Vector2(cos(a) * r, sin(a) * r)
 		best = p
 		var ok := true
-		for o in ruins + caves + lakes + mines:
-			if o.has("center") and Vector2(o.center).distance_to(p) < gap + (16.0 if o in mines else 0.0):
+		for o in ruins + caves + camps + lakes + mines:
+			var extra := 16.0 if o in mines else (14.0 if o in caves else (6.0 if o in camps else 0.0))
+			if o.has("center") and Vector2(o.center).distance_to(p) < gap + extra:
 				ok = false
 				break
 		if ok:
@@ -685,7 +708,7 @@ func _make_heights() -> void:
 	noise.seed = rng.randi()
 	noise.frequency = rng.randf_range(0.025, 0.045)
 	noise.fractal_octaves = 3
-	for r in ruins + caves:
+	for r in ruins + caves + camps:
 		r.h = roundi(_noise_h(noise, r.center.x, r.center.y))
 	for m in mines:
 		m.h0 = maxi(CAMP_H, roundi(_noise_h(noise, m.start.x, m.start.y)))
@@ -706,12 +729,18 @@ func _make_heights() -> void:
 					h = r.h
 				elif rd < 11:
 					h = lerpf(r.h, h, (rd - 7) / 4.0)
-			for r in caves:   # Höhlen brauchen eine ebene Fläche
-				var rd := Vector2(x + 0.5 - r.center.x, z + 0.5 - r.center.y).length()
-				if rd < 13:
+			for r in caves:   # Burgen brauchen eine große ebene Fläche (quadratisch)
+				var rd := maxf(absf(x + 0.5 - r.center.x), absf(z + 0.5 - r.center.y))
+				if rd < 17:
 					h = r.h
-				elif rd < 18:
-					h = lerpf(r.h, h, (rd - 13) / 5.0)
+				elif rd < 23:
+					h = lerpf(r.h, h, (rd - 17) / 6.0)
+			for r in camps:   # Feindlager: runde ebene Fläche
+				var rd := Vector2(x + 0.5 - r.center.x, z + 0.5 - r.center.y).length()
+				if rd < CAMP_RING + 2:
+					h = r.h
+				elif rd < CAMP_RING + 6:
+					h = lerpf(r.h, h, (rd - CAMP_RING - 2) / 4.0)
 			for l in lakes:   # Mulde mit flachem Ufer
 				var ld := Vector2(x + 0.5 - l.center.x, z + 0.5 - l.center.y).length()
 				if ld < l.r:
@@ -738,54 +767,71 @@ func _rough(p1: float, p2: float) -> int:
 	return 2 if r < p2 else (1 if r < p1 else 0)
 
 
-func _gen_mine(start: Vector2i, dir: Vector2i) -> Dictionary:
+## Höhle als Spirale: Eine gedachte Röhre (3 Blöcke Durchmesser) windet sich leicht
+## gekrümmt von außen nach innen in die Tiefe. Jeder Block, den die Röhre berührt oder
+## der in ihr liegt, wird entfernt. Unten in der Mitte liegt die Halle mit den Quellsteinen.
+## Rückgabe wie früher: cells (Zelle -> Boden/Decke relativ zum Eingang), path (Mittellinie
+## Zelle für Zelle), index (Zelle -> Wegstück) usw.
+func _gen_mine(c: Vector2i) -> Dictionary:
 	var cells := {}
 	var index := {}
+	var best_d := {}
 	var path: Array = []
-	var p := start
-	var d := dir
-	var run := 0
-	var next_turn := rng.randi_range(2, 4)
-	var near_old := func(q: Vector2i, step: int) -> bool:
-		for n in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i.ZERO]:
-			if index.has(q + n) and index[q + n] < step - 1:
-				return true
-		return false
-	for step in MINE_STEPS + 1:
-		if near_old.call(p, step):
-			return {}
-		var depth := step + 1
-		var last := step == MINE_STEPS
-		path.append(p)
-		index[p] = step
-		cells[p] = Vector2i(-depth, -depth + 3 + _rough(0.45, 0.2))
-		if step > 1 and not last and rng.randf() < 0.45:   # rau: stellenweise breiter
-			var q: Vector2i = p + Vector2i(-d.y, d.x) * (1 if rng.randf() < 0.5 else -1)
-			if not index.has(q) and not near_old.call(q, step):
-				index[q] = step
-				cells[q] = Vector2i(-depth, -depth + 3 + _rough(0.3, 0.0))
-		if last:
-			break
-		run += 1
-		if run >= next_turn:
-			d = Vector2i(-d.y, d.x) if rng.randf() < 0.5 else Vector2i(d.y, -d.x)
-			run = 0
-			next_turn = rng.randi_range(2, 4)
-		p += d
-	# Halle geradeaus hinter dem letzten Gangstück
-	var floor_rel := -(MINE_STEPS + 1)
-	var c := p + d * (MINE_HALF + 1)
+	var spin := 1.0 if rng.randf() < 0.5 else -1.0
+	var a0 := rng.randf() * TAU
+	var ph := rng.randf() * TAU
+	var th_max := TAU * SPIRAL_TURNS
+	var touch := func(pc: Vector2, yc: float) -> void:
+		var q0 := Vector2i(floori(pc.x), floori(pc.y))
+		if path.is_empty() or path[-1] != q0:
+			path.append(q0)
+		for dz in range(-2, 3):
+			for dx in range(-2, 3):
+				var q := q0 + Vector2i(dx, dz)
+				var ex := maxf(maxf(q.x - pc.x, 0.0), pc.x - (q.x + 1))
+				var ez := maxf(maxf(q.y - pc.y, 0.0), pc.y - (q.y + 1))
+				var d := sqrt(ex * ex + ez * ez)
+				if d >= TUBE_R:
+					continue
+				var hv := sqrt(TUBE_R * TUBE_R - d * d)
+				var lo_y := floori(yc - hv)
+				var hi_y := ceili(yc + hv)   # erster fester Block darüber
+				if cells.has(q):
+					cells[q] = Vector2i(mini(cells[q].x, lo_y), maxi(cells[q].y, hi_y))
+				else:
+					cells[q] = Vector2i(lo_y, hi_y)
+				if d < best_d.get(q, 99.0):
+					best_d[q] = d
+					index[q] = path.size() - 1
+	var th := 0.0
+	var pc := Vector2.ZERO
+	var yc := 0.0
+	while th <= th_max:
+		var u := th / th_max
+		var r := SPIRAL_R0 - (SPIRAL_R0 - SPIRAL_R1) * u + 0.7 * sin(th * 2.3 + ph)
+		pc = Vector2(c) + Vector2(0.5, 0.5) + Vector2(cos(a0 + spin * th), sin(a0 + spin * th)) * r
+		yc = 0.8 - MINE_DEPTH * u + 0.4 * sin(th * 3.1 + ph)
+		touch.call(pc, yc)
+		th += 0.2 / r
+	# Verbindung geradeaus in die Halle
+	var hc := Vector2(c) + Vector2(0.5, 0.5)
+	while pc.distance_to(hc) > MINE_HALF + 0.5:
+		pc = pc.move_toward(hc, 0.2)
+		touch.call(pc, yc)
+	var floor_rel := floori(yc - TUBE_R)
 	var hall: Array = []
 	for dz in range(-MINE_HALF, MINE_HALF + 1):
 		for dx in range(-MINE_HALF, MINE_HALF + 1):
 			var q := c + Vector2i(dx, dz)
-			if index.has(q) or near_old.call(q, MINE_STEPS):
-				return {}
 			hall.append(q)
+			var top := floor_rel + 5 + _rough(0.6, 0.3)
+			cells[q] = Vector2i(mini(cells[q].x, floor_rel), maxi(cells[q].y, top)) if cells.has(q) else Vector2i(floor_rel, top)
+	if path[-1] != c:
+		path.append(c)
 	for q in hall:
-		index[q] = MINE_STEPS + 1
-		cells[q] = Vector2i(floor_rel, floor_rel + 4 + _rough(0.6, 0.3))
-	path.append(c)
+		index[q] = path.size() - 1
+	var t0 := Vector2(path[mini(3, path.size() - 1)] - path[0])
+	var dir := Vector2i(signi(roundi(t0.x)), 0) if absf(t0.x) >= absf(t0.y) else Vector2i(0, signi(roundi(t0.y)))
 	# Umgebung: Abstand jeder Zelle zur Höhle (bis 8), damit der Boden darüber eben ist
 	var zone := {}
 	var lo := Vector2i(1 << 20, 1 << 20)
@@ -795,12 +841,12 @@ func _gen_mine(start: Vector2i, dir: Vector2i) -> Dictionary:
 		hi = Vector2i(maxi(hi.x, q.x), maxi(hi.y, q.y))
 		for dz in range(-8, 9):
 			for dx in range(-8, 9):
-				var r := Vector2i(q.x + dx, q.y + dz)
+				var r2 := Vector2i(q.x + dx, q.y + dz)
 				var dist := maxi(absi(dx), absi(dz))
-				if dist < zone.get(r, 99):
-					zone[r] = dist
+				if dist < zone.get(r2, 99):
+					zone[r2] = dist
 	var mid := Vector2(lo + hi) / 2.0
-	return {"start": start, "dir": dir, "path": path, "cells": cells, "index": index, "zone": zone,
+	return {"start": path[0], "dir": dir, "path": path, "cells": cells, "index": index, "zone": zone,
 		"hall": hall, "center": mid, "lo": lo - Vector2i(8, 8), "hi": hi + Vector2i(8, 8)}
 
 
@@ -1204,9 +1250,14 @@ func _discover_mines() -> void:
 			Game.notify("Pechquelle auf der Karte eingetragen")
 	for c in caves:
 		var door := Vector3(c.center.x + 0.5, c.h, c.center.y + 0.5)
-		if not c.get("found", false) and _found(pp, door, 11.0):
+		if not c.get("found", false) and _found(pp, door, 24.0):
 			c.found = true
-			Game.notify("Kristallhöhle auf der Karte eingetragen")
+			Game.notify("Feindliche Burg auf der Karte eingetragen")
+	for c in camps:
+		var door := Vector3(c.center.x + 0.5, c.h, c.center.y + 0.5)
+		if not c.get("found", false) and _found(pp, door, 16.0):
+			c.found = true
+			Game.notify("Feindlager auf der Karte eingetragen")
 
 
 func _found(pp: Vector3, door: Vector3, r: float) -> bool:
@@ -1593,7 +1644,10 @@ func _near_site(x: float, z: float) -> bool:
 		if Vector2(x - l.center.x, z - l.center.y).length() < l.r + 4:
 			return true
 	for c in caves:
-		if Vector2(x - c.center.x, z - c.center.y).length() < 15:
+		if maxf(absf(x - c.center.x), absf(z - c.center.y)) < 20:
+			return true
+	for c in camps:
+		if Vector2(x - c.center.x, z - c.center.y).length() < CAMP_RING + 3:
 			return true
 	for p in pitch_spots:
 		if Vector2(x - p.center.x, z - p.center.y).length() < 6:
@@ -2112,8 +2166,8 @@ func _flatten_pitch() -> void:
 			for m in mines:
 				if m.zone.has(c):
 					bad = true
-			for cv in caves:
-				if Vector2(c).distance_to(Vector2(cv.center)) < 16:
+			for cv in caves + camps:
+				if Vector2(c).distance_to(Vector2(cv.center)) < 28:
 					bad = true
 			for l in lakes:
 				if Vector2(c).distance_to(Vector2(l.center)) < l.r + 5:
@@ -2175,19 +2229,102 @@ func _make_pitch_pits() -> void:
 				e.home = Vector3(mid.x, ps.h, mid.y)
 
 
-# ---------------------------------------------------------------- Höhlen
-const CAVE_GUARDS := ["skeleton", "spider", "dwarf", "dwarf", "orc", "spider", "rat", "spider", "cultist", "troll"]
+# ---------------------------------------------------------------- Burgen und Feindlager
+## Burgen (frühere Kristallhöhlen): Ringmauer mit Wehrgang und Zinnen, vier Ecktürme,
+## Torhaus, seitliche Treppen auf den Wehrgang, großer Bergfried mit Halle und Schießscharten,
+## Spitzpfähle davor. Schützen auf Mauern und Türmen, viele Wächter im Hof, Endgegner in der Halle.
+const CASTLE_YARD := [
+	["orc", "orc", "orc", "skeleton", "skeleton", "dwarf", "spider", "wolf", "wolf", "cultist"],
+	["orc", "orc", "orc", "skeleton", "dwarf", "dwarf", "spider", "spider", "wolf", "wolf", "cultist", "wraith", "troll"],
+	["orc", "orc", "orc", "orc", "skeleton", "skeleton", "dwarf", "dwarf", "spider", "wolf", "wolf", "wolf", "cultist", "wraith", "wraith", "troll", "troll"],
+]
+const CASTLE_HALL := [["dwarf", "dwarf", "troll"], ["dwarf", "wraith", "troll", "troll"], ["wraith", "troll", "troll", "chief"]]
 
 
-## Höhle: hohler Felshügel (15x15) mit Gang, Eingang zeigt zum Lager.
-## Innen Eisenerz, viele Wächter und eine Endtruhe.
+## Block-Ansammlung als ein Mesh bauen: nur sichtbare Seiten, Kollision je Blocksäule.
+func _build_blocks(blocks: Dictionary, name: String) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.name = name
+	add_child(body)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cols := {}
+	for b: Vector3i in blocks:
+		var info: Array = blocks[b]
+		var col: Color = info[0]
+		var tex: int = info[1]
+		var o := Vector3(b)
+		var a := o
+		var bb := o + Vector3(1, 0, 0)
+		var c := o + Vector3(1, 0, 1)
+		var d := o + Vector3(0, 0, 1)
+		var up := Vector3.UP
+		if not blocks.has(b + Vector3i.UP):
+			_quad(st, a + up, bb + up, c + up, d + up, Vector3.UP, col, tex)
+		if not blocks.has(b + Vector3i.DOWN):
+			_quad(st, a, d, c, bb, Vector3.DOWN, col.darkened(0.3), tex)
+		if not blocks.has(b + Vector3i.RIGHT):
+			_quad(st, bb, bb + up, c + up, c, Vector3.RIGHT, col.darkened(0.1), tex)
+		if not blocks.has(b + Vector3i.LEFT):
+			_quad(st, d, d + up, a + up, a, Vector3.LEFT, col.darkened(0.1), tex)
+		if not blocks.has(b + Vector3i.BACK):
+			_quad(st, c, c + up, d + up, d, Vector3.BACK, col.darkened(0.15), tex)
+		if not blocks.has(b + Vector3i.FORWARD):
+			_quad(st, a, a + up, bb + up, bb, Vector3.FORWARD, col.darkened(0.15), tex)
+		var k := Vector2i(b.x, b.z)
+		if not cols.has(k):
+			cols[k] = []
+		cols[k].append(b.y)
+	for k: Vector2i in cols:
+		var ys: Array = cols[k]
+		ys.sort()
+		var y0: int = ys[0]
+		var prev: int = ys[0]
+		for n in range(1, ys.size() + 1):
+			if n < ys.size() and ys[n] == prev + 1:
+				prev = ys[n]
+				continue
+			var cs := CollisionShape3D.new()
+			var box := BoxShape3D.new()
+			box.size = Vector3(1, prev - y0 + 1, 1)
+			cs.shape = box
+			cs.position = Vector3(k.x + 0.5, (y0 + prev + 1) / 2.0, k.y + 0.5)
+			body.add_child(cs)
+			if n < ys.size():
+				y0 = ys[n]
+				prev = ys[n]
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = _block_material()
+	body.add_child(mi)
+	return body
+
+
+func _torch_light(pos: Vector3, col := Color(1, 0.65, 0.3), rng_m := 8.0) -> void:
+	add_child(_mesh_box(Vector3(0.2, 0.25, 0.2), _glow_mat(col), pos))
+	var light := OmniLight3D.new()
+	light.light_color = col
+	light.light_energy = 1.4
+	light.omni_range = rng_m
+	light.position = pos + Vector3.UP * 0.4
+	add_child(light)
+
+
+func _guard_at(kind: String, pos: Vector3, sentry := false) -> void:
+	var e = _spawn_enemy(kind, pos)
+	e.guard = true
+	e.home = pos
+	e.sentry = sentry
+
+
 func _make_caves() -> void:
-	var mat := _block_material()
-	for cave in caves:
+	for ci in caves.size():
+		var cave: Dictionary = caves[ci]
+		var tier := mini(ci, 2)
 		var cx: int = cave.center.x
 		var cz: int = cave.center.y
 		var h: int = cave.h
-		# Drehung so wählen, dass der Eingang (+z lokal) zum Lager zeigt
+		# Drehung so wählen, dass das Tor (+z lokal) zum Lager zeigt
 		var k := 0
 		if absf(cx) > absf(cz):
 			k = 1 if cx > 0 else 3
@@ -2198,87 +2335,215 @@ func _make_caves() -> void:
 			for i in k:
 				v = Vector2i(-v.y, v.x)
 			return Vector2i(cx, cz) + v
-		var body := StaticBody3D.new()
-		body.name = "Cave"
-		add_child(body)
+		var wpos := func(lx: float, y: float, lz: float) -> Vector3:
+			var v := Vector2(lx, lz)
+			for i in k:
+				v = Vector2(-v.y, v.x)
+			return Vector3(cx + 0.5 + v.x, h + y, cz + 0.5 + v.y)
+		var local := {}   # Vector3i lokal -> Abdunklung
+		var put := func(lx: int, y: int, lz: int, dark := 0.0) -> void:
+			local[Vector3i(lx, y, lz)] = dark
+		var tower := func(tx: int, tz: int, r: int, top: int) -> void:
+			for dx in range(-r, r + 1):
+				for dz in range(-r, r + 1):
+					for y in top:
+						put.call(tx + dx, y, tz + dz, 0.05)
+					if maxi(absi(dx), absi(dz)) == r and posmod(dx + dz, 2) == 0:
+						put.call(tx + dx, top, tz + dz, 0.05)   # Zinnen
+		# Ringmauer: 2 dick, 5 hoch, oben Wehrgang mit Zinnen; Tor vorn (3 breit, 3 hoch)
+		for lx in range(-12, 13):
+			for lz in range(-12, 13):
+				var m := maxi(absi(lx), absi(lz))
+				if m < 11:
+					continue
+				var gate: bool = lz >= 11 and absi(lx) <= 1
+				for y in 5:
+					if not (gate and y <= 2):
+						put.call(lx, y, lz)
+				if m == 12 and posmod(lx + lz, 2) == 0:
+					put.call(lx, 5, lz)
+		# Ecktürme und Torhaus
+		for sx in [-1, 1]:
+			for sz in [-1, 1]:
+				tower.call(sx * 12, sz * 12, 2, 9)
+		tower.call(-3, 12, 1, 7)
+		tower.call(3, 12, 1, 7)
+		# seitliche Treppen auf den Wehrgang (2 breit)
+		for side in [-1, 1]:
+			for w in [9, 10]:
+				for i in 5:
+					for y in i + 1:
+						put.call(side * w, y, 6 - i, 0.12)
+		# Bergfried: 9x9, 16 hoch, Halle unten, Schießscharten, Zinnen
+		for dx in range(-4, 5):
+			for dz in range(-4, 5):
+				var ring := maxi(absi(dx), absi(dz)) == 4
+				for y in 16:
+					if ring:
+						if dz == 4 and absi(dx) <= 1 and y <= 2:
+							continue   # Tür
+						if (dx == 0 or dz == 0) and y in [7, 8, 12, 13]:
+							continue   # Schießscharten
+						put.call(dx, y, -5 + dz, 0.1)
+					elif y == 5 or y == 10 or y == 15:
+						put.call(dx, y, -5 + dz, 0.1)
+				if ring and posmod(dx + dz, 2) == 0:
+					put.call(dx, 16, -5 + dz, 0.1)
+		var blocks := {}
+		for b: Vector3i in local:
+			var w: Vector2i = to_world.call(b.x, b.z)
+			blocks[Vector3i(w.x, h + b.y, w.y)] = [_grey(w.x, b.y, w.y, 0.1 + local[b]), Tex.STONE]
+		_build_blocks(blocks, "Burg%d" % (ci + 1))
+		# Spitzpfähle vor der Mauer (außer vor dem Tor)
+		var stake_mat := _part_mat_plain(Color(0.42, 0.29, 0.16))
+		for side in 4:
+			for i in range(-13, 14, 2):
+				var lp := Vector2(i, 14.5)
+				if side == 0 and absi(i) <= 3:
+					continue
+				for r in side:
+					lp = Vector2(-lp.y, lp.x)
+				var pos: Vector3 = wpos.call(lp.x, 0.55, lp.y)
+				var stake := _mesh_box(Vector3(0.16, 1.5, 0.16), stake_mat, pos)
+				var out := Vector3(pos.x - cx - 0.5, 0, pos.z - cz - 0.5).normalized()
+				stake.basis = Basis(Vector3.UP, atan2(out.x, out.z)) * Basis(Vector3.RIGHT, 0.6)
+				add_child(stake)
+		# Licht: Feuerschalen am Tor, Fackeln im Hof, Halle
+		for p in [Vector2(-2.5, 14.0), Vector2(2.5, 14.0)]:
+			_torch_light(wpos.call(p.x, 0.2, p.y))
+		for p in [Vector2(-7, 3), Vector2(7, 3), Vector2(0, 8)]:
+			_torch_light(wpos.call(p.x, 2.5, p.y))
+		_torch_light(wpos.call(0.0, 3.5, -5.0), Color(1, 0.55, 0.25), 7.0)
+		# Truhen: Schatz (Baupläne) hinten in der Halle, Vorräte im Hof
+		var cw: Vector2i = to_world.call(0, -8)
+		_make_chest(Vector3(cw.x + 0.5, h, cw.y + 0.5), cave.loot, cave.blueprint)
+		var sw: Vector2i = to_world.call(-8, -8)
+		_make_chest(Vector3(sw.x + 0.5, h, sw.y + 0.5), cave.supply, "")
+		# Wächter: Hof
+		for kind in CASTLE_YARD[tier]:
+			var lx := rng.randi_range(-8, 8)
+			var lz := rng.randi_range(1, 9) if absi(lx) <= 5 else rng.randi_range(-9, 9)
+			_guard_at(kind, wpos.call(lx, 0.3, lz))
+		# Schützen auf Wehrgang, Ecktürmen und Bergfried (bleiben auf ihrem Posten)
+		for p in [Vector2(-11, -4), Vector2(11, -4), Vector2(-11, 4), Vector2(11, 4), Vector2(-6, 11), Vector2(6, 11), Vector2(0, -11)]:
+			_guard_at("orc_archer", wpos.call(p.x, 5.3, p.y), true)
+		for sx in [-1, 1]:
+			for sz in [-1, 1]:
+				_guard_at("orc_archer" if sz > 0 else "cultist", wpos.call(sx * 12, 9.3, sz * 12), true)
+		for p in [Vector2(-2, -7), Vector2(2, -3)]:
+			_guard_at("cultist" if tier > 0 else "orc_archer", wpos.call(p.x, 16.3, p.y), true)
+		# Halle des Bergfrieds
+		var hall: Array = CASTLE_HALL[tier]
+		for n in hall.size():
+			_guard_at(hall[n], wpos.call(-2 + n * 4.0 / maxf(1, hall.size() - 1), 0.3, -6.0))
+
+
+## Feindlager: runde Holzpalisade mit Tor zum Lager hin, Zelte, Lagerfeuer,
+## Wachpodest mit Schütze, viele Gegner und eine Beutetruhe.
+func _make_camps() -> void:
+	var cloth := [Color(0.45, 0.3, 0.2), Color(0.35, 0.33, 0.25), Color(0.5, 0.2, 0.15)]
+	for ci in camps.size():
+		var camp: Dictionary = camps[ci]
+		var c := Vector2(camp.center) + Vector2(0.5, 0.5)
+		var h: int = camp.h
+		var gate_a := atan2(-c.y, -c.x)   # Tor zeigt zum Lager
+		var blocks := {}
+		var logs := StaticBody3D.new()
+		logs.name = "Feindlager%d" % (ci + 1)
+		add_child(logs)
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var blocks := {}   # Vector3i lokal -> true
-		for lx in range(-7, 8):
-			for lz in range(-7, 8):
-				var wall: bool = absi(lx) == 7 or absi(lz) == 7
-				for y in 4:
-					if wall and not (lz == 7 and absi(lx) <= 1 and y <= 2):
-						blocks[Vector3i(lx, y, lz)] = true
-				blocks[Vector3i(lx, 4, lz)] = true   # Decke
-				if absi(lx) <= 5 and absi(lz) <= 5:
-					blocks[Vector3i(lx, 5, lz)] = true
-				if absi(lx) <= 3 and absi(lz) <= 3:
-					blocks[Vector3i(lx, 6, lz)] = true
-		# Säulen
-		for px in [-3, 3]:
-			for y in 4:
-				blocks[Vector3i(px, y, -2)] = true
-		# Eingangsgang
-		for lz in range(8, 11):
-			for y in 3:
-				blocks[Vector3i(-2, y, lz)] = true
-				blocks[Vector3i(2, y, lz)] = true
-			for lx in range(-2, 3):
-				blocks[Vector3i(lx, 3, lz)] = true
-		for b: Vector3i in blocks:
-			var w: Vector2i = to_world.call(b.x, b.z)
-			var inner_wall: bool = b.y <= 2 and (absi(b.x) == 7 or absi(b.z) == 7) and b.z < 8
-			if inner_wall and rng.randf() < 0.2:
-				_rock_cube(mat, w.x, h + b.y, w.y, true)   # Erz in der Wand
-				continue
-			var p := Vector3(w.x, h + b.y, w.y)
-			_cube(st, p, _grey(w.x, b.y, w.y, 0.15), 1.0, Tex.STONE)
+		var n := 110
+		for i in n:
+			var a := TAU * i / n
+			if absf(angle_difference(a, gate_a)) < 0.2:
+				continue   # Tor
+			var p := c + Vector2(cos(a), sin(a)) * CAMP_RING
+			var tall := 2.3 + fposmod(sin(i * 12.9898) * 43758.5453, 1.0) * 0.6
+			var o := Vector3(p.x - 0.22, h, p.y - 0.22)
+			var col := _grey(i, 0, ci, 0.1)
+			var s2 := Vector3(0.44, tall, 0.44)
+			var pts := [o, o + Vector3(s2.x, 0, 0), o + Vector3(s2.x, 0, s2.z), o + Vector3(0, 0, s2.z)]
+			var up := Vector3(0, tall, 0)
+			_quad(st, pts[1], pts[1] + up, pts[2] + up, pts[2], Vector3.RIGHT, col, Tex.BARK)
+			_quad(st, pts[3], pts[3] + up, pts[0] + up, pts[0], Vector3.LEFT, col, Tex.BARK)
+			_quad(st, pts[2], pts[2] + up, pts[3] + up, pts[3], Vector3.BACK, col.darkened(0.1), Tex.BARK)
+			_quad(st, pts[0], pts[0] + up, pts[1] + up, pts[1], Vector3.FORWARD, col.darkened(0.1), Tex.BARK)
+			var tip := o + Vector3(0.22, tall + 0.35, 0.22)   # angespitzt
+			for f in 4:
+				var e0: Vector3 = pts[f] + up
+				var e1: Vector3 = pts[(f + 1) % 4] + up
+				var nrm := (e1 - e0).cross(tip - e0).normalized()
+				st.set_normal(nrm)
+				st.set_color(col)
+				st.set_uv(Vector2(0, 0))
+				st.add_vertex(e0)
+				st.set_uv(Vector2(0, 0))
+				st.add_vertex(tip)
+				st.set_uv(Vector2(0, 0))
+				st.add_vertex(e1)
 			var cs := CollisionShape3D.new()
 			var box := BoxShape3D.new()
-			box.size = Vector3.ONE
+			box.size = Vector3(0.5, tall, 0.5)
 			cs.shape = box
-			cs.position = p + Vector3.ONE * 0.5
-			body.add_child(cs)
+			cs.position = Vector3(p.x, h + tall / 2.0, p.y)
+			logs.add_child(cs)
 		var mi := MeshInstance3D.new()
 		mi.mesh = st.commit()
-		mi.material_override = mat
-		body.add_child(mi)
-		# freistehende Erzbrocken an den Wänden
-		for i in 5:
-			var lx := rng.randi_range(-6, 6)
-			var lz := -6 if rng.randf() < 0.5 else rng.randi_range(-5, 4)
-			if absi(lx) < 5 and lz != -6:
-				lx = 6 if lx > 0 else -6
-			var w: Vector2i = to_world.call(lx, lz)
-			if not (lx == 0 and lz == -6):
-				_rock_cube(mat, w.x, h, w.y, true)
-		# Leuchtkristalle, sonst ist es stockdunkel
-		for c in [Vector2i(-6, -6), Vector2i(6, -6), Vector2i(-6, 4), Vector2i(6, 4)]:
-			var w: Vector2i = to_world.call(c.x, c.y)
-			var crystal := _mesh_box(Vector3(0.25, 0.6, 0.25), _glow_mat(Color(0.55, 0.35, 1.0)), Vector3(w.x + 0.5, h + 0.3, w.y + 0.5))
-			crystal.rotation = Vector3(0.3, rng.randf() * TAU, 0.2)
-			add_child(crystal)
-			var light := OmniLight3D.new()
-			light.light_color = Color(0.6, 0.4, 1.0)
-			light.light_energy = 0.9
-			light.omni_range = 6.0
-			light.position = Vector3(w.x + 0.5, h + 1.2, w.y + 0.5)
-			add_child(light)
-		# Endtruhe ganz hinten
-		var cw: Vector2i = to_world.call(0, -6)
-		_make_chest(Vector3(cw.x + 0.5, h, cw.y + 0.5), cave.loot, cave.blueprint)
-		var centre := Vector3(cx + 0.5, h, cz + 0.5)
-		for kind in CAVE_GUARDS:
-			var lp: Vector2i = to_world.call(rng.randi_range(-5, 5), rng.randi_range(-5, 4))
-			var e = _spawn_enemy(kind, Vector3(lp.x + 0.5, h + 0.3, lp.y + 0.5))
+		mi.material_override = _block_material()
+		logs.add_child(mi)
+		# Wachpodest neben dem Tor (Holz, 3 hoch) mit Schütze
+		var tp := c + Vector2(cos(gate_a + 0.55), sin(gate_a + 0.55)) * (CAMP_RING - 1.8)
+		var tq := Vector2i(floori(tp.x), floori(tp.y))
+		for dx in 2:
+			for dz in 2:
+				for y in 3:
+					blocks[Vector3i(tq.x + dx, h + y, tq.y + dz)] = [_grey(tq.x + dx, y, tq.y + dz, 0.15), Tex.BARK]
+		_build_blocks(blocks, "Wachpodest%d" % (ci + 1))
+		_guard_at("orc_archer", Vector3(tq.x + 1.0, h + 3.3, tq.y + 1.0), true)
+		# Zelte
+		for t in 3:
+			var a := gate_a + PI + (t - 1) * 1.15
+			var p := c + Vector2(cos(a), sin(a)) * 4.6
+			var tent := Node3D.new()
+			tent.position = Vector3(p.x, h, p.y)
+			tent.rotation.y = -a + PI / 2
+			var mat := _part_mat_plain(cloth[t % cloth.size()])
+			for sgn in [-1, 1]:
+				var side := _mesh_box(Vector3(0.06, 2.0, 2.6), mat, Vector3(sgn * 0.62, 0.8, 0))
+				side.rotation.z = sgn * 0.62
+				tent.add_child(side)
+			tent.add_child(_mesh_box(Vector3(0.12, 1.75, 0.12), _part_mat_plain(Color(0.35, 0.24, 0.12)), Vector3(0, 0.87, 1.25)))
+			add_child(tent)
+		# Lagerfeuer in der Mitte
+		var fire := Node3D.new()
+		fire.position = Vector3(c.x, h, c.y)
+		add_child(fire)
+		var wood := _part_mat_plain(Color(0.3, 0.2, 0.1))
+		for l in 4:
+			var lg := _mesh_box(Vector3(0.9, 0.14, 0.14), wood, Vector3(0, 0.1, 0))
+			lg.rotation.y = l * PI / 4
+			fire.add_child(lg)
+		fire.add_child(_mesh_box(Vector3(0.35, 0.45, 0.35), _glow_mat(Color(1, 0.5, 0.12)), Vector3(0, 0.3, 0)))
+		var light := OmniLight3D.new()
+		light.light_color = Color(1, 0.55, 0.2)
+		light.light_energy = 1.8
+		light.omni_range = 10.0
+		light.position = Vector3(0, 1.0, 0)
+		fire.add_child(light)
+		Sfx.loop(fire, "fire_loop", -10.0, 4.0)
+		# Truhe hinten, gegenüber vom Tor
+		var bp := c + Vector2(cos(gate_a + PI), sin(gate_a + PI)) * 6.3
+		_make_chest(Vector3(floori(bp.x) + 0.5, h, floori(bp.y) + 0.5), camp.loot, camp.blueprint)
+		# Besatzung
+		for kind in camp.guards:
+			var a := rng.randf() * TAU
+			var r := rng.randf_range(1.5, CAMP_RING - 1.5)
+			var e = _spawn_enemy(kind, Vector3(c.x + cos(a) * r, h + 0.3, c.y + sin(a) * r))
 			e.guard = true
-			e.home = centre
-			e.aggro_range = 9.0
+			e.home = Vector3(c.x, h, c.y)
 
 
-## Gestein über Gang und Halle (bis hinauf zur Oberfläche), Grubenlampen und die
-## Steinquelle: Blöcke an den Hallenwänden, die man abbauen kann, die aber nie verschwinden.
 func _make_mine(mine: Dictionary, index: int) -> void:
 	var mat := _block_material()
 	var h0: int = mine.h0
@@ -2308,7 +2573,7 @@ func _make_mine(mine: Dictionary, index: int) -> void:
 	body.add_child(mi)
 	# Grubenlampen: im Gang jede vierte Stufe, in der Halle in den Ecken
 	var lamp_at: Array = []
-	for i in range(3, mine.path.size() - 1, 4):
+	for i in range(5, mine.path.size() - 1, 9):
 		lamp_at.append(mine.path[i])
 	var hc: Vector2i = mine.path[-1]
 	for cx in [-MINE_HALF + 1, MINE_HALF - 1]:

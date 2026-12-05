@@ -739,8 +739,14 @@ func _draw_map() -> void:
 	for c in world.caves:
 		if world.is_explored(c.center.x, c.center.y):
 			var cp := _world_to_map(Vector2(c.center))
-			_sym_cave(v, cp, Color(0.7, 0.45, 1.0), false)
-			v.draw_string(font, cp + Vector2(12, 5), "Kristallhöhle", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.9, 0.8, 1.0))
+			_sym_ruin(v, cp)
+			v.draw_string(font, cp + Vector2(12, 5), "Burg", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.75, 0.7))
+	for c in world.camps:
+		if world.is_explored(c.center.x, c.center.y):
+			var cp := _world_to_map(Vector2(c.center))
+			v.draw_circle(cp, 6.0, Color(0.4, 0.25, 0.1))
+			v.draw_arc(cp, 6.0, 0, TAU, 16, Color(0.9, 0.3, 0.2), 1.5)
+			v.draw_string(font, cp + Vector2(10, 5), "Feindlager", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.75, 0.6))
 	for ps in world.pitch_spots:
 		if ps.found or world.is_explored(ps.center.x, ps.center.y):
 			var pp := _world_to_map(Vector2(ps.center))
