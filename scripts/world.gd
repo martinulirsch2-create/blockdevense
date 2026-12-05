@@ -271,7 +271,7 @@ func _plan_ruins() -> void:
 	# Ruinen: zufällige Richtungen (mit Abstand zueinander) und Entfernungen
 	ruins = [
 		{"r": rng.randf_range(75, 95), "blueprint": "torch", "loot": {"wood": 6, "stone": 4, "stick": 4}, "guards": ["skeleton", "skeleton", "rat", "rat", "orc"]},
-		{"r": rng.randf_range(105, 125), "blueprint": "spikes", "loot": {"stone": 8, "iron": 2}, "guards": ["cultist", "cultist", "skeleton", "orc", "spider", "wolf"]},
+		{"r": rng.randf_range(105, 125), "blueprint": "spikes", "loot": {"stone": 8, "iron": 2}, "guards": ["cultist", "orc_archer", "skeleton", "orc", "spider", "wolf"]},
 		{"r": rng.randf_range(140, 165), "blueprint": "stone_block", "loot": {"stone": 12, "iron": 4}, "guards": ["dwarf", "cultist", "skeleton", "wraith", "dwarf", "wraith", "troll"]},
 	]
 	var a0 := rng.randf() * TAU
@@ -2904,7 +2904,7 @@ func _update_waves(delta: float) -> void:
 			for i in 1:
 				var pool := ["orc", "orc", "rat", "rat"]
 				if wave >= 2:
-					pool += ["skeleton", "cultist"]
+					pool += ["skeleton", "cultist", "orc_archer"]
 				if wave >= 3:
 					pool += ["dwarf", "spider"]
 				if is_night:
@@ -2933,6 +2933,8 @@ func _start_wave() -> void:
 		kinds.append("skeleton")
 	for i in int((wave + 1) / 3.0):
 		kinds.append("cultist")
+	for i in int(wave / 2.0):               # Ork-Bogenschützen ab Welle 2
+		kinds.append("orc_archer")
 	for i in 2 * int(wave / 2.0):           # Wolfsrudel ab Welle 2
 		kinds.append("wolf")
 	for i in int((wave - 1) / 2.0):         # Spinnen ab Welle 3

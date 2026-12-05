@@ -15,6 +15,7 @@ const STATS := {
 	"orc": {"hp": 60.0, "speed": 3.2, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Ork"},
 	"dwarf": {"hp": 100.0, "speed": 2.4, "damage": 12.0, "height": 1.65, "radius": 0.45, "scale": 1.1, "scene": "res://assets/models/dwarf.glb", "name": "Zwerg"},
 	"cultist": {"hp": 45.0, "speed": 2.6, "damage": 9.0, "height": 1.9, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/cultist.glb", "name": "Kultist", "ranged": true, "blood": Color(0.4, 0.02, 0.05)},
+	"orc_archer": {"hp": 50.0, "speed": 3.0, "damage": 10.0, "height": 1.7, "radius": 0.45, "scale": 1.0, "scene": "res://assets/models/orc_archer.glb", "name": "Ork-Bogenschütze", "ranged": true, "range": 18.0},
 	"skeleton": {"hp": 75.0, "speed": 2.9, "damage": 11.0, "height": 1.85, "radius": 0.4, "scale": 1.05, "scene": "res://assets/models/skeleton.glb", "name": "Skelettkrieger", "blood": Color(0.8, 0.77, 0.65)},
 	"troll": {"hp": 260.0, "speed": 2.1, "damage": 24.0, "height": 2.8, "radius": 0.7, "scale": 1.0, "scene": "res://assets/models/troll.glb", "name": "Höhlentroll", "reach": 2.3, "heavy": true, "blood": Color(0.25, 0.3, 0.15)},
 	"wolf": {"hp": 35.0, "speed": 6.2, "damage": 7.0, "height": 1.1, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/wolf.glb", "name": "Schattenwolf", "reach": 1.6},
@@ -173,7 +174,7 @@ func _physics_process(delta: float) -> void:
 	var reach: float = STATS[kind].get("reach", 1.6) if target else 1.0
 	var ranged: bool = STATS[kind].get("ranged", false)
 	if ranged and target:
-		reach = CAST_RANGE - 2.0   # Abstand halten und zaubern
+		reach = STATS[kind].get("range", CAST_RANGE) - 2.0   # Abstand halten und zaubern/schießen
 	if guard and target == null:
 		# Herumwandern: zu zufälligen Punkten in/an der Ruine, dort kurz verweilen
 		goal = _wander(delta)
@@ -201,7 +202,7 @@ func _physics_process(delta: float) -> void:
 		velocity.z = 0
 		if target and attack_cd <= 0:
 			if ranged:
-				attack_cd = 2.2
+				attack_cd = 2.8 if kind == "orc_archer" else 2.2
 				_cast(target)
 			else:
 				attack_cd = 1.2
@@ -265,6 +266,9 @@ func _new_wander_goal() -> void:
 ## Kultist: lila Kugel auf das Ziel schießen.
 func _cast(target: Node3D) -> void:
 	AnimUtil.once(anim, "attack")
+	if kind == "orc_archer":
+		_shoot_arrow(target)
+		return
 	await get_tree().create_timer(0.35).timeout
 	if hp <= 0 or not is_instance_valid(target):
 		return
@@ -274,6 +278,22 @@ func _cast(target: Node3D) -> void:
 	var from := global_position + Vector3.UP * 1.4 + global_transform.basis.z * 0.6
 	var to := target.global_position + Vector3.UP * 1.1
 	_orb(from, to, Color(0.65, 0.15, 1.0))
+
+
+## Ork-Bogenschütze: Bogen heben, Sehne ziehen, Pfeil loslassen (passend zur Animation).
+func _shoot_arrow(target: Node3D) -> void:
+	await get_tree().create_timer(0.72).timeout
+	if hp <= 0 or not is_instance_valid(target):
+		return
+	var fwd := global_transform.basis.z
+	var from := global_position + Vector3.UP * 1.0 + fwd * 0.7
+	var to := target.global_position + Vector3.UP * 1.1
+	to += Vector3(randf_range(-0.4, 0.4), randf_range(-0.2, 0.3), randf_range(-0.4, 0.4))   # nicht jeder Pfeil sitzt
+	var p := Area3D.new()
+	p.set_script(preload("res://scripts/projectile.gd"))
+	p.source = self
+	get_tree().current_scene.add_child(p)
+	p.setup(from, to, 26.0, damage, Color(0.45, 0.3, 0.15), 0.06, false)
 
 
 func _orb(from: Vector3, to: Vector3, col: Color) -> void:
