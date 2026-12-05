@@ -963,7 +963,7 @@ func can_till(cx: int, cz: int) -> bool:
 	return not farmland.has(Vector2i(cx, cz)) and _ground_free(cx, cz) and near_water(cx, cz) >= 0
 
 
-const WATER_REACH := 4.0   # so weit vom Teichufer dürfen Felder liegen (wie in Minecraft)
+const WATER_REACH := 2.0   # so weit vom Teichufer dürfen Felder höchstens liegen
 
 
 ## Index des Teichs, an dessen Ufer (bis WATER_REACH Blöcke) diese Zelle liegt, sonst -1.

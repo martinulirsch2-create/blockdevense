@@ -432,7 +432,7 @@ func _try_till() -> bool:
 	if p == Vector3.INF:
 		return false
 	if world.near_water(floori(p.x), floori(p.z)) < 0 and world.water_level(p.x, p.z) == -INF:
-		Game.notify("Felder brauchen Wasser: nur bis 4 Blöcke neben einem Teich.")
+		Game.notify("Felder brauchen Wasser: höchstens 2 Blöcke neben einem Teich.")
 		attack_cd = 0.4
 		return true
 	if not world.till(p):
