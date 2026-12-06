@@ -1,34 +1,44 @@
 extends StaticBody3D
 ## Truhe in einer Ruine: enthält Material und manchmal einen Bauplan.
+## Jeder Spieler kann jede Truhe einmal für sich öffnen (Game.opened_chests gehört zum Spielstand des Spielers).
 
 var loot: Dictionary = {}
 var blueprint := ""
-var opened := false
 var lid: Node3D
+var _lid_open := false
 
 
 func _ready() -> void:
 	add_to_group("chests")
 
 
-## Mehrspieler: ein Mitspieler hat die Truhe schon geplündert.
-func open_quiet() -> void:
-	if opened:
+func key() -> String:
+	return "%d,%d" % [roundi(global_position.x), roundi(global_position.z)]
+
+
+## Hat dieser Spieler sie schon geplündert?
+func is_open() -> bool:
+	return Game.opened_chests.has(key())
+
+
+func _show_lid() -> void:
+	if _lid_open or lid == null:
 		return
-	opened = true
-	if lid:
-		create_tween().tween_property(lid, "rotation:x", -1.9, 0.4)
+	_lid_open = true
+	create_tween().tween_property(lid, "rotation:x", -1.9, 0.4)
 
 
 func get_prompt() -> String:
-	return "" if opened else "[E] Truhe öffnen"
+	if is_open():
+		_show_lid()
+		return ""
+	return "[E] Truhe öffnen"
 
 
 func interact(_player: Node) -> void:
-	if opened:
+	if is_open():
 		return
-	opened = true
-	Net.send("chest", [global_position])
+	Game.opened_chests.append(key())
 	Net.world().drop_items(global_position + Vector3.UP * 0.8, loot)   # die Beute springt heraus
 	var found := []
 	for bp in blueprint.split(",", false):   # auch mehrere Baupläne, durch Komma getrennt
@@ -38,6 +48,4 @@ func interact(_player: Node) -> void:
 		Game.announce("Neue Blaupause: %s" % ", ".join(found))
 	else:
 		Game.announce("Truhe geplündert!")
-	if lid:
-		var tw := create_tween()
-		tw.tween_property(lid, "rotation:x", -1.9, 0.4)
+	_show_lid()

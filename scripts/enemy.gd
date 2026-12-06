@@ -811,7 +811,9 @@ func _shatter() -> void:
 
 
 ## Kopfgeld: so viel Gold bringt ein besiegter Gegner.
-const BOUNTY := {"ladder": 3, "rat": 1, "wolf": 2, "orc": 2, "orc_archer": 3, "skeleton": 3, "cultist": 3, "spider": 3, "dwarf": 4, "wraith": 5, "ram": 6, "troll": 10, "chief": 60, "king": 300}
+## Gold je Abschuss im Mittel (0.4 = in 4 von 10 Fällen 1 Gold). Abgestimmt mit dem Wellenlohn:
+## Kills + Wellen + Raubzüge bringen etwa 1–2 Arbeiter alle 2 Tage.
+const BOUNTY := {"ladder": 0.4, "rat": 0.3, "wolf": 0.4, "orc": 0.4, "orc_archer": 0.5, "skeleton": 0.5, "cultist": 1.0, "spider": 0.5, "dwarf": 1.0, "wraith": 1.0, "ram": 2.0, "troll": 3.0, "chief": 25.0, "king": 150.0}
 const VOICE := {"ladder": "grunt", "orc": "grunt", "orc_archer": "grunt", "dwarf": "grunt", "chief": "roar", "king": "roar", "troll": "roar", "wolf": "growl", "spider": "hiss", "rat": "squeak", "wraith": "whisper", "skeleton": "bones"}
 
 
@@ -912,7 +914,10 @@ func take_damage(amount: float, trap := false) -> void:
 		collision_layer = 0
 		if Net.active and net_id != 0:
 			Net.send("edie", [net_id])
-		get_parent().drop_items(global_position + Vector3.UP * 0.8, {"gold": roundi(BOUNTY.get(kind, 2) * (1.0 + Game.ring_bonus("gold")))})
+		var b: float = BOUNTY.get(kind, 0.5) * (1.0 + Game.ring_bonus("gold"))
+		var coins := floori(b) + (1 if randf() < b - floorf(b) else 0)
+		if coins > 0:
+			get_parent().drop_items(global_position + Vector3.UP * 0.8, {"gold": coins})
 		# Ringe erkämpfen: der König trägt den Königsring, Häuptlinge und selten Trolle einen anderen
 		if kind == "king":
 			_drop_ring("ring_king")

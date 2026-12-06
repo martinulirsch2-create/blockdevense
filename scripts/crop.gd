@@ -104,7 +104,7 @@ func harvest(quiet: bool, amount := 0, into = null) -> int:
 func _process(delta: float) -> void:
 	if ripe:
 		return
-	grow_left -= delta * Game.growth_mult * (1.4 if Game.has_research("farming") else 1.0)
+	grow_left -= delta * Game.PLANT_SPEED * Game.growth_mult * (1.4 if Game.has_research("farming") else 1.0)
 	if grow_left <= 0.0:
 		_regrow()
 

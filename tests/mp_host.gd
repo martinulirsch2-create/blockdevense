@@ -75,7 +75,7 @@ func _ready() -> void:
 	main.wave = maxi(main.wave, 1)
 	main.wave_alive = 1
 	main._on_wave_enemy_killed(null)
-	print("TEST host wave_pay=", Game.money - before_wave, " expected=", 25 + main.wave * 15)
+	print("TEST host wave_pay=", Game.money - before_wave, " expected=", 40 + main.wave * 2)
 	await get_tree().create_timer(6.0).timeout
 	print("TEST host step5: worker_tool=", wk.gear.tool, " bag_seeds=", wk.bag.count("seed_wheat"), " money=", Game.money, " torch_bp=", "torch" in Game.blueprints)
 	print("TEST host step4: hurt_enemies=", hurt, " worker_job=", wk.job, " orc_alive=", is_instance_valid(orc))

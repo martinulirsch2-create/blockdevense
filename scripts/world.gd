@@ -654,10 +654,6 @@ func net_apply(kind: String, a: Array) -> void:
 			var p := _find_near("pickups", a[0])
 			if p:
 				p.queue_free()
-		"chest":
-			var ch := _find_near("chests", a[0], 1.0)
-			if ch:
-				ch.open_quiet()
 		# ---- Schritt 4: Gegner und Arbeiter (denken beim Host)
 		"edie":   # Gegner gefallen: Abbild fällt um
 			var e = net_nodes.get(a[0])
@@ -870,7 +866,7 @@ func save_data() -> Dictionary:
 		if not s.is_in_group("structures") or s.hp <= 0 or s.cells.is_empty():
 			continue
 		var e := {"id": s.id, "cell": s.cells[0], "hp": s.hp, "level": s.level}
-		e.rot = s.get_meta("axis", 0) if s.id == "palisade" else posmod(roundi(s.rotation.y / (PI / 2)), 4)
+		e.rot = s.get_meta("axis", 0) + (2 if s.get_meta("inner", 1) < 0 else 0) if s.id == "palisade" else posmod(roundi(s.rotation.y / (PI / 2)), 4)
 		if s.inv:
 			e.slots = s.inv.slots.duplicate(true)
 		if s.has_meta("water"):
@@ -1083,9 +1079,9 @@ func _plan_ruins() -> void:
 	# Höhlen: weit draußen, mit Abstand zu den Ruinen
 	# Burgen: Schatztruhe mit zwei Bauplänen, dazu eine Vorratstruhe
 	var cave_loot := [
-		{"blueprint": "ballista,crossbow_tower", "loot": {"iron": 10, "gold": 90, "stone": 30, "ring_strength": 1}, "supply": {"wood": 25, "stone": 25, "arrow": 20, "bread": 4}},
-		{"blueprint": "armor,catapult", "loot": {"iron": 14, "gold": 140, "copper_bar": 6, "ring_guard": 1}, "supply": {"wood": 30, "stone": 30, "arrow": 25, "cooked_meat": 5}},
-		{"blueprint": "iron_sword", "loot": {"iron": 20, "gold": 220, "stone": 40, "ring_archer": 1}, "supply": {"wood": 35, "stone": 35, "fire_arrow": 15, "cooked_meat": 6}},
+		{"blueprint": "ballista,crossbow_tower", "loot": {"iron": 10, "gold": 60, "stone": 30, "ring_strength": 1}, "supply": {"wood": 25, "stone": 25, "arrow": 20, "bread": 4}},
+		{"blueprint": "armor,catapult", "loot": {"iron": 14, "gold": 90, "copper_bar": 6, "ring_guard": 1}, "supply": {"wood": 30, "stone": 30, "arrow": 25, "cooked_meat": 5}},
+		{"blueprint": "iron_sword", "loot": {"iron": 20, "gold": 130, "stone": 40, "ring_archer": 1}, "supply": {"wood": 35, "stone": 35, "fire_arrow": 15, "cooked_meat": 6}},
 	]
 	for c in cave_loot:
 		var spot := _free_spot(100.0, 172.0, 40.0)
@@ -1107,16 +1103,16 @@ func _plan_ruins() -> void:
 		if caves.all(func(c): return rp.distance_to(Vector2(c.center)) > 75.0) and ruins.all(func(r): return rp.distance_to(Vector2(r.center)) > 45.0):
 			break
 	caves.append({"style": "royal", "center": Vector2i(roundi(rp.x), roundi(rp.y)), "blueprint": "",
-		"loot": {"gold": 600, "iron": 30, "copper_bar": 12}, "supply": {"wood": 50, "stone": 50, "arrow": 40, "cooked_meat": 10, "fire_arrow": 20}})
+		"loot": {"gold": 300, "iron": 30, "copper_bar": 12}, "supply": {"wood": 50, "stone": 50, "arrow": 40, "cooked_meat": 10, "fire_arrow": 20}})
 	# Feindlager: je weiter draußen, desto mehr und stärkere Gegner
 	var camp_plan := [
-		{"ring": Vector2(60.0, 90.0), "blueprint": "archer_tower", "loot": {"wood": 20, "arrow": 15, "gold": 30, "cooked_meat": 4},
+		{"ring": Vector2(60.0, 90.0), "blueprint": "archer_tower", "loot": {"wood": 20, "arrow": 15, "gold": 25, "cooked_meat": 4},
 			"guards": ["orc", "orc", "orc", "orc_archer", "wolf", "wolf", "rat", "rat"]},
-		{"ring": Vector2(85.0, 125.0), "blueprint": "iron_axe", "loot": {"iron": 6, "wood": 20, "gold": 50, "ring_stamina": 1},
+		{"ring": Vector2(85.0, 125.0), "blueprint": "iron_axe", "loot": {"iron": 6, "wood": 20, "gold": 35, "ring_stamina": 1},
 			"guards": ["orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "cultist"]},
-		{"ring": Vector2(115.0, 155.0), "blueprint": "iron_pickaxe", "loot": {"iron": 8, "stone": 20, "gold": 70},
+		{"ring": Vector2(115.0, 155.0), "blueprint": "iron_pickaxe", "loot": {"iron": 8, "stone": 20, "gold": 45},
 			"guards": ["orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "dwarf", "cultist", "troll"]},
-		{"ring": Vector2(140.0, 175.0), "blueprint": "fire_arrows", "loot": {"pitch": 4, "fire_arrow": 10, "iron": 8, "gold": 90, "ring_swift": 1},
+		{"ring": Vector2(140.0, 175.0), "blueprint": "fire_arrows", "loot": {"pitch": 4, "fire_arrow": 10, "iron": 8, "gold": 60, "ring_swift": 1},
 			"guards": ["orc", "orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "orc_archer", "wolf", "wolf", "wolf", "cultist", "troll", "troll"]},
 	]
 	for c in camp_plan:
@@ -3072,7 +3068,7 @@ func _make_pitch_pits() -> void:
 		if k == far:
 			var out := mid.normalized()
 			var cp := mid + out * (PITCH_R + 1.2)
-			_make_chest(Vector3(floori(cp.x) + 0.5, ps.h, floori(cp.y) + 0.5), {"pitch": 3, "gold": 40}, "pitch_nose")
+			_make_chest(Vector3(floori(cp.x) + 0.5, ps.h, floori(cp.y) + 0.5), {"pitch": 3, "gold": 25}, "pitch_nose")
 			for g in ["cultist", "wraith", "orc"]:
 				var a := rng.randf() * TAU
 				var e = _spawn_enemy(g, Vector3(mid.x + cos(a) * 5.0, ps.h + 0.3, mid.y + sin(a) * 5.0))
@@ -5002,6 +4998,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 	if id == "palisade":
 		# Palisaden werden in Weltrichtung aus "Armen" gebaut (gerade, Ecke, T)
 		s.set_meta("axis", 1 if is_equal_approx(absf(sin(s.rotation.y)), 1.0) else 0)
+		s.set_meta("inner", -1 if rot >= 2 else 1)   # Drehung 2/3: Querlatten (Innenseite) auf der anderen Seite
 		s.rotation.y = 0
 	if id in ["spikes", "pit_trap"]:
 		var area := Area3D.new()
@@ -5200,8 +5197,8 @@ func _rebuild_palisade(s: Node) -> void:
 	for p in posts:
 		s.add_child(_part_cyl(0.16, 0.16, 1.75, col, p + Vector3(0, 0.875, 0)))
 		s.add_child(_part_cyl(0.0, 0.16, 0.3, col.lightened(0.15), p + Vector3(0, 1.9, 0)))
-	# Querlatten auf der Innenseite (bei Ecken zur Ecke hin, sonst wie bisher)
-	var inner := Vector3(perp)
+	# Querlatten auf der Innenseite (bei Ecken zur Ecke hin, sonst die gewählte Seite)
+	var inner := Vector3(perp) * float(s.get_meta("inner", 1))
 	if not side.is_empty():
 		inner = Vector3(side[0])
 	for d in arms:
@@ -5699,7 +5696,7 @@ Die %s kommt um Mitternacht aus dem %s." % [wave_name(wave + 1), dn])
 func _on_wave_enemy_killed(_e: Node) -> void:
 	wave_alive -= 1
 	if wave_alive <= 0 and not game_over:
-		var gold := 25 + wave * 15
+		var gold := 40 + wave * 2   # Wellenlohn: zusammen mit den Abschüssen etwa 50–120 Gold je Nacht
 		if not Net.is_client():   # nur einmal auszahlen (vom Host) – in die gemeinsame Kasse, egal wie viele mitspielen
 			Game.add_money(gold)
 		Game.waves_done = maxi(Game.waves_done, wave)

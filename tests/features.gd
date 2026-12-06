@@ -165,7 +165,7 @@ func _ready() -> void:
 	hud.close_menus()
 	# Alles fällt zu Boden: Gegner lassen Gold fallen, man sammelt es im Vorbeigehen auf
 	var pl = main.player
-	var foe = main._spawn_enemy("orc", pl.global_position + Vector3(4, 1, 0))
+	var foe = main._spawn_enemy("troll", pl.global_position + Vector3(4, 1, 0))
 	await _wait(0.3)
 	foe.take_damage(1e5)
 	await _wait(1.5)

@@ -110,6 +110,35 @@ func _ready() -> void:
 	print("TEST wall line placed=", n, " stone used=", stone0 - Game.count("stone"), " active=", p.line_active)
 	await get_tree().create_timer(0.3).timeout
 	_shot("wall_line_built")
+	# Palisadenreihe: Rechtsklick beim Ziehen wechselt die Innenseite (Querlatten)
+	Game.unlock_blueprint("palisade")
+	Game.add_item("wood", 100)
+	Game.set_hotbar_slot(0, "palisade")
+	Game.select_slot(0)
+	await get_tree().process_frame
+	p.build_rot = 0
+	var ps := Vector3i(8, main.h_at(8, 22), 22)
+	p.global_position = Vector3(ps) + Vector3(3, 2, 6)
+	p.ghost.visible = true
+	p.ghost_cell = ps
+	p._place_line()
+	p.ghost_cell = Vector3i(ps.x + 4, ps.y, ps.z)
+	p._unhandled_input(ev)   # Rechtsklick während des Ziehens
+	var flipped: bool = p.line_flip
+	var still: bool = p.line_active
+	p._update_line_ghosts()
+	p._place_line()
+	var pal = main.structures.get(ps + Vector3i(1, 0, 0))
+	var slat_z := 0.0
+	if pal:
+		for ch in pal.get_children():
+			if ch is MeshInstance3D and ch.mesh is BoxMesh:
+				slat_z = ch.position.z
+	print("TEST palisade line flip=", flipped, " still_drawing=", still, " inner=", pal.get_meta("inner", 0) if pal else 0, " slats_z=", snappedf(slat_z, 0.01), " save_rot=", main.save_data().structures.filter(func(e): return e.id == "palisade")[0].rot)
+	p.cam.global_position = Vector3(ps) + Vector3(2.5, 3, 4)
+	p.cam.look_at(Vector3(ps) + Vector3(2.5, 0.8, 0))
+	await get_tree().create_timer(0.3).timeout
+	_shot("palisade_flip")
 	# Geschütz: nur aus der Kiste
 	Game.unlock_blueprint("ballista")
 	Game.add_item("arrow", 30)

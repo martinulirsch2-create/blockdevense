@@ -41,6 +41,7 @@ var ghost_ok := false
 const LINE_IDS := ["stone_wall", "rampart", "palisade"]
 const LINE_MAX := 24
 var line_active := false
+var line_flip := false   # Palisadenreihe: Innenseite (Querlatten) auf der anderen Seite
 var line_start := Vector3i.ZERO
 var line_ghosts: Array = []
 var hud
@@ -358,6 +359,8 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e.is_action_pressed("demolish"):
 		if ghost_id == "":
 			_demolish()
+		elif line_active and ghost_id == "palisade":
+			line_flip = not line_flip   # Rechtsklick beim Ziehen: Innenseite wechseln
 		elif line_active:
 			_cancel_line()
 		elif not ghost_id in world.PLOTS:   # Lagergebäude stehen fest
@@ -692,7 +695,7 @@ func _line_cells() -> Array:
 
 
 func _line_rot() -> int:
-	return 0 if absi(ghost_cell.x - line_start.x) >= absi(ghost_cell.z - line_start.z) else 1
+	return (0 if absi(ghost_cell.x - line_start.x) >= absi(ghost_cell.z - line_start.z) else 1) + (2 if line_flip else 0)
 
 
 func _place_line() -> void:
@@ -700,6 +703,9 @@ func _place_line() -> void:
 		if ghost.visible:
 			line_active = true
 			line_start = ghost_cell
+			line_flip = build_rot >= 2
+			if ghost_id == "palisade":
+				Game.notify("Reihe ziehen · Rechtsklick: Innenseite wechseln · Klick: bauen")
 		return
 	var cost: Dictionary = Game.BLUEPRINTS[ghost_id].cost
 	var n := 0
@@ -959,7 +965,7 @@ func unman() -> void:
 var step_t := 0.0
 var tar_slow := 0.0   # > 0: steckt im Pech
 var fall_v := 0.0
-const FALL_SAFE_V := 14.5   # Aufprall-Tempo ohne Schaden (~4 Blöcke tief bei Schwerkraft 25)
+const FALL_SAFE_V := 17.4   # Aufprall-Tempo ohne Schaden (~6 Blöcke tief bei Schwerkraft 25)
 
 
 ## Schritte und Landen hörbar machen.
@@ -970,9 +976,9 @@ func _step_sounds(delta: float, sprinting: bool) -> void:
 	if fall_v < -7.0:
 		Sfx.play("land", global_position, -6.0)
 		step_t = 0.0
-	# Fallschaden: ab etwa 4 Blöcken Fallhöhe, danach schnell mehr (Wasser fängt auf, Leitern auch)
+	# Fallschaden: erst ab etwa 6 Blöcken Fallhöhe, danach langsam mehr (Wasser fängt auf, Leitern auch)
 	if fall_v < -FALL_SAFE_V and not (world and global_position.y < world.water_level(global_position.x, global_position.z) + 0.2):
-		var dmg := (-fall_v - FALL_SAFE_V) * 4.5
+		var dmg := (-fall_v - FALL_SAFE_V) * 2.5
 		take_damage(dmg)
 		Game.notify("Autsch! Sturz: -%d Leben" % ceili(dmg))
 	fall_v = 0.0
@@ -1228,13 +1234,19 @@ func _use_stamina(amount: float) -> void:
 	Game.player_stamina = stamina
 
 
+## Hungrig oder durstig: Ausdauer kommt langsamer wieder (unter 40 % immer weniger, leer nur noch 30 %).
+func need_regen_mult() -> float:
+	var low := minf(Game.hunger, Game.thirst)
+	return 1.0 if low >= 40.0 else lerpf(0.3, 1.0, low / 40.0)
+
+
 func _regen_stamina(delta: float) -> void:
 	if tired_jump:
 		return   # erschöpfter Sprung: erst nach der Landung erholen
 	if regen_wait > 0:
 		regen_wait -= delta
 	elif stamina < STAMINA_MAX:
-		stamina = minf(STAMINA_MAX, stamina + STAMINA_REGEN * delta)
+		stamina = minf(STAMINA_MAX, stamina + STAMINA_REGEN * need_regen_mult() * delta)
 		Game.player_stamina = stamina
 	if exhausted and stamina >= 25.0:
 		exhausted = false

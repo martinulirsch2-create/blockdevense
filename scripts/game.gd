@@ -242,6 +242,7 @@ const HOTBAR_SIZE := 9
 
 var inventory: Dictionary = {}
 var money: int = 0
+var opened_chests: Array = []   # Truhen, die DIESER Spieler schon geplündert hat ("x,z"); jeder Spieler darf jede einmal
 var waves_done := 0   # abgewehrte Wellen (schaltet spätere Aufträge frei)
 var has_axe := false
 ## Haltbarkeit: so viele Einsätze hält ein Werkzeug / eine Waffe, dann zerbricht es (das nächste gleiche ist neu).
@@ -312,6 +313,7 @@ func research_cost_text(cost: Dictionary) -> String:
 	return ", ".join(PackedStringArray(bits))
 
 
+const PLANT_SPEED := 0.2   # alle Pflanzen (Feldfrüchte, Setzlinge) wachsen nur 0.2-mal so schnell
 var growth_mult := 1.0   # Wetter: bei Regen wachsen Pflanzen schneller
 var hunger := 100.0   # 100 = satt, 0 = verhungert (kostet Leben)
 var save_path := "user://save.dat"   # Tests nutzen eine eigene Datei
@@ -394,6 +396,7 @@ func _ready() -> void:
 
 func reset() -> void:
 	Net.guest_saves.clear()
+	opened_chests = []
 	stats = {}
 	research = {}
 	research_active = ""
@@ -553,7 +556,7 @@ func save_state() -> Dictionary:
 	return {"stats": stats.duplicate(), "inventory": inventory.duplicate(), "money": money, "has_axe": has_axe, "blueprints": Array(blueprints),
 		"hotbar": Array(hotbar), "selected": selected, "quests": quests.duplicate(true), "hunger": hunger, "thirst": thirst,
 		"skill_xp": skill_xp.duplicate(), "skill_lv": skill_lv.duplicate(), "waves_done": waves_done,
-		"player_gear": player_gear.duplicate(), "axe_item": true, "wear": wear.duplicate()}
+		"player_gear": player_gear.duplicate(), "axe_item": true, "wear": wear.duplicate(), "chests": opened_chests.duplicate()}
 
 
 func load_state(d: Dictionary) -> void:
@@ -563,6 +566,7 @@ func load_state(d: Dictionary) -> void:
 	money = d.get("money", 0)
 	has_axe = d.get("has_axe", false)
 	waves_done = d.get("waves_done", 0)
+	opened_chests = d.get("chests", []).duplicate()
 	blueprints.assign(d.get("blueprints", []))
 	hotbar.assign(d.get("hotbar", []))
 	hotbar.resize(HOTBAR_SIZE)
