@@ -28,6 +28,7 @@ var hp := 100.0
 var swing_n := -1
 var speed := 0.0
 var _seen := false
+var hitbox: StaticBody3D   # nur beim Host: hier treffen ihn Gegner, Pfeile und Feuerbälle
 
 
 func setup(id: int) -> void:
@@ -78,6 +79,11 @@ func setup(id: int) -> void:
 	label.position.y = 2.35
 	add_child(label)
 	_update_label()
+	if Net.hosting:
+		hitbox = StaticBody3D.new()
+		hitbox.set_script(preload("res://scripts/remote_hitbox.gd"))
+		hitbox.peer_id = id
+		add_child(hitbox)
 
 
 func _update_label() -> void:

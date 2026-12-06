@@ -76,7 +76,29 @@ var _at_work := false   # steht am Arbeitsplatz (Ufer, Ofen)
 var hunger := 100.0      # 100 = satt; hungrige Arbeiter werden langsam
 var eat_check := 0.0
 var xp := {}             # Übung je Wert: steigt der Wert um 1, wenn genug beisammen ist
+# Mehrspieler: Arbeiter denken beim Host; Mitspieler sehen Abbilder und schicken Befehle hin
+var net_id := 0
+var puppet := false
+var hat_hue := -1.0
+var _p_pos := Vector3.ZERO
+var _p_rot := 0.0
+var _p_speed := 0.0
+var _p_gear := ""
+var _p_carry := ""
 const HUNGER_RATE := 100.0 / 1200.0   # in 20 Minuten hungrig
+const THIRST_RATE := 100.0 / 900.0    # in 15 Minuten durstig
+const DEFENDER_JOBS := ["ballista", "warrior"]   # schlafen tagsüber, wachen nachts
+const MOOD_W := {"Behausung": 0.3, "Essen": 0.25, "Wasser": 0.25, "Wetter": 0.2}
+var thirst := 100.0      # 100 = kein Durst
+var water_q := 1.0       # Güte des letzten Wassers: Brunnen/Fass 1.0, See 0.7
+var drink_check := 0.0
+var mood := 70.0         # Zufriedenheit 0..100 (Behausung, Essen, Wasser, Wetter)
+var _mood_t := 0.0
+var home: Node = null    # Hütte mit Schlafplatz
+var _home_t := 0.0
+var sleeping := 0        # 0 wach, 1 schläft in der Hütte, 2 schläft draußen
+var _sleep_walk := 0.0
+var _wake_t := 0.0
 
 
 ## Satt = etwas schneller, hungrig = langsamer (Laufen und Arbeiten).
@@ -155,7 +177,9 @@ func _ready() -> void:
 	anim = AnimUtil.setup(model)
 	_make_tools()
 	# Mütze in zufälliger Farbe, damit man die Arbeiter unterscheiden kann
-	var hat_col := Color.from_hsv(randf(), 0.6, 0.7)
+	if hat_hue < 0.0:
+		hat_hue = randf()
+	var hat_col := Color.from_hsv(hat_hue, 0.6, 0.7)
 	var hm := StandardMaterial3D.new()
 	hm.albedo_color = hat_col
 	for part in [[Vector3(0.34, 0.08, 0.34), 1.72], [Vector3(0.22, 0.12, 0.22), 1.8]]:
@@ -192,8 +216,15 @@ func _update_label() -> void:
 	if tool_holder:
 		for k in tools:
 			tools[k].visible = k == job
+	var extra := []
 	if hp < MAX_HP:
-		label.text += "\n♥ %d" % maxi(0, ceili(hp))
+		extra.append("♥ %d" % maxi(0, ceili(hp)))
+	if mood < 40.0:
+		extra.append("☹ unzufrieden")
+	if sleeping == 2:
+		extra.append("Zzz")
+	if not extra.is_empty():
+		label.text += "\n" + "  ".join(PackedStringArray(extra))
 
 
 func is_alive() -> bool:
@@ -257,7 +288,7 @@ func _defend(delta: float) -> bool:
 
 
 func take_damage(amount: float) -> void:
-	if hp <= 0:
+	if hp <= 0 or puppet:
 		return
 	threat_t = 5.0
 	amount *= 1.0 - armor_value()   # Rüstung schützt
@@ -284,6 +315,8 @@ func take_damage(amount: float) -> void:
 	remove_from_group("workers")
 	collision_layer = 0
 	set_physics_process(false)
+	if Net.active and net_id != 0:
+		Net.send("wdie", [net_id])
 	Game.announce("%s ist gefallen! Seine Ausrüstung liegt wieder im Vorrat." % worker_name)
 	if anim:
 		anim.stop()
@@ -305,6 +338,10 @@ var hold_pos := Vector3.ZERO
 
 
 func toggle_hold() -> void:
+	if _forward("toggle_hold", []):
+		hold = not hold
+		_update_label()
+		return
 	hold = not hold
 	hold_pos = global_position
 	_update_label()
@@ -319,6 +356,12 @@ func interact(p: Node) -> void:
 func activity() -> String:
 	if hp <= 0:
 		return "gefallen"
+	if sleeping == 1:
+		return "schläft in der Hütte"
+	if sleeping == 2:
+		return "schläft draußen am Feuer (keine Hütte)"
+	if _sleep_time():
+		return "geht schlafen"
 	if fleeing:
 		return "flieht vor Gegnern!"
 	if fighting:
@@ -328,6 +371,8 @@ func activity() -> String:
 	if not errand.is_empty():
 		if errand.get("kind") == "eat":
 			return "geht essen"
+		if errand.get("kind") == "drink":
+			return "geht trinken" + (" (Brunnen)" if errand.to is Node else " (See)")
 		if errand.get("kind") == "ammo":
 			return "füllt Munitionskiste auf"
 		return "holt %s" % Game.item_name(errand.id)
@@ -405,6 +450,9 @@ func _carry_text() -> String:
 
 ## Einsatzgebiet setzen (Karte). Eine Höhle macht ihn zum Steinhauer.
 func set_area(a: Dictionary) -> void:
+	if _forward("set_area", [a]):
+		area = a
+		return
 	area = a
 	if a.has("mine") and job != "stone":
 		set_job("stone", true)
@@ -416,6 +464,12 @@ func set_area(a: Dictionary) -> void:
 
 ## Beruf setzen (Inventarfenster oder Arbeiterübersicht). quiet: ohne Sprechblase.
 func set_job(j: String, quiet := false) -> void:
+	if _forward("set_job", [j, true]):
+		job = j
+		_update_label()
+		if not quiet:
+			Game.say("%s: %s" % [worker_name, JOB_NAMES[job]])
+		return
 	_release()
 	_drop_target()
 	errand = {}
@@ -444,6 +498,9 @@ func _release() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if puppet:
+		_puppet(delta)
+		return
 	clock += delta
 	if hp < MAX_HP:   # heilt langsam (1 Leben alle 4 s)
 		var before := ceili(hp)
@@ -452,12 +509,22 @@ func _physics_process(delta: float) -> void:
 			_update_label()
 	if not is_on_floor():
 		velocity.y -= gravity * delta
-	hunger = maxf(0.0, hunger - HUNGER_RATE * delta)
-	_fight(delta)
+	var slow := 0.4 if sleeping > 0 else 1.0   # im Schlaf kaum Hunger und Durst
+	hunger = maxf(0.0, hunger - HUNGER_RATE * delta * slow)
+	thirst = maxf(0.0, thirst - THIRST_RATE * delta * slow)
+	_mood_t -= delta
+	if _mood_t <= 0.0:
+		_mood_t = 1.0
+		mood = move_toward(mood, mood_target(), 1.5)   # ändert sich langsam
+		_find_home()
+	if _sleep(delta):
+		return
+	if sleeping == 0:
+		_fight(delta)
 	if manning:
 		if not is_instance_valid(manning) or manning.operator != self:
 			manning = null
-		elif hunger < 25.0 and manning._nearest_enemy() == null and _want_food():
+		elif manning._nearest_enemy() == null and ((hunger < 25.0 and _want_food()) or (thirst < 25.0 and _want_water())):
 			var mt := manning
 			_release()
 			global_position = mt.exit_pos()
@@ -477,6 +544,8 @@ func _physics_process(delta: float) -> void:
 	if job == "warrior":
 		if errand.is_empty() and hunger < 30.0 and not fighting:
 			_want_food()
+		if errand.is_empty() and thirst < 30.0 and not fighting:
+			_want_water()
 		if errand.is_empty():
 			_warrior(delta)
 			move_and_slide()
@@ -490,8 +559,12 @@ func _physics_process(delta: float) -> void:
 		return
 	if errand.is_empty() and job != "" and not delivering:
 		_want_food()
+	if errand.is_empty() and not delivering:
+		_want_water()
 	if errand.get("kind") == "eat":
 		_eat_errand(delta)
+	elif errand.get("kind") == "drink":
+		_drink_errand(delta)
 	elif not errand.is_empty():
 		_do_errand(delta)
 	elif delivering:
@@ -519,7 +592,7 @@ func _physics_process(delta: float) -> void:
 			if _at_work:
 				var look: Vector3 = target.get_meta("look") if target.has_meta("look") else tp
 				rotation.y = lerp_angle(rotation.y, atan2(look.x - global_position.x, look.z - global_position.z), 8 * delta)
-				_work(delta * hunger_mult())
+				_work(delta * hunger_mult() * mood_mult())
 		elif errand.is_empty():
 			_go(idle_spot, 0.2, delta, 1.0)   # nichts zu tun: zurück ans Feuer
 	move_and_slide()
@@ -966,6 +1039,9 @@ func can_equip(id: String) -> bool:
 
 
 func equip(id: String) -> bool:
+	if puppet:
+		_puppet_no()
+		return false
 	var slot := Game.gear_slot(id)
 	if slot == "" or Game.count(id) <= 0 or not can_equip(id):
 		return false
@@ -980,6 +1056,9 @@ func equip(id: String) -> bool:
 
 ## Platz leeren: Gegenstand zurück in den Vorrat.
 func unequip(slot: String) -> void:
+	if puppet:
+		_puppet_no()
+		return
 	if gear[slot] == "":
 		return
 	Game.add_item(gear[slot], 1)
@@ -990,6 +1069,9 @@ func unequip(slot: String) -> void:
 
 ## Ausrüstungsplatz durchschalten: nächster passender Gegenstand aus dem Vorrat (oder leer).
 func cycle_gear(slot: String) -> String:
+	if puppet:
+		_puppet_no()
+		return gear[slot]
 	var options: Array = [""] + Game.GEAR[slot]
 	var i := options.find(gear[slot])
 	for k in range(1, options.size() + 1):
@@ -1152,6 +1234,328 @@ func _shoot_pose(delta: float) -> void:
 		bow_string.position.z = -0.03 - pose.draw * 0.16
 	else:
 		pose.draw = (0.35 + 0.35 * sin(clock * 14.0)) if reload > 0.1 else 0.2
+
+
+# ---------------------------------------------------------------- Bedürfnisse, Zufriedenheit, Schlaf
+## Die vier Teile der Zufriedenheit (je 0..1).
+func mood_parts() -> Dictionary:
+	var w := get_parent()
+	var housed := _has_home()
+	var wx: float = {"clear": 1.0, "rain": 0.45, "storm": 0.15}.get(w.weather if w and "weather" in w else "clear", 1.0)
+	if housed:   # mit Dach über dem Kopf stört schlechtes Wetter weniger
+		wx = 1.0 - (1.0 - wx) * 0.4
+	return {"Behausung": 1.0 if housed else 0.0, "Essen": hunger / 100.0, "Wasser": thirst / 100.0 * water_q, "Wetter": wx}
+
+
+func mood_target() -> float:
+	var parts := mood_parts()
+	var m := 0.0
+	for k in MOOD_W:
+		m += parts[k] * MOOD_W[k]
+	return m * 100.0
+
+
+## Zufriedene arbeiten schneller, unzufriedene langsamer.
+func mood_mult() -> float:
+	if mood < 25.0:
+		return 0.6
+	if mood < 50.0:
+		return 0.85
+	if mood > 80.0:
+		return 1.15
+	return 1.0
+
+
+func mood_text() -> String:
+	var parts := mood_parts()
+	var bits := []
+	for k in MOOD_W:
+		bits.append("%s %d %%" % [k, int(parts[k] * 100.0)])
+	return "Zufriedenheit %d %%: %s" % [int(mood), ", ".join(PackedStringArray(bits))]
+
+
+func _has_home() -> bool:
+	return home != null and is_instance_valid(home) and home.hp > 0
+
+
+## Freien Schlafplatz in einer Hütte suchen (2 je Hütte).
+func _find_home() -> void:
+	if _has_home():
+		return
+	home = null
+	var best: Node = null
+	var bd := INF
+	for h in get_tree().get_nodes_in_group("huts"):
+		if h.hp <= 0:
+			continue
+		var n := 0
+		for o in get_tree().get_nodes_in_group("workers"):
+			if o != self and o.get("home") == h:
+				n += 1
+		if n >= 2:
+			continue
+		var d: float = h.global_position.distance_to(idle_spot)
+		if d < bd:
+			bd = d
+			best = h
+	if best:
+		home = best
+		best.hut_refresh()
+
+
+## Schlafenszeit? Arbeiter schlafen nachts, Verteidiger (Schützen, Krieger) tagsüber.
+func _sleep_time() -> bool:
+	var w := get_parent()
+	if w == null or not "hour" in w or threat_t > 0.0 or _wake_t > clock:
+		return false
+	var h: float = w.hour
+	if job in DEFENDER_JOBS:
+		return h >= 9.0 and h < 17.0 and w.wave_alive <= 0
+	return h >= 21.0 or h < 5.0
+
+
+func _bed_spot() -> Vector3:
+	if _has_home():
+		return home.global_position + home.global_transform.basis.z * 0.95
+	return idle_spot
+
+
+## Schlafen gehen / schlafen / aufwachen. true = mehr ist gerade nicht zu tun.
+func _sleep(delta: float) -> bool:
+	var want := _sleep_time() and errand.is_empty() and not fighting and not fleeing and not delivering
+	if sleeping > 0:
+		if not want or _foe_near(7.0) or (sleeping == 1 and not _has_home()):
+			_wake()
+			return false
+		if sleeping == 2 and _has_home():   # Hütte frei geworden: umziehen
+			_wake()
+			return false
+		velocity = Vector3.ZERO
+		return true
+	if not want:
+		_sleep_walk = 0.0
+		return false
+	if manning:
+		var mt := manning
+		_release()
+		global_position = mt.exit_pos()
+		target = null
+	_drop_target()
+	moving = false
+	_sleep_walk += delta
+	if _go(_bed_spot(), 0.6, delta, 2.0) or _sleep_walk > 40.0:
+		_lie_down()
+	else:
+		move_and_slide()
+		AnimUtil.loop(anim, "walk" if moving else "idle", (1.0 + stats.speed * 0.05) * 0.8)
+		_update_pose(delta, moving)
+	return true
+
+
+func _foe_near(r: float) -> bool:
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.hp > 0 and e.global_position.distance_squared_to(global_position) < r * r:
+			threat_t = 5.0
+			return true
+	return false
+
+
+func _lie_down() -> void:
+	velocity = Vector3.ZERO
+	_sleep_walk = 0.0
+	if _has_home():
+		sleeping = 1
+		global_position = home.global_position + Vector3.UP * 0.1
+		visible = false
+		collision_layer = 0
+		home.hut_refresh()
+	else:
+		sleeping = 2
+		_lie_pose(true)
+	_update_label()
+
+
+func _lie_pose(on: bool) -> void:
+	if model:
+		model.rotation.x = -PI / 2 if on else 0.0
+		model.position.y = 0.25 if on else 0.0
+	if anim:
+		if on:
+			anim.pause()
+		else:
+			anim.play()
+
+
+func _wake() -> void:
+	if sleeping == 1:
+		visible = true
+		collision_layer = 2
+		if _has_home():
+			global_position = _bed_spot() + Vector3.UP * 0.2
+			home.hut_refresh()
+	elif sleeping == 2:
+		_lie_pose(false)
+	sleeping = 0
+	_wake_t = clock + 20.0   # nicht gleich wieder hinlegen
+	_update_label()
+
+
+## Durstig? Zum Brunnen oder Wasserfass, sonst an den See.
+func _want_water() -> bool:
+	if thirst >= 35.0 or not errand.is_empty() or clock < drink_check:
+		return false
+	drink_check = clock + 5.0
+	var best: Node = null
+	var bd := 90.0
+	for s in get_tree().get_nodes_in_group("water_sources"):
+		if s.hp <= 0 or (s.id == "water_barrel" and s.get_meta("water", 0) <= 0):
+			continue
+		if ignore.get(s.get_instance_id(), 0.0) > clock:
+			continue
+		var d: float = s.global_position.distance_to(global_position)
+		if d < bd:
+			bd = d
+			best = s
+	if best:
+		errand = {"kind": "drink", "to": best, "id": "water", "n": 1, "stage": 0}
+		return true
+	var w := get_parent()
+	var spot: Dictionary = w.fishing_spot(w.nearest_explored_lake(global_position), global_position, self)
+	if spot.is_empty():
+		return false
+	errand = {"kind": "drink", "to": spot.pos, "id": "water", "n": 1, "stage": 0}
+	return true
+
+
+func _drink_errand(delta: float) -> void:
+	var to = errand.to
+	var spot: Vector3
+	if to is Vector3:
+		spot = to
+	elif is_instance_valid(to):
+		spot = to.global_position
+	else:
+		errand = {}
+		return
+	if not _go(spot, 0.7 if to is Vector3 else 1.4, delta):
+		return
+	if to is Node:
+		if to.id == "water_barrel":
+			if to.get_meta("water", 0) <= 0:
+				errand = {}
+				return
+			to.set_barrel(to.get_meta("water", 0) - 1)
+			Net.send("meta", [to.cells[0], "water", to.get_meta("water")])
+		water_q = 1.0
+	else:
+		water_q = 0.7   # Seewasser ist nicht so gut
+	thirst = 100.0
+	Sfx.play("drink", global_position + Vector3.UP, -10.0)
+	errand = {}
+
+
+# ---------------------------------------------------------------- Mehrspieler
+## Abbild: Befehl an den Host schicken (true = weitergeleitet, nicht selbst ausführen).
+func _forward(method: String, args: Array) -> bool:
+	if not puppet:
+		return false
+	Net.send("wcmd", [net_id, method, args])
+	return true
+
+
+func _puppet_no() -> void:
+	Game.notify("Ausrüstung und Tasche der Arbeiter tauscht im Mehrspieler vorerst nur der Host.")
+
+
+## Zustand für Mitspieler.
+func snap() -> Array:
+	return [net_id, worker_name, global_position, rotation.y, job, hp, gear, carry, pose.swing if pose else 0.0,
+		pose.bend if pose else 0.0, hat_hue, hold, area, stats, sleeping, mood, thirst, hunger, water_q,
+		home.cells[0] if _has_home() and not home.cells.is_empty() else null]
+
+
+func puppet_apply(s: Array) -> void:
+	if _p_pos == Vector3.ZERO:
+		global_position = s[2]
+		rotation.y = s[3]
+		collision_mask = 0
+	_p_pos = s[2]
+	_p_rot = s[3]
+	worker_name = s[1]
+	stats = s[13]
+	area = s[12]
+	hold = s[11]
+	var relabel := false
+	if job != s[4] or not is_equal_approx(hp, s[5]):
+		job = s[4]
+		hp = s[5]
+		relabel = true
+	if str(s[6]) != _p_gear:
+		_p_gear = str(s[6])
+		gear = s[6].duplicate()
+		_refresh_gear()
+		relabel = true
+	if str(s[7]) != _p_carry:
+		_p_carry = str(s[7])
+		carry = s[7].duplicate()
+		_refresh_bundle()
+	if pose:
+		pose.swing = s[8]
+		pose.bend = s[9]
+	if not is_equal_approx(hat_hue, s[10]):
+		hat_hue = s[10]
+		for c in get_children():
+			if c is MeshInstance3D and c.has_meta("hat"):
+				var m := StandardMaterial3D.new()
+				m.albedo_color = Color.from_hsv(hat_hue, 0.6, 0.7)
+				c.material_override = m
+	if s.size() > 18:
+		mood = s[15]
+		thirst = s[16]
+		hunger = s[17]
+		water_q = s[18]
+		var hm = get_parent().structures.get(s[19]) if s[19] != null else null
+		home = hm if hm and is_instance_valid(hm) else null
+		if sleeping != s[14]:
+			if sleeping == 2:
+				_lie_pose(false)
+			sleeping = s[14]
+			visible = sleeping != 1
+			if sleeping == 2:
+				_lie_pose(true)
+			if home:
+				home.hut_refresh()
+			relabel = true
+	if relabel:
+		_update_label()
+
+
+func _puppet(delta: float) -> void:
+	var before := global_position
+	global_position = global_position.lerp(_p_pos, minf(1.0, delta * 10.0))
+	if global_position.distance_to(_p_pos) > 6.0:
+		global_position = _p_pos
+	rotation.y = lerp_angle(rotation.y, _p_rot, minf(1.0, delta * 10.0))
+	var sp := Vector2(global_position.x - before.x, global_position.z - before.z).length() / maxf(delta, 0.001)
+	_p_speed = lerpf(_p_speed, sp, minf(1.0, delta * 6.0))
+	if sleeping == 0:
+		AnimUtil.loop(anim, "walk" if _p_speed > 0.4 else "idle")
+
+
+func remote_die() -> void:
+	if hp <= 0 and not is_physics_processing():
+		return
+	hp = 0
+	remove_from_group("workers")
+	collision_layer = 0
+	set_physics_process(false)
+	Game.announce("%s ist gefallen!" % worker_name)
+	if anim:
+		anim.stop()
+	var tw := create_tween()
+	tw.tween_property(self, "rotation:x", -PI / 2, 0.6)
+	tw.tween_interval(20.0)
+	tw.tween_callback(queue_free)
 
 
 ## Wo der Pfeil den Bogen verlässt (für den Bogenturm).

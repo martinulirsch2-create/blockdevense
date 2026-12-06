@@ -213,6 +213,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	var w = get_tree().get_nodes_in_group("workers")[0]
 	print("TEST new_worker job='", w.job, "' idle_spot=", w.idle_spot)
+	main.hour = 7.5   # weder Schlafenszeit der Arbeiter (nachts) noch der Verteidiger (tags)
 	w.set_job("wood", true)
 	Game.add_item("axe", 1)
 	print("TEST worker_without_axe_missing=", w._missing(), " equip_axe=", w.equip("axe"))
@@ -224,7 +225,7 @@ func _ready() -> void:
 	w.global_position = Vector3(beside.x, main.h_at(floori(beside.x), floori(beside.z)) + 0.6, beside.z)
 	var wood0 := Game.count("wood")
 	await get_tree().create_timer(15.0).timeout
-	print("TEST worker job=", w.job, " target=", w.target != null, " wood_gain=", Game.count("wood") - wood0, " carry=", w.carry, " pos=", w.global_position)
+	print("TEST worker job=", w.job, " doing=", w.activity(), " thirst=", int(w.thirst), " errand=", w.errand.get("kind", ""), " target=", w.target != null, " wood_gain=", Game.count("wood") - wood0, " carry=", w.carry, " pos=", w.global_position)
 	# Geschütz: Arbeiter bemannt und schießt
 	main.place_structure("ballista", Vector3i(-6, main.h_at(-6, 6), 6), 0)
 	w.set_job("ballista", true)
@@ -232,7 +233,7 @@ func _ready() -> void:
 	var bolts := [0]
 	get_tree().node_added.connect(func(n): if n is Area3D and "source" in n and n.source != null: bolts[0] += 1)
 	await get_tree().create_timer(10.0).timeout
-	print("TEST worker job=", w.job, " manning=", w.manning != null, " bolts=", bolts[0], " foe_hp=", foe.hp if is_instance_valid(foe) else -1)
+	print("TEST worker job=", w.job, " sleeping=", w.sleeping, " manning=", w.manning != null, " bolts=", bolts[0], " foe_hp=", foe.hp if is_instance_valid(foe) else -1)
 	# Arbeiter können sterben und werden angegriffen
 	var wal := []
 	Game.alerted.connect(func(t): wal.append(t))
@@ -260,3 +261,4 @@ func _ready() -> void:
 	boy.take_damage(500)
 	print("TEST game_over_after_boy=", main.game_over)
 	print("TEST DONE")
+	get_tree().quit()   # sonst lädt das Spielende die Szene neu und der Test beginnt von vorn

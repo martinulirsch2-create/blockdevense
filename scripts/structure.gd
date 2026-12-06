@@ -85,6 +85,13 @@ func get_prompt() -> String:
 		return "[E] Am Ofen kochen / schmelzen"
 	if id == "well":
 		return "[E] Wasser trinken"
+	if id == "hut":
+		var who := hut_residents().map(func(w): return w.worker_name + (" (schläft)" if w.sleeping == 1 else ""))
+		var t := "Hütte: %d/2 Plätze belegt%s" % [who.size(), (" – " + ", ".join(PackedStringArray(who))) if not who.is_empty() else ""]
+		if hp < max_hp - 0.5:
+			t += "
+[E] Reparieren (%d %%) – %s" % [int(hp / max_hp * 100.0), Game.cost_text(repair_cost())]
+		return t
 	if id == "water_barrel":
 		return "[E] Trinken (Fass: %d/%d)" % [get_meta("water", 0), BARREL_MAX]
 	if id == "pitch_nose":
@@ -215,6 +222,18 @@ func _pour(e: Node3D) -> void:
 
 
 ## Wasserfass: Füllstand setzen (Wasseroberfläche wandert mit).
+## Hütte: wer hier wohnt.
+func hut_residents() -> Array:
+	return get_tree().get_nodes_in_group("workers").filter(func(w): return w.get("home") == self and w.is_alive())
+
+
+## Hütte: "Zzz" zeigen, solange jemand drin schläft.
+func hut_refresh() -> void:
+	var zz := get_node_or_null("Zzz")
+	if zz:
+		zz.visible = hut_residents().any(func(w): return w.sleeping == 1)
+
+
 func set_barrel(n: int) -> void:
 	set_meta("water", clampi(n, 0, BARREL_MAX))
 	var w := get_node_or_null("Water")

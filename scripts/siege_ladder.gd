@@ -89,6 +89,18 @@ func take_damage(amount: float, _from = null) -> void:
 			_warned = true
 			Game.notify("Die Ork-Leiter kannst du nur mit der Axt zerhacken!")
 		return
+	if Net.is_client():   # der Host zählt die Treffer, wir sehen nur Späne
+		Net.send("ladhit", [cell, amount])
+		Sfx.play("hit_wood", global_position + Vector3.UP, -4.0, 0.1)
+		preload("res://scripts/fx.gd").burst(get_parent(), global_position + Vector3.UP * 1.2, Color(0.5, 0.35, 0.2), 10, 2.5, 0.05)
+		return
+	chop_hit(amount)
+
+
+## Treffer mit der Axt (auch vom Mitspieler, über den Host).
+func chop_hit(amount: float) -> void:
+	if hp <= 0:
+		return
 	hp -= amount * 1.5
 	Sfx.play("hit_wood", global_position + Vector3.UP, -4.0, 0.1)
 	preload("res://scripts/fx.gd").burst(get_parent(), global_position + Vector3.UP * 1.2, Color(0.5, 0.35, 0.2), 10, 2.5, 0.05)

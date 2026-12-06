@@ -14,17 +14,20 @@ var fall := 0.0            # > 0: Flugbahn im Bogen (Katapult, Kanone)
 var splash := 0.0          # > 0: Flächenschaden in diesem Radius
 var spin: Node3D = null
 var burn := 0.0            # > 0: Brandpfeil, setzt das Ziel in Brand (Schaden pro Sekunde)
+var visual := false        # Mehrspieler: nur zum Ansehen (der Schütze rechnet den Schaden)
 
 
 ## glow = false: Pfeil (länglich, ohne Licht), sonst leuchtende Kugel.
 ## heavy = true: Stein-/Eisenkugel (nicht leuchtend, rund).
 func setup(from: Vector3, to: Vector3, speed: float, dmg: float, col: Color, radius := 0.16, glow := true, heavy := false) -> void:
+	if not visual and Net.active:   # die anderen Spieler sehen das Geschoss auch
+		_announce.call_deferred(from, col, radius, glow, heavy)
 	position = from
 	velocity = (to - from).normalized() * speed
 	damage = dmg
 	color = col
 	collision_layer = 0
-	collision_mask = (1 | 4) if hit_enemies else 1
+	collision_mask = 1 if visual else ((1 | 4) if hit_enemies else 1)
 	var cs := CollisionShape3D.new()
 	var sh := SphereShape3D.new()
 	sh.radius = radius
@@ -104,8 +107,17 @@ func make_burning() -> void:
 	add_child(l)
 
 
+func _announce(from: Vector3, col: Color, radius: float, glow: bool, heavy: bool) -> void:
+	if is_instance_valid(self):
+		Net.send("proj", [from, from + velocity, velocity.length(), col, radius, glow, heavy, fall, burn > 0.0])
+
+
 func _on_body(b: Node) -> void:
 	if b == source:
+		return
+	if visual:
+		FxLib.burst(self, global_position, color, 10, 3.0, 0.06)
+		queue_free()
 		return
 	if b.is_in_group("enemies") and not hit_enemies:
 		return

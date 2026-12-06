@@ -55,6 +55,18 @@ func _check() -> void:
 			print("TEST join seed=", w.world_seed, " structs=", w.structures.size(), " palisade=", pal != null,
 				" hour=", snappedf(w.hour, 0.1), " money=", Game.money, " wood=", Game.count("wood"), " axe=", Game.has_axe,
 				" client=", Net.is_client(), " player_at=", w.player.global_position.round())
+			# Schritt 4: Abbilder von Gegnern und Arbeitern
+			var foes := get_tree().get_nodes_in_group("enemies").filter(func(e): return e.puppet)
+			var wps := get_tree().get_nodes_in_group("workers").filter(func(x): return x.puppet)
+			print("TEST join step4: enemy_puppets=", foes.size(), " worker_puppets=", wps.size(),
+				" worker=", wps[0].worker_name + "/" + wps[0].job if wps else "-", " net_nodes=", w.net_nodes.size())
+			if wps:
+				wps[0].set_job("wood")   # geht an den Host
+			for e in foes:
+				if e.kind == "orc":
+					e.take_damage(15.0)
+					break
+			await get_tree().create_timer(3.0).timeout
 			get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOT_DIR") + "/mp_join.png")
 			get_tree().quit()
 			return

@@ -2,7 +2,7 @@ extends Node
 ## Mehrspieler (Schritt 1): Einer hostet, die anderen treten per IP bei.
 ## Der Host ist der "Chef" der Welt. Wer beitritt, bekommt die Welt als Paket
 ## (Seed + Spielstand-Daten) und baut sie daraus selbst nach.
-## Gegner, Wellen und Arbeiter laufen noch nicht gemeinsam (kommt in späteren Schritten).
+## Gegner, Wellen und Arbeiter denkt nur der Host; die Mitspieler sehen Abbilder (snap, 10x pro Sekunde).
 
 signal status(text: String)   # für das Menü: "Verbinde ...", Fehler usw.
 
@@ -21,6 +21,8 @@ var _state_t := 0.0
 const STATE_RATE := 1.0 / 15.0   # so oft schickt jeder seinen Platz an die anderen
 const RemotePlayerScript := preload("res://scripts/remote_player.gd")
 var remotes := {}          # Peer-ID -> Figur des Mitspielers in der Welt
+var _snap_t := 0.0
+const SNAP_RATE := 0.1     # so oft schickt der Host Gegner und Arbeiter
 
 
 func _ready() -> void:
@@ -191,6 +193,7 @@ func _process(delta: float) -> void:
 	_send_state(delta)
 	if not hosting:
 		return
+	_send_snaps(delta)
 	_sync_t -= delta
 	if _sync_t > 0.0:
 		return
@@ -198,6 +201,48 @@ func _process(delta: float) -> void:
 	var w := _world()
 	if w and multiplayer.get_peers().size() > 0:
 		sync_time.rpc(w.hour, w.day_count, w.weather, Game.money, Game.waves_done)
+
+
+# ---------------------------------------------------------------- Gegner und Arbeiter (vom Host)
+func _send_snaps(delta: float) -> void:
+	_snap_t -= delta
+	if _snap_t > 0.0 or multiplayer.get_peers().is_empty():
+		return
+	_snap_t = SNAP_RATE
+	var w := _world()
+	if w == null or not w.has_method("snap_for"):
+		return
+	var camp := []
+	for n in get_tree().get_nodes_in_group("inhabitants"):
+		camp.append([n.name, n.hp])
+	for id in multiplayer.get_peers():
+		var r = remotes.get(id)
+		var at: Vector3 = r.global_position if r and is_instance_valid(r) else Vector3.ZERO
+		var s: Array = w.snap_for(at)
+		snap.rpc_id(id, s[0], s[1], camp, w.wave_alive)
+
+
+@rpc("authority", "unreliable_ordered")
+func snap(foes: Array, ws: Array, camp: Array, wave_alive: int) -> void:
+	var w := _world()
+	if w == null or Game.load_pending or not w.has_method("apply_snap"):
+		return
+	w.apply_snap(foes, ws)
+	w.wave_alive = wave_alive   # Musik: Kampf, solange eine Welle läuft
+	for c in camp:
+		var n = w.get_node_or_null("Camp/" + str(c[0]))
+		if n and not is_equal_approx(n.hp, c[1]):
+			n.hp = c[1]
+			if n.has_method("_update_label"):
+				n._update_label()
+
+
+## Ein Gegner hat diesen Mitspieler beim Host getroffen.
+@rpc("authority", "reliable")
+func hurt(amount: float, from: Vector3) -> void:
+	var w := _world()
+	if w and w.player:
+		w.player.take_damage(amount, from)
 
 
 # ---------------------------------------------------------------- Spielerfiguren

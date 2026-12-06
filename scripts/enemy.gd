@@ -94,6 +94,16 @@ const CARRY_LEN := 4.0
 var carried: Node3D = null
 ## Klettern an einer Ork-Leiter: 1 = hinauf, 2 = über die Mauer
 var climb: Node = null
+# Mehrspieler: beim Host denkt der Gegner, beim Mitspieler ist er ein Abbild (puppet)
+var net_id := 0
+var puppet := false
+var provoker: Node3D = null   # wer ihn zuletzt getroffen hat (eigener Spieler oder Mitspieler)
+var act_n := 0                # zählt Angriffe/Zauber, damit Abbilder sie mitspielen
+var act_anim := ""
+var _p_pos := Vector3.ZERO
+var _p_rot := 0.0
+var _p_seen := 0.0
+var _p_speed := 0.0
 var climb_phase := 0
 var climb_t := 0.0
 
@@ -258,14 +268,33 @@ func _check_rage() -> void:
 	_update_label()
 
 
+## Nächster Spieler (im Mehrspieler auch die Mitspieler beim Host).
+func _near_player() -> Node3D:
+	var w := get_parent()
+	if not Net.active or not w.has_method("players"):
+		return player
+	var best: Node3D = player
+	var bd := INF
+	for p in w.players():
+		if is_instance_valid(p):
+			var d := global_position.distance_squared_to(p.global_position)
+			if d < bd:
+				bd = d
+				best = p
+	return best
+
+
 func _pick_target() -> Node3D:
-	var pd := player.global_position.distance_to(global_position) if player else INF
+	var me := _near_player()
+	var pd := me.global_position.distance_to(global_position) if me else INF
 	if guard:
-		if not alerted and pd < aggro_range and (not has_meta("mine") or absf(player.global_position.y - global_position.y) < 4.0):
+		if not alerted and pd < aggro_range and (not has_meta("mine") or absf(me.global_position.y - global_position.y) < 4.0):
 			alerted = true   # Höhlenwächter merken nichts von jemandem, der oben drüber läuft
 		elif alerted and pd > GIVE_UP and provoked <= 0.0:
 			alerted = false   # Spieler entkommen: zurück zur Ruine
-		return player if alerted else null
+		if alerted and provoked > 0.0 and provoker and is_instance_valid(provoker):
+			return provoker
+		return me if alerted else null
 	# Rammbock: geht gezielt auf Tore und Mauern los
 	if STATS[kind].get("ram", false):
 		var wall: Node3D = null
@@ -279,12 +308,14 @@ func _pick_target() -> Node3D:
 		if wall:
 			return wall
 	# Bewohner zuerst. Den Spieler nur, wenn er angreift oder direkt im Weg steht.
+	if provoked > 0.0 and provoker and is_instance_valid(provoker):
+		return provoker
 	if provoked > 0.0 or pd < 2.0:
-		return player
+		return me
 	var best: Node3D = null
 	var best_d := INF
 	for n in get_tree().get_nodes_in_group("inhabitants") + get_tree().get_nodes_in_group("workers"):
-		if n.is_alive():
+		if n.is_alive() and n.get("sleeping") != 1:   # in der Hütte Schlafende sieht er nicht
 			var d := global_position.distance_to(n.global_position)
 			if d < best_d:
 				best_d = d
@@ -296,7 +327,11 @@ var _asleep := false
 
 
 func _physics_process(delta: float) -> void:
-	if guard and not alerted and is_instance_valid(player) and global_position.distance_squared_to(player.global_position) > 4900.0:
+	if puppet:
+		_puppet(delta)
+		return
+	var near := _near_player() if guard and not alerted else player
+	if guard and not alerted and is_instance_valid(near) and global_position.distance_squared_to(near.global_position) > 4900.0:
 		if not _asleep and anim:   # Wächter weit weg und unbemerkt: ruhen, auch die Animation (spart viel Rechenzeit)
 			_asleep = true
 			anim.pause()
@@ -437,7 +472,7 @@ func _physics_process(delta: float) -> void:
 		_loop("walk", walk_speed / 2.6)
 	else:
 		_loop("idle")
-	if global_position.y < -20:   # aus der Welt gefallen: zählt als besiegt (sonst endet die Welle nie)
+	if global_position.y < -70:   # aus der Welt gefallen: zählt als besiegt (sonst endet die Welle nie)
 		set_physics_process(false)
 		if hp > 0:
 			hp = 0.0
@@ -479,6 +514,8 @@ func _new_wander_goal() -> void:
 ## Kultist: lila Kugel auf das Ziel schießen.
 func _cast(target: Node3D) -> void:
 	AnimUtil.once(anim, "cast" if anim and anim.has_animation("cast") else "attack")   # Kultist reckt den Stab
+	act_n += 1
+	act_anim = "cast" if anim and anim.has_animation("cast") else "attack"
 	if kind == "orc_archer":
 		_shoot_arrow(target)
 		return
@@ -611,10 +648,12 @@ func _attack(target: Node) -> void:
 		_ram_hit(target)
 		return
 	AnimUtil.once(anim, "attack")
+	act_n += 1
+	act_anim = "attack"
 	_voice()
 	Sfx.play("swing", global_position + Vector3.UP, -10.0, 0.15)
 	await get_tree().create_timer(0.3).timeout   # Treffer, wenn die Waffe unten ist
-	if hp > 0 and is_instance_valid(target) and target.has_method("take_damage"):
+	if hp > 0 and is_instance_valid(target) and target.is_inside_tree() and is_inside_tree() and target.has_method("take_damage"):
 		if target.global_position.distance_to(global_position) < 3.6:   # auch Schützen auf Geschützen
 			Sfx.play("hit_wood" if target.is_in_group("structures") else "hit", target.global_position + Vector3.UP, -6.0, 0.1, 0.15)
 			if target.is_in_group("player"):
@@ -650,6 +689,9 @@ func _poison(target: Node) -> void:
 func take_damage(amount: float, trap := false) -> void:
 	if hp <= 0:
 		return
+	if puppet:
+		_puppet_hit(amount, trap)
+		return
 	hp -= amount
 	_check_rage()
 	_update_label()
@@ -667,9 +709,10 @@ func take_damage(amount: float, trap := false) -> void:
 			if o != self and o.guard and not o.alerted and o.global_position.distance_to(global_position) < 12.0:
 				o.alerted = true
 				o.provoked = 10.0
-	if player and amount >= 1.0 and not trap:
+	var hitter: Node3D = provoker if provoker and is_instance_valid(provoker) else player
+	if hitter and amount >= 1.0 and not trap:
 		provoked = maxf(provoked, 6.0)
-		var push := (global_position - player.global_position)
+		var push := (global_position - hitter.global_position)
 		push.y = 0
 		var force := 3.0 + minf(amount, 30.0) * 0.15
 		if kind == "rat" or kind == "wolf":
@@ -683,6 +726,8 @@ func take_damage(amount: float, trap := false) -> void:
 	if hp <= 0:
 		set_physics_process(false)
 		collision_layer = 0
+		if Net.active and net_id != 0:
+			Net.send("edie", [net_id])
 		Game.add_money(BOUNTY.get(kind, 2))
 		if kind == "chief" and guard:   # Burgherr besiegt: Häuptlingshelm (Baupläne nur von Alten, Jungem und Truhen)
 			Game.add_item("chief_helmet", 1)
@@ -692,6 +737,13 @@ func take_damage(amount: float, trap := false) -> void:
 			get_parent().castle_won.call_deferred(global_position)
 			FxLib.burst(get_parent(), global_position + Vector3.UP * 2.0, Color(1, 0.8, 0.3), 50, 5.0, 0.09)
 			Sfx.ui("levelup", 0.0)
+		killed.emit(self)
+		_death_fx()
+
+
+## Umfallen und verschwinden (auch beim Abbild, wenn der Host meldet: gefallen).
+func _death_fx() -> void:
+	if true:
 		if kind == "skeleton":
 			Sfx.play("bones", global_position + Vector3.UP, 0.0)
 		elif kind in ["wolf", "rat", "spider", "wraith"]:
@@ -700,7 +752,6 @@ func take_damage(amount: float, trap := false) -> void:
 			Sfx.play("die", global_position + Vector3.UP, -2.0, 0.1 if kind != "troll" and kind != "chief" else 0.0, 0.1)
 		if anim:
 			anim.stop()
-		killed.emit(self)
 		if kind == "skeleton":
 			_shatter()
 			model.hide()
@@ -714,6 +765,85 @@ func take_damage(amount: float, trap := false) -> void:
 			tw.tween_property(self, "rotation:x", -PI / 2, 0.4)
 		tw.tween_interval(1.5)
 		tw.tween_callback(queue_free)
+
+
+# ---------------------------------------------------------------- Mehrspieler-Abbild
+## Zustand für Mitspieler: [id, Art, Platz, Drehung, Leben, Angriffe, Angriffsart, Burgherr, trägt Leiter, Tarnung, Wut]
+func snap() -> Array:
+	return [net_id, kind, global_position, rotation.y, hp, act_n, act_anim, has_meta("castle"), carried != null, cloak_alpha, enraged]
+
+
+func puppet_start(s: Array) -> void:
+	collision_layer = 4   # Mitspieler können ihn treffen
+	collision_mask = 0
+	global_position = s[2]
+	rotation.y = s[3]
+	_p_pos = s[2]
+	_p_rot = s[3]
+	act_n = s[5]
+	if s[7]:
+		set_meta("castle", -1)
+		make_castle_boss()
+
+
+func puppet_apply(s: Array) -> void:
+	_p_pos = s[2]
+	_p_rot = s[3]
+	_p_seen = 0.0
+	if not is_equal_approx(hp, s[4]):
+		hp = s[4]
+		_update_label()
+	if s[5] != act_n:
+		act_n = s[5]
+		if anim and anim.has_animation(s[6]):
+			AnimUtil.once(anim, s[6])
+		_voice(0.4)
+	if not s[8] and carried != null:
+		_drop_ladder(false)
+	if kind == "wraith" and not is_equal_approx(cloak_alpha, s[9]):
+		cloak_alpha = s[9]
+		_apply_cloak()
+	if s[10] and not enraged:
+		enraged = true
+		_update_label()
+
+
+func _puppet(delta: float) -> void:
+	_p_seen += delta
+	var before := global_position
+	global_position = global_position.lerp(_p_pos, minf(1.0, delta * 10.0))
+	if global_position.distance_to(_p_pos) > 6.0:
+		global_position = _p_pos
+	rotation.y = lerp_angle(rotation.y, _p_rot, minf(1.0, delta * 10.0))
+	var sp := Vector2(global_position.x - before.x, global_position.z - before.z).length() / maxf(delta, 0.001)
+	_p_speed = lerpf(_p_speed, sp, minf(1.0, delta * 6.0))
+	if anim and not (anim.current_animation in ["attack", "cast"] and anim.is_playing()):
+		_loop("walk" if _p_speed > 0.4 else "idle", clampf(_p_speed / maxf(speed, 0.5), 0.6, 1.6) if _p_speed > 0.4 else 1.0)
+	# lange keine Nachricht und weit weg: Abbild weg (kommt wieder, wenn man näher kommt)
+	if _p_seen > 4.0 and player and global_position.distance_to(player.global_position) > 110.0:
+		queue_free()
+
+
+## Mitspieler trifft das Abbild: sofort sichtbar, Schaden rechnet der Host.
+func _puppet_hit(amount: float, trap: bool) -> void:
+	if trap:
+		return   # Fallen wirken nur beim Host
+	if amount >= 1.0:
+		var chest: Vector3 = global_position + Vector3.UP * STATS[kind].height * 0.6
+		FxLib.flash(model)
+		FxLib.burst(self, chest, STATS[kind].get("blood", Color(0.45, 0.03, 0.02)), 12, 3.0)
+		_damage_number(amount, chest)
+	Net.send("ehit", [net_id, amount, multiplayer.get_unique_id()])
+
+
+func remote_die() -> void:
+	if hp <= 0 and not is_physics_processing():
+		return
+	hp = 0
+	set_physics_process(false)
+	collision_layer = 0
+	killed.emit(self)
+	_death_fx()
 
 
 func _loop(n: String, sp := 1.0) -> void:
@@ -953,6 +1083,8 @@ func _path_goal(delta: float, target: Node3D, reach: float) -> Vector3:
 const WINDUP := 0.7
 func _fire(target: Node3D) -> void:
 	AnimUtil.once(anim, "cast")
+	act_n += 1
+	act_anim = "cast"
 	Sfx.play("roar", global_position + Vector3.UP * 3.0, 2.0, 0.05)
 	# Vorwarnung: die Stabspitze glüht auf, bevor der Feuerball kommt
 	var glow := OmniLight3D.new()

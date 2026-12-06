@@ -10,6 +10,7 @@ var damage := 20.0
 var life := 5.0
 var source: Node = null
 var done := false
+var visual := false   # Mehrspieler: nur zum Ansehen, Schaden rechnet der Host
 var shells: Array[MeshInstance3D] = []
 var light: OmniLight3D
 var trails: Array[CPUParticles3D] = []
@@ -71,6 +72,8 @@ static func _particles(amount: int, lifetime: float, size: float, cols: Array, a
 
 
 func setup(from: Vector3, to: Vector3, speed: float, dmg: float) -> void:
+	if not visual and Net.active:
+		Net.send("fb", [from, to, speed])
 	position = from
 	velocity = (to - from).normalized() * speed
 	damage = dmg
@@ -162,7 +165,7 @@ func _explode() -> void:
 		if c is AudioStreamPlayer3D:
 			c.stop()
 	# Schaden im Umkreis: Spieler, Bewohner, Arbeiter, Bauwerke (halb)
-	for g in ["player", "inhabitants", "workers", "structures"]:
+	for g in ([] if visual else ["player", "inhabitants", "workers", "structures"]):
 		for n in get_tree().get_nodes_in_group(g):
 			if not (n is Node3D) or not n.has_method("take_damage"):
 				continue

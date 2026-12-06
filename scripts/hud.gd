@@ -1185,7 +1185,7 @@ func _build_worker_detail(w: Node) -> void:
 		var idx: int = i
 		bg.add_child(_slot(s.get("id", ""), s.get("n", 0), "", func(btn):
 			var cur: Dictionary = w.bag.slots[idx]
-			if cur.is_empty():
+			if cur.is_empty() or w.puppet:
 				return
 			var n: int = 1 if btn == MOUSE_BUTTON_RIGHT else cur.n
 			w.bag.take(cur.id, n)
@@ -1194,6 +1194,9 @@ func _build_worker_detail(w: Node) -> void:
 	# Vorrat des Spielers
 	_label("Dein Vorrat", 16, workers_list)
 	workers_list.add_child(_player_grid(func(id, btn):
+		if w.puppet:
+			w._puppet_no()
+			return
 		if Game.is_gear(id):
 			if not w.can_equip(id):
 				Game.notify("%s passt nicht zum Beruf %s." % [Game.item_name(id), w.JOB_NAMES[w.job]])
@@ -1280,7 +1283,11 @@ func _update_worker_rows() -> void:
 		r.activity.text = w.activity()
 		r.hp.text = "♥ %d/%d" % [ceili(w.hp), int(w.MAX_HP)]
 		if r.has("food"):
-			r.food.text = "Satt: %d %%" % int(w.hunger)
+			r.food.text = "Satt %d %% · Wasser %d %% · ☺ %d %%" % [int(w.hunger), int(w.thirst), int(w.mood)]
+			r.food.tooltip_text = w.mood_text() + "
+Unter 50 %% arbeitet er langsamer, über 80 %% schneller."
+			r.food.mouse_filter = Control.MOUSE_FILTER_PASS
+			r.food.add_theme_color_override("font_color", Color(0.95, 0.5, 0.4) if w.mood < 40.0 else (Color(0.6, 0.9, 0.55) if w.mood > 75.0 else Color(0.9, 0.88, 0.8)))
 		if r.has("job"):
 			r.job.text = w.JOB_NAMES[w.job]
 			r.job.add_theme_color_override("font_color", JOB_COLORS.get(w.job, Color(0.7, 0.7, 0.7)))
@@ -1865,6 +1872,11 @@ func _draw_icon(c: Control, id: String) -> void:
 			for pb in [Vector2(10, 42), Vector2(17, 45), Vector2(26, 43), Vector2(33, 45), Vector2(22, 38)]:
 				c.draw_circle(pb, 4, Color(0.58, 0.58, 0.56))
 				c.draw_circle(pb - Vector2(1, 1), 2, Color(0.72, 0.72, 0.7))
+		"hut":
+			c.draw_rect(Rect2(10, 22, 28, 22), Color(0.55, 0.38, 0.2))
+			c.draw_colored_polygon(PackedVector2Array([Vector2(5, 24), Vector2(24, 6), Vector2(43, 24)]), Color(0.42, 0.24, 0.14))
+			c.draw_rect(Rect2(20, 30, 9, 14), Color(0.25, 0.16, 0.08))
+			c.draw_rect(Rect2(31, 27, 5, 5), Color(0.95, 0.8, 0.45))
 		"torch":
 			c.draw_line(Vector2(24, 46), Vector2(24, 18), Color(0.42, 0.28, 0.14), 5)
 			c.draw_circle(Vector2(24, 14), 8, Color(1, 0.55, 0.1))

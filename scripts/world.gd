@@ -545,7 +545,142 @@ func net_apply(kind: String, a: Array) -> void:
 			var ch := _find_near("chests", a[0], 1.0)
 			if ch:
 				ch.open_quiet()
+		# ---- Schritt 4: Gegner und Arbeiter (denken beim Host)
+		"edie":   # Gegner gefallen: Abbild fällt um
+			var e = net_nodes.get(a[0])
+			if e and is_instance_valid(e) and e.puppet:
+				e.remote_die()
+		"wdie":
+			var w = net_nodes.get(a[0])
+			if w and is_instance_valid(w) and w.puppet:
+				w.remote_die()
+		"gone":   # beim Host verschwunden (z. B. Burg erobert, Leiche weggeräumt)
+			var g = net_nodes.get(a[0])
+			if g and is_instance_valid(g) and g.puppet and not g.is_queued_for_deletion():
+				if g.hp > 0:
+					g.queue_free()
+		"ehit":   # Mitspieler hat einen Gegner getroffen [id, Schaden, von Peer]
+			var e = net_nodes.get(a[0])
+			if Net.hosting and e and is_instance_valid(e) and not e.puppet and e.hp > 0:
+				var r = Net.remotes.get(a[2])
+				e.provoker = r.hitbox if r and is_instance_valid(r) and r.hitbox else null
+				e.take_damage(a[1])
+		"wcmd":   # Befehl an einen Arbeiter (nur der Host führt aus)
+			var w = net_nodes.get(a[0])
+			if Net.hosting and w and is_instance_valid(w) and not w.puppet and w.has_method(a[1]):
+				w.callv(a[1], a[2])
+		"buyw":   # Mitspieler kauft einen Arbeiter: Host zahlt aus der gemeinsamen Kasse
+			if Net.hosting and Game.money >= a[2]:
+				Game.add_money(-a[2])
+				spawn_worker(a[0], a[1])
+		"castle_won":
+			var best := -1
+			for i in caves.size():
+				if Vector2(caves[i].center).distance_to(Vector2(a[0].x, a[0].z)) < 40.0:
+					best = i
+			if best >= 0:
+				_win_castle(best, a[0])
+				Game.announce("Ein Rohstoffhändler zieht in die Burg")
+		"mine_clear":
+			mines[a[0]].cleared = true
+		"eladder":   # Ork lehnt eine Leiter an [Standort, Mauerzelle]
+			var wall = structures.get(a[1])
+			if wall and is_instance_valid(wall):
+				place_enemy_ladder(a[0], wall)
+		"ladgone":
+			var lad = enemy_ladders.get(a[0])
+			if lad and is_instance_valid(lad) and lad.hp > 0:
+				lad.hp = 0
+				lad._break()
+		"ladhit":   # Mitspieler hackt an einer Ork-Leiter [Fuß, Schaden]
+			var lad = enemy_ladders.get(a[0])
+			if Net.hosting and lad and is_instance_valid(lad):
+				lad.chop_hit(a[1])
+		"proj":   # Geschoss nur zum Ansehen (Schaden rechnet der, der geschossen hat)
+			var p := Area3D.new()
+			p.set_script(preload("res://scripts/projectile.gd"))
+			p.visual = true
+			get_tree().current_scene.add_child(p)
+			p.setup(a[0], a[1], a[2], 0.0, a[3], a[4], a[5], a[6])
+			p.fall = a[7]
+			if a[8]:
+				p.make_burning()
+		"fb":
+			var fb := Area3D.new()
+			fb.set_script(preload("res://scripts/fireball.gd"))
+			fb.visual = true
+			add_child(fb)
+			fb.setup(a[0], a[1], a[2], 0.0)
 	net_quiet = false
+
+
+# ---------------------------------------------------------------- Mehrspieler: Gegner und Arbeiter
+var net_nodes := {}        # Netz-ID -> Gegner/Arbeiter (beim Host echt, beim Mitspieler Abbild)
+var _net_next := 0
+var _puppet_spawn := false
+
+
+func net_register(n: Node) -> void:
+	if n.net_id == 0:
+		_net_next += 1
+		n.net_id = _net_next
+	net_nodes[n.net_id] = n
+	var id: int = n.net_id
+	n.tree_exiting.connect(func():
+		if net_nodes.get(id) == n:
+			net_nodes.erase(id)
+		if Net.hosting and not n.puppet:
+			net_send("gone", [id]))
+
+
+## Alle Spieler, auf die Gegner losgehen können (eigener Spieler + Mitspieler beim Host).
+func players() -> Array:
+	var out: Array = [player] if player else []
+	if Net.hosting:
+		for r in Net.remotes.values():
+			if is_instance_valid(r) and r.hitbox:
+				out.append(r.hitbox)
+	return out
+
+
+## Host: Zustand der Gegner in der Nähe von at und aller Arbeiter (für einen Mitspieler).
+func snap_for(at: Vector3) -> Array:
+	var foes := []
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.puppet or e.hp <= 0 or e.net_id == 0:
+			continue
+		if e.global_position.distance_squared_to(at) > 115.0 * 115.0:
+			continue
+		foes.append(e.snap())
+	var ws := []
+	for w in get_tree().get_nodes_in_group("workers"):
+		if not w.puppet and w.net_id != 0:
+			ws.append(w.snap())
+	return [foes, ws]
+
+
+## Mitspieler: Zustand vom Host anwenden, fehlende Abbilder anlegen.
+func apply_snap(foes: Array, ws: Array) -> void:
+	for s in foes:
+		var e = net_nodes.get(s[0])
+		if e == null or not is_instance_valid(e):
+			_puppet_spawn = true
+			e = _spawn_enemy(s[1], s[2])
+			_puppet_spawn = false
+			e.puppet = true
+			e.net_id = s[0]
+			net_register(e)
+			e.puppet_start(s)
+		e.puppet_apply(s)
+	for s in ws:
+		var w = net_nodes.get(s[0])
+		if w == null or not is_instance_valid(w):
+			_puppet_spawn = true
+			w = spawn_worker(s[1], {}, true)
+			_puppet_spawn = false
+			w.net_id = s[0]
+			net_register(w)
+		w.puppet_apply(s)
 
 
 ## Alles für einen Spielstand (auch das Welt-Paket für Mitspieler). {} = geht gerade nicht.
@@ -593,7 +728,7 @@ func save_data() -> Dictionary:
 			continue
 		ws.append({"name": w.worker_name, "stats": w.stats.duplicate(), "job": w.job, "area": w.area.duplicate(),
 			"gear": w.gear.duplicate(), "bag": w.bag.slots.duplicate(true), "hp": w.hp, "pos": w.global_position,
-			"idle": w.idle_spot, "hunger": w.hunger, "xp": w.xp.duplicate()})
+			"idle": w.idle_spot, "hunger": w.hunger, "xp": w.xp.duplicate(), "thirst": w.thirst, "mood": w.mood, "water_q": w.water_q})
 	d.workers = ws
 	return d
 
@@ -684,12 +819,15 @@ func _load_rest_inner(d: Dictionary) -> void:
 				c.grow_left = e.left
 				if e.ripe:
 					c._regrow()
-	for e in d.get("workers", []):
+	for e in ([] if Net.is_client() else d.get("workers", [])):   # Mitspieler: Arbeiter kommen als Abbilder vom Host
 		var w = spawn_worker(e.name, e.stats, true)
 		w.idle_spot = e.idle
 		w.global_position = e.pos + Vector3.UP * 0.2
 		w.hp = e.hp
 		w.hunger = e.hunger
+		w.thirst = e.get("thirst", 100.0)
+		w.mood = e.get("mood", 70.0)
+		w.water_q = e.get("water_q", 1.0)
 		w.xp = e.xp
 		w.bag.slots = e.bag
 		w.set_job(e.job, true)
@@ -1526,6 +1664,7 @@ func place_enemy_ladder(from: Vector3, wall: Node) -> Node:
 			best = {"foot": foot, "d": d, "top": top, "land": land, "ground": fc[0]}
 	if best.is_empty():
 		return null
+	net_send("eladder", [from, wall.cells[0]])
 	var lad := StaticBody3D.new()
 	lad.set_script(SiegeLadderScript)
 	lad.setup(self, best.foot, best.d, best.ground, best.top, best.land)
@@ -1540,6 +1679,7 @@ func place_enemy_ladder(from: Vector3, wall: Node) -> Node:
 
 
 func ladder_gone(lad: Node) -> void:
+	net_send("ladgone", [lad.cell])
 	if enemy_ladders.get(lad.cell) == lad:
 		enemy_ladders.erase(lad.cell)
 	nav_obst_t = -100.0
@@ -3244,6 +3384,7 @@ func mine_guard_down(i: int) -> void:
 		if e.hp > 0 and e.get_meta("mine", -1) == i:
 			return
 	mines[i].cleared = true
+	net_send("mine_clear", [i])
 
 
 ## Burgherr besiegt: alle Gegner dieser Burg verschwinden, ein Rohstoffhändler zieht ein.
@@ -3254,6 +3395,7 @@ func castle_won(pos: Vector3) -> void:
 			best = i
 	if best < 0:
 		return
+	net_send("castle_won", [pos])
 	_win_castle(best, pos)
 	Game.announce("Ein Rohstoffhändler zieht in die Burg")
 
@@ -3287,17 +3429,19 @@ func _spawn_merchant(quiet := false) -> void:
 	add_child(m)
 	preload("res://scripts/fx.gd").burst(self, m.position + Vector3.UP, Color(0.8, 0.65, 0.4), 40, 3.0, 0.08)
 	Game.unlock_blueprint("storage")
-	for bp in ["food_storage", "oven", "fishing_rod", "cooked_fish", "cooked_meat", "copper_bar", "well"]:
+	for bp in ["food_storage", "oven", "fishing_rod", "cooked_fish", "cooked_meat", "copper_bar", "well", "hut"]:
 		Game.unlock_blueprint(bp)
 	if quiet:
 		return
 	Game.announce("Ein Sklavenhändler hat am Lager seinen Stand aufgebaut – er verkauft Arbeiter!
-Neue Baupläne: Werkstofflager, Lebensmittellager, Ofen und Angel")
+Neue Baupläne: Werkstofflager, Lebensmittellager, Ofen, Angel, Brunnen und Hütte
+Arbeiter brauchen eine Hütte, Essen und Wasser, sonst sind sie unzufrieden und arbeiten langsamer.")
 
 
 func spawn_worker(wname: String, wstats: Dictionary, quiet := false) -> Node:
 	var w := CharacterBody3D.new()
 	w.set_script(WorkerScript)
+	w.puppet = _puppet_spawn
 	w.worker_name = wname
 	w.stats = wstats.duplicate()
 	for k in ["accuracy", "speed", "wood", "stone", "farm", "cook", "fish", "fight"]:
@@ -3306,6 +3450,8 @@ func spawn_worker(wname: String, wstats: Dictionary, quiet := false) -> Node:
 	w.idle_spot = free_idle_spot()
 	w.position = w.idle_spot + Vector3.UP * 0.3
 	add_child(w)
+	if not _puppet_spawn:   # Abbilder bekommen die Nummer vom Host
+		net_register(w)
 	if not quiet:
 		Game.announce("%s wartet jetzt am Lagerfeuer auf Arbeit (G)" % wname)
 	return w
@@ -3410,7 +3556,7 @@ func _cells_for(id: String, cell: Vector3i) -> Array[Vector3i]:
 	elif id in ["crossbow_tower", "archer_tower", "watchtower"]:
 		cells.append(cell + Vector3i.UP)
 		cells.append(cell + Vector3i.UP * 2)
-	elif id == "rampart":
+	elif id in ["rampart", "hut"]:
 		cells.append(cell + Vector3i.UP)
 	elif id in ["storage", "ammo_depot"]:
 		cells.append(cell + Vector3i(1, 0, 0))
@@ -4077,6 +4223,28 @@ func make_visual(id: String, ghost := false) -> Node3D:
 		"torch":
 			root.add_child(_part_box(Vector3(0.1, 1.2, 0.1), col.darkened(0.5), Vector3(0, 0.6, 0)))
 			root.add_child(_part_box(Vector3(0.16, 0.16, 0.16), Color(1, 0.7, 0.2), Vector3(0, 1.25, 0)))
+		"hut":
+			# kleine Holzhütte: Bretterwände, Satteldach, Tür vorne (+z), Fensterchen
+			root.add_child(_part_box(Vector3(0.96, 0.08, 0.96), col.darkened(0.35), Vector3(0, 0.04, 0)))
+			for i in 4:
+				root.add_child(_part_box(Vector3(0.92, 0.28, 0.9), col.darkened(0.08 * (i % 2)), Vector3(0, 0.22 + i * 0.28, 0)))
+			for cx in [-0.45, 0.45]:
+				for cz in [-0.44, 0.44]:
+					root.add_child(_part_box(Vector3(0.1, 1.2, 0.1), col.darkened(0.4), Vector3(cx, 0.6, cz)))
+			var roof_col := Color(0.42, 0.24, 0.14)
+			for sx in [-1.0, 1.0]:
+				var r := _part_box(Vector3(0.72, 0.07, 1.12), roof_col.darkened(0.08 if sx > 0 else 0.0), Vector3(sx * 0.27, 1.42, 0))
+				r.rotation.z = -sx * 0.68
+				root.add_child(r)
+			for gz in [-0.44, 0.44]:   # Giebel
+				var g := _part_box(Vector3(0.62, 0.62, 0.06), col.darkened(0.15), Vector3(0, 1.2, gz))
+				g.rotation.z = PI / 4
+				g.scale = Vector3(1, 1, 1)
+				root.add_child(g)
+			root.add_child(_part_box(Vector3(0.36, 0.72, 0.04), col.darkened(0.55), Vector3(0, 0.44, 0.47)))   # Tür
+			root.add_child(_part_box(Vector3(0.05, 0.05, 0.03), Color(0.75, 0.65, 0.3), Vector3(0.12, 0.44, 0.5)))
+			root.add_child(_part_box(Vector3(0.04, 0.24, 0.24), Color(0.95, 0.8, 0.45), Vector3(0.47, 0.75, 0)))   # Fenster
+			root.add_child(_part_box(Vector3(0.12, 0.5, 0.12), Color(0.45, 0.45, 0.47), Vector3(0.25, 1.55, -0.25)))   # Schornstein
 	if ghost:
 		for c in root.find_children("*", "MeshInstance3D", true, false):
 			var m := StandardMaterial3D.new()
@@ -4126,6 +4294,9 @@ func _part_mat(mi: MeshInstance3D, col: Color) -> void:
 
 ## rot: Drehung in 90°-Schritten (R-Taste), -1 = automatisch quer zum Spieler.
 func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
+	if id == "hut" and rot < 0 and player:   # Tür zeigt zum Bauenden
+		var dh: Vector3 = player.global_position - (Vector3(cell) + Vector3(0.5, 0, 0.5))
+		rot = posmod(roundi(atan2(dh.x, dh.z) / (PI / 2)), 4)
 	net_send("place", [id, cell, rot])
 	var bp: Dictionary = Game.BLUEPRINTS[id]
 	var s = StaticBody3D.new()
@@ -4175,6 +4346,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 			box.size = Vector3(1, 3.0, 1)
 		"oven":
 			box.size = Vector3(1, 1.3, 1)
+		"hut":
+			box.size = Vector3(0.96, 1.6, 0.96)
 		"ladder":
 			box.size = Vector3(0.9, 1.0, 0.25)
 			s.collision_layer = 2   # man geht hindurch; klettern übernimmt der Spieler selbst
@@ -4220,6 +4393,19 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 			s.set_meta("water", 4)
 	if id == "watchtower":
 		s.add_to_group("watchtowers")
+	if id == "hut":
+		s.add_to_group("huts")
+		var zz := Label3D.new()
+		zz.name = "Zzz"
+		zz.text = "Zzz"
+		zz.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		zz.font_size = 56
+		zz.pixel_size = 0.004
+		zz.outline_size = 10
+		zz.modulate = Color(0.75, 0.85, 1.0)
+		zz.position.y = 2.1
+		zz.visible = false
+		s.add_child(zz)
 	if id == "pitch_nose":
 		s.set_meta("pitch", 2)   # die Baukosten-Ladung steckt schon drin
 	if id == "oven":
@@ -4487,6 +4673,12 @@ func _spawn_enemy(kind: String, pos: Vector3) -> Node:
 	e.position = pos
 	add_child(e)
 	far_cull(e, 140.0 if kind in ["chief", "troll"] else 110.0)
+	if Net.is_client() and not _puppet_spawn:
+		# Mitspieler: Gegner denkt und kämpft nur beim Host, hier erscheint er als Abbild (snap)
+		e.remove_from_group("enemies")
+		e.queue_free()
+	elif not _puppet_spawn:
+		net_register(e)
 	return e
 
 
@@ -4598,7 +4790,10 @@ func _update_waves(delta: float) -> void:
 	if Game.waves_done < 1:   # vor der ersten Welle (am ersten Tag) bleibt es ruhig
 		Game.set_wave_text("")
 		return
-	trickle_timer -= delta * (1.5 if is_night else 1.0)   # nachts etwas öfter
+	if not is_night:   # tagsüber ist Ruhe (außer bei Wellen)
+		Game.set_wave_text("")
+		return
+	trickle_timer -= delta * 1.5
 	if trickle_timer <= 0:
 		trickle_timer = rng.randf_range(TRICKLE_MIN, TRICKLE_MAX)
 		if trickle_alive < TRICKLE_CAP:

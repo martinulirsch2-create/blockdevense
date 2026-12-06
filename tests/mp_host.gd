@@ -30,6 +30,10 @@ func _ready() -> void:
 	while Net.remotes.is_empty() and t < 80.0:
 		await get_tree().create_timer(0.5).timeout
 		t += 0.5
+	# Schritt 4: Arbeiter und Gegner denken beim Host
+	var wk = main.spawn_worker("Testo", {})
+	wk.set_job("stone", true)
+	var orc = main._spawn_enemy("orc", Vector3(-14.5, main.h_at(-14, 20) + 0.5, 20.5))
 	await get_tree().create_timer(4.0).timeout
 	var r = Net.remotes.values()[0] if not Net.remotes.is_empty() else null
 	print("TEST host remotes=", Net.remotes.size(), " guest_item=", r.item if r else "", " guest_swings=", r.swing_n if r else -1,
@@ -54,7 +58,16 @@ func _ready() -> void:
 	await get_tree().create_timer(14.0).timeout
 	print("TEST host sees guest: wood_block=", main.structures.has(Vector3i(16, main.h_at(16, 6), 6)), " palisade_removed=", not main.structures.has(Vector3i(14, main.h_at(14, 3), 3)),
 		" dug=", main.dig_log.has(Vector2i(18, -16)), " pickup_gone=", pick == null or not is_instance_valid(pick) or pick.is_queued_for_deletion())
-	await get_tree().create_timer(4.0).timeout
+	var tw := 0.0
+	var hurt := []
+	while hurt.is_empty() and tw < 12.0:
+		await get_tree().create_timer(0.5).timeout
+		tw += 0.5
+		for e in get_tree().get_nodes_in_group("enemies"):
+			if e.hp < e.STATS[e.kind].hp - 0.1:
+				hurt.append("%s %d/%d" % [e.kind, e.hp, e.STATS[e.kind].hp])
+	print("TEST host step4: hurt_enemies=", hurt, " worker_job=", wk.job, " orc_alive=", is_instance_valid(orc))
+	await get_tree().create_timer(2.0).timeout
 	print("TEST host peers=", multiplayer.get_peers())
 	get_tree().quit()
 

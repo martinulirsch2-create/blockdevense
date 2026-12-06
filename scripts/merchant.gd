@@ -214,6 +214,11 @@ func buy(i: int) -> bool:
 	var o: Dictionary = offers[i]
 	if Game.money < o.price:
 		return false
+	if Net.is_client():   # der Host stellt ihn ein und zahlt aus der gemeinsamen Kasse
+		Net.send("buyw", [o.name, o.stats, o.price])
+		Game.notify("%s kommt gleich ans Lagerfeuer" % o.name)
+		offers[i] = make_offer()
+		return true
 	Game.add_money(-o.price)
 	get_parent().spawn_worker(o.name, o.stats)
 	offers[i] = make_offer()

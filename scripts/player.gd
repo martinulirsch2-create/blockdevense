@@ -443,7 +443,7 @@ func _attack() -> void:
 	if n == null:
 		_try_grass()
 		return
-	if n.is_in_group("inhabitants") or n.is_in_group("workers") or n.is_in_group("structures"):
+	if n.is_in_group("inhabitants") or n.is_in_group("remote_players") or n.is_in_group("workers") or n.is_in_group("structures"):
 		return
 	if n.has_method("chop"):
 		if not item.ends_with("sword"):   # mit Schwertern fällt man keine Bäume
