@@ -182,11 +182,7 @@ func _ready() -> void:
 	add_to_group("workers")
 	collision_layer = 2   # Spieler läuft durch, kann ihn aber ansprechen
 	collision_mask = 1
-	model = load("res://assets/models/boy.glb").instantiate()
-	model.scale = Vector3.ONE * 1.1
-	add_child(model)
-	anim = AnimUtil.setup(model)
-	_make_tools()
+	_build_model()
 	# Mütze in zufälliger Farbe, damit man die Arbeiter unterscheiden kann
 	if hat_hue < 0.0:
 		hat_hue = randf()
@@ -223,6 +219,7 @@ func _ready() -> void:
 
 
 func _update_label() -> void:
+	_build_model()
 	label.text = "%s · %s" % [worker_name, JOB_NAMES[job]]
 	if tool_holder:
 		for k in tools:
@@ -910,6 +907,34 @@ func _errand_next() -> void:
 
 
 # ---------------------------------------------------------------- Aussehen
+## Eigene Figuren für einige Berufe, sonst der Junge mit Mütze.
+const JOB_MODELS := {"wood": "worker_lumber", "stone": "worker_stone", "cook": "worker_chef", "fish": "worker_fisher", "warrior": "worker_knight"}
+var model_key := ""
+
+
+## Lädt die Figur passend zum Beruf (beim Berufswechsel neu, samt Werkzeug und Rüstung).
+func _build_model() -> void:
+	var key: String = JOB_MODELS.get(job, "boy")
+	if model and key == model_key:
+		return
+	model_key = key
+	if model:
+		remove_child(model)
+		model.queue_free()   # nimmt Werkzeug, Bogen und Rüstungsteile an den Knochen mit
+	tools.clear()
+	_armor_parts.clear()
+	model = load("res://assets/models/%s.glb" % key).instantiate()
+	model.scale = Vector3.ONE * (1.1 if key == "boy" else 1.0)
+	add_child(model)
+	anim = AnimUtil.setup(model)
+	_make_tools()
+	if sleeping == 2:
+		model.rotation.x = -PI / 2
+		model.position.y = 0.25
+	if gear_vis:
+		_refresh_gear()
+
+
 ## Werkzeuge an der rechten Hand und ein Bündel für den Rücken.
 func _make_tools() -> void:
 	var sk: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
@@ -922,6 +947,8 @@ func _make_tools() -> void:
 	tool_holder = Node3D.new()
 	tool_holder.position = Vector3(0, 0.08, 0.02)
 	att.add_child(tool_holder)
+	if model_key != "boy":   # Hand der neuen Figuren anders gedreht: Werkzeug wie beim Jungen halten
+		tool_holder.basis = _hand_fix(sk, "wrist.R")
 	var wood := Color(0.42, 0.28, 0.14)
 	var stone := Color(0.5, 0.5, 0.52)
 	tools["wood"] = _item_tool("axe", Vector3(0.06, 0.12, 0), 0.0, 0.62)
@@ -944,6 +971,8 @@ func _make_tools() -> void:
 	bow_node = Node3D.new()
 	bow_node.position = Vector3(0, 0.08, 0.02)
 	bow_node.rotation.x = PI / 2   # Bogen steht senkrecht vor der Faust
+	if model_key != "boy":
+		bow_node.basis = _hand_fix(sk, "wrist.L") * bow_node.basis
 	bow_node.visible = false
 	att_l.add_child(bow_node)
 	var bow_parts := Node3D.new()
@@ -964,10 +993,34 @@ func _make_tools() -> void:
 	bow_node.add_child(bow_string)
 	bow_arrow = _part(Vector3(0.015, 0.015, 0.5), Color(0.6, 0.45, 0.25), Vector3(0, 0, 0.1))
 	bow_node.add_child(bow_arrow)
-	bundle = Node3D.new()
-	bundle.position = Vector3(0, 1.15, -0.22)
-	bundle.visible = false
-	add_child(bundle)
+	if bundle == null:
+		bundle = Node3D.new()
+		bundle.position = Vector3(0, 1.15, -0.22)
+		bundle.visible = false
+		add_child(bundle)
+
+
+static var _boy_hands := {}
+
+
+## Drehung, die eine Hand der Figur so ausrichtet wie die Hand des Jungen (Ruhehaltung).
+func _hand_fix(sk: Skeleton3D, bone: String) -> Basis:
+	if _boy_hands.is_empty():
+		var b: Node3D = load("res://assets/models/boy.glb").instantiate()
+		var bs: Skeleton3D = b.find_children("*", "Skeleton3D", true, false)[0]
+		for n in ["wrist.R", "wrist.L"]:
+			_boy_hands[n] = _rest_basis(bs, b, n)
+		b.free()
+	return _rest_basis(sk, model, bone).inverse() * _boy_hands[bone]
+
+
+func _rest_basis(sk: Skeleton3D, root: Node, bone: String) -> Basis:
+	var t := sk.get_bone_global_rest(sk.find_bone(bone))
+	var n: Node = sk
+	while n != root and n is Node3D:
+		t = (n as Node3D).transform * t
+		n = n.get_parent()
+	return t.basis.orthonormalized()
 
 
 func _part(size: Vector3, col: Color, pos: Vector3) -> MeshInstance3D:
@@ -1233,6 +1286,11 @@ func _refresh_gear() -> void:
 	for a in _armor_parts:
 		a.queue_free()
 	_armor_parts.clear()
+	if model_key == "worker_knight":   # der Ritter trägt schon Rüstung und Schwert
+		for n in get_children():
+			if n.has_meta("hat"):
+				n.visible = false
+		return
 	var metal := func(id: String) -> Color: return Color(0.8, 0.48, 0.25) if id.begins_with("copper") else (Color(0.25, 0.24, 0.26) if id == "chief_helmet" else Color(0.7, 0.72, 0.76))
 	if gear.head != "":
 		var c: Color = metal.call(gear.head)
@@ -1243,7 +1301,7 @@ func _refresh_gear() -> void:
 				_bone_part("head", Vector3(0.05, 0.18, 0.05), Color(0.9, 0.85, 0.7), Vector3(sx * 0.18, 0.3, 0.0))
 	for n in get_children():
 		if n.has_meta("hat"):
-			n.visible = gear.head == ""   # Helm statt Mütze
+			n.visible = gear.head == "" and model_key == "boy"   # Helm statt Mütze; eigene Figuren ohne
 	if gear.chest != "":
 		var c: Color = metal.call(gear.chest)
 		_bone_part("spine03", Vector3(0.36, 0.34, 0.26), c, Vector3(0, 0.08, 0.02))
