@@ -2614,32 +2614,81 @@ func _make_hurt_overlay() -> void:
 var needs: Control
 
 
-## Zwei schmale Balken über der Lebenskugel: Hunger (Keule) und Durst (Tropfen).
+## Zwei Holzbretter über der Lebenskugel: Hunger (Keule) und Durst (Tropfen),
+## mit Eisenkappen, Nieten und Kerben alle 10 %.
 func _make_needs() -> void:
 	needs = Control.new()
-	_place(needs, Control.PRESET_BOTTOM_LEFT, 20, -222, 190, -174)
+	_place(needs, Control.PRESET_BOTTOM_LEFT, 14, -236, 214, -176)
 	needs.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	needs.draw.connect(_draw_needs)
 	add_child(needs)
 
 
+const IRON := Color(0.23, 0.22, 0.21)
+const IRON_HI := Color(0.52, 0.5, 0.46)
+const WOOD := Color(0.36, 0.24, 0.13)
+
+
+## Niete: dunkler Kopf mit hellem Glanzpunkt.
+func _rivet(cv: CanvasItem, p: Vector2, r := 2.6) -> void:
+	cv.draw_circle(p, r, IRON.darkened(0.3))
+	cv.draw_circle(p - Vector2(r, r) * 0.3, r * 0.45, IRON_HI)
+
+
+## Brett mit Maserung (Rechteck r).
+func _plank(cv: CanvasItem, r: Rect2, seed_v: float) -> void:
+	cv.draw_rect(r, WOOD)
+	cv.draw_rect(Rect2(r.position, Vector2(r.size.x, 2)), WOOD.lightened(0.18))
+	cv.draw_rect(Rect2(r.position + Vector2(0, r.size.y - 2), Vector2(r.size.x, 2)), WOOD.darkened(0.35))
+	for g in 3:
+		var y := r.position.y + 4.0 + g * (r.size.y - 8.0) / 2.0
+		var pts := PackedVector2Array()
+		for i in 9:
+			var x := r.position.x + r.size.x * i / 8.0
+			pts.append(Vector2(x, y + sin(i * 1.7 + seed_v + g * 2.3) * 1.2))
+		cv.draw_polyline(pts, WOOD.darkened(0.25), 1.0)
+
+
 func _draw_needs() -> void:
-	var rows := [[Game.hunger, Color(0.9, 0.6, 0.25), "hunger"], [Game.thirst, Color(0.35, 0.65, 1.0), "thirst"]]
+	var rows := [[Game.hunger, Color(0.86, 0.55, 0.2), "hunger"], [Game.thirst, Color(0.25, 0.5, 0.85), "thirst"]]
 	for i in 2:
 		var val: float = rows[i][0]
 		var col: Color = rows[i][1]
-		var y := 4.0 + i * 24.0
-		# Symbol
-		if rows[i][2] == "hunger":
-			needs.draw_circle(Vector2(10, y + 9), 6, Color(0.75, 0.4, 0.2))
-			needs.draw_line(Vector2(13, y + 12), Vector2(19, y + 18), Color(0.95, 0.92, 0.85), 3)
-		else:
-			needs.draw_colored_polygon(PackedVector2Array([Vector2(10, y), Vector2(16, y + 11), Vector2(10, y + 18), Vector2(4, y + 11)]), Color(0.4, 0.7, 1.0))
-		var r := Rect2(26, y + 3, 140, 12)
-		needs.draw_rect(r.grow(2), Color(0.08, 0.06, 0.04, 0.85))
-		var c := col if val > 25.0 else col.lerp(Color(1, 0.2, 0.15), 0.5 + 0.5 * sin(time * 6.0))
-		needs.draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(val / 100.0, 0.0, 1.0), r.size.y)), c)
-		needs.draw_rect(r, Color(0.4, 0.3, 0.18), false, 1.5)
+		var y := 2.0 + i * 30.0
+		# Medaillon mit Symbol
+		var mc := Vector2(13, y + 13)
+		needs.draw_circle(mc, 12.5, IRON)
+		needs.draw_circle(mc, 10.0, Color(0.16, 0.11, 0.07))
+		needs.draw_arc(mc, 12.0, PI * 1.1, PI * 1.6, 8, IRON_HI, 1.2)
+		if rows[i][2] == "hunger":   # Keule: Fleisch mit Knochen
+			needs.draw_line(mc + Vector2(1, 1), mc + Vector2(6, 6), Color(0.95, 0.9, 0.8), 3.0)
+			needs.draw_circle(mc + Vector2(6.5, 5), 1.8, Color(0.95, 0.9, 0.8))
+			needs.draw_circle(mc + Vector2(5, 6.5), 1.8, Color(0.95, 0.9, 0.8))
+			needs.draw_circle(mc + Vector2(-2, -2), 5.5, Color(0.62, 0.28, 0.14))
+			needs.draw_circle(mc + Vector2(-3.5, -3.5), 2.0, Color(0.8, 0.45, 0.25))
+		else:   # Wassertropfen
+			needs.draw_colored_polygon(PackedVector2Array([mc + Vector2(0, -8), mc + Vector2(5.5, 1.5), mc + Vector2(3.5, 6), mc + Vector2(0, 7.5), mc + Vector2(-3.5, 6), mc + Vector2(-5.5, 1.5)]), Color(0.35, 0.62, 0.95))
+			needs.draw_circle(mc + Vector2(-1.8, 1.5), 1.4, Color(0.85, 0.95, 1.0))
+		# Brett mit Rinne, darin die Füllung
+		var plank := Rect2(28, y + 2, 166, 22)
+		_plank(needs, plank, i * 5.0)
+		var slot := Rect2(plank.position + Vector2(12, 6), Vector2(plank.size.x - 24, 10))
+		needs.draw_rect(slot.grow(1), Color(0.08, 0.05, 0.03))
+		var c := col if val > 25.0 else col.lerp(Color(0.9, 0.15, 0.1), 0.5 + 0.5 * sin(time * 6.0))
+		var fw := slot.size.x * clampf(val / 100.0, 0.0, 1.0)
+		if fw > 0.5:
+			needs.draw_rect(Rect2(slot.position, Vector2(fw, slot.size.y)), c.darkened(0.2))
+			needs.draw_rect(Rect2(slot.position, Vector2(fw, 3)), c.lightened(0.25))
+			needs.draw_rect(Rect2(slot.position + Vector2(0, slot.size.y - 2), Vector2(fw, 2)), c.darkened(0.45))
+		for k in range(1, 10):   # Kerben
+			var kx := slot.position.x + slot.size.x * k / 10.0
+			needs.draw_line(Vector2(kx, slot.position.y), Vector2(kx, slot.end.y), Color(0.08, 0.05, 0.03, 0.55), 1.0)
+		# Eisenkappen an beiden Enden mit Nieten
+		for ex in [plank.position.x, plank.end.x - 9]:
+			needs.draw_rect(Rect2(ex, plank.position.y - 1, 9, plank.size.y + 2), IRON)
+			needs.draw_rect(Rect2(ex, plank.position.y - 1, 9, 2), IRON_HI)
+			_rivet(needs, Vector2(ex + 4.5, plank.position.y + 5), 1.8)
+			_rivet(needs, Vector2(ex + 4.5, plank.end.y - 5), 1.8)
 
 
 func _make_orb() -> void:
@@ -2764,16 +2813,26 @@ func _on_player_hit(amount: float) -> void:
 ## Rote Lebenskugel, darum ein Ring für die Ausdauer.
 func _draw_orb() -> void:
 	var c := orb.size / 2
-	var r := 56.0
+	var r := 52.0
 	var hp := clampf(Game.player_hp / 100.0, 0.0, 1.0)
 	var st := clampf(Game.player_stamina / Game.STAMINA_MAX, 0.0, 1.0)
-	# Ausdauerring
-	orb.draw_arc(c, r + 11, 0, TAU, 64, Color(0.08, 0.06, 0.04, 0.85), 11)
+	# Ausdauer: Lederband mit geschmiedetem Messing, in 16 Glieder geteilt, außen ein Eisenreif mit Nieten
+	var sr := r + 13.0
+	orb.draw_arc(c, sr, 0, TAU, 72, Color(0.2, 0.12, 0.07, 0.92), 13)
 	if st > 0.001:
-		var ring_col := Color(0.95, 0.78, 0.25) if st > 0.25 else Color(0.95, 0.45, 0.15)
-		orb.draw_arc(c, r + 11, -PI / 2, -PI / 2 + TAU * st, 64, ring_col, 7)
-	# Glaskugel
-	orb.draw_circle(c, r, Color(0.1, 0.02, 0.02, 0.9))
+		var brass := Color(0.82, 0.62, 0.24) if st > 0.25 else Color(0.85, 0.35, 0.12).lerp(Color(1, 0.5, 0.2), 0.5 + 0.5 * sin(time * 7.0))
+		var a_end := -PI / 2 + TAU * st
+		orb.draw_arc(c, sr, -PI / 2, a_end, 72, brass.darkened(0.25), 9)
+		orb.draw_arc(c, sr + 2.5, -PI / 2, a_end, 72, brass.lightened(0.3), 2)
+	for k in 16:   # Glieder
+		var a := -PI / 2 + TAU * k / 16.0
+		orb.draw_line(c + Vector2.from_angle(a) * (sr - 6), c + Vector2.from_angle(a) * (sr + 6), Color(0.12, 0.07, 0.04, 0.9), 2.0)
+	orb.draw_arc(c, sr + 7.5, 0, TAU, 72, IRON, 3.5)
+	orb.draw_arc(c, sr + 8.5, PI * 1.05, PI * 1.6, 16, IRON_HI, 1.2)
+	for k in 8:
+		_rivet(orb, c + Vector2.from_angle(TAU * k / 8.0 + PI / 8.0) * (sr + 7.5), 2.4)
+	# Glasflasche mit Blut
+	orb.draw_circle(c, r, Color(0.09, 0.02, 0.02, 0.95))
 	if hp > 0.02:   # darunter ist die Fläche zu klein zum Zeichnen
 		var level := r - 2.0 * r * hp   # Höhe der Oberfläche (y nach unten)
 		var pts := PackedVector2Array()
@@ -2790,17 +2849,30 @@ func _draw_orb() -> void:
 				var x := lerpf(-half, half, i / 12.0)
 				var wave := sin(time * 3.0 + x * 0.12) * minf(2.0, half * 0.08) * sin(PI * i / 12.0)
 				pts.append(c + Vector2(x, level + wave))
-		var red := Color(0.75, 0.04, 0.04)
+		var red := Color(0.62, 0.03, 0.04)
 		if Game.player_hp < 30:
-			red = red.lerp(Color(1, 0.2, 0.15), 0.5 + 0.5 * sin(time * 8.0))
+			red = red.lerp(Color(0.95, 0.15, 0.1), 0.5 + 0.5 * sin(time * 8.0))
 		orb.draw_colored_polygon(pts, red)
-	orb.draw_circle(c + Vector2(-r * 0.32, -r * 0.38), r * 0.26, Color(1, 1, 1, 0.13))
-	orb.draw_arc(c, r, 0, TAU, 64, Color(0.4, 0.3, 0.18), 3)
-	var font := orb.get_theme_default_font()
+	orb.draw_arc(c, r - 3.0, 0, TAU, 64, Color(0, 0, 0, 0.35), 6)   # Glasrand innen
+	orb.draw_arc(c, r * 0.72, PI * 1.12, PI * 1.42, 16, Color(1, 1, 1, 0.22), 5)   # Lichtreflex
+	orb.draw_circle(c + Vector2(r * 0.38, -r * 0.48), 3.0, Color(1, 1, 1, 0.25))
+	# Eisenfassung mit vier Klammern
+	orb.draw_arc(c, r + 1.5, 0, TAU, 64, IRON, 5)
+	orb.draw_arc(c, r - 0.5, PI * 1.05, PI * 1.55, 16, IRON_HI, 1.2)
+	for k in 4:
+		var a := PI / 4 + k * PI / 2
+		var p := c + Vector2.from_angle(a) * (r + 4)
+		var t := Vector2.from_angle(a + PI / 2) * 6.0
+		var n := Vector2.from_angle(a) * 7.0
+		orb.draw_colored_polygon(PackedVector2Array([p - t - n, p + t - n, p + t + n, p - t + n]), IRON)
+		orb.draw_line(p - t - n, p + t - n, IRON_HI, 1.0)
+		_rivet(orb, p, 2.2)
+	# Zahl in Buchschrift, goldbraun
+	var font := UiStyle.body_font()
 	var txt := str(ceili(Game.player_hp))
-	var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
-	orb.draw_string_outline(font, c + Vector2(-w / 2, 9), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, 6, Color(0, 0, 0, 0.8))
-	orb.draw_string(font, c + Vector2(-w / 2, 9), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color.WHITE)
+	var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x
+	orb.draw_string_outline(font, c + Vector2(-w / 2, 10), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, 7, Color(0.1, 0.05, 0.02, 0.9))
+	orb.draw_string(font, c + Vector2(-w / 2, 10), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1, 0.88, 0.62))
 
 
 var cd_ring: Control
