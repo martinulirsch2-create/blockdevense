@@ -85,9 +85,12 @@ func _ready() -> void:
 	add_child(col)
 	cam = Camera3D.new()
 	cam.position.y = 1.6
-	cam.fov = 75
-	cam.far = 300
+	cam.fov = Game.settings.fov
+	cam.far = Game.settings.view
 	add_child(cam)
+	Game.settings_changed.connect(func():
+		cam.fov = Game.settings.fov
+		cam.far = Game.settings.view)
 	cam.current = true
 	ray = RayCast3D.new()
 	ray.target_position = Vector3(0, 0, -BUILD_REACH)
@@ -335,8 +338,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			hud.close_menus()   # E schließt Werkbank, Lager und Arbeiter-Inventar wieder
 		return
 	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		rotate_y(-e.relative.x * SENS)
-		cam.rotate_x(-e.relative.y * SENS)
+		rotate_y(-e.relative.x * SENS * Game.settings.sens)
+		cam.rotate_x(-e.relative.y * SENS * Game.settings.sens)
 		cam.rotation.x = clamp(cam.rotation.x, -1.5, 1.5)
 	elif e.is_action_pressed("interact") and manning:
 		unman()
@@ -502,14 +505,12 @@ func _plant(seed: String) -> void:
 		if p != Vector3.INF and world.plant_sapling(p):
 			world.net_send("sapling", [p])
 			Game.remove_items({seed: 1})
-			Game.notify("Setzling gepflanzt")
 		else:
 			Game.notify("Zu eng")
 		return
 	if p != Vector3.INF and world.plant_crop(seed.trim_prefix("seed_"), p):
 		world.net_send("crop", [seed.trim_prefix("seed_"), p])
 		Game.remove_items({seed: 1})
-		Game.notify("%s gesät" % Game.item_name(seed))
 	elif p != Vector3.INF and not world.farmland.has(Vector2i(floori(p.x), floori(p.z))):
 		Game.notify("Nur auf Acker")
 	else:
@@ -685,6 +686,7 @@ func _place() -> void:
 		return
 	Game.remove_items(cost)
 	world.place_structure(ghost_id, ghost_cell, 0 if ghost_id in world.PLOTS else build_rot)
+	Game.add_stat("built")
 	Sfx.play("place", ghost.global_position, -4.0)
 
 
@@ -724,6 +726,7 @@ func _place_line() -> void:
 			break
 		Game.remove_items(cost)
 		world.place_structure(ghost_id, c, _line_rot())
+		Game.add_stat("built")
 		n += 1
 	if n > 0:
 		Sfx.play("place", ghost.global_position, -4.0)
@@ -825,7 +828,6 @@ func _eat(item: String) -> void:
 	if attack_cd > 0:
 		return
 	if hp >= 100 and Game.hunger >= 98.0:
-		Game.notify("Du bist satt und bei vollem Leben.")
 		attack_cd = 0.4
 		return
 	attack_cd = 0.6
@@ -858,6 +860,7 @@ func take_damage(amount: float, from := Vector3.INF) -> void:
 	Sfx.play("hurt", global_position, -3.0, 0.08, 0.25)
 	Game.player_hit.emit(amount)
 	if hp <= 0:
+		Game.add_stat("downed")
 		if Net.active and not Net.remotes.is_empty():   # Mitspieler können aufhelfen
 			hp = 0.0
 			downed = DOWNED_TIME
@@ -1111,11 +1114,9 @@ func _drink() -> bool:
 		return false
 	attack_cd = 0.5
 	if Game.thirst >= 99.0:
-		Game.notify("Du hast keinen Durst.")
 		return false
 	Game.thirst = minf(100.0, Game.thirst + 35.0)
 	Sfx.play("drink", global_position, -4.0)
-	Game.notify("Du trinkst Wasser (Durst %d %%)" % int(Game.thirst))
 	preload("res://scripts/fx.gd").burst(world, global_position + Vector3.UP * 0.3 - global_transform.basis.z * 0.8, Color(0.6, 0.8, 1.0), 8, 1.5, 0.05)
 	return true
 
@@ -1144,7 +1145,6 @@ func _cast_rod() -> void:
 	var tw := create_tween()
 	tw.tween_property(tools["fishing_rod"], "rotation:x", -0.9, 0.12)
 	tw.tween_property(tools["fishing_rod"], "rotation:x", 0.2, 0.3)
-	Game.notify("Angel ausgeworfen")
 
 
 func _stop_fishing() -> void:

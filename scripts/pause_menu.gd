@@ -61,7 +61,20 @@ func _ready() -> void:
 		sl.value = Sfx.volumes[b[0]]
 		sl.value_changed.connect(func(v): Sfx.set_volume(b[0], v))
 		vol.add_child(sl)
+	# Steuerung und Bild (wird gespeichert)
+	for s in [["sens", "Maus", 0.3, 3.0, 0.05], ["view", "Sichtweite", 120.0, 500.0, 20.0], ["fov", "Sichtfeld", 60.0, 100.0, 1.0]]:
+		vol.add_child(UI.label(s[1], 18, Color(0.95, 0.8, 0.6)))
+		var sl2 := HSlider.new()
+		sl2.custom_minimum_size = Vector2(220, 24)
+		sl2.min_value = s[2]
+		sl2.max_value = s[3]
+		sl2.step = s[4]
+		sl2.value = Game.settings[s[0]]
+		var key: String = s[0]
+		sl2.value_changed.connect(func(v): Game.set_setting(key, v))
+		vol.add_child(sl2)
 	col.add_child(vol)
+	col.add_child(UI.button("Vollbild an/aus (F11)", Game.toggle_fullscreen))
 	var cheat := UI.button("Alles freischalten + 10000 Gold + 100 von allem", _unlock_all)
 	cheat.add_theme_font_size_override("font_size", 18)
 	col.add_child(cheat)

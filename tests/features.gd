@@ -1,0 +1,99 @@
+extends Node
+## Prüft: Lagerstufe, Weglaufen, Wellen-Taktik (Sammelpunkte), Boss-Phasen + Bossmusik, Statistik. SHOT_DIR = Bilder.
+
+var dir := ""
+var main: Node3D
+
+
+func _shot(name: String, wait := 0.4) -> void:
+	await get_tree().create_timer(wait).timeout
+	get_viewport().get_texture().get_image().save_png(dir + "/" + name + ".png")
+
+
+func _wait(t: float) -> void:
+	await get_tree().create_timer(t).timeout
+
+
+func _ready() -> void:
+	get_tree().create_timer(200.0).timeout.connect(func(): print("TEST TIMEOUT"); get_tree().quit())
+	dir = OS.get_environment("SHOT_DIR")
+	Game.reset()
+	main = load("res://main.tscn").instantiate()
+	add_child(main)
+	await _wait(1.0)
+	main.hour = 12.0
+	Game.give_axe()
+	for n in get_tree().get_nodes_in_group("inhabitants"):
+		n.hp = 1e6
+	# Lagerstufe 2: 2 Hütten, Brunnen, 3 Arbeiter
+	main.place_structure("well", main.plot_cell("well"), 0)
+	main.place_structure("hut", Vector3i(-3, main.h_at(-3, 4), 4), 1)
+	main.place_structure("hut", Vector3i(-6, main.h_at(-6, 4), 4), 1)
+	var ws := []
+	for nm in ["Anna", "Bodo", "Carl"]:
+		ws.append(main.spawn_worker(nm, {}, true))
+	var money0 := Game.money
+	var t := 0.0
+	while main.camp_level < 2 and t < 10.0:
+		await _wait(0.5)
+		t += 0.5
+	print("TEST camp level=", main.camp_level, " name=", Game.camp_name, " gold+", Game.money - money0, " next=", main.camp_progress())
+	# Weglaufen: Carl ist lange unzufrieden
+	var c = ws[2]
+	Game.add_item("axe", 0)
+	c.mood = 5.0
+	c.unhappy_t = c.LEAVE_AFTER - 2.0
+	t = 0.0
+	while c.is_in_group("workers") and t < 6.0:
+		await _wait(0.5)
+		c.mood = 5.0
+		t += 0.5
+	print("TEST leave: in_workers=", c.is_in_group("workers"), " leaving=", c.is_in_group("leaving"))
+	# Statistik
+	Game.add_stat("built")
+	print("TEST stats=", Game.stats, " kills=", main.kill_count)
+	# Welle 6: drei Gruppen mit Sammelpunkten
+	main.hour = 23.9
+	main.wave = 5
+	main._start_wave()
+	await _wait(1.0)
+	var rallies := {}
+	var n_rally := 0
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.rally != Vector3.INF:
+			n_rally += 1
+			rallies[Vector2i(roundi(e.rally.x / 20.0), roundi(e.rally.z / 20.0))] = true
+	print("TEST tactics: wave=", main.wave, " with_rally=", n_rally, " rally_groups~", rallies.size())
+	for e in get_tree().get_nodes_in_group("enemies"):
+		e.queue_free()
+	await _wait(0.5)
+	main.wave_alive = 0
+	# Boss: Häuptling neben dem Spieler, Phasen durch Schaden
+	main.hour = 12.0
+	var p: Vector3 = main.player.global_position
+	var boss = main._spawn_enemy("chief", p + Vector3(5, 1, 0))
+	await _wait(1.5)
+	print("TEST boss: in_group=", boss.is_in_group("bosses"), " music=", Sfx.mood, " phase=", boss.boss_phase)
+	var mx: float = boss.get_meta("max_hp")
+	boss.take_damage(mx * 0.4)
+	await _wait(0.5)
+	var n0 := get_tree().get_nodes_in_group("enemies").size()
+	print("TEST boss phase2=", boss.boss_phase, " enraged=", boss.enraged)
+	await _shot("boss_phase2")
+	boss.take_damage(mx * 0.35)
+	await _wait(0.5)
+	print("TEST boss phase3=", boss.boss_phase, " summoned=", get_tree().get_nodes_in_group("enemies").size() - n0)
+	await _shot("boss_phase3")
+	main.player.hp = 1e6
+	var hp0: float = main.player.hp
+	boss.global_position = main.player.global_position + Vector3(2, 0, 0)
+	boss.slam_t = 0.0
+	await _wait(1.5)
+	print("TEST boss slam: player_hurt=", main.player.hp < hp0)
+	boss.take_damage(1e7)
+	for e in get_tree().get_nodes_in_group("enemies"):
+		e.queue_free()
+	await _wait(1.0)
+	print("TEST after boss: music=", Sfx.mood, " kills=", main.kill_count)
+	print("TEST DONE")
+	get_tree().quit()

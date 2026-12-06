@@ -1266,6 +1266,58 @@ func _slot(id: String, n: int, caption: String, on_click: Callable) -> Panel:
 	return t
 
 
+# ------------------------------------------------------------ Übersicht am Spielende
+var end_panel: PanelContainer
+var end_rows: GridContainer
+
+
+func show_end(title: String, ws: Dictionary, on_continue: Callable) -> void:
+	close_menus()
+	if end_panel:
+		end_panel.queue_free()
+	end_panel = PanelContainer.new()
+	end_panel.add_theme_stylebox_override("panel", _style(Color(0.1, 0.08, 0.06, 0.95), Color(0.55, 0.43, 0.27)))
+	_place(end_panel, Control.PRESET_CENTER, -330, -260, 330, 260)
+	add_child(end_panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 12)
+	end_panel.add_child(v)
+	var t := _label(title, 34, v)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t.add_theme_color_override("font_color", Color(1, 0.6, 0.45))
+	var g := GridContainer.new()
+	g.columns = 2
+	g.add_theme_constant_override("h_separation", 30)
+	v.add_child(g)
+	for k in ws:
+		_label(k, 19, g)
+		_label(str(ws[k]), 19, g).add_theme_color_override("font_color", Color(1, 0.85, 0.5))
+	_label("Spieler", 22, v).add_theme_color_override("font_color", Color(0.95, 0.8, 0.6))
+	end_rows = GridContainer.new()
+	end_rows.columns = 1 + Game.STAT_NAMES.size()
+	end_rows.add_theme_constant_override("h_separation", 18)
+	v.add_child(end_rows)
+	_label("", 15, end_rows)
+	for k in Game.STAT_NAMES:
+		_label(Game.STAT_NAMES[k], 15, end_rows).modulate.a = 0.75
+	var b := Button.new()
+	b.text = "Weiter"
+	b.add_theme_font_size_override("font_size", 22)
+	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	b.pressed.connect(on_continue)
+	v.add_child(b)
+	Game.ui_open = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func add_end_row(who: String, st: Dictionary) -> void:
+	if end_rows == null or not is_instance_valid(end_rows):
+		return
+	_label(who, 18, end_rows).add_theme_color_override("font_color", Color(1, 0.85, 0.5))
+	for k in Game.STAT_NAMES:
+		_label(str(st.get(k, 0)), 18, end_rows)
+
+
 # ------------------------------------------------------------ Chat (Mehrspieler, Taste T)
 var chat_log: VBoxContainer
 var chat_edit: LineEdit
@@ -1346,6 +1398,15 @@ Unter 50 %% arbeitet er langsamer, über 80 %% schneller."
 	for jb in JOB_BUTTONS:
 		parts.append("%s: %d" % [jb[1] if jb[0] != "" else "ohne Arbeit", counts.get(jb[0], 0)])
 	workers_summary.text = "  ".join(PackedStringArray(parts))
+	var w0 := Net.world()
+	if w0 and w0.has_method("camp_progress"):
+		var prog: Array = w0.camp_progress()
+		if not prog.is_empty():
+			var bits := []
+			for p in prog:
+				bits.append("%s %s%d/%d" % [p[0], "✓ " if p[1] >= p[2] else "", p[1], p[2]])
+			workers_summary.text += "
+Nächste Stufe – %s: %s" % [w0.CAMP_LEVELS[w0.camp_level].name, " · ".join(PackedStringArray(bits))]
 
 
 # ------------------------------------------------------------ Lager (wie eine Truhe)
@@ -2172,7 +2233,7 @@ func _refresh_build() -> void:
 		grid.add_child(_build_tile(id, bp, info))
 	build_list.add_child(info)
 	if found == 0:
-		var l := _label("Du kennst noch keine Werkbank-Rezepte." if bench_mode else "Du kennst noch keine Baupläne.\nErkunde Ruinen oder bring dem alten Mann, was er verlangt.", 16, build_list)
+		var l := _label("Noch keine Rezepte." if bench_mode else "Noch keine Baupläne.", 16, build_list)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.modulate.a = 0.75
 
@@ -2392,7 +2453,7 @@ func _draw_boss_bar() -> void:
 	boss_bar.draw_rect(Rect2(2, 16, (w - 4) * frac, 14), Color(0.75, 0.1, 0.08))
 	boss_bar.draw_rect(Rect2(0, 14, w, 18), Color(0.7, 0.55, 0.3), false, 2.0)
 	var font := ThemeDB.fallback_font
-	var txt: String = b.get_meta("boss_name", "Ork-Häuptling")
+	var txt: String = b.get_meta("boss_name", "Ork-Häuptling") + ("  · Phase %d" % b.boss_phase if b.boss_phase > 1 else "")
 	var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
 	boss_bar.draw_string_outline(font, Vector2((w - tw) / 2, 11), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 4, Color(0, 0, 0, 0.9))
 	boss_bar.draw_string(font, Vector2((w - tw) / 2, 11), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 0.8, 0.55))
@@ -2485,7 +2546,8 @@ func _process(delta: float) -> void:
 		if workers_tick <= 0:
 			workers_tick = 0.5
 			_update_worker_rows()
-	clock.text = Game.clock_text
+	clock.text = Game.clock_text + ("
+" + Game.camp_name if Game.camp_name != "" else "")
 	orb.queue_redraw()
 	needs.queue_redraw()
 	compass.queue_redraw()

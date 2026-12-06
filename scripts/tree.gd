@@ -77,6 +77,8 @@ func chop(tool := "axe", quiet := false, bag = null, strength := 1.0, luck := 0.
 		_give(bag, "iron", 1)
 		if not quiet:
 			Game.notify("+1 Eisen")
+	if not quiet:
+		Game.add_stat("trees" if item == "wood" else "stones")
 	_fell()
 	return true
 

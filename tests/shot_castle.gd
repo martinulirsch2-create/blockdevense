@@ -11,6 +11,18 @@ func _ready() -> void:
 	cam.far = 900
 	main.add_child(cam)
 	cam.current = true
+	# vom Lager aus: so sieht man die Berge im Spiel
+	for k in 4:
+		var a := k * TAU / 4.0
+		cam.global_position = Vector3(0, main.CAMP_H + 1.7, 0)
+		cam.look_at(cam.global_position + Vector3(cos(a), 0.12, sin(a)))
+		await get_tree().create_timer(0.8).timeout
+		get_viewport().get_texture().get_image().save_png(dir + "/camp_view_%d.png" % k)
+	var tallest := 0
+	for z in range(-main.HALF, main.HALF, 4):
+		for x in range(-main.HALF, main.HALF, 4):
+			tallest = maxi(tallest, main.h_at(x, z))
+	print("TEST tallest=", tallest)
 	for i in main.caves.size():
 		var c: Dictionary = main.caves[i]
 		var cc := Vector3(c.center.x, c.h, c.center.y)

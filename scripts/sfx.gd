@@ -8,8 +8,8 @@ extends Node
 
 const DIR := "res://assets/sounds/"
 const BUSES := {"Music": -14.0, "SFX": 0.0, "Ambience": -8.0}
-const MOODS := {"day": "music_day", "night": "music_night", "battle": "music_battle"}
-const AMB := {"day": "amb_day", "night": "amb_night", "battle": "amb_day"}
+const MOODS := {"day": "music_day", "night": "music_night", "battle": "music_battle", "boss": "music_boss"}
+const AMB := {"day": "amb_day", "night": "amb_night", "battle": "amb_day", "boss": "amb_day"}
 const CFG := "user://audio.cfg"
 
 var sounds := {}         # name -> Array[AudioStream]
@@ -173,20 +173,26 @@ func set_mood(m: String) -> void:
 	if m == mood or not MOODS.has(m):
 		return
 	mood = m
-	_fade(music, MOODS[m], 0.0, 4.0 if m != "battle" else 1.5)
+	var track: String = MOODS[m]
+	var pitch := 1.0
+	if m == "boss" and get_stream(track) == null:   # keine eigene Bossmusik: Kampfmusik schneller und höher
+		track = "music_battle"
+		pitch = 1.2
+	_fade(music, track, 0.0, 4.0 if m != "battle" and m != "boss" else 1.5, pitch)
 	_fade(amb, AMB[m], 0.0, 4.0)
 
 
-func _fade(pair: Array, name: String, target_db: float, t: float) -> void:
+func _fade(pair: Array, name: String, target_db: float, t: float, pitch := 1.0) -> void:
 	var s := get_stream(name)
 	if s == null:
 		return
 	var old: AudioStreamPlayer = pair[0]
 	var neu: AudioStreamPlayer = pair[1]
-	if old.stream == s and old.playing:
+	if old.stream == s and old.playing and is_equal_approx(old.pitch_scale, pitch):
 		return
 	pair.reverse()
 	neu.stream = s
+	neu.pitch_scale = pitch
 	neu.volume_db = -40.0
 	neu.play()
 	var tw := create_tween().set_parallel()

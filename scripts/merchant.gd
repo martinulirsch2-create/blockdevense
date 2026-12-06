@@ -127,8 +127,13 @@ Knechte · Mägde · Baupläne"
 	cs.shape = box
 	cs.position = Vector3(0, 0.95, 0.1)
 	add_child(cs)
-	for i in OFFER_COUNT:
+	for i in _offer_count():
 		offers.append(make_offer(i == 0))   # immer ein günstiger Lehrling dabei
+
+
+## Je größer das Lager, desto mehr Arbeiter bietet er an.
+func _offer_count() -> int:
+	return OFFER_COUNT + (Game.camp_level - 1) * 2
 
 
 func _process(delta: float) -> void:
@@ -143,7 +148,7 @@ func _process(delta: float) -> void:
 func restock() -> void:
 	restock_t = RESTOCK_TIME
 	offers.clear()
-	for i in OFFER_COUNT:
+	for i in _offer_count():
 		offers.append(make_offer(i == 0))   # immer ein günstiger Lehrling dabei
 	if is_instance_valid(hud) and hud.shop_panel and hud.shop_panel.visible and hud.shop_merchant == self:
 		hud._refresh_shop()
@@ -158,6 +163,9 @@ func make_offer(cheap := false) -> Dictionary:
 		stats[k] = randi_range(1, 3) if cheap else randi_range(1, 6)
 	var best: String = STAT_KEYS[randi() % STAT_KEYS.size()]
 	stats[best] = mini(10, stats[best] + (randi_range(2, 3) if cheap else randi_range(3, 5)))
+	for i in (Game.camp_level - 1) * 2:   # größeres Lager: bessere Leute
+		var k: String = STAT_KEYS[randi() % STAT_KEYS.size()]
+		stats[k] = mini(10, stats[k] + 1)
 	var total := 0
 	for k in stats:
 		total += stats[k]

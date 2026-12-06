@@ -61,6 +61,8 @@ var wander_time := 0.0
 var blocker: Node = null   # Bauwerk, das im Weg steht
 var provoked := 0.0        # Sekunden, die der Gegner nach einem Treffer den Spieler jagt
 var knock := Vector3.ZERO  # Rückstoß, klingt ab
+var boss_phase := 1          # Boss: 1 normal, 2 Wut + Stampfen (ab 2/3 Leben), 3 ruft Verstärkung (ab 1/3)
+var slam_t := 5.0
 var rage_checked := false   # Ork: Wut-Wurf bei halbem Leben schon gemacht
 var enraged := false
 ## Schattengeist: macht sich ab und zu für kurze Zeit fast unsichtbar.
@@ -83,6 +85,11 @@ var path_walls: Array = []
 var path_t := 0.0
 var path_target: Node3D = null
 var wall_goal: Node = null    # Bauwerk auf dem Weg, das zerschlagen wird
+# Taktik: Wellen sammeln sich erst und greifen dann gemeinsam an; Verwundete ziehen sich kurz zurück
+var rally := Vector3.INF
+var rally_until := 0.0
+var retreat_t := 0.0
+var _retreated := false
 var stuck_t := 0.0
 var unstick := Vector3.ZERO   # kurzer Schritt zur Seite, wenn er festhängt
 var unstick_t := 0.0
@@ -244,6 +251,119 @@ func _update_label() -> void:
 		label.modulate = Color(1, 0.35, 0.25)
 
 
+# ---------------------------------------------------------------- Bosse: Phasen
+func _boss_title() -> String:
+	return str(get_meta("boss_name", STATS[kind].name))
+
+
+## Boss unter 2/3 Leben: Wut und Stampfen; unter 1/3: ruft Verstärkung.
+func _check_boss_phase() -> void:
+	if puppet or hp <= 0 or not is_in_group("bosses"):
+		return
+	var frac := hp / maxf(float(get_meta("max_hp", STATS[kind].hp)), 1.0)
+	if boss_phase == 1 and frac < 0.66:
+		boss_phase = 2
+		if not enraged:
+			enraged = true
+			damage *= 1.25
+			speed *= 1.2
+			if anim:
+				anim.speed_scale = 1.2
+		slam_t = 2.0
+		_boss_phase_fx()
+	if boss_phase == 2 and frac < 0.33:
+		boss_phase = 3
+		_boss_phase_fx()
+		_boss_summon()
+
+
+## Was alle sehen und hören, wenn der Boss die Phase wechselt.
+func _boss_phase_fx() -> void:
+	Sfx.play("roar", global_position + Vector3.UP * 2.0, 4.0, 0.0, 0.5)
+	FxLib.burst(self, global_position + Vector3.UP * 1.8, Color(1, 0.25, 0.05), 50, 6.0, 0.1)
+	if boss_phase == 2:
+		_damage_number(0, global_position + Vector3.UP * 3.0, "WUT!")
+		Game.notify("%s wird wütend!" % _boss_title())
+		if get_node_or_null("BossGlow") == null:
+			var glow := OmniLight3D.new()
+			glow.name = "BossGlow"
+			glow.light_color = Color(1, 0.15, 0.05)
+			glow.light_energy = 2.2
+			glow.omni_range = 4.0
+			glow.position.y = 2.0
+			add_child(glow)
+	elif boss_phase == 3:
+		_damage_number(0, global_position + Vector3.UP * 3.0, "VERSTÄRKUNG!")
+		Game.notify("%s ruft Verstärkung!" % _boss_title())
+	_update_label()
+
+
+## Phase 3: zwei bis drei Helfer tauchen neben dem Boss auf (nur beim Host / allein).
+func _boss_summon() -> void:
+	var world := get_parent()
+	if world == null or not world.has_method("_spawn_enemy"):
+		return
+	var kinds: Array = ["orc", "orc_archer", "wolf"] if kind == "chief" else ["skeleton", "skeleton", "wraith"]
+	for i in kinds.size():
+		var a := TAU * i / kinds.size() + randf() * 0.5
+		var pos := global_position + Vector3(cos(a), 0.5, sin(a)) * 3.5
+		var e: Node = world._wave_spawn(kinds[i], pos) if not guard and int(world.get("wave_alive")) > 0 else world._spawn_enemy(kinds[i], pos)
+		if e:
+			e.alerted = true
+			FxLib.burst(e, pos + Vector3.UP, Color(0.3, 0.05, 0.05), 20, 3.0, 0.08)
+
+
+## Phase 2+: stampft alle paar Sekunden, wenn Spieler nah sind (Schaden + Wegstoßen).
+func _boss_tick(delta: float) -> void:
+	slam_t -= delta
+	if slam_t > 0.0:
+		return
+	var world := get_parent()
+	if world == null or not world.has_method("players"):
+		return
+	var near := false
+	for p in world.players():
+		if is_instance_valid(p) and p.global_position.distance_to(global_position) < 6.0:
+			near = true
+	if not near:
+		slam_t = 1.0
+		return
+	slam_t = 7.0 if boss_phase == 2 else 5.0
+	_slam()
+
+
+func _slam() -> void:
+	AnimUtil.once(anim, "attack")
+	act_n += 1
+	act_anim = "attack"
+	_damage_number(0, global_position + Vector3.UP * 3.0, "STAMPF!")
+	await get_tree().create_timer(0.45).timeout
+	if hp <= 0 or not is_inside_tree():
+		return
+	var world := get_parent()
+	slam_fx(global_position)
+	if world.has_method("net_send"):
+		world.net_send("bslam", [global_position])
+	for p in world.players():
+		if is_instance_valid(p) and p.has_method("take_damage") and p.global_position.distance_to(global_position) < 6.0:
+			p.take_damage(damage * 0.7, global_position)
+			if "knock" in p:
+				p.knock *= 2.0
+			if "shake" in p:
+				p.shake = maxf(p.shake, 0.8)
+
+
+## Bodenwelle beim Stampfen (auch beim Mitspieler zu sehen).
+static func slam_fx(at: Vector3) -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null or tree.current_scene == null:
+		return
+	Sfx.play("explosion", at, 0.0, 0.1)
+	for i in 12:
+		var a := TAU * i / 12.0
+		FxLib.burst(tree.current_scene, at + Vector3(cos(a) * 2.5, 0.3, sin(a) * 2.5), Color(0.45, 0.35, 0.25), 10, 4.0, 0.12)
+
+
 ## Ork bei halbem Leben: 30 % Chance auf Wut (+30 % Schaden und Tempo).
 func _check_rage() -> void:
 	if kind != "orc" or rage_checked or hp <= 0 or hp > STATS[kind].hp * 0.5:
@@ -295,13 +415,13 @@ func _pick_target() -> Node3D:
 		if alerted and provoked > 0.0 and provoker and is_instance_valid(provoker):
 			return provoker
 		return me if alerted else null
-	# Rammbock: geht gezielt auf Tore und Mauern los
+	# Rammbock: geht gezielt auf Tore und Mauern los – am liebsten auf die schwächste Stelle
 	if STATS[kind].get("ram", false):
 		var wall: Node3D = null
 		var wd := 70.0
 		for s in get_tree().get_nodes_in_group("structures"):
 			if s.id in ["gate", "palisade", "stone_wall", "rampart"] and s.hp > 0:
-				var d := global_position.distance_to(s.global_position) * (0.6 if s.id == "gate" else 1.0)
+				var d: float = global_position.distance_to(s.global_position) * (0.6 if s.id == "gate" else 1.0) * (0.45 + 0.55 * s.hp / maxf(s.max_hp, 1.0))
 				if d < wd:
 					wd = d
 					wall = s
@@ -326,10 +446,30 @@ func _pick_target() -> Node3D:
 var _asleep := false
 
 
+## Sammelpunkt / Rückzug: gibt den Punkt zurück, auf den er gerade zuläuft (oder INF).
+func _regroup(delta: float, target: Node3D) -> Vector3:
+	if retreat_t > 0.0:
+		retreat_t -= delta
+		var away := Vector3(global_position.x, 0, global_position.z)
+		return global_position + (away.normalized() if away.length() > 1.0 else Vector3.FORWARD) * 8.0
+	if rally == Vector3.INF:
+		return Vector3.INF
+	var now := Time.get_ticks_msec() / 1000.0
+	var close := target != null and target.global_position.distance_to(global_position) < 7.0
+	if now > rally_until or provoked > 0.0 or close:
+		rally = Vector3.INF   # alle zusammen los!
+		return Vector3.INF
+	if Vector2(rally.x - global_position.x, rally.z - global_position.z).length() < 2.5:
+		return global_position   # angekommen: warten
+	return rally
+
+
 func _physics_process(delta: float) -> void:
 	if puppet:
 		_puppet(delta)
 		return
+	if boss_phase >= 2 and hp > 0:
+		_boss_tick(delta)
 	var near := _near_player() if guard and not alerted else player
 	if guard and not alerted and is_instance_valid(near) and global_position.distance_squared_to(near.global_position) > 4900.0:
 		if not _asleep and anim:   # Wächter weit weg und unbemerkt: ruhen, auch die Animation (spart viel Rechenzeit)
@@ -351,6 +491,10 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= gravity * delta
 	var target := _pick_target()
 	var goal := target.global_position if target else home
+	var regroup := _regroup(delta, target)
+	if regroup != Vector3.INF:   # sammeln oder zurückziehen: kein Ziel, direkt dorthin
+		target = null
+		goal = regroup
 	var walk_speed := speed * (0.3 if slowed > 0.0 else 1.0)
 	if kind == "wraith":
 		_update_cloak(delta, target)
@@ -694,6 +838,12 @@ func take_damage(amount: float, trap := false) -> void:
 		return
 	hp -= amount
 	_check_rage()
+	_check_boss_phase()
+	# schwer verwundet: manche ziehen sich kurz zurück (nicht Bosse, Wächter und Rammböcke)
+	if hp > 0 and not _retreated and not guard and amount >= 1.0 and hp < float(get_meta("max_hp", STATS[kind].hp)) * 0.25 			and kind not in ["chief", "troll", "ram", "rat", "wolf"] and randf() < 0.4:
+		_retreated = true
+		retreat_t = 5.0
+		rally = Vector3.INF
 	_update_label()
 	if amount >= 1.0:   # Spitzpfähle ticken in kleinen Schritten: keine Effekte
 		var chest: Vector3 = global_position + Vector3.UP * STATS[kind].height * 0.6
@@ -729,6 +879,8 @@ func take_damage(amount: float, trap := false) -> void:
 		if Net.active and net_id != 0:
 			Net.send("edie", [net_id])
 		Game.add_money(BOUNTY.get(kind, 2))
+		if "kill_count" in get_parent():
+			get_parent().kill_count += 1
 		if kind == "chief" and guard:   # Burgherr besiegt: Häuptlingshelm (Baupläne nur von Alten, Jungem und Truhen)
 			Game.add_item("chief_helmet", 1)
 		if has_meta("mine") and get_parent().has_method("mine_guard_down"):
@@ -770,7 +922,7 @@ func _death_fx() -> void:
 # ---------------------------------------------------------------- Mehrspieler-Abbild
 ## Zustand für Mitspieler: [id, Art, Platz, Drehung, Leben, Angriffe, Angriffsart, Burgherr, trägt Leiter, Tarnung, Wut]
 func snap() -> Array:
-	return [net_id, kind, global_position, rotation.y, hp, act_n, act_anim, has_meta("castle"), carried != null, cloak_alpha, enraged]
+	return [net_id, kind, global_position, rotation.y, hp, act_n, act_anim, has_meta("castle"), carried != null, cloak_alpha, enraged, boss_phase]
 
 
 func puppet_start(s: Array) -> void:
@@ -806,6 +958,9 @@ func puppet_apply(s: Array) -> void:
 	if s[10] and not enraged:
 		enraged = true
 		_update_label()
+	if s.size() > 11 and int(s[11]) > boss_phase:
+		boss_phase = int(s[11])
+		_boss_phase_fx()
 
 
 func _puppet(delta: float) -> void:

@@ -218,6 +218,8 @@ const STAMINA_MAX := 150.0
 var player_stamina := STAMINA_MAX
 var wave_text := ""
 var clock_text := ""   # Tageszeit, von der Welt gesetzt
+var camp_name := ""    # Lagerstufe (Lager, Siedlung, Dorf, Burgdorf)
+var camp_level := 1
 var ui_open := false
 var wave_dir := Vector3.INF   # Wachturm: woher die nächste Welle kommt (Kompass)
 var growth_mult := 1.0   # Wetter: bei Regen wachsen Pflanzen schneller
@@ -292,11 +294,15 @@ func _ready() -> void:
 	_add_action("map", KEY_M)
 	_add_mouse_action("attack", MOUSE_BUTTON_LEFT)
 	_add_mouse_action("demolish", MOUSE_BUTTON_RIGHT)
+	load_settings()
 	reset()
 
 
 func reset() -> void:
 	Net.guest_saves.clear()
+	stats = {}
+	camp_level = 1
+	camp_name = ""
 	inventory.clear()
 	wear.clear()
 	money = 0
@@ -437,8 +443,17 @@ func save_info(path: String) -> String:
 
 
 ## Eigener Zustand (Vorrat, Pläne, Fähigkeiten ...) für den Spielstand.
+## Statistik dieses Spielers (für die Übersicht am Spielende).
+var stats := {}
+const STAT_NAMES := {"built": "Gebaut", "trees": "Bäume gefällt", "stones": "Steine abgebaut", "downed": "Niedergeschlagen"}
+
+
+func add_stat(k: String, n := 1) -> void:
+	stats[k] = stats.get(k, 0) + n
+
+
 func save_state() -> Dictionary:
-	return {"inventory": inventory.duplicate(), "money": money, "has_axe": has_axe, "blueprints": Array(blueprints),
+	return {"stats": stats.duplicate(), "inventory": inventory.duplicate(), "money": money, "has_axe": has_axe, "blueprints": Array(blueprints),
 		"hotbar": Array(hotbar), "selected": selected, "quests": quests.duplicate(true), "hunger": hunger, "thirst": thirst,
 		"skill_xp": skill_xp.duplicate(), "skill_lv": skill_lv.duplicate(), "waves_done": waves_done,
 		"player_gear": player_gear.duplicate(), "axe_item": true, "wear": wear.duplicate()}
@@ -446,6 +461,7 @@ func save_state() -> Dictionary:
 
 func load_state(d: Dictionary) -> void:
 	inventory = d.get("inventory", {})
+	stats = d.get("stats", {})
 	wear = d.get("wear", {})
 	money = d.get("money", 0)
 	has_axe = d.get("has_axe", false)
@@ -708,6 +724,45 @@ func alert(text: String) -> void:
 	alerted.emit(text)
 
 
+# ------------------------------------------------------------ Einstellungen (user://settings.cfg)
+signal settings_changed
+const SETTINGS_CFG := "user://settings.cfg"
+var settings := {"sens": 1.0, "view": 300.0, "fov": 75.0}
+
+
+func load_settings() -> void:
+	var c := ConfigFile.new()
+	if c.load(SETTINGS_CFG) != OK:
+		return
+	for k in settings:
+		settings[k] = float(c.get_value("game", k, settings[k]))
+	if bool(c.get_value("game", "fullscreen", false)) and not Engine.is_embedded_in_editor():
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+
+func set_setting(k: String, v) -> void:
+	settings[k] = v
+	_save_settings()
+	settings_changed.emit()
+
+
+func _save_settings() -> void:
+	var c := ConfigFile.new()
+	for k in settings:
+		c.set_value("game", k, settings[k])
+	c.set_value("game", "fullscreen", DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN)
+	c.save(SETTINGS_CFG)
+
+
+func toggle_fullscreen() -> void:
+	if Engine.is_embedded_in_editor():
+		notify("Vollbild geht nur im eigenen Fenster.")
+		return
+	var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+	_save_settings()
+
+
 ## F11: Vollbild an/aus (gilt überall, auch in Menüs).
 func _input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_F11:
@@ -715,6 +770,4 @@ func _input(e: InputEvent) -> void:
 		if Engine.is_embedded_in_editor():
 			notify("Vollbild geht nur im eigenen Fenster (im Godot-Editor die Einbettung ausschalten).")
 			return
-		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
-		get_viewport().set_input_as_handled()
+		toggle_fullscreen()

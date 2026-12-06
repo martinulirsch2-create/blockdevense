@@ -100,6 +100,10 @@ var _home_t := 0.0
 var sleeping := 0        # 0 wach, 1 schläft in der Hütte, 2 schläft draußen
 var _sleep_walk := 0.0
 var _wake_t := 0.0
+var unhappy_t := 0.0     # so lange schon sehr unzufrieden (ab LEAVE_AFTER geht er)
+const LEAVE_MOOD := 25.0
+const LEAVE_AFTER := 300.0
+var leaving := 0.0       # > 0: verlässt gerade das Lager
 
 
 ## Satt = etwas schneller, hungrig = langsamer (Laufen und Arbeiten).
@@ -164,7 +168,6 @@ func _eat_errand(delta: float) -> void:
 		hunger = minf(100.0, hunger + Game.NUTRITION.get(id, 10.0) * 1.3)
 		hp = minf(MAX_HP, hp + Game.EDIBLE.get(id, 5.0))
 		_update_label()
-		Game.notify("%s isst %s" % [worker_name, Game.item_name(id)])
 	errand = {}
 
 
@@ -502,6 +505,9 @@ func _physics_process(delta: float) -> void:
 	if puppet:
 		_puppet(delta)
 		return
+	if leaving > 0.0:
+		_walk_away(delta)
+		return
 	clock += delta
 	if hp < MAX_HP:   # heilt langsam (1 Leben alle 4 s)
 		var before := ceili(hp)
@@ -518,6 +524,7 @@ func _physics_process(delta: float) -> void:
 		_mood_t = 1.0
 		mood = move_toward(mood, mood_target(), 1.5)   # ändert sich langsam
 		_find_home()
+		_check_leave()
 	if _sleep(delta):
 		return
 	if sleeping == 0:
@@ -1255,7 +1262,7 @@ func mood_target() -> float:
 	var m := 0.0
 	for k in MOOD_W:
 		m += parts[k] * MOOD_W[k]
-	return m * 100.0
+	return minf(100.0, m * 100.0 + (Game.camp_level - 1) * 4.0)   # größeres Lager: man lebt lieber hier
 
 
 ## Zufriedene arbeiten schneller, unzufriedene langsamer.
@@ -1275,6 +1282,63 @@ func mood_text() -> String:
 	for k in MOOD_W:
 		bits.append("%s %d %%" % [k, int(parts[k] * 100.0)])
 	return "Zufriedenheit %d %%: %s" % [int(mood), ", ".join(PackedStringArray(bits))]
+
+
+## Lange sehr unzufrieden: erst eine Warnung, dann packt er seine Sachen und geht.
+func _check_leave() -> void:
+	if mood < LEAVE_MOOD:
+		unhappy_t += 1.0
+	else:
+		unhappy_t = maxf(0.0, unhappy_t - 3.0)
+	if unhappy_t >= LEAVE_AFTER * 0.5 and unhappy_t < LEAVE_AFTER * 0.5 + 1.0:
+		Game.alert("⚠ %s ist sehr unzufrieden und will das Lager verlassen!" % worker_name)
+	if unhappy_t >= LEAVE_AFTER:
+		leave_camp()
+
+
+func leave_camp() -> void:
+	if sleeping > 0:
+		_wake()
+	for slot in gear:   # Ausrüstung und Tasche lässt er da
+		if gear[slot] != "":
+			Game.add_item(gear[slot], 1)
+			gear[slot] = ""
+	_refresh_gear()
+	var c: Dictionary = bag.contents()
+	for k in c:
+		Game.add_item(k, c[k])
+	for i in bag.slots.size():
+		bag.slots[i] = {}
+	bag.changed.emit()
+	_release()
+	_drop_target()
+	target = null
+	errand = {}
+	remove_from_group("workers")
+	add_to_group("leaving")   # Mitspieler sehen ihn noch weggehen
+	collision_layer = 0
+	leaving = 25.0
+	home = null
+	Game.announce("%s ist unzufrieden und verlässt das Lager!
+Seine Ausrüstung liegt im Vorrat." % worker_name)
+
+
+func _walk_away(delta: float) -> void:
+	leaving -= delta
+	var away := Vector3(global_position.x, 0, global_position.z)
+	away = away.normalized() if away.length() > 0.5 else Vector3.FORWARD
+	velocity.x = away.x * 3.0
+	velocity.z = away.z * 3.0
+	if not is_on_floor():
+		velocity.y -= gravity * delta
+	elif is_on_wall():
+		velocity.y = 6.0
+	move_and_slide()
+	rotation.y = lerp_angle(rotation.y, atan2(away.x, away.z), 6.0 * delta)
+	AnimUtil.loop(anim, "walk")
+	_update_pose(delta, true)
+	if leaving <= 0.0:
+		queue_free()
 
 
 func _has_home() -> bool:

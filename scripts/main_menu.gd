@@ -87,7 +87,7 @@ func _ready() -> void:
 	var quit_b := UI.button("Verlassen", _quit)
 	quit_b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	col.add_child(quit_b)
-	hint = UI.label("WASD laufen · Maus umsehen · E sprechen · F bauen · Esc Pause · F11 Vollbild", 16, Color(0.9, 0.9, 0.85, 0.8))
+	hint = UI.label("", 16, Color(0.9, 0.9, 0.85, 0.8))   # früher Tastenhilfe – bewusst leer
 	hint.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	hint.position.y -= 40
 	hint.grow_horizontal = Control.GROW_DIRECTION_BOTH

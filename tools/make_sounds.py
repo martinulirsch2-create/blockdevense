@@ -544,6 +544,9 @@ def music():
     # Welle: Rahmentrommel, etwas schneller, aber gedämpft
     compose("music_battle", 92, 24, [0, 0, -1, -2, 0, 0, 3, 4], 1, 0.30, 0.15, 0.16,
             drum=[(0, 1.0), (1.5, 0.5), (2, 0.8), (3, 0.5), (3.5, 0.4)], seed=21)
+    # Boss: schneller, harte Trommel, dunkle Akkorde
+    compose("music_boss", 112, 24, [0, -2, -1, -2, 0, 3, -1, -2], 1, 0.34, 0.10, 0.24,
+            drum=[(0, 1.0), (0.5, 0.6), (1, 0.9), (1.5, 0.5), (2, 1.0), (2.5, 0.6), (3, 0.9), (3.25, 0.5), (3.5, 0.7)], seed=33, base_oct=-1)
 
 
 if __name__ == "__main__" or True:

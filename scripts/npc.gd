@@ -113,7 +113,7 @@ func interact(_player: Node) -> void:
 		for id in ids:
 			Game.unlock_blueprint(id)
 			names.append(Game.blueprint_title(id))
-		extra += "\n[Bauplan erhalten: %s – drücke F für das Baumenü]" % ", ".join(PackedStringArray(names))
+		extra += "\n[Bauplan erhalten: %s]" % ", ".join(PackedStringArray(names))
 	Game.say("%s: %s%s" % [npc_name, q.thanks, extra])
 	Game.set_quest(npc_name, {})
 	stage += 1

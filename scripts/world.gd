@@ -29,6 +29,66 @@ const CropScript := preload("res://scripts/crop.gd")
 const MerchantScript := preload("res://scripts/merchant.gd")
 const TraderScript := preload("res://scripts/trader.gd")
 var castles_won: Array = []   # [{"i": Burg, "pos": Platz des Händlers}]
+var kill_count := 0           # Statistik: besiegte Gegner (alle zusammen)
+# ---------------------------------------------------------------- Lagerstufen
+## Wächst das Lager, kommen bessere Arbeiter (mehr Angebote, höhere Werte), sie sind zufriedener
+## und es gibt eine Belohnung. Stufen gehen nie verloren.
+const CAMP_LEVELS := [
+	{"name": "Lager"},
+	{"name": "Siedlung", "need": {"hut": 2, "well": 1, "workers": 3}, "gold": 50},
+	{"name": "Dorf", "need": {"hut": 4, "storage": 1, "food_storage": 1, "oven": 1, "workers": 6, "mood": 60}, "gold": 120},
+	{"name": "Burgdorf", "need": {"hut": 6, "workbench": 1, "watchtower": 1, "workers": 9, "mood": 70}, "gold": 250},
+]
+const CAMP_NEED_NAMES := {"hut": "Hütten", "well": "Brunnen", "workers": "Arbeiter", "storage": "Werkstofflager",
+	"food_storage": "Lebensmittellager", "oven": "Ofen", "workbench": "Werkbank", "watchtower": "Wachturm", "mood": "Ø Zufriedenheit %"}
+var camp_level := 1
+var _camp_t := 0.0
+
+
+## Fortschritt zur nächsten Stufe: [[Name, hat, braucht], ...] (leer = höchste Stufe).
+func camp_progress() -> Array:
+	if camp_level >= CAMP_LEVELS.size():
+		return []
+	var need: Dictionary = CAMP_LEVELS[camp_level].need
+	var have := {}
+	for s in get_tree().get_nodes_in_group("structures"):
+		if s.hp > 0:
+			have[s.id] = have.get(s.id, 0) + 1
+	var ws := get_tree().get_nodes_in_group("workers").filter(func(w): return w.is_alive())
+	have.workers = ws.size()
+	var m := 0.0
+	for w in ws:
+		m += w.mood
+	have.mood = int(m / ws.size()) if not ws.is_empty() else 0
+	var out := []
+	for k in need:
+		out.append([CAMP_NEED_NAMES.get(k, k), have.get(k, 0), need[k]])
+	return out
+
+
+func _check_camp_level(delta: float) -> void:
+	_camp_t -= delta
+	if _camp_t > 0.0 or Net.is_client() or game_over:
+		return
+	_camp_t = 3.0
+	var prog := camp_progress()
+	if prog.is_empty() or prog.any(func(p): return p[1] < p[2]):
+		return
+	set_camp_level(camp_level + 1)
+	var gold: int = CAMP_LEVELS[camp_level - 1].get("gold", 0)
+	Game.add_money(gold)
+	Game.announce("Euer Lager ist jetzt ein %s! +%d Gold
+Der Händler bringt mehr und bessere Arbeiter." % [CAMP_LEVELS[camp_level - 1].name, gold])
+	Sfx.ui("levelup", 0.0)
+
+
+func set_camp_level(lv: int) -> void:
+	camp_level = clampi(lv, 1, CAMP_LEVELS.size())
+	Game.camp_level = camp_level
+	Game.camp_name = "%s (Stufe %d)" % [CAMP_LEVELS[camp_level - 1].name, camp_level]
+	net_send("camplvl", [camp_level])
+var autosave_t := 0.0
+const AUTOSAVE_EVERY := 240.0   # Sekunden
 var trade_sold := {}          # Ware -> wie viel schon an Rohstoffhändler verkauft (Inflation)
 const WorkerScript := preload("res://scripts/worker.gd")
 const CROPS := ["wheat", "potato", "carrot"]
@@ -365,7 +425,7 @@ func set_weather(w: String) -> void:
 	weather = w
 	match w:
 		"rain":
-			Game.notify("Es regnet – Pflanzen wachsen schneller.")
+			Game.notify("Es regnet.")
 		"storm":
 			Game.notify("Ein Sturm zieht auf!")
 		_:
@@ -567,6 +627,11 @@ func net_apply(kind: String, a: Array) -> void:
 				e.take_damage(a[1])
 		"bp":
 			Game.unlock_blueprint(a[0])
+		"camplvl":
+			set_camp_level(a[0])
+		"gameover":
+			if not game_over:
+				_show_end(a[0], a[1])
 		"wgear":   # Mitspieler legt einem Arbeiter etwas an / nimmt es ab [id, Platz, Gegenstand, Peer]
 			var w = net_nodes.get(a[0])
 			if Net.hosting and w and is_instance_valid(w) and not w.puppet:
@@ -621,6 +686,8 @@ func net_apply(kind: String, a: Array) -> void:
 			p.fall = a[7]
 			if a[8]:
 				p.make_burning()
+		"bslam":
+			EnemyScript.slam_fx(a[0])
 		"fb":
 			var fb := Area3D.new()
 			fb.set_script(preload("res://scripts/fireball.gd"))
@@ -669,7 +736,7 @@ func snap_for(at: Vector3) -> Array:
 			continue
 		foes.append(e.snap())
 	var ws := []
-	for w in get_tree().get_nodes_in_group("workers"):
+	for w in get_tree().get_nodes_in_group("workers") + get_tree().get_nodes_in_group("leaving"):
 		if not w.puppet and w.net_id != 0:
 			ws.append(w.snap())
 	return [foes, ws]
@@ -706,7 +773,7 @@ func save_data() -> Dictionary:
 	var d := {"version": 1, "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "weather": weather,
 		"dig_log": dig_log, "dug": dug, "fog": fog, "game": Game.save_state(),
 		"player": {"pos": player.global_position, "rot": player.rotation.y, "hp": player.hp},
-		"merchant": has_node("Haendler"), "castles_won": castles_won, "trade_sold": trade_sold,
+		"merchant": has_node("Haendler"), "castles_won": castles_won, "trade_sold": trade_sold, "kills": kill_count, "camp_level": camp_level,
 		"guests": Net.guest_saves.duplicate(true)}
 	d.mines = mines.map(func(m): return m.discovered)
 	d.mines_cleared = mines.map(func(m): return m.get("cleared", false))
@@ -785,6 +852,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 		Game.inventory_changed.emit()
 		Game.quest_changed.emit()
 	hour = d.get("hour", 8.0)
+	kill_count = d.get("kills", 0)
+	set_camp_level(d.get("camp_level", 1))
 	day_count = d.get("day", 1)
 	wave = d.get("wave", 0)
 	Game.waves_done = maxi(Game.waves_done, wave)
@@ -1022,14 +1091,16 @@ func _noise_h(noise: FastNoiseLite, x: float, z: float, mountains := true) -> fl
 		# jede Burg thront auf einem eigenen Berg
 		var castle_bump := 0.0
 		for c in caves:
-			castle_bump = maxf(castle_bump, exp(-Vector2(x, z).distance_squared_to(Vector2(c.center)) / (2.0 * 24.0 * 24.0)))
+			castle_bump = maxf(castle_bump, exp(-Vector2(x, z).distance_squared_to(Vector2(c.center)) / (2.0 * 32.0 * 32.0)))
 		m += 0.5 * castle_bump
 		if m > 0.14:
 			# manche Gegenden nur sanfte Hügel, andere hohe Gipfel (Burgberge und das Massiv am Lager immer hoch)
 			var big := smoothstep(-0.2, 0.25, size_noise.get_noise_2d(x, z)) if size_noise else 1.0
 			big = maxf(big, maxf(castle_bump, exp(-Vector2(x, z).distance_squared_to(near_mount) / (2.0 * 24.0 * 24.0))) * 1.3)
-			var amp := lerpf(20.0, 80.0, clampf(big, 0.0, 1.0))
-			h += pow(minf((m - 0.14) / 0.46, 1.2), 1.4) * amp * away
+			var amp := lerpf(6.0, 20.0, clampf(big, 0.0, 1.0))
+			# weiche Form: flacher Fuß, gerundete Kuppe (keine spitzen Nadeln)
+			var t := clampf((m - 0.14) / 0.5, 0.0, 1.0)
+			h += t * t * (3.0 - 2.0 * t) * amp * away
 	return h
 
 
@@ -1083,12 +1154,14 @@ func _make_heights() -> void:
 				elif rd < 11:
 					h = lerpf(r.h, h, (rd - 7) / 4.0)
 			for r in caves:   # Burgen: große ebene Fläche (quadratisch), drumherum ein Bergfuß
-				var rd := maxf(absf(x + 0.5 - r.center.x), absf(z + 0.5 - r.center.y))
-				if rd < 17:
+				var qx := absf(x + 0.5 - r.center.x) - 17.0
+				var qz := absf(z + 0.5 - r.center.y) - 17.0
+				if qx < 0.0 and qz < 0.0:
 					h = r.h
 				else:
-					# höchstens etwa ein Block pro Feld zum Gelände hin: keine senkrechten Schnitte, man kann hinaufsteigen
-					var out := (rd - 17.0) * 1.1
+					# sanfter, runder Bergfuß (Abstand zur Fläche mit runden Ecken), etwas unregelmäßig
+					var rd := Vector2(maxf(qx, 0.0), maxf(qz, 0.0)).length()
+					var out := rd * (0.8 + 0.2 * ripple_noise.get_noise_2d(x * 0.5, z * 0.5))   # höchstens ~1 Block pro Feld: begehbar
 					if h < r.h - out:
 						h = r.h - out
 					elif h > r.h + out:
@@ -3460,8 +3533,7 @@ func _spawn_merchant(quiet := false) -> void:
 	if quiet:
 		return
 	Game.announce("Ein Sklavenhändler hat am Lager seinen Stand aufgebaut – er verkauft Arbeiter!
-Neue Baupläne: Werkstofflager, Lebensmittellager, Ofen, Angel, Brunnen und Hütte
-Arbeiter brauchen eine Hütte, Essen und Wasser, sonst sind sie unzufrieden und arbeiten langsamer.")
+Neue Baupläne: Werkstofflager, Lebensmittellager, Ofen, Angel, Brunnen und Hütte")
 
 
 func spawn_worker(wname: String, wstats: Dictionary, quiet := false) -> Node:
@@ -4735,6 +4807,15 @@ func _update_plot_markers() -> void:
 
 func _process(delta: float) -> void:
 	t += delta
+	# alle paar Minuten still speichern (nur Host / allein, nicht in Tests)
+	_check_camp_level(delta)
+	if Game.camp_name == "":
+		set_camp_level(camp_level)
+	autosave_t += delta
+	if autosave_t >= AUTOSAVE_EVERY:
+		autosave_t = 0.0
+		if not game_over and Game.has_axe and get_tree().current_scene == self and not Net.is_client():
+			save_game(true)
 	if player:   # Schrift am Boden immer so drehen, dass man sie vom Spieler aus lesen kann
 		for l in plot_labels:
 			if l.is_visible_in_tree():
@@ -4749,7 +4830,7 @@ func _process(delta: float) -> void:
 	_advance_time(delta)
 	_update_weather(delta)
 	if int(t * 2.0) != int((t - delta) * 2.0):   # Musik passend zur Lage (halbe Sekunde reicht)
-		Sfx.set_mood("battle" if wave_alive > 0 else ("night" if is_night else "day"))
+		Sfx.set_mood("boss" if _boss_fight() else ("battle" if wave_alive > 0 else ("night" if is_night else "day")))
 	_update_waves(delta)
 	_swim_fish(delta)
 	animal_t -= delta
@@ -4936,9 +5017,28 @@ Ein ORK-HÄUPTLING führt sie an!" if boss else ""])
 	var a0 := next_angle()
 	next_wave_angle = -1.0
 	Game.wave_dir = Vector3.INF
+	# Taktik: ab Welle 3 aus zwei, ab Welle 6 aus drei Richtungen; jede Gruppe sammelt sich erst
+	var groups := 1 if wave < 3 else (2 if wave < 6 else 3)
+	var angles := [a0]
+	for g in range(1, groups):
+		angles.append(a0 + (TAU / groups) * g + rng.randf_range(-0.3, 0.3))
+	var until := Time.get_ticks_msec() / 1000.0 + 32.0
+	var gi := 0
 	for kind in kinds:
-		var pos := _edge_pos(a0 + rng.randf_range(-0.7, 0.7))
-		_wave_spawn(kind, pos)
+		var ga: float = angles[gi % groups]
+		gi += 1
+		var e = _wave_spawn(kind, _edge_pos(ga + rng.randf_range(-0.35, 0.35)))
+		if e and not STATS_RAM.has(kind):
+			var rp := Vector3(cos(ga) * 52.0 + rng.randf_range(-5, 5), 0, sin(ga) * 52.0 + rng.randf_range(-5, 5))
+			rp.y = h_at(floori(rp.x), floori(rp.z)) + 0.5
+			e.rally = rp
+			e.rally_until = until
+	if groups > 1:
+		var names := []
+		for ga in angles:
+			var dg := fposmod(rad_to_deg(atan2(cos(ga), -sin(ga))), 360.0)
+			names.append(DIR_NAMES[int(round(dg / 45.0)) % 8])
+		Game.announce("Sie kommen aus %s!" % " und ".join(PackedStringArray(names)))
 	if boss:   # Häuptlingswelle: Verstärkung fällt später von der Seite ein
 		var a1 := a0 + (PI * 0.6 if rng.randf() < 0.5 else -PI * 0.6)
 		var n := 0
@@ -4958,7 +5058,21 @@ Ein ORK-HÄUPTLING führt sie an!" if boss else ""])
 					_wave_spawn(k, _edge_pos(a1 + rng.randf_range(-0.4, 0.4))))
 
 
-func _wave_spawn(kind: String, pos: Vector3) -> void:
+const STATS_RAM := {"ram": true}
+
+
+## Bossmusik: ein lebender Boss in der Nähe, der kämpft (Welle oder aufgeweckter Burgherr).
+func _boss_fight() -> bool:
+	if player == null:
+		return false
+	for b in get_tree().get_nodes_in_group("bosses"):
+		if is_instance_valid(b) and b.hp > 0 and (not b.guard or b.alerted or b.boss_phase > 1) \
+				and b.global_position.distance_to(player.global_position) < 80.0:
+			return true
+	return false
+
+
+func _wave_spawn(kind: String, pos: Vector3) -> Node:
 	var e = _spawn_enemy(kind, pos)
 	var m := wave_hp_mult(wave)
 	if m > 1.0:
@@ -4966,6 +5080,7 @@ func _wave_spawn(kind: String, pos: Vector3) -> void:
 		e.set_meta("max_hp", e.hp)
 	e.killed.connect(_on_wave_enemy_killed)
 	wave_alive += 1
+	return e
 
 
 ## Richtung der nächsten Welle (einmal ausgewürfelt, damit der Wachturm sie vorher kennt).
@@ -5015,8 +5130,27 @@ func _on_inhabitant_died(npc: Node) -> void:
 	if game_over or Net.is_client():   # Mitspieler: über Sieg und Niederlage entscheidet der Host
 		return
 	game_over = true
-	Game.announce("%s ist gefallen!\nDas Lager ist verloren... (Neustart in 6 Sekunden)" % npc.npc_name)
-	await get_tree().create_timer(6.0).timeout
+	var ws := end_stats()
+	net_send("gameover", [npc.npc_name, ws])
+	_show_end(npc.npc_name, ws)
+
+
+## Werte für die Übersicht am Spielende (gemeinsam für alle Spieler).
+func end_stats() -> Dictionary:
+	return {"Tage überlebt": day_count, "Wellen abgewehrt": Game.waves_done, "Gegner besiegt": kill_count,
+		"Burgen erobert": castles_won.size(), "Arbeiter": get_tree().get_nodes_in_group("workers").size(), "Gold": Game.money}
+
+
+func _show_end(who: String, ws: Dictionary) -> void:
+	game_over = true
+	Game.announce("%s ist gefallen!\nDas Lager ist verloren..." % who)
+	if player and player.hud:
+		player.hud.show_end("Das Lager ist verloren", ws, _end_continue)
+		player.hud.add_end_row(Net.my_name if Net.active else "Du", Game.stats)
+	Net.share_stats()
+
+
+func _end_continue() -> void:
 	Game.reset()
 	if Net.active:   # Mehrspieler: alle zurück ins Hauptmenü
 		Net.leave()

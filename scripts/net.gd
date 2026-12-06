@@ -322,6 +322,19 @@ func pstate(who: String, data: Dictionary) -> void:
 		guest_saves[who] = data
 
 
+# ---------------------------------------------------------------- Statistik am Spielende
+func share_stats() -> void:
+	if active and not multiplayer.get_peers().is_empty():
+		pstats.rpc(my_name, Game.stats)
+
+
+@rpc("any_peer", "reliable")
+func pstats(who: String, st: Dictionary) -> void:
+	var w := _world()
+	if w and w.player and w.player.hud:
+		w.player.hud.add_end_row(who, st)
+
+
 # ---------------------------------------------------------------- Chat
 func chat_send(text: String) -> void:
 	text = text.strip_edges().left(200)
