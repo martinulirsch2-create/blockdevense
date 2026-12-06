@@ -2847,6 +2847,30 @@ func _draw_compass() -> void:
 		var dist := "%d m" % roundi(to_camp.length())
 		c.draw_string_outline(font, Vector2(x + 12, f.y + 6), dist, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.8))
 		c.draw_string(font, Vector2(x + 12, f.y + 6), dist, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 0.9, 0.7))
+	# Entdeckte, noch nicht bezwungene Dungeons: kleine Raute mit Entfernung (nur wenn sie im Blickfeld liegen)
+	var wd = get_parent()
+	if wd and "dungeons" in wd:
+		for dg in wd.dungeons:
+			if dg.get("cleared", false):
+				continue
+			var de: Vector2i = dg.origin - dg.fwd * 10
+			if not wd.is_explored(de.x, de.y):
+				continue
+			var to_d := Vector3(de.x + 0.5, 0, de.y + 0.5) - Vector3(p.global_position.x, 0, p.global_position.z)
+			if to_d.length() < 8.0 or to_d.length() > 400.0:
+				continue
+			var rel_d := wrapf(_bearing(to_d) - heading, -180.0, 180.0)
+			if absf(rel_d) > COMPASS_SPAN / 2.0 - 4.0:
+				continue
+			var xd := mid + rel_d * px_per_deg
+			var dcol := Color(0.8, 0.45, 1.0) if dg.kind == "temple" else Color(1.0, 0.62, 0.25)
+			var dc := Vector2(xd, 22)
+			c.draw_colored_polygon(PackedVector2Array([dc + Vector2(0, -8), dc + Vector2(6, 0), dc + Vector2(0, 8), dc + Vector2(-6, 0)]), dcol)
+			c.draw_polyline(PackedVector2Array([dc + Vector2(0, -8), dc + Vector2(6, 0), dc + Vector2(0, 8), dc + Vector2(-6, 0), dc + Vector2(0, -8)]), Color(0.1, 0.06, 0.04), 1.5)
+			var dtxt := "%s %d m" % [dg.name, roundi(to_d.length())]
+			var dtw := font.get_string_size(dtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+			c.draw_string_outline(font, Vector2(xd - dtw / 2.0, 52), dtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color(0, 0, 0, 0.8))
+			c.draw_string(font, Vector2(xd - dtw / 2.0, 52), dtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, dcol.lightened(0.3))
 	# Wachturm-Warnung: rote Glocke in Richtung der nächsten Welle
 	if Game.wave_dir != Vector3.INF:
 		var to_w: Vector3 = Game.wave_dir - p.global_position
