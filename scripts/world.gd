@@ -224,7 +224,9 @@ func _ready() -> void:
 		save = Game.load_data if not Game.load_data.is_empty() else Game.read_save(Game.load_path)
 		Game.load_data = {}
 		Game.load_path = ""
-	if save.is_empty():
+	if save.is_empty() and OS.get_environment("BD_SEED") != "":
+		rng.seed = int(OS.get_environment("BD_SEED"))   # Tests: immer dieselbe Welt
+	elif save.is_empty():
 		rng.randomize()   # jede Partie eine neue, prozedural erzeugte Welt
 	else:
 		rng.seed = save.seed
@@ -916,12 +918,17 @@ func _make_heights() -> void:
 					h = r.h
 				elif rd < 11:
 					h = lerpf(r.h, h, (rd - 7) / 4.0)
-			for r in caves:   # Burgen brauchen eine große ebene Fläche (quadratisch)
+			for r in caves:   # Burgen: große ebene Fläche (quadratisch), drumherum ein Bergfuß
 				var rd := maxf(absf(x + 0.5 - r.center.x), absf(z + 0.5 - r.center.y))
 				if rd < 17:
 					h = r.h
-				elif rd < 23:
-					h = lerpf(r.h, h, (rd - 17) / 6.0)
+				else:
+					# höchstens etwa ein Block pro Feld zum Gelände hin: keine senkrechten Schnitte, man kann hinaufsteigen
+					var out := (rd - 17.0) * 1.1
+					if h < r.h - out:
+						h = r.h - out
+					elif h > r.h + out:
+						h = r.h + out
 			for r in camps:   # Feindlager: ebene Fläche
 				var rd := maxf(absf(x + 0.5 - r.center.x - 0.5), absf(z + 0.5 - r.center.y - 0.5))
 				if rd < CAMP_RING + 2:
@@ -2807,6 +2814,7 @@ func _make_caves() -> void:
 				trap.rotation.y = atan2(-od.x, -od.z)   # Spitze (-z) zeigt vom Burghof weg
 				trap.add_child(make_visual("spikes"))
 				add_child(trap)
+				far_cull(trap, 70.0)
 		# Licht: Feuerschalen am Tor, Fackeln im Hof, Halle
 		for p in [Vector2(-2.5, 14.0), Vector2(2.5, 14.0)]:
 			_torch_light(wpos.call(p.x, 0.2, p.y))
@@ -3884,6 +3892,8 @@ func make_visual(id: String, ghost := false) -> Node3D:
 				var sz := 0.08 + 0.025 * ((i * 5) % 3)
 				var pb := _part_box(Vector3(sz * 1.2, sz * 0.8, sz), Color(0.55, 0.55, 0.53).darkened(0.08 * (i % 3)), Vector3(cos(a) * r, sz * 0.35, 0.18 + sin(a) * r))
 				pb.rotation.y = a * 1.7
+				pb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # kleine Steinchen: kein Schatten,
+				pb.visibility_range_end = 22.0                                   # und nur aus der Nähe sichtbar
 				root.add_child(pb)
 		"workbench":
 			root.add_child(_part_box(Vector3(1.0, 0.12, 0.7), col, Vector3(0, 0.82, 0)))
@@ -4476,7 +4486,17 @@ func _spawn_enemy(kind: String, pos: Vector3) -> Node:
 	e.setup(kind, player)
 	e.position = pos
 	add_child(e)
+	far_cull(e, 140.0 if kind in ["chief", "troll"] else 110.0)
 	return e
+
+
+## Leistung: Modelle erst ab dieser Entfernung zeichnen (Gegner, Spitzpfähle der Burgen ...).
+func far_cull(n: Node, dist: float) -> void:
+	for g in n.find_children("*", "GeometryInstance3D", true, false):
+		if g.visibility_range_end > 0.0 and g.visibility_range_end < dist:
+			continue   # hat schon eine kürzere Sichtweite (z. B. Kieselsteine)
+		g.visibility_range_end = dist
+		g.visibility_range_end_margin = 4.0
 
 
 func _edge_pos(angle: float) -> Vector3:

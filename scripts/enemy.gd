@@ -292,9 +292,19 @@ func _pick_target() -> Node3D:
 	return best if best else player
 
 
+var _asleep := false
+
+
 func _physics_process(delta: float) -> void:
 	if guard and not alerted and is_instance_valid(player) and global_position.distance_squared_to(player.global_position) > 4900.0:
-		return   # Wächter weit weg und unbemerkt: ruhen (spart Rechenzeit bei vielen Burg-/Lagerwachen)
+		if not _asleep and anim:   # Wächter weit weg und unbemerkt: ruhen, auch die Animation (spart viel Rechenzeit)
+			_asleep = true
+			anim.pause()
+		return
+	if _asleep:
+		_asleep = false
+		if anim:
+			anim.play()
 	attack_cd -= delta
 	provoked -= delta
 	slowed -= delta
