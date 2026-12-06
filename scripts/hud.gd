@@ -527,6 +527,8 @@ func close_menus() -> void:
 		workers_panel.hide()
 	if map_panel:
 		map_panel.hide()
+	if research_panel:
+		research_panel.hide()
 	Game.set_ui_open(false)
 
 
@@ -827,12 +829,13 @@ func _draw_map() -> void:
 			_sym_ruin(v, rp)
 			v.draw_string(font, rp + Vector2(11, 5), "Ruine", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.9, 0.8))
 	for c in world.caves:
-		if world.is_explored(c.center.x, c.center.y):
+		if world.is_explored(c.center.x, c.center.y) or c.get("found", false) and Game.has_research("scouting"):
 			var cp := _world_to_map(Vector2(c.center))
 			_sym_ruin(v, cp)
-			v.draw_string(font, cp + Vector2(12, 5), "Burg", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.75, 0.7))
+			var royal: bool = c.get("style", "") == "royal"
+			v.draw_string(font, cp + Vector2(12, 5), world.castle_style(c).name, HORIZONTAL_ALIGNMENT_LEFT, -1, 14 if royal else 12, Color(1.0, 0.85, 0.3) if royal else Color(1.0, 0.75, 0.7))
 	for c in world.camps:
-		if world.is_explored(c.center.x, c.center.y):
+		if world.is_explored(c.center.x, c.center.y) or c.get("found", false) and Game.has_research("scouting"):
 			var cp := _world_to_map(Vector2(c.center))
 			v.draw_circle(cp, 6.0, Color(0.4, 0.25, 0.1))
 			v.draw_arc(cp, 6.0, 0, TAU, 16, Color(0.9, 0.3, 0.2), 1.5)
@@ -1271,7 +1274,7 @@ var end_panel: PanelContainer
 var end_rows: GridContainer
 
 
-func show_end(title: String, ws: Dictionary, on_continue: Callable) -> void:
+func show_end(title: String, ws: Dictionary, on_continue: Callable, button := "Weiter") -> void:
 	close_menus()
 	if end_panel:
 		end_panel.queue_free()
@@ -1301,13 +1304,21 @@ func show_end(title: String, ws: Dictionary, on_continue: Callable) -> void:
 	for k in Game.STAT_NAMES:
 		_label(Game.STAT_NAMES[k], 15, end_rows).modulate.a = 0.75
 	var b := Button.new()
-	b.text = "Weiter"
+	b.text = button
 	b.add_theme_font_size_override("font_size", 22)
 	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	b.pressed.connect(on_continue)
 	v.add_child(b)
 	Game.ui_open = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func close_end() -> void:
+	if end_panel and is_instance_valid(end_panel):
+		end_panel.queue_free()
+	end_panel = null
+	Game.ui_open = false
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func add_end_row(who: String, st: Dictionary) -> void:
@@ -1616,6 +1627,93 @@ func _refresh_trade() -> void:
 		_label("Nichts zu verkaufen", 16, trade_list).modulate.a = 0.6
 
 
+# ------------------------------------------------------------ Gelehrter: Forschung
+var research_panel: PanelContainer
+var research_list: VBoxContainer
+var _research_t := 0.0
+
+
+func open_research(_npc: Node) -> void:
+	close_menus()
+	if research_panel == null:
+		research_panel = _panel(760, 620)
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 8)
+		research_panel.add_child(v)
+		var title := _label("Gelehrter – Forschung", 24, v)
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		title.add_theme_color_override("font_color", Color(0.7, 0.8, 1.0))
+		var sc := ScrollContainer.new()
+		sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		v.add_child(sc)
+		research_list = VBoxContainer.new()
+		research_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		research_list.add_theme_constant_override("separation", 10)
+		sc.add_child(research_list)
+	_refresh_research()
+	research_panel.show()
+	Game.set_ui_open(true)
+
+
+func _refresh_research() -> void:
+	for c in research_list.get_children():
+		research_list.remove_child(c)
+		c.queue_free()
+	for id in Game.RESEARCH:
+		var r: Dictionary = Game.RESEARCH[id]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		var head := _label(r.name, 19, info)
+		head.add_theme_color_override("font_color", Color(1, 0.85, 0.5))
+		_label(r.desc, 15, info).modulate.a = 0.85
+		var done := Game.has_research(id)
+		if not done:
+			var cl := _label(Game.research_cost_text(r.cost), 14, info)
+			cl.add_theme_color_override("font_color", Color(0.7, 1, 0.6) if Game.can_pay(r.cost) else Color(1, 0.6, 0.5))
+		var right: Control
+		if done:
+			right = _label("✓ erforscht", 17)
+			right.add_theme_color_override("font_color", Color(0.6, 1, 0.6))
+		elif Game.research_active == id:
+			right = _label("forscht ... %d s" % ceili(Game.research_left), 17)
+			right.add_theme_color_override("font_color", Color(0.7, 0.85, 1))
+		else:
+			var b := Button.new()
+			b.text = "Erforschen"
+			b.focus_mode = Control.FOCUS_NONE
+			b.disabled = Game.research_active != "" or not Game.can_pay(r.cost)
+			b.tooltip_text = "Der Gelehrte forscht schon an etwas anderem" if Game.research_active != "" else ""
+			var k: String = id
+			b.pressed.connect(func(): _do_research(k))
+			right = b
+		right.custom_minimum_size = Vector2(150, 36)
+		if right.get_parent():
+			right.get_parent().remove_child(right)
+		row.add_child(right)
+		research_list.add_child(row)
+
+
+func _do_research(id: String) -> void:
+	var cost: Dictionary = Game.RESEARCH[id].cost
+	if Game.research_active != "" or not Game.can_pay(cost):
+		return
+	var items := cost.duplicate()
+	items.erase("gold")
+	Game.remove_items(items)
+	if cost.has("gold"):
+		Game.add_money(-cost.gold)
+	Game.inventory_changed.emit()
+	var w := get_tree().current_scene
+	if w and not w.has_method("start_research"):
+		w = Net.world()
+	if w:
+		w.start_research(id)
+	_refresh_research()
+
+
 # ------------------------------------------------------------ Händler
 var shop_panel: PanelContainer
 var shop_list: VBoxContainer
@@ -1825,11 +1923,13 @@ func _draw_icon(c: Control, id: String) -> void:
 			c.draw_line(Vector2(8, 42), Vector2(40, 6), dark, 7)
 			c.draw_line(Vector2(8, 42), Vector2(40, 6), col, 4)
 			c.draw_line(Vector2(26, 22), Vector2(36, 26), col, 3)
-		"pebble":
-			c.draw_circle(Vector2(16, 32), 10, dark)
-			c.draw_circle(Vector2(15, 31), 8, col)
-			c.draw_circle(Vector2(32, 26), 8, dark)
-			c.draw_circle(Vector2(31, 25), 6, col.lightened(0.1))
+		"pebble":   # flache, kantige Kiesel (Steinkugeln sind rund)
+			for pb in [[Vector2(14, 34), 1.0], [Vector2(32, 30), 0.8], [Vector2(24, 18), 0.6]]:
+				var q: Vector2 = pb[0]
+				var k: float = pb[1]
+				var poly := PackedVector2Array([q + Vector2(-11, 2) * k, q + Vector2(-5, -7) * k, q + Vector2(6, -6) * k, q + Vector2(11, 1) * k, q + Vector2(4, 7) * k, q + Vector2(-7, 6) * k])
+				c.draw_colored_polygon(poly, dark)
+				c.draw_colored_polygon(PackedVector2Array(Array(poly).map(func(v): return q + (v - q) * 0.8 - Vector2(1, 1))), col)
 		"wood":
 			c.draw_rect(Rect2(6, 14, 30, 20), dark)
 			c.draw_rect(Rect2(6, 16, 28, 16), col)
@@ -1913,7 +2013,15 @@ func _draw_icon(c: Control, id: String) -> void:
 			c.draw_circle(Vector2(20, 36), 9, Color(0.4, 0.27, 0.13))
 			c.draw_circle(Vector2(20, 36), 3, Color(0.2, 0.2, 0.22))
 			c.draw_rect(Rect2(6, 40, 20, 5), Color(0.35, 0.24, 0.12))
-		"ballista", "wall_crossbow":
+		"wall_crossbow":   # Armbrust auf einem Mauerstück
+			c.draw_rect(Rect2(8, 30, 32, 16), Color(0.55, 0.55, 0.57))
+			for y in [36, 42]:
+				c.draw_line(Vector2(8, y), Vector2(40, y), Color(0.38, 0.38, 0.4), 1)
+			c.draw_line(Vector2(24, 30), Vector2(24, 20), Color(0.45, 0.3, 0.15), 4)
+			c.draw_line(Vector2(8, 18), Vector2(40, 18), Color(0.5, 0.35, 0.18), 4)
+			c.draw_arc(Vector2(24, 26), 16, -PI * 0.85, -PI * 0.15, 12, Color(0.4, 0.28, 0.12), 3)
+			c.draw_line(Vector2(24, 18), Vector2(24, 4), Color(0.75, 0.75, 0.78), 2)
+		"ballista":
 			c.draw_line(Vector2(8, 40), Vector2(40, 40), Color(0.35, 0.25, 0.12), 4)
 			c.draw_line(Vector2(24, 40), Vector2(24, 24), Color(0.45, 0.3, 0.15), 4)
 			c.draw_line(Vector2(6, 22), Vector2(42, 22), Color(0.5, 0.35, 0.18), 5)
@@ -1949,26 +2057,59 @@ func _draw_icon(c: Control, id: String) -> void:
 			c.draw_colored_polygon(PackedVector2Array([Vector2(12, 18), Vector2(36, 18), Vector2(42, 44), Vector2(6, 44)]), Color(0.7, 0.58, 0.4))
 			c.draw_line(Vector2(14, 18), Vector2(34, 18), Color(0.4, 0.3, 0.2), 3)
 			c.draw_line(Vector2(24, 18), Vector2(24, 10), Color(0.4, 0.3, 0.2), 2)
-			for pt in [Vector2(16, 30), Vector2(24, 34), Vector2(32, 29), Vector2(20, 39), Vector2(29, 39)]:
-				c.draw_circle(pt, 3, sc)
+			match id:   # Pflanze aufgedruckt, damit man die Beutel sicher unterscheidet
+				"seed_wheat":
+					for x in [18, 24, 30]:
+						c.draw_line(Vector2(x, 42), Vector2(x, 28), Color(0.5, 0.4, 0.15), 2)
+						c.draw_colored_polygon(PackedVector2Array([Vector2(x - 3, 30), Vector2(x, 22), Vector2(x + 3, 30), Vector2(x, 34)]), sc)
+				"seed_potato":
+					c.draw_circle(Vector2(20, 34), 6, sc)
+					c.draw_circle(Vector2(29, 32), 5, sc)
+					c.draw_circle(Vector2(20, 33), 1.5, sc.darkened(0.5))
+					c.draw_circle(Vector2(30, 31), 1.5, sc.darkened(0.5))
+				"seed_carrot":
+					c.draw_colored_polygon(PackedVector2Array([Vector2(19, 28), Vector2(29, 28), Vector2(24, 43)]), sc)
+					for dx in [-3, 0, 3]:
+						c.draw_line(Vector2(24, 28), Vector2(24 + dx, 22), Color(0.25, 0.6, 0.2), 2)
 		"bread":
 			c.draw_colored_polygon(PackedVector2Array([Vector2(6, 34), Vector2(10, 18), Vector2(24, 12), Vector2(38, 18), Vector2(42, 34)]), Color(0.78, 0.52, 0.22))
 			for x in [16, 24, 32]:
 				c.draw_line(Vector2(x - 3, 20), Vector2(x + 3, 28), Color(0.95, 0.8, 0.5), 2)
-		"shovel":
-			c.draw_line(Vector2(12, 44), Vector2(30, 14), Color(0.45, 0.3, 0.15), 4)
-			c.draw_line(Vector2(8, 44), Vector2(16, 44), Color(0.45, 0.3, 0.15), 4)
-			c.draw_colored_polygon(PackedVector2Array([Vector2(26, 14), Vector2(34, 2), Vector2(44, 8), Vector2(36, 20)]), Color(0.6, 0.6, 0.64))
-		"dirt":
-			c.draw_circle(Vector2(24, 30), 15, Color(0.36, 0.25, 0.15))
-			c.draw_circle(Vector2(18, 24), 10, Color(0.45, 0.32, 0.2))
-			c.draw_circle(Vector2(31, 26), 8, Color(0.42, 0.3, 0.18))
-			c.draw_circle(Vector2(20, 22), 2, Color(0.3, 0.2, 0.12))
-		"stone_ball":
-			for pt in [Vector2(16, 34), Vector2(32, 34), Vector2(24, 20)]:
-				c.draw_circle(pt, 9, Color(0.35, 0.35, 0.37))
-				c.draw_circle(pt - Vector2(1, 1), 7, Color(0.58, 0.58, 0.6))
-		"wood_block", "stone_block", "dirt_block", "stone_wall":
+		"shovel":   # senkrechter Spaten mit breitem, rundem Blatt und Quergriff
+			c.draw_line(Vector2(24, 8), Vector2(24, 28), Color(0.45, 0.3, 0.15), 4)
+			c.draw_line(Vector2(17, 6), Vector2(31, 6), Color(0.45, 0.3, 0.15), 4)
+			var blade := PackedVector2Array([Vector2(14, 26), Vector2(34, 26), Vector2(34, 38)])
+			for i in 9:
+				var a := PI * i / 8.0
+				blade.append(Vector2(24 + cos(a) * 10, 38 + sin(a) * 9))
+			blade.append(Vector2(14, 38))
+			c.draw_colored_polygon(blade, Color(0.6, 0.6, 0.64))
+			c.draw_line(Vector2(17, 28), Vector2(17, 40), Color(0.78, 0.78, 0.82), 2)
+		"dirt":   # Erdhaufen mit Krümeln und Grashalm
+			c.draw_colored_polygon(PackedVector2Array([Vector2(4, 42), Vector2(12, 26), Vector2(22, 18), Vector2(32, 22), Vector2(42, 34), Vector2(44, 42)]), Color(0.36, 0.25, 0.15))
+			c.draw_colored_polygon(PackedVector2Array([Vector2(12, 30), Vector2(22, 22), Vector2(30, 25), Vector2(22, 30)]), Color(0.47, 0.34, 0.21))
+			for pt in [Vector2(14, 38), Vector2(26, 34), Vector2(34, 39), Vector2(20, 41), Vector2(38, 36)]:
+				c.draw_rect(Rect2(pt, Vector2(3, 3)), Color(0.26, 0.17, 0.1))
+			c.draw_line(Vector2(24, 19), Vector2(21, 9), Color(0.3, 0.6, 0.22), 2)
+			c.draw_line(Vector2(25, 19), Vector2(29, 11), Color(0.35, 0.65, 0.25), 2)
+		"stone_ball":   # runde Geschosse mit Glanzpunkt, gestapelt
+			for pt in [Vector2(14, 36), Vector2(34, 36), Vector2(24, 20)]:
+				c.draw_circle(pt, 10, Color(0.22, 0.22, 0.24))
+				c.draw_circle(pt, 8.5, Color(0.5, 0.5, 0.53))
+				c.draw_circle(pt - Vector2(3, 3), 2.5, Color(0.85, 0.85, 0.88))
+		"stone_wall":   # Mauerstück aus Ziegeln (Steinblock ist ein glatter Würfel)
+			c.draw_rect(Rect2(4, 12, 40, 32), Color(0.4, 0.4, 0.42))
+			for row in 4:
+				var y := 12 + row * 8
+				var off := 0 if row % 2 == 0 else 6
+				for bx in range(-1, 4):
+					var x0 := 4 + off + bx * 12
+					var r := Rect2(maxf(x0, 4), y + 1, minf(x0 + 11, 44) - maxf(x0, 4), 6)
+					if r.size.x > 1:
+						c.draw_rect(r, Color(0.6, 0.6, 0.62) if (row + bx) % 3 else Color(0.54, 0.54, 0.56))
+			for x in [4, 18, 32]:   # Zinnen
+				c.draw_rect(Rect2(x, 4, 10, 8), Color(0.58, 0.58, 0.6))
+		"wood_block", "stone_block", "dirt_block":
 			var top := PackedVector2Array([Vector2(24, 4), Vector2(44, 14), Vector2(24, 24), Vector2(4, 14)])
 			c.draw_colored_polygon(top, col.lightened(0.25))
 			c.draw_colored_polygon(PackedVector2Array([Vector2(4, 14), Vector2(24, 24), Vector2(24, 46), Vector2(4, 36)]), col)
@@ -2114,6 +2255,49 @@ func _draw_icon(c: Control, id: String) -> void:
 			if id != "storage":
 				for i in 4:
 					c.draw_line(Vector2(12 + i * 7, 18), Vector2(12 + i * 7, 4), Color(0.85, 0.85, 0.85), 2)
+		"pitch":   # glänzender schwarzer Pechklumpen mit Tropfen
+			c.draw_colored_polygon(PackedVector2Array([Vector2(8, 38), Vector2(10, 24), Vector2(20, 16), Vector2(32, 18), Vector2(40, 28), Vector2(38, 40), Vector2(22, 44)]), Color(0.08, 0.07, 0.06))
+			c.draw_line(Vector2(16, 24), Vector2(26, 20), Color(0.45, 0.42, 0.38), 2)
+			c.draw_circle(Vector2(30, 46), 3, Color(0.08, 0.07, 0.06))
+			c.draw_line(Vector2(30, 40), Vector2(30, 45), Color(0.08, 0.07, 0.06), 3)
+		"bucket":   # Holzeimer mit Eisenreifen und Henkel
+			c.draw_arc(Vector2(24, 18), 14, PI, TAU, 12, Color(0.5, 0.5, 0.52), 2)
+			c.draw_colored_polygon(PackedVector2Array([Vector2(10, 18), Vector2(38, 18), Vector2(34, 44), Vector2(14, 44)]), Color(0.58, 0.4, 0.2))
+			for x in [18, 24, 30]:
+				c.draw_line(Vector2(x, 19), Vector2(x - (x - 24) * 0.15, 43), Color(0.45, 0.3, 0.15), 1)
+			c.draw_line(Vector2(11, 24), Vector2(37, 24), Color(0.4, 0.4, 0.43), 3)
+			c.draw_line(Vector2(13, 38), Vector2(35, 38), Color(0.4, 0.4, 0.43), 3)
+			c.draw_line(Vector2(10, 18), Vector2(38, 18), Color(0.3, 0.5, 0.8), 2)
+		"fire_arrow":   # Pfeil mit brennender Spitze
+			c.draw_line(Vector2(8, 42), Vector2(32, 18), Color(0.55, 0.4, 0.2), 3)
+			c.draw_line(Vector2(8, 42), Vector2(4, 38), Color(0.9, 0.9, 0.9), 3)
+			c.draw_line(Vector2(8, 42), Vector2(12, 46), Color(0.9, 0.9, 0.9), 3)
+			c.draw_colored_polygon(PackedVector2Array([Vector2(28, 22), Vector2(34, 4), Vector2(46, 10), Vector2(40, 24), Vector2(32, 26)]), Color(0.95, 0.45, 0.08))
+			c.draw_colored_polygon(PackedVector2Array([Vector2(31, 21), Vector2(36, 9), Vector2(42, 13), Vector2(37, 22)]), Color(1, 0.85, 0.3))
+		"gate":   # Holztor: zwei Flügel unter einem Steinbogen
+			c.draw_rect(Rect2(4, 10, 40, 36), Color(0.52, 0.52, 0.55))
+			c.draw_rect(Rect2(10, 18, 28, 28), Color(0.55, 0.38, 0.18))
+			c.draw_arc(Vector2(24, 18), 14, PI, TAU, 12, Color(0.55, 0.38, 0.18), 8)
+			c.draw_line(Vector2(24, 8), Vector2(24, 46), Color(0.3, 0.2, 0.1), 2)
+			for y in [24, 38]:
+				c.draw_line(Vector2(10, y), Vector2(38, y), Color(0.35, 0.35, 0.38), 3)
+			c.draw_circle(Vector2(20, 32), 2, Color(0.25, 0.25, 0.27))
+			c.draw_circle(Vector2(28, 32), 2, Color(0.25, 0.25, 0.27))
+		"pit_trap":   # Grube im Boden mit Spitzen darin
+			c.draw_rect(Rect2(2, 18, 44, 6), Color(0.3, 0.55, 0.22))
+			c.draw_colored_polygon(PackedVector2Array([Vector2(8, 22), Vector2(40, 22), Vector2(36, 44), Vector2(12, 44)]), Color(0.15, 0.1, 0.06))
+			for x in [16, 24, 32]:
+				c.draw_colored_polygon(PackedVector2Array([Vector2(x - 3, 44), Vector2(x, 28), Vector2(x + 3, 44)]), Color(0.65, 0.48, 0.26))
+			for x in [10, 20, 30]:
+				c.draw_line(Vector2(x, 20), Vector2(x + 8, 20), Color(0.55, 0.4, 0.2), 2)
+		"pitch_nose":   # Mauer mit Erker, aus dem schwarzes Pech tropft
+			c.draw_rect(Rect2(4, 20, 22, 26), Color(0.55, 0.55, 0.57))
+			c.draw_rect(Rect2(4, 12, 36, 10), Color(0.48, 0.48, 0.5))
+			for x in [6, 16, 26, 34]:
+				c.draw_rect(Rect2(x, 6, 5, 6), Color(0.5, 0.5, 0.52))
+			c.draw_rect(Rect2(30, 22, 8, 4), Color(0.35, 0.35, 0.37))
+			c.draw_line(Vector2(34, 26), Vector2(34, 40), Color(0.08, 0.07, 0.06), 4)
+			c.draw_circle(Vector2(34, 43), 4, Color(0.08, 0.07, 0.06))
 		_:
 			c.draw_rect(Rect2(8, 8, 32, 32), col)
 
@@ -2453,7 +2637,7 @@ func _draw_boss_bar() -> void:
 	boss_bar.draw_rect(Rect2(2, 16, (w - 4) * frac, 14), Color(0.75, 0.1, 0.08))
 	boss_bar.draw_rect(Rect2(0, 14, w, 18), Color(0.7, 0.55, 0.3), false, 2.0)
 	var font := ThemeDB.fallback_font
-	var txt: String = b.get_meta("boss_name", "Ork-Häuptling") + ("  · Phase %d" % b.boss_phase if b.boss_phase > 1 else "")
+	var txt: String = b.get_meta("boss_name", b.STATS[b.kind].name) + ("  · Phase %d" % b.boss_phase if b.boss_phase > 1 else "")
 	var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
 	boss_bar.draw_string_outline(font, Vector2((w - tw) / 2, 11), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 4, Color(0, 0, 0, 0.9))
 	boss_bar.draw_string(font, Vector2((w - tw) / 2, 11), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 0.8, 0.55))
@@ -2552,6 +2736,11 @@ func _process(delta: float) -> void:
 	needs.queue_redraw()
 	compass.queue_redraw()
 	boss_bar.queue_redraw()
+	if research_panel and research_panel.visible and Game.research_active != "":
+		_research_t -= get_process_delta_time()
+		if _research_t <= 0.0:
+			_research_t = 1.0
+			_refresh_research()
 	hurt_flash = maxf(0.0, hurt_flash - delta * 2.2)
 	var low := pow(clampf(1.0 - Game.player_hp / 100.0, 0.0, 1.0), 1.3) * 1.1
 	if Game.player_hp < 30:

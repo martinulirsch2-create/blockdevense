@@ -21,6 +21,7 @@ const STATS := {
 	"wolf": {"hp": 35.0, "speed": 6.2, "damage": 7.0, "height": 1.1, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/wolf.glb", "name": "Schattenwolf", "reach": 1.6},
 	"spider": {"hp": 55.0, "speed": 4.2, "damage": 8.0, "height": 1.0, "radius": 0.5, "scale": 1.0, "scene": "res://assets/models/spider.glb", "name": "Riesenspinne", "reach": 1.8, "blood": Color(0.35, 0.5, 0.1)},
 	"wraith": {"hp": 70.0, "speed": 3.4, "damage": 10.0, "height": 2.2, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/wraith.glb", "name": "Schattengeist", "reach": 1.9, "blood": Color(0.5, 0.95, 0.85)},
+	"king": {"hp": 6000.0, "speed": 2.0, "damage": 42.0, "height": 5.4, "radius": 1.2, "scale": 1.95, "scene": "res://assets/models/orc_chief.glb", "name": "Orkkönig", "reach": 3.6, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
 	"chief": {"hp": 1500.0, "speed": 1.8, "damage": 32.0, "height": 4.2, "radius": 1.0, "scale": 1.5, "scene": "res://assets/models/orc_chief.glb", "name": "Ork-Häuptling", "reach": 3.0, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
 	"ram": {"hp": 140.0, "speed": 2.4, "damage": 22.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Rammbock", "ram": true, "reach": 2.7},
 	"ladder": {"hp": 70.0, "speed": 3.0, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Ork-Leiterträger", "ladder": true},
@@ -133,6 +134,8 @@ func setup(k: String, the_player: Node3D) -> void:
 		anim = AnimUtil.setup(model)
 	if kind == "orc":
 		_give_club(model)
+	if kind == "king":
+		_give_crown(s)
 	if s.get("ladder", false):
 		_take_ladder()
 	var cs := CollisionShape3D.new()
@@ -232,15 +235,46 @@ func _apply_cloak() -> void:
 	label.visible = cloak_alpha > 0.5
 
 
+## Orkkönig: goldene Krone auf dem Kopf.
+func _give_crown(s: Dictionary) -> void:
+	var gold := StandardMaterial3D.new()
+	gold.albedo_color = Color(1.0, 0.78, 0.2)
+	gold.metallic = 0.8
+	gold.roughness = 0.3
+	gold.emission_enabled = true
+	gold.emission = Color(0.35, 0.25, 0.02)
+	var crown := Node3D.new()
+	crown.position.y = s.height - 0.15
+	add_child(crown)
+	var band := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.42
+	cyl.bottom_radius = 0.42
+	cyl.height = 0.25
+	cyl.material = gold
+	band.mesh = cyl
+	crown.add_child(band)
+	for i in 6:
+		var a := TAU * i / 6.0
+		var spike := MeshInstance3D.new()
+		var pr := PrismMesh.new()
+		pr.size = Vector3(0.2, 0.32, 0.08)
+		pr.material = gold
+		spike.mesh = pr
+		spike.position = Vector3(cos(a) * 0.4, 0.27, sin(a) * 0.4)
+		spike.rotation.y = -a + PI / 2
+		crown.add_child(spike)
+
+
 ## Burgherr einer Burg: größer, viel mehr Leben, Lebensbalken oben am Bildschirm.
 func make_castle_boss() -> void:
-	if kind != "chief":
+	if kind != "chief" and kind != "king":
 		hp *= 3.0
 		damage *= 1.5
 		set_meta("max_hp", hp)
 		if model:
 			model.scale *= 1.35
-	set_meta("boss_name", "Burgherr: " + STATS[kind].name)
+	set_meta("boss_name", STATS[kind].name if kind == "king" else "Burgherr: " + STATS[kind].name)
 	add_to_group("bosses")
 	_update_label()
 
@@ -777,8 +811,8 @@ func _shatter() -> void:
 
 
 ## Kopfgeld: so viel Gold bringt ein besiegter Gegner.
-const BOUNTY := {"ladder": 3, "rat": 1, "wolf": 2, "orc": 2, "orc_archer": 3, "skeleton": 3, "cultist": 3, "spider": 3, "dwarf": 4, "wraith": 5, "ram": 6, "troll": 10, "chief": 60}
-const VOICE := {"ladder": "grunt", "orc": "grunt", "orc_archer": "grunt", "dwarf": "grunt", "chief": "roar", "troll": "roar", "wolf": "growl", "spider": "hiss", "rat": "squeak", "wraith": "whisper", "skeleton": "bones"}
+const BOUNTY := {"ladder": 3, "rat": 1, "wolf": 2, "orc": 2, "orc_archer": 3, "skeleton": 3, "cultist": 3, "spider": 3, "dwarf": 4, "wraith": 5, "ram": 6, "troll": 10, "chief": 60, "king": 300}
+const VOICE := {"ladder": "grunt", "orc": "grunt", "orc_archer": "grunt", "dwarf": "grunt", "chief": "roar", "king": "roar", "troll": "roar", "wolf": "growl", "spider": "hiss", "rat": "squeak", "wraith": "whisper", "skeleton": "bones"}
 
 
 ## Stimme beim Angriff (nicht jedes Mal, damit es nicht nervt).

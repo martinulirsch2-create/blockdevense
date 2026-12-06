@@ -222,6 +222,42 @@ var camp_name := ""    # Lagerstufe (Lager, Siedlung, Dorf, Burgdorf)
 var camp_level := 1
 var ui_open := false
 var wave_dir := Vector3.INF   # Wachturm: woher die nächste Welle kommt (Kompass)
+# Forschung beim Gelehrten: id -> {name, desc, cost (Gegenstände + "gold"), time (s), blueprint (optional)}
+const RESEARCH := {
+	"scouting": {"name": "Kartenkunde", "desc": "Alle Burgen und Feindlager erscheinen auf der Karte.", "cost": {"wood": 20, "hide": 4, "gold": 60}, "time": 45.0},
+	"tools": {"name": "Werkzeugkunde", "desc": "Werkzeuge halten 50 % länger.", "cost": {"wood": 40, "stone": 30, "iron": 8}, "time": 60.0},
+	"farming": {"name": "Ackerbau", "desc": "Felder wachsen 40 % schneller.", "cost": {"wood": 30, "seed_wheat": 10, "bread": 5}, "time": 60.0},
+	"fire_arrows": {"name": "Brandpfeile", "desc": "Bauplan: Brandpfeile.", "cost": {"pitch": 8, "wood": 30, "arrow": 20}, "time": 60.0, "blueprint": "fire_arrows"},
+	"masonry": {"name": "Steinmetzkunst", "desc": "Neue Steinbauten haben 50 % mehr Leben.", "cost": {"stone": 80, "iron": 10}, "time": 90.0},
+	"medicine": {"name": "Heilkunde", "desc": "Du und die Arbeiter heilen doppelt so schnell.", "cost": {"cooked_meat": 10, "bread": 10, "hide": 5}, "time": 90.0},
+	"warcraft": {"name": "Kriegskunst", "desc": "Arbeiter und Krieger treffen 30 % härter.", "cost": {"iron": 20, "wood": 40, "gold": 150}, "time": 120.0},
+	"cannon": {"name": "Schießpulver", "desc": "Bauplan: Kanone.", "cost": {"iron": 40, "copper_bar": 15, "pitch": 15, "gold": 200}, "time": 150.0, "blueprint": "cannon"},
+}
+var research := {}           # fertig erforscht: id -> true (gehört allen)
+var research_active := ""    # wird gerade erforscht
+var research_left := 0.0     # Sekunden bis fertig
+
+
+func has_research(id: String) -> bool:
+	return research.has(id)
+
+
+## Kann man das bezahlen? (Gold zählt mit)
+func can_pay(cost: Dictionary) -> bool:
+	for id in cost:
+		if (money if id == "gold" else count(id)) < cost[id]:
+			return false
+	return true
+
+
+func research_cost_text(cost: Dictionary) -> String:
+	var bits := []
+	for id in cost:
+		var have: int = money if id == "gold" else count(id)
+		bits.append("%s %d/%d" % ["Gold" if id == "gold" else item_name(id), mini(have, cost[id]), cost[id]])
+	return ", ".join(PackedStringArray(bits))
+
+
 var growth_mult := 1.0   # Wetter: bei Regen wachsen Pflanzen schneller
 var hunger := 100.0   # 100 = satt, 0 = verhungert (kostet Leben)
 var save_path := "user://save.dat"   # Tests nutzen eine eigene Datei
@@ -301,6 +337,9 @@ func _ready() -> void:
 func reset() -> void:
 	Net.guest_saves.clear()
 	stats = {}
+	research = {}
+	research_active = ""
+	research_left = 0.0
 	camp_level = 1
 	camp_name = ""
 	inventory.clear()
@@ -517,7 +556,7 @@ func use_tool(id: String, n := 1) -> void:
 	if not DURABILITY.has(id) or count(id) <= 0:
 		return
 	wear[id] = wear.get(id, 0) + n
-	if wear[id] >= DURABILITY[id]:
+	if wear[id] >= max_wear(id):
 		wear[id] = 0
 		remove_items({id: 1})
 		notify("%s ist zerbrochen!" % item_name(id))
@@ -530,7 +569,12 @@ func use_tool(id: String, n := 1) -> void:
 func durability(id: String) -> float:
 	if not DURABILITY.has(id):
 		return 1.0
-	return 1.0 - float(wear.get(id, 0)) / DURABILITY[id]
+	return 1.0 - float(wear.get(id, 0)) / max_wear(id)
+
+
+## Haltbarkeit eines Werkzeugs (mit Werkzeugkunde 50 % mehr).
+func max_wear(id: String) -> float:
+	return DURABILITY[id] * (1.5 if research.has("tools") else 1.0)
 
 
 func add_money(amount: int, share := true) -> void:

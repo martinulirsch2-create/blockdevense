@@ -26,11 +26,18 @@ func _ready() -> void:
 	for i in main.caves.size():
 		var c: Dictionary = main.caves[i]
 		var cc := Vector3(c.center.x, c.h, c.center.y)
-		print("TEST castle ", i, " h=", c.h, " ring_h=", [main.h_at(c.center.x + 24, c.center.y), main.h_at(c.center.x - 24, c.center.y), main.h_at(c.center.x, c.center.y + 24), main.h_at(c.center.x, c.center.y - 24)])
+		print("TEST castle ", i, " ", c.get("style", ""), " at ", c.center, " h=", c.h, " ring_h=", [main.h_at(c.center.x + 24, c.center.y), main.h_at(c.center.x - 24, c.center.y), main.h_at(c.center.x, c.center.y + 24), main.h_at(c.center.x, c.center.y - 24)])
 		for a in 2:
 			var ang := a * PI * 0.75 + 0.4
-			cam.global_position = cc + Vector3(cos(ang) * 75.0, 28.0, sin(ang) * 75.0)
+			cam.global_position = cc + Vector3(cos(ang) * (45.0 + main.castle_style(c).r * 1.6), 16.0, sin(ang) * (45.0 + main.castle_style(c).r * 1.6))
 			cam.look_at(cc + Vector3.UP * 4.0)
 			await get_tree().create_timer(1.0).timeout
 			get_viewport().get_texture().get_image().save_png(dir + "/castle_%d_%d.png" % [i, a])
+	for i in main.camps.size():
+		var c: Dictionary = main.camps[i]
+		var cc := Vector3(c.center.x, c.h, c.center.y)
+		cam.global_position = cc + Vector3(14.0, 11.0, 14.0)
+		cam.look_at(cc)
+		await get_tree().create_timer(1.0).timeout
+		get_viewport().get_texture().get_image().save_png(dir + "/enemycamp_%d.png" % i)
 	get_tree().quit()

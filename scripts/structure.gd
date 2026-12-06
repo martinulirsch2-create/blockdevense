@@ -230,8 +230,17 @@ func hut_residents() -> Array:
 ## Hütte: "Zzz" zeigen, solange jemand drin schläft.
 func hut_refresh() -> void:
 	var zz := get_node_or_null("Zzz")
+	var res := hut_residents()
 	if zz:
-		zz.visible = hut_residents().any(func(w): return w.sleeping == 1)
+		zz.visible = res.any(func(w): return w.sleeping == 1)
+	var home := res.any(func(w): return w.sleeping == 1 or w.global_position.distance_to(global_position) < 6.0)
+	var smoke := get_node_or_null("Smoke")
+	if smoke:
+		smoke.emitting = home
+	var win := get_node_or_null("WinLight")
+	if win:
+		var night: bool = get_parent().get("is_night") == true
+		win.visible = home and night
 
 
 func set_barrel(n: int) -> void:

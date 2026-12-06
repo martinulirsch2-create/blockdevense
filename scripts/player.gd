@@ -108,17 +108,17 @@ func _ready() -> void:
 
 func _make_axe() -> void:
 	# Primitive Holzaxt (Stein als Klinge) und Eisenaxt
-	axe = _axe_model(Color(0.5, 0.5, 0.48))
+	axe = _tool_root("axe", "stone")
 	tools["axe"] = axe
-	tools["iron_axe"] = _axe_model(IRON)
+	tools["iron_axe"] = _tool_root("axe", "iron")
 	# Spitzhacken: Stiel mit spitzem Kopf nach beiden Seiten
-	pickaxe = _pick_model(Color(0.45, 0.45, 0.47))
+	pickaxe = _tool_root("pickaxe", "stone")
 	tools["pickaxe"] = pickaxe
-	tools["iron_pickaxe"] = _pick_model(IRON)
+	tools["iron_pickaxe"] = _tool_root("pickaxe", "iron")
 	# Schwerter: Griff, Parierstange und Klinge
-	sword = _sword_model(Color(0.62, 0.46, 0.26), Color(0.42, 0.28, 0.14))
+	sword = _tool_root("sword", "wood")
 	tools["sword"] = sword
-	tools["iron_sword"] = _sword_model(IRON, Color(0.55, 0.45, 0.2))
+	tools["iron_sword"] = _tool_root("sword", "iron")
 	tools["hoe"] = _hoe_model()
 	tools["shovel"] = _shovel_model()
 	tools["fishing_rod"] = _rod_model()
@@ -134,14 +134,14 @@ func _make_axe() -> void:
 
 
 ## grip: Modell aus Blender, in dem Hand und Werkzeug zusammen stecken (grip_axe usw.).
-func _tool_root(grip := "", tint := Color.WHITE) -> Node3D:
+func _tool_root(grip := "", look := "") -> Node3D:
 	var n := Node3D.new()
 	n.position = Vector3(0.42, -0.38, -0.6)
 	n.rotation = Vector3(0.2, 0.3, 0.15)
 	n.scale = Vector3.ONE * 0.8
 	n.visible = false
 	cam.add_child(n)
-	_add_arm(n, Vector3(0, 0.1, 0), Vector3(0.6, -0.85, -0.05), grip, tint)
+	_add_arm(n, Vector3(0, 0.1, 0), Vector3(0.6, -0.85, -0.05), grip, look)
 	return n
 
 
@@ -161,7 +161,7 @@ const HAND_SIZE := 0.8
 const GRIP_SIZE := 0.8   # Hand mit Werkzeug aus Blender (so groß wie die alte Hand)
 
 
-func _add_arm(parent: Node3D, grip_local: Vector3, shoulder: Vector3, grip := "", tint := Color.WHITE) -> void:
+func _add_arm(parent: Node3D, grip_local: Vector3, shoulder: Vector3, grip := "", look := "") -> void:
 	var arm := Node3D.new()
 	var dir := parent.transform * grip_local - shoulder
 	var length := dir.length()
@@ -183,13 +183,8 @@ func _add_arm(parent: Node3D, grip_local: Vector3, shoulder: Vector3, grip := ""
 	h.scale = Vector3.ONE * (GRIP_SIZE if grip != "" else HAND_SIZE)
 	for mi in h.find_children("*", "MeshInstance3D", true, false):
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if tint != Color.WHITE and mi.name == "Tool":   # Stein-/Holzwerkzeug etwas anders getönt
-			for s in mi.mesh.get_surface_count():
-				var mat = mi.mesh.surface_get_material(s)
-				if mat is BaseMaterial3D:
-					mat = mat.duplicate()
-					mat.albedo_color = mat.albedo_color * tint
-					mi.set_surface_override_material(s, mat)
+	if look != "":   # Kopf/Klinge aus Stein, Holz oder Eisen (wie das Symbol)
+		preload("res://scripts/tool_look.gd").apply(h, grip, look)
 	arm.add_child(h)
 	parent.add_child(arm)
 
@@ -229,10 +224,6 @@ func _animate_legs(delta: float) -> void:
 	legs[1].rotation.x = -swing
 
 
-func _axe_model(head: Color) -> Node3D:
-	return _tool_root("axe", _tint(head))
-
-
 func _hoe_model() -> Node3D:
 	var n := _tool_root()
 	n.add_child(_box(Vector3(0.04, 0.75, 0.04), Color(0.45, 0.3, 0.15), Vector3(0, 0.25, 0)))
@@ -256,19 +247,6 @@ func _shovel_model() -> Node3D:
 	n.add_child(_box(Vector3(0.16, 0.04, 0.04), Color(0.45, 0.3, 0.15), Vector3(0, -0.13, 0)))   # Griff
 	n.add_child(_box(Vector3(0.17, 0.22, 0.025), Color(0.55, 0.55, 0.58), Vector3(0, 0.66, -0.02)))   # Blatt
 	return n
-
-
-func _pick_model(head: Color) -> Node3D:
-	return _tool_root("pickaxe", _tint(head))
-
-
-func _sword_model(blade: Color, _guard: Color) -> Node3D:
-	return _tool_root("sword", _tint(blade))
-
-
-## Eisen bleibt wie im Modell, Stein/Holz etwas dunkler bzw. bräunlicher.
-func _tint(c: Color) -> Color:
-	return Color.WHITE if c == IRON else Color(c.r, c.g, c.b) * 1.35
 
 
 func _box(size: Vector3, color: Color, pos: Vector3) -> MeshInstance3D:
@@ -1054,7 +1032,7 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 	_hunger_thirst(delta, sprinting)
 	if hp < 100 and Game.hunger > 30.0 and Game.thirst > 30.0:
-		hp = minf(100, hp + delta / 60.0)   # 1 Leben pro Minute (nur satt und getrunken)
+		hp = minf(100, hp + delta / 60.0 * (2.0 if Game.has_research("medicine") else 1.0))   # 1 Leben pro Minute (nur satt und getrunken)
 		Game.set_player_hp(hp)
 	_update_fishing(delta)
 	_update_ghost()

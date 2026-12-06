@@ -95,5 +95,37 @@ func _ready() -> void:
 		e.queue_free()
 	await _wait(1.0)
 	print("TEST after boss: music=", Sfx.mood, " kills=", main.kill_count)
+	# Gelehrter und Forschung
+	var sch = main.get_node_or_null("Camp/Gelehrter")
+	print("TEST scholar: exists=", sch != null, " prompt=", sch.get_prompt() if sch else "")
+	for k in Game.RESEARCH.tools.cost:
+		if k != "gold":
+			Game.add_item(k, Game.RESEARCH.tools.cost[k])
+	var hud = main.player.hud
+	hud.open_research(sch)
+	await _wait(0.5)
+	await _shot("research_menu")
+	hud._do_research("tools")
+	print("TEST research started=", Game.research_active, " wood_left=", Game.count("wood"))
+	Game.research_left = 0.5
+	await _wait(1.5)
+	print("TEST research done tools=", Game.has_research("tools"), " active='", Game.research_active, "' axe_max=", Game.max_wear("axe"))
+	hud.close_menus()
+	# Königsburg und König
+	var royal := -1
+	for i in main.caves.size():
+		if main.caves[i].get("style", "") == "royal":
+			royal = i
+	var kings := get_tree().get_nodes_in_group("enemies").filter(func(e): return e.kind == "king")
+	print("TEST royal castle index=", royal, " kings=", kings.size(), " boss=", kings[0].is_in_group("bosses") if kings.size() > 0 else false)
+	var king = main._spawn_enemy("king", main.player.global_position + Vector3(6, 1, 0))
+	await _wait(1.0)
+	await _shot("king")
+	king.queue_free()
+	var rc: Vector2i = main.caves[royal].center
+	main.castle_won(Vector3(rc.x, main.caves[royal].h, rc.y))
+	await _wait(1.0)
+	print("TEST victory royal_done=", main.royal_done, " end_panel=", hud.end_panel != null and hud.end_panel.visible, " game_over=", main.game_over)
+	await _shot("victory")
 	print("TEST DONE")
 	get_tree().quit()

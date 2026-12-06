@@ -1,0 +1,46 @@
+extends "res://scripts/npc.gd"
+## Der Gelehrte am Lagerfeuer: erforscht Neues, wenn man ihm viele Rohstoffe bringt (Liste in Game.RESEARCH).
+## Wird er niedergeschlagen, ist das nicht das Ende: er erholt sich nach einer Weile.
+
+var down_t := 0.0
+
+
+func get_prompt() -> String:
+	if not is_alive():
+		return "Der Gelehrte erholt sich ..."
+	return "[E] Mit dem Gelehrten forschen"
+
+
+func interact(p: Node) -> void:
+	if not is_alive():
+		return
+	if p.get("hud"):
+		p.hud.open_research(self)
+
+
+func take_damage(amount: float) -> void:
+	if not is_alive():
+		return
+	hp -= amount
+	_update_label()
+	var now := Time.get_ticks_msec()
+	if hp > 0 and now - last_alert > 5000:
+		last_alert = now
+		Game.alert("⚠ %s wird angegriffen!" % npc_name)
+	if hp <= 0:
+		Game.say("%s ist verwundet und muss sich erholen." % npc_name)
+		down_t = 90.0
+		collision_layer = 0
+		create_tween().tween_property(self, "rotation:x", -PI / 2, 0.6)
+
+
+func _process(delta: float) -> void:
+	if down_t > 0.0:
+		down_t -= delta
+		if down_t <= 0.0:
+			hp = max_hp * 0.5
+			collision_layer = 1
+			create_tween().tween_property(self, "rotation:x", 0.0, 0.6)
+			_update_label()
+		return
+	super._process(delta)

@@ -3,16 +3,17 @@ extends Node
 ## nach assets/icons/<id>.png (nicht headless starten). Danach einmal --import laufen lassen.
 
 const SIZE := 128
-## id -> [Modell, Einfärbung] (wie player._tint: Stein/Holz heller-bräunlich, Eisen wie im Modell)
+## id -> [Modell, Material (wie in der Hand, scripts/tool_look.gd), Drehung]
 const ICONS := {
-	"axe": ["axe", Color(0.5, 0.5, 0.48) * 1.35],
-	"iron_axe": ["axe", Color.WHITE],
-	"pickaxe": ["pickaxe", Color(0.45, 0.45, 0.47) * 1.35, -PI / 4],
-	"iron_pickaxe": ["pickaxe", Color.WHITE, -PI / 4],
-	"sword": ["sword", Color(0.62, 0.46, 0.26) * 1.35, PI],
-	"iron_sword": ["sword", Color.WHITE, PI],
-	"bow": ["bow", Color.WHITE],
+	"axe": ["axe", "stone"],
+	"iron_axe": ["axe", "iron"],
+	"pickaxe": ["pickaxe", "stone", -PI / 4],
+	"iron_pickaxe": ["pickaxe", "iron", -PI / 4],
+	"sword": ["sword", "wood", PI],
+	"iron_sword": ["sword", "iron", PI],
+	"bow": ["bow", ""],
 }
+const ToolLook := preload("res://scripts/tool_look.gd")
 
 
 func _ready() -> void:
@@ -43,7 +44,8 @@ func _ready() -> void:
 		var holder := Node3D.new()
 		holder.add_child(m)
 		vp.add_child(holder)
-		_tint(m, ICONS[id][1])
+		if ICONS[id][1] != "":
+			ToolLook.apply(m, ICONS[id][0], ICONS[id][1])
 		_frame(holder, m, cam, ICONS[id][2] if ICONS[id].size() > 2 else 0.0)
 		for i in 4:
 			await RenderingServer.frame_post_draw

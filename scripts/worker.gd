@@ -502,6 +502,7 @@ func _release() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_talk_tick(delta)
 	if puppet:
 		_puppet(delta)
 		return
@@ -511,7 +512,7 @@ func _physics_process(delta: float) -> void:
 	clock += delta
 	if hp < MAX_HP:   # heilt langsam (1 Leben alle 4 s)
 		var before := ceili(hp)
-		hp = minf(MAX_HP, hp + delta / 4.0)
+		hp = minf(MAX_HP, hp + delta / 4.0 * (2.0 if Game.has_research("medicine") else 1.0))
 		if ceili(hp) != before:
 			_update_label()
 	if not is_on_floor():
@@ -1159,7 +1160,7 @@ func _fight(delta: float) -> void:
 		if e.hp > 0 and e.global_position.distance_to(global_position) < 2.0:
 			fight_cd = 1.0 - fight * 0.04
 			var base := 20.0 if gear.weapon == "iron_sword" else (11.0 if gear.weapon == "sword" else 5.0)
-			e.take_damage(base * (0.7 + fight * 0.06))
+			e.take_damage(base * (0.7 + fight * 0.06) * (1.3 if Game.has_research("warcraft") else 1.0))
 			_train("fight", 1.0)
 			Sfx.play("hit", e.global_position + Vector3.UP, -6.0)
 			FxLib.burst(e, e.global_position + Vector3.UP * 1.0, Color(0.9, 0.9, 0.85), 5, 1.5, 0.04)
@@ -1282,6 +1283,78 @@ func mood_text() -> String:
 	for k in MOOD_W:
 		bits.append("%s %d %%" % [k, int(parts[k] * 100.0)])
 	return "Zufriedenheit %d %%: %s" % [int(mood), ", ".join(PackedStringArray(bits))]
+
+
+# ---------------------------------------------------------------- Lagerleben: Sprechblasen
+var _talk_t := randf_range(15.0, 60.0)
+const TALK := {
+	"hungry": ["Mir knurrt der Magen...", "Gibt's heute noch was zu essen?", "Ich hab Hunger!"],
+	"thirsty": ["Ich brauch Wasser.", "Meine Kehle ist staubtrocken.", "Ist der Brunnen weit?"],
+	"sad": ["So kann's nicht weitergehen.", "Ich überleg mir, ob ich gehe...", "Kein Dach überm Kopf..."],
+	"happy": ["Schöner Tag heute!", "Gutes Lager hier.", "Ich bin gern hier.", "Heute läuft's!"],
+	"rain": ["Schon wieder Regen.", "Ich bin klatschnass.", "Hoffentlich hält das Dach."],
+	"night": ["Ich hör Wölfe...", "Bleibt wachsam heute Nacht.", "Das Feuer wärmt gut."],
+	"wood": ["Noch ein Baum...", "Holz gibt's hier genug.", "Achtung, der fällt gleich!"],
+	"stone": ["Stein für Stein.", "Mein Rücken...", "Der Fels ist zäh."],
+	"farm": ["Die Saat geht gut auf.", "Bald ist Ernte.", "Hier wächst was."],
+	"fish": ["Beißt einer?", "Heute gibt's Fisch!", "Ganz ruhig..."],
+	"cook": ["Riecht ihr das?", "Das Essen ist gleich fertig!", "Mehr Salz..."],
+	"warrior": ["Die sollen nur kommen!", "Mein Schwert ist bereit.", "Ich halte Wache."],
+	"ballista": ["Ich hab sie im Visier.", "Bolzen sind geladen."],
+}
+
+
+## Ab und zu sagt ein Arbeiter etwas (nur zu sehen, wenn man in der Nähe ist).
+func _talk_tick(delta: float) -> void:
+	_talk_t -= delta
+	if _talk_t > 0.0:
+		return
+	_talk_t = randf_range(40.0, 110.0)
+	if sleeping > 0 or not is_alive() or not visible:
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or cam.global_position.distance_to(global_position) > 22.0:
+		return
+	var w := get_parent()
+	var pool := []
+	if hunger < 30.0:
+		pool += TALK.hungry
+	if thirst < 30.0:
+		pool += TALK.thirsty
+	if mood < 40.0:
+		pool += TALK.sad
+	if pool.is_empty():
+		if w and w.get("weather_k") != null and w.weather_k > 0.5:
+			pool += TALK.rain
+		elif w and w.get("is_night"):
+			pool += TALK.night
+		if mood > 70.0:
+			pool += TALK.happy
+		pool += TALK.get(job, [])
+	if pool.is_empty():
+		return
+	say(pool[randi() % pool.size()])
+
+
+func say(text: String) -> void:
+	var old := get_node_or_null("Bubble")
+	if old:
+		old.free()
+	var b := Label3D.new()
+	b.name = "Bubble"
+	b.text = text
+	b.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	b.font_size = 44
+	b.pixel_size = 0.004
+	b.outline_size = 12
+	b.modulate = Color(1, 0.97, 0.85)
+	b.position.y = 2.55
+	b.no_depth_test = false
+	add_child(b)
+	var tw := b.create_tween()
+	tw.tween_interval(4.0)
+	tw.tween_property(b, "modulate:a", 0.0, 0.8)
+	tw.tween_callback(b.queue_free)
 
 
 ## Lange sehr unzufrieden: erst eine Warnung, dann packt er seine Sachen und geht.
