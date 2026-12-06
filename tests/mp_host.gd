@@ -70,6 +70,12 @@ func _ready() -> void:
 		for e in get_tree().get_nodes_in_group("enemies"):
 			if e.hp < e.STATS[e.kind].hp - 0.1:
 				hurt.append("%s#%d %d/%d" % [e.kind, e.net_id, e.hp, e.STATS[e.kind].hp])
+	# Welle geschafft: Lohn nur einmal (in die gemeinsame Kasse), nicht je Spieler
+	var before_wave := Game.money
+	main.wave = maxi(main.wave, 1)
+	main.wave_alive = 1
+	main._on_wave_enemy_killed(null)
+	print("TEST host wave_pay=", Game.money - before_wave, " expected=", 25 + main.wave * 15)
 	await get_tree().create_timer(6.0).timeout
 	print("TEST host step5: worker_tool=", wk.gear.tool, " bag_seeds=", wk.bag.count("seed_wheat"), " money=", Game.money, " torch_bp=", "torch" in Game.blueprints)
 	print("TEST host step4: hurt_enemies=", hurt, " worker_job=", wk.job, " orc_alive=", is_instance_valid(orc))

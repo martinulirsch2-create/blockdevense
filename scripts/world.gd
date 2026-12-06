@@ -5700,8 +5700,8 @@ func _on_wave_enemy_killed(_e: Node) -> void:
 	wave_alive -= 1
 	if wave_alive <= 0 and not game_over:
 		var gold := 25 + wave * 15
-		if not Net.is_client():
-			Game.add_money(gold, false)   # Wellenlohn bekommt nur der Host (wird nicht geteilt)
+		if not Net.is_client():   # nur einmal auszahlen (vom Host) – in die gemeinsame Kasse, egal wie viele mitspielen
+			Game.add_money(gold)
 		Game.waves_done = maxi(Game.waves_done, wave)
 		Sfx.ui("victory", -3.0)
 		Game.announce("%s abgewehrt! +%d Gold" % [wave_name(wave), gold])
