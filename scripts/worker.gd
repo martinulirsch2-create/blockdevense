@@ -39,6 +39,7 @@ var errand := {}           # Botengang: {"from", "to", "id", "n", "stage"}
 var fight_cd := 0.0
 var gear_vis: Node3D
 var bow_node: Node3D
+var torch_node: Node3D   # Krieger tragen nachts eine Fackel in der linken Hand
 var bow_string: Node3D
 var bow_arrow: Node3D
 var work_t := 0.0
@@ -506,6 +507,7 @@ func _release() -> void:
 
 func _physics_process(delta: float) -> void:
 	_talk_tick(delta)
+	_torch_tick()
 	if puppet:
 		_puppet(delta)
 		return
@@ -995,6 +997,18 @@ func _make_tools() -> void:
 	bow_node.add_child(bow_string)
 	bow_arrow = _part(Vector3(0.015, 0.015, 0.5), Color(0.6, 0.45, 0.25), Vector3(0, 0, 0.1))
 	bow_node.add_child(bow_arrow)
+	torch_node = Node3D.new()
+	torch_node.visible = false
+	att_l.add_child(torch_node)
+	var stick := _part(Vector3(0.05, 0.55, 0.05), Color(0.36, 0.24, 0.12), Vector3(0, 0.12, 0))
+	torch_node.add_child(stick)
+	torch_node.add_child(_part(Vector3(0.08, 0.08, 0.08), Color(0.2, 0.14, 0.08), Vector3(0, 0.4, 0)))
+	var flame: Node3D = load("res://scripts/torch_flame.gd").new()
+	flame.size = 0.55
+	flame.light_range = 7.0
+	flame.light_energy = 1.2
+	flame.position.y = 0.44
+	torch_node.add_child(flame)
 	if bundle == null:
 		bundle = Node3D.new()
 		bundle.position = Vector3(0, 1.15, -0.22)
@@ -1446,6 +1460,19 @@ const TALK := {
 
 
 ## Ab und zu sagt ein Arbeiter etwas (nur zu sehen, wenn man in der Nähe ist).
+## Krieger: nachts (wach, draußen) Fackel in der linken Hand, immer aufrecht gehalten.
+func _torch_tick() -> void:
+	if torch_node == null:
+		return
+	var w := get_parent()
+	var on: bool = job == "warrior" and sleeping == 0 and is_alive() and visible and w != null and bool(w.get("is_night"))
+	if torch_node.visible != on:
+		torch_node.visible = on
+	if on:
+		var gt := torch_node.global_transform
+		torch_node.global_transform = Transform3D(Basis.from_euler(Vector3(0.25, rotation.y, 0)), gt.origin)
+
+
 func _talk_tick(delta: float) -> void:
 	_talk_t -= delta
 	if _talk_t > 0.0:
