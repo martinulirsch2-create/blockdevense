@@ -84,5 +84,23 @@ func _ready() -> void:
 	cam.global_position = lc + Vector3(lk.r + 6, 7, lk.r + 6)
 	cam.look_at(lc)
 	await _shot(dir, "pretty_lake_night")
+	# Fackel nah, nachts
+	var tc := Vector3i(3, main.h_at(3, 4), 4)
+	main.place_structure("torch", tc, 0)
+	cam.global_position = Vector3(tc) + Vector3(2.2, 1.6, 2.2)
+	cam.look_at(Vector3(tc) + Vector3(0.5, 1.2, 0.5))
+	await _shot(dir, "pretty_torch")
+	# Farbstimmung: Morgen, Mittag, Abend über die Wiese
+	for hh in [7.0, 12.0, 17.3]:
+		main.hour = hh
+		cam.global_position = Vector3(10, main.CAMP_H + 3, 16)
+		cam.look_at(Vector3(40, main.CAMP_H + 1, 40))
+		await _shot(dir, "pretty_mood_%d" % int(hh))
+	# Gras nah (Halme, Wind)
+	main.hour = 11.0
+	var gp: Vector2i = main.grass_at.keys()[0]
+	cam.global_position = Vector3(gp.x, main.h_at(gp.x, gp.y) + 0.9, gp.y + 2.5)
+	cam.look_at(Vector3(gp.x, main.h_at(gp.x, gp.y) + 0.2, gp.y))
+	await _shot(dir, "pretty_grass")
 	print("TEST DONE")
 	get_tree().quit()

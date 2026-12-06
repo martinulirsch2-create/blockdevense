@@ -20,6 +20,7 @@ const PickupScript := preload("res://scripts/pickup.gd")
 const NpcScript := preload("res://scripts/npc.gd")
 const ScholarScript := preload("res://scripts/scholar.gd")
 const CastleGunScript := preload("res://scripts/castle_gun.gd")
+const TorchFlame := preload("res://scripts/torch_flame.gd")
 const DropScript := preload("res://scripts/drop.gd")
 var _drop_seq := 0
 
@@ -407,6 +408,14 @@ func _make_environment() -> void:
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.7, 0.75, 0.8)
 	env.fog_density = 0.006
+	# leichtes Glühen um Feuer, Fackeln, Glut und Glühwürmchen
+	env.glow_enabled = true
+	env.glow_intensity = 0.55
+	env.glow_strength = 0.95
+	env.glow_bloom = 0.02
+	env.glow_hdr_threshold = 0.9
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	env.adjustment_enabled = true   # Farbstimmung je Tageszeit (Sättigung/Kontrast in _update_daylight)
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -473,8 +482,34 @@ func _update_daylight() -> void:
 	if cloud_mat:
 		cloud_mat.albedo_color = cloud_mat.albedo_color.lerp(grey * 1.1, wk * 0.8)
 	env.fog_density = 0.006 + 0.012 * wk
+	_color_mood(day, dusk, wk)
+	for gm in grass_mats:
+		gm.set_shader_parameter("wind", 0.25 + wk * (0.5 + 0.25 * weather_storm_k))
 	is_night = day < 0.3
 	Game.clock_text = "Tag %d · %02d:%02d%s" % [day_count, int(hour), int(fmod(hour, 1.0) * 60.0), "  ☾" if is_night else ""]
+
+
+## Farbstimmung: morgens warm-golden, mittags klar, abends orange-violett, nachts kühl blau.
+## Färbt Sonne, Umgebungslicht und Dunst ein und regelt Sättigung und Kontrast.
+func _color_mood(day: float, dusk: float, wk: float) -> void:
+	var morning := clampf(1.0 - absf(hour - 6.6) / 2.2, 0.0, 1.0)
+	var evening := clampf(1.0 - absf(hour - 17.2) / 2.2, 0.0, 1.0)
+	var sun_col := Color(1, 0.96, 0.88)
+	sun_col = sun_col.lerp(Color(1, 0.8, 0.5), morning * 0.75)
+	sun_col = sun_col.lerp(Color(1, 0.55, 0.32), evening * 0.8)
+	sun.light_color = sun_col
+	# Umgebungslicht: nachts bläulich, abends ein Hauch Violett, morgens warm
+	var amb := Color(0.85, 0.85, 0.85).lerp(Color(1, 0.88, 0.7), morning * 0.6).lerp(Color(0.85, 0.65, 0.85), evening * 0.5)
+	amb = amb.lerp(Color(0.35, 0.45, 0.85), 1.0 - day)
+	env.ambient_light_color = amb
+	env.ambient_light_sky_contribution = lerpf(0.55, 1.0, day) * (1.0 - 0.85 * cave_dim)
+	var fog := env.fog_light_color
+	fog = fog.lerp(Color(0.95, 0.8, 0.6), morning * day * 0.45).lerp(Color(0.85, 0.55, 0.6), evening * day * 0.5)
+	env.fog_light_color = fog
+	# Sättigung: tagsüber kräftig, bei Regen und nachts blasser; Kontrast leicht erhöht
+	env.adjustment_saturation = lerpf(0.72, 1.14, day) + 0.08 * (morning + evening) - 0.2 * wk
+	env.adjustment_contrast = 1.05 + 0.04 * day
+	env.adjustment_brightness = 1.0
 
 
 # ---------------------------------------------------------------- Wetter
@@ -2015,13 +2050,20 @@ func h_at(x: int, z: int) -> int:
 
 
 ## tex: Kachel im Atlas. Texturierte Flächen bekommen eine graue Vertexfarbe (nur Helligkeit).
-func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3, col: Color, tex := Tex.PLAIN) -> void:
+## ao: optional vier Helligkeiten für die Ecken a, b, c, d (Umgebungsverdeckung).
+func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3, col: Color, tex := Tex.PLAIN, ao := PackedFloat32Array()) -> void:
 	st.set_normal(n)
 	st.set_color(col)
 	var lo := a.min(b).min(c).min(d)
 	var ext := a.max(b).max(c).max(d) - lo
 	var sz := maxf(ext.x, maxf(ext.y, ext.z))
+	var corner := [0, 1, 2, 0, 2, 3]
+	var vi := 0
 	for v in [a, b, c, a, c, d]:
+		if ao.size() == 4:
+			var k: float = ao[corner[vi]]
+			st.set_color(Color(col.r * k, col.g * k, col.b * k, col.a))
+		vi += 1
 		var uv := Vector2(0.5, 0.5)
 		if tex != Tex.PLAIN:
 			var r: Vector3 = (v - lo) / sz
@@ -2172,7 +2214,7 @@ func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
 				var ps := pitch_soil(x, z)
 				if ps > 0:
 					top_tex = [Tex.GRASS_TOP, Tex.DEAD_GRASS_TOP, Tex.BARREN_TOP, Tex.TAR_SOIL][ps]
-			_quad(st, Vector3(x, h, z), Vector3(x + 1, h, z), Vector3(x + 1, h, z + 1), Vector3(x, h, z + 1), Vector3.UP, _grey(x, h, z, 0.25 if cave else 0.0), top_tex)
+			_quad(st, Vector3(x, h, z), Vector3(x + 1, h, z), Vector3(x + 1, h, z + 1), Vector3(x, h, z + 1), Vector3.UP, _grey(x, h, z, 0.25 if cave else 0.0), top_tex, _top_ao(x, z, h))
 			if mm.is_empty():   # Nachbarzellen einer Höhle zählen für die Wandfarbe mit
 				for nb in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 					mm = mine_at(x + nb.x, z + nb.y)
@@ -2180,14 +2222,23 @@ func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
 						break
 			var wd := 0.2 if not mm.is_empty() else 0.0   # Höhlenwände etwas dunkler
 			# Seitenflächen nur wo der Nachbar niedriger ist
-			for y in range(h_at(x + 1, z), h):
-				_quad(st, Vector3(x + 1, y, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y + 1, z + 1), Vector3(x + 1, y, z + 1), Vector3.RIGHT, _grey(x, y, z, 0.1 + wd), _side_tex(x, y, z, h, mm))
-			for y in range(h_at(x - 1, z), h):
-				_quad(st, Vector3(x, y, z + 1), Vector3(x, y + 1, z + 1), Vector3(x, y + 1, z), Vector3(x, y, z), Vector3.LEFT, _grey(x, y, z, 0.1 + wd), _side_tex(x, y, z, h, mm))
-			for y in range(h_at(x, z + 1), h):
-				_quad(st, Vector3(x + 1, y, z + 1), Vector3(x + 1, y + 1, z + 1), Vector3(x, y + 1, z + 1), Vector3(x, y, z + 1), Vector3.BACK, _grey(x, y, z, 0.2 + wd), _side_tex(x, y, z, h, mm))
-			for y in range(h_at(x, z - 1), h):
-				_quad(st, Vector3(x, y, z), Vector3(x, y + 1, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y, z), Vector3.FORWARD, _grey(x, y, z, 0.2 + wd), _side_tex(x, y, z, h, mm))
+			# Seitenwände: unten am Fuß (wo sie auf den tieferen Boden treffen) dunkler, die Kante oben normal
+			var hn := h_at(x + 1, z)
+			for y in range(hn, h):
+				var lo_k := 0.7 if y == hn else 1.0
+				_quad(st, Vector3(x + 1, y, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y + 1, z + 1), Vector3(x + 1, y, z + 1), Vector3.RIGHT, _grey(x, y, z, 0.1 + wd), _side_tex(x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
+			hn = h_at(x - 1, z)
+			for y in range(hn, h):
+				var lo_k := 0.7 if y == hn else 1.0
+				_quad(st, Vector3(x, y, z + 1), Vector3(x, y + 1, z + 1), Vector3(x, y + 1, z), Vector3(x, y, z), Vector3.LEFT, _grey(x, y, z, 0.1 + wd), _side_tex(x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
+			hn = h_at(x, z + 1)
+			for y in range(hn, h):
+				var lo_k := 0.7 if y == hn else 1.0
+				_quad(st, Vector3(x + 1, y, z + 1), Vector3(x + 1, y + 1, z + 1), Vector3(x, y + 1, z + 1), Vector3(x, y, z + 1), Vector3.BACK, _grey(x, y, z, 0.2 + wd), _side_tex(x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
+			hn = h_at(x, z - 1)
+			for y in range(hn, h):
+				var lo_k := 0.7 if y == hn else 1.0
+				_quad(st, Vector3(x, y, z), Vector3(x, y + 1, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y, z), Vector3.FORWARD, _grey(x, y, z, 0.2 + wd), _side_tex(x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
 	var mesh := st.commit()
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
@@ -2201,6 +2252,21 @@ func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
 	cs.shape = shape
 	body.add_child(cs)
 	mi.add_child(body)
+
+
+## Umgebungsverdeckung der Oberseite: jede Ecke wird dunkler, je mehr der drei Nachbarzellen
+## an dieser Ecke höher sind (wie in Voxelspielen). Reihenfolge der Ecken wie in _quad: a, b, c, d.
+const AO_K := [1.0, 0.8, 0.66, 0.55]
+
+
+func _top_ao(x: int, z: int, h: int) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for cr in [Vector2i(-1, -1), Vector2i(1, -1), Vector2i(1, 1), Vector2i(-1, 1)]:
+		var s1 := 1 if h_at(x + cr.x, z) > h else 0
+		var s2 := 1 if h_at(x, z + cr.y) > h else 0
+		var dg := 1 if h_at(x + cr.x, z + cr.y) > h else 0
+		out.append(AO_K[3] if s1 + s2 == 2 else AO_K[s1 + s2 + dg])
+	return out
 
 
 func _block_material() -> StandardMaterial3D:
@@ -2876,16 +2942,31 @@ func _make_meadows() -> void:
 			grass_at[gc].append(["f", flowers.size()])
 			flowers.append(tr)
 			flower_cols.append(petals[rng.randi() % petals.size()])
-	# Grasbüschel: drei schmale, schräge Halme
+	# Grasbüschel: sieben spitz zulaufende, leicht gebogene Halme verschiedener Länge
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in 3:
-		var a := i * TAU / 3.0
-		var off := Vector3(cos(a), 0, sin(a)) * 0.07
-		var blade := BoxMesh.new()
-		blade.size = Vector3(0.05, 0.42, 0.05)
-		st.append_from(blade, 0, Transform3D(Basis(Vector3(-sin(a), 0, cos(a)), 0.25), off + Vector3(0, 0.2, 0)))
-	grass_mm["t"] = [_add_multimesh(st.commit(), tufts, tuft_cols)]
+	var brng := RandomNumberGenerator.new()
+	brng.seed = 4242   # eigene Zufallsfolge: die Welt bleibt gleich
+	for i in 7:
+		var a := i * TAU / 7.0 + brng.randf_range(-0.3, 0.3)
+		var out := Vector3(cos(a), 0, sin(a))
+		var side := Vector3(-out.z, 0, out.x)
+		var base := out * brng.randf_range(0.02, 0.1)
+		var hgt := brng.randf_range(0.3, 0.5)
+		var lean := brng.randf_range(0.06, 0.16)
+		var w := brng.randf_range(0.035, 0.05)
+		# zwei Abschnitte: unten breit, oben spitz, nach außen geneigt
+		var p0 := base
+		var p1 := base + out * lean * 0.4 + Vector3.UP * hgt * 0.55
+		var p2 := base + out * lean + Vector3.UP * hgt
+		var quads := [[p0 - side * w, p0 + side * w, p1 + side * w * 0.6, p1 - side * w * 0.6]]
+		st.set_normal(Vector3.UP)
+		for q in quads:
+			for v in [q[0], q[1], q[2], q[0], q[2], q[3]]:
+				st.add_vertex(v)
+		for v in [p1 - side * w * 0.6, p1 + side * w * 0.6, p2]:
+			st.add_vertex(v)
+	grass_mm["t"] = [_add_multimesh(st.commit(), tufts, tuft_cols, Vector3.ZERO, {"height": 0.45})]
 	# Blumen: Stiel + Blüte; die Blütenfarbe kommt pro Exemplar
 	var stem := BoxMesh.new()
 	stem.size = Vector3(0.03, 0.4, 0.03)
@@ -2896,10 +2977,10 @@ func _make_meadows() -> void:
 	var moved: Array[Transform3D] = []
 	for t in flowers:
 		moved.append(t * up)
-	grass_mm["f"] = [_add_multimesh(stem, moved, green, Vector3(0, 0.2, 0))]
+	grass_mm["f"] = [_add_multimesh(stem, moved, green, Vector3(0, 0.2, 0), {"lift": 0.2, "height": 0.42})]
 	var head := BoxMesh.new()
 	head.size = Vector3(0.12, 0.06, 0.12)
-	grass_mm["f"].append(_add_multimesh(head, moved, flower_cols, Vector3(0, 0.42, 0)))
+	grass_mm["f"].append(_add_multimesh(head, moved, flower_cols, Vector3(0, 0.42, 0), {"lift": 0.42, "height": 0.42, "shade": 0.0}))
 
 
 var grass_at := {}   # Zelle -> [["t"|"f", Index], ...]: Grasbüschel und Blumen darauf
@@ -2938,10 +3019,24 @@ func _remove_grass(c: Vector2i) -> bool:
 	return true
 
 
-func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], offset := Vector3.ZERO) -> MultiMeshInstance3D:
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 1.0
+var grass_mats: Array = []   # Wind-Shader der Wiesen (Stärke folgt dem Wetter)
+
+
+## wind: Werte für den Gras-Wind-Shader (lift/height/shade); leer = einfaches Material ohne Wiegen.
+func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], offset := Vector3.ZERO, wind := {}) -> MultiMeshInstance3D:
+	var mat: Material
+	if wind.is_empty():
+		var sm := StandardMaterial3D.new()
+		sm.vertex_color_use_as_albedo = true
+		sm.roughness = 1.0
+		mat = sm
+	else:
+		var gm := ShaderMaterial.new()
+		gm.shader = preload("res://shaders/grass.gdshader")
+		for k in wind:
+			gm.set_shader_parameter(k, wind[k])
+		grass_mats.append(gm)
+		mat = gm
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
@@ -3205,13 +3300,15 @@ func _build_blocks(blocks: Dictionary, name: String) -> StaticBody3D:
 
 
 func _torch_light(pos: Vector3, col := Color(1, 0.65, 0.3), rng_m := 8.0) -> void:
-	add_child(_mesh_box(Vector3(0.2, 0.25, 0.2), _glow_mat(col), pos))
-	var light := OmniLight3D.new()
-	light.light_color = col
-	light.light_energy = 1.4
-	light.omni_range = rng_m
-	light.position = pos + Vector3.UP * 0.4
-	add_child(light)
+	# kleine Eisenschale mit Pechtuch, darüber die Flamme mit flackerndem Licht
+	add_child(_mesh_box(Vector3(0.22, 0.12, 0.22), _part_mat_plain(Color(0.22, 0.21, 0.2)), pos + Vector3.DOWN * 0.06))
+	add_child(_mesh_box(Vector3(0.16, 0.1, 0.16), _part_mat_plain(Color(0.15, 0.1, 0.06)), pos + Vector3.UP * 0.04))
+	var fl := Node3D.new()
+	fl.set_script(TorchFlame)
+	fl.color = col.lerp(Color(1, 0.5, 0.15), 0.4) if col.b < 0.5 else col
+	fl.light_range = rng_m
+	fl.position = pos + Vector3.UP * 0.1
+	add_child(fl)
 
 
 func _guard_at(kind: String, pos: Vector3, sentry := false) -> Node:
@@ -4942,8 +5039,17 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			root.add_child(spout)
 			root.add_child(_part_box(Vector3(0.3, 0.06, 0.3), Color(0.9, 0.35, 0.08), Vector3(0, 0.2, 0)))
 		"torch":
-			root.add_child(_part_box(Vector3(0.1, 1.2, 0.1), col.darkened(0.5), Vector3(0, 0.6, 0)))
-			root.add_child(_part_box(Vector3(0.16, 0.16, 0.16), Color(1, 0.7, 0.2), Vector3(0, 1.25, 0)))
+			# Holzstab, Eisenring, Kopf aus umwickeltem Pechtuch, darauf eine echte Flamme
+			root.add_child(_part_cyl(0.05, 0.065, 1.15, col.darkened(0.55), Vector3(0, 0.575, 0)))
+			root.add_child(_part_cyl(0.075, 0.075, 0.06, Color(0.25, 0.24, 0.23), Vector3(0, 1.05, 0)))
+			root.add_child(_part_cyl(0.1, 0.075, 0.2, Color(0.2, 0.13, 0.08), Vector3(0, 1.18, 0)))
+			root.add_child(_part_cyl(0.09, 0.1, 0.04, Color(0.3, 0.2, 0.12), Vector3(0, 1.13, 0)))
+			var fl := Node3D.new()
+			fl.set_script(TorchFlame)
+			fl.name = "Flame"
+			fl.with_light = false
+			fl.position = Vector3(0, 1.3, 0)
+			root.add_child(fl)
 		"hut":
 			# Holzhütte (2x2 Felder, für einen Arbeiter): Bretterwände, Satteldach, Tür vorne (+z), Fensterchen
 			var hut_n := Node3D.new()
@@ -5188,6 +5294,9 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		light.omni_range = 7
 		light.position.y = 1.4
 		s.add_child(light)
+		var fl := s.find_child("Flame", true, false)
+		if fl:
+			fl.light = light   # die Flamme lässt das Licht flackern
 	if id in STORE_SLOTS:
 		s.inv = Inv.new(STORE_SLOTS[id])
 		s.add_to_group({"storage": "storages", "ammo_depot": "ammo_depots", "ammo_box": "ammo_boxes", "food_storage": "food_storages", "pitch_bucket": "pitch_buckets"}[id])
