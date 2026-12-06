@@ -3,6 +3,7 @@ extends Node3D
 ## - Blätter lösen sich aus den Baumkronen in der Nähe, trudeln zu Boden und bleiben kurz liegen.
 ## - Nachts tanzen Glühwürmchen über Wiesen und Ufern.
 ## - Tagsüber flattern Schmetterlinge über die Wiesen, ab und zu zieht ein Vogelschwarm vorbei.
+## - In Seen springt ab und zu ein Fisch, in Höhlen und Dungeons schwebt Staub im Fackellicht.
 ## - Nachts funkeln Sterne am Himmel, dazu ein blasser Mond (bei Regen verdeckt).
 ## Laufstaub und Landewolken macht der Spieler selbst (player.gd), Wasser hat einen eigenen Shader.
 
@@ -26,6 +27,9 @@ const BUTTERFLY_MAX := 14
 var butterflies: Array = []   # {"n": Node3D, "l": wing, "r": wing, "home": Vector3, "ph": float, "spd": float}
 var birds: Array = []         # {"n": Node3D, "wings": [..], "vel": Vector3, "life": float}
 var _bird_t := 20.0
+var _fish_t := 6.0
+var fish_jumps: Array = []    # {"n": Node3D, "from": Vector3, "to": Vector3, "t": float, "splashed": bool}
+var dust: CPUParticles3D
 
 
 func _ready() -> void:
@@ -40,6 +44,7 @@ func _ready() -> void:
 		_leaf_mats.append(m)
 	_make_fireflies()
 	_make_stars()
+	_make_dust()
 
 
 func _cam() -> Camera3D:
@@ -68,6 +73,10 @@ func _process(delta: float) -> void:
 	_update_sky(cam)
 	_update_butterflies(cam, delta)
 	_update_birds(cam, delta)
+	_update_fish(cam, delta)
+	dust.emitting = not _outside(at)
+	if dust.emitting:
+		dust.global_position = at
 	# Glühwürmchen: nachts, draußen, um die Kamera herum
 	var hour: float = world.get("hour") if world.get("hour") != null else 12.0
 	var night := hour >= 20.5 or hour < 4.5
@@ -455,3 +464,135 @@ func _spawn_flock(at: Vector3) -> void:
 		bdy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		flock.add_child(bird)
 	birds.append({"n": flock, "wings": wings, "vel": dir * 9.0, "life": 32.0})
+
+
+## Springender Fisch: kurzer Bogen aus dem Wasser, Spritzer beim Auftauchen und Eintauchen.
+func _update_fish(cam: Camera3D, delta: float) -> void:
+	var at := cam.global_position
+	_fish_t -= delta
+	if _fish_t <= 0.0:
+		_fish_t = randf_range(4.0, 11.0)
+		var lakes = world.get("lakes")
+		if lakes != null and _daylight_k() > 0.2:
+			for l in lakes:
+				var c := Vector2(l.center)
+				if c.distance_to(Vector2(at.x, at.z)) < l.r + 35.0:
+					var a := randf() * TAU
+					var r: float = randf() * l.r * 0.7
+					var y: float = l.h - 0.15
+					var p := Vector3(c.x + cos(a) * r, y, c.y + sin(a) * r)
+					var d := Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU) * randf_range(0.9, 1.6)
+					_jump_fish(p, p + d)
+					break
+	for i in range(fish_jumps.size() - 1, -1, -1):
+		var f: Dictionary = fish_jumps[i]
+		f.t += delta / 0.85
+		var n: Node3D = f.n
+		var k: float = clampf(f.t, 0.0, 1.0)
+		var p: Vector3 = f.from.lerp(f.to, k)
+		p.y += sin(k * PI) * 0.9
+		var vel: Vector3 = (f.to - f.from) + Vector3(0, cos(k * PI) * PI * 0.9, 0)
+		n.global_position = p
+		if vel.length() > 0.01:
+			n.look_at(p + vel, Vector3.UP)
+		if k >= 1.0 and not f.splashed:
+			f.splashed = true
+			_splash(f.to)
+		if f.t > 1.15:
+			n.queue_free()
+			fish_jumps.remove_at(i)
+
+
+var _fish_mat: StandardMaterial3D
+
+
+func _jump_fish(from: Vector3, to: Vector3) -> void:
+	if _fish_mat == null:
+		_fish_mat = StandardMaterial3D.new()
+		_fish_mat.albedo_color = Color(0.55, 0.62, 0.66)
+		_fish_mat.metallic = 0.5
+		_fish_mat.roughness = 0.35
+	var n := Node3D.new()
+	var body := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.09, 0.12, 0.36)
+	body.mesh = bm
+	body.material_override = _fish_mat
+	n.add_child(body)
+	var tail := MeshInstance3D.new()
+	var tm := BoxMesh.new()
+	tm.size = Vector3(0.02, 0.14, 0.1)
+	tail.mesh = tm
+	tail.material_override = _fish_mat
+	tail.position.z = 0.22
+	n.add_child(tail)
+	add_child(n)
+	n.global_position = from
+	fish_jumps.append({"n": n, "from": from, "to": to, "t": 0.0, "splashed": false})
+	_splash(from)
+
+
+func _splash(p: Vector3) -> void:
+	var sp := CPUParticles3D.new()
+	sp.one_shot = true
+	sp.emitting = true
+	sp.amount = 14
+	sp.lifetime = 0.6
+	sp.explosiveness = 0.95
+	sp.direction = Vector3.UP
+	sp.spread = 35.0
+	sp.initial_velocity_min = 1.2
+	sp.initial_velocity_max = 2.4
+	sp.gravity = Vector3(0, -7.0, 0)
+	sp.scale_amount_min = 0.5
+	sp.scale_amount_max = 1.0
+	var sm := SphereMesh.new()
+	sm.radius = 0.03
+	sm.height = 0.06
+	sm.radial_segments = 6
+	sm.rings = 3
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.85, 0.93, 1.0)
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.material = m
+	sp.mesh = sm
+	add_child(sp)
+	sp.global_position = p + Vector3.UP * 0.05
+	get_tree().create_timer(1.0).timeout.connect(sp.queue_free)
+	Sfx.play("splash", p, -14.0)
+
+
+## Staub, der in Höhlen und Dungeons langsam durch die Luft treibt.
+func _make_dust() -> void:
+	dust = CPUParticles3D.new()
+	dust.amount = 90
+	dust.lifetime = 7.0
+	dust.preprocess = 4.0
+	dust.local_coords = false
+	dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	dust.emission_box_extents = Vector3(7, 2.5, 7)
+	dust.direction = Vector3(1, 0.2, 0)
+	dust.spread = 180.0
+	dust.initial_velocity_min = 0.02
+	dust.initial_velocity_max = 0.12
+	dust.gravity = Vector3(0, -0.01, 0)
+	dust.scale_amount_min = 0.5
+	dust.scale_amount_max = 1.2
+	var curve := Curve.new()
+	curve.add_point(Vector2(0, 0))
+	curve.add_point(Vector2(0.3, 1))
+	curve.add_point(Vector2(0.7, 1))
+	curve.add_point(Vector2(1, 0))
+	dust.scale_amount_curve = curve
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.035, 0.035)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(1.0, 0.92, 0.75, 0.7)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	m.emission_enabled = true
+	m.emission = Color(0.5, 0.42, 0.3)
+	qm.material = m
+	dust.mesh = qm
+	dust.emitting = false
+	add_child(dust)
