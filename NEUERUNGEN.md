@@ -22,3 +22,4 @@ Die Kennung steht in der Liste vorne (z. B. `8c7d162`). Danach Godot neu starten
 | e7853e7 | **Morgenbericht**: um 6 Uhr steht unten, was die Arbeiter am Vortag ins Lager gebracht haben (z. B. „12 Holz, 3 Stein, 2 Rohe Fische“). Im Mehrspieler sehen es alle. | Meldung am Morgen |
 | ee81f68 | **Pfützen**: bei Regen sammeln sich spiegelnde Pfützen auf ebenem Boden, nach dem Regen trocknen sie in ein paar Minuten. | draußen bei Regen |
 | dc6cae3 | **Krieger mit Fackel**: nachts trägt jeder Krieger eine brennende Fackel in der linken Hand (mit Licht). | nachts bei den Kriegern |
+| ad5da16 | **Statistik** im Pausemenü unter „Erfolge“: Tag, gefällte Bäume, abgebaute Steine, Gebautes, abgewehrte Wellen, besiegte Gegner. | Esc → Erfolge |
