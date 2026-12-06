@@ -493,6 +493,11 @@ func _update_daylight() -> void:
 	for gm in grass_mats:
 		gm.set_shader_parameter("wind", 0.25 + wk * (0.5 + 0.25 * weather_storm_k))
 	is_night = day < 0.3
+	var camp_smoke := get_node_or_null("Camp/CampSmoke") as CPUParticles3D
+	if camp_smoke:
+		camp_smoke.visible = day > 0.4   # nachts sieht man ihn ohnehin kaum
+		var sm := (camp_smoke.mesh as QuadMesh).material as StandardMaterial3D
+		sm.albedo_color = Color(1, 1, 1).lerp(Color(0.12, 0.12, 0.15), 1.0 - day)
 	Game.clock_text = "Tag %d · %02d:%02d%s" % [day_count, int(hour), int(fmod(hour, 1.0) * 60.0), "  ☾" if is_night else ""]
 
 
@@ -4081,6 +4086,7 @@ func _make_camp() -> void:
 	fire_light.position.y = 0.8
 	camp.add_child(fire_light)
 	camp.add_child(_make_flames(0.18, 28))
+	_campfire_fx(camp)
 
 	# Modelle schauen nach +Z und werden zum Feuer gedreht
 	var old_man = _make_npc(camp, "Alter Mann", "res://assets/models/old_man.glb", 1.2, Vector3(0, 0, -2.2), Vector3(0.9, 1.4, 0.9), 1.75)
@@ -4375,6 +4381,79 @@ func finish_research(id: String) -> void:
 func _reveal_map() -> void:
 	for c in caves + camps:
 		c.found = true
+
+
+## Lagerfeuer lebendiger: weiche, leuchtende Flammen, aufstiebende Funken und eine Rauchsäule.
+func _campfire_fx(camp: Node3D) -> void:
+	var flame: Node3D = TorchFlame.new()
+	flame.size = 2.4
+	flame.with_light = false
+	flame.position.y = 0.12
+	camp.add_child(flame)
+	var soft: Texture2D = TorchFlame.soft_dot()
+	# Funken: steigen hoch und tanzen im Wind
+	var sp := CPUParticles3D.new()
+	sp.name = "CampSparks"
+	sp.amount = 16
+	sp.lifetime = 2.0
+	sp.position.y = 0.4
+	sp.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	sp.emission_sphere_radius = 0.25
+	sp.direction = Vector3.UP
+	sp.spread = 25.0
+	sp.gravity = Vector3(0.25, 0.6, 0.1)
+	sp.initial_velocity_min = 1.0
+	sp.initial_velocity_max = 2.4
+	sp.tangential_accel_min = -0.6
+	sp.tangential_accel_max = 0.6
+	sp.scale_amount_min = 0.5
+	sp.scale_amount_max = 1.0
+	var sg := Gradient.new()
+	sg.set_color(0, Color(1, 0.9, 0.5, 1))
+	sg.set_color(1, Color(1, 0.3, 0.05, 0))
+	sp.color_ramp = sg
+	var sq := QuadMesh.new()
+	sq.size = Vector2(0.05, 0.05)
+	var sm := StandardMaterial3D.new()
+	sm.albedo_texture = soft
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.vertex_color_use_as_albedo = true
+	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	sm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	sq.material = sm
+	sp.mesh = sq
+	camp.add_child(sp)
+	# Rauch: dünne, graue Säule, die breiter wird und verweht
+	var sk := CPUParticles3D.new()
+	sk.name = "CampSmoke"
+	sk.amount = 14
+	sk.lifetime = 5.0
+	sk.position.y = 1.5
+	sk.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	sk.emission_sphere_radius = 0.15
+	sk.direction = Vector3.UP
+	sk.spread = 8.0
+	sk.gravity = Vector3(0.18, 0.25, 0.06)
+	sk.initial_velocity_min = 0.5
+	sk.initial_velocity_max = 0.8
+	sk.scale_amount_min = 1.0
+	sk.scale_amount_max = 1.8   # (eine Größenkurve ließ hier dunkle Flecken entstehen)
+	var kg := Gradient.new()
+	kg.offsets = PackedFloat32Array([0.0, 0.3, 1.0])
+	kg.colors = PackedColorArray([Color(0.45, 0.43, 0.42, 0.0), Color(0.42, 0.41, 0.4, 0.2), Color(0.6, 0.6, 0.62, 0.0)])
+	sk.color_ramp = kg
+	var kq := QuadMesh.new()
+	kq.size = Vector2(0.9, 0.9)
+	var km := StandardMaterial3D.new()
+	km.albedo_texture = soft
+	km.vertex_color_use_as_albedo = true
+	km.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	km.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	km.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED   # Helligkeit folgt dem Tageslicht (_update_daylight)
+	kq.material = km
+	sk.mesh = kq
+	camp.add_child(sk)
 
 
 func _make_flames(radius: float, amount: int) -> CPUParticles3D:
