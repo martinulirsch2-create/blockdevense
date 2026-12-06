@@ -23,3 +23,4 @@ Die Kennung steht in der Liste vorne (z. B. `8c7d162`). Danach Godot neu starten
 | ee81f68 | **Pfützen**: bei Regen sammeln sich spiegelnde Pfützen auf ebenem Boden, nach dem Regen trocknen sie in ein paar Minuten. | draußen bei Regen |
 | dc6cae3 | **Krieger mit Fackel**: nachts trägt jeder Krieger eine brennende Fackel in der linken Hand (mit Licht). | nachts bei den Kriegern |
 | ad5da16 | **Statistik** im Pausemenü unter „Erfolge“: Tag, gefällte Bäume, abgebaute Steine, Gebautes, abgewehrte Wellen, besiegte Gegner. | Esc → Erfolge |
+| fed0390 | **Morgennebel**: an etwa jedem zweiten Tag (ab Tag 2) liegt früh Dunst über dem Land, am dichtesten gegen 6 Uhr, bis 8:30 Uhr verflogen. Im Mehrspieler bei allen gleich. | frühmorgens |
