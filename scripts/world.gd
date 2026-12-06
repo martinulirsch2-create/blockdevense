@@ -488,12 +488,21 @@ func _update_daylight() -> void:
 	sky_mat.sky_horizon_color = sky_mat.sky_horizon_color.lerp(grey, wk * 0.85)
 	if cloud_mat:
 		cloud_mat.albedo_color = cloud_mat.albedo_color.lerp(grey * 1.1, wk * 0.8)
-	env.fog_density = 0.006 + 0.012 * wk
+	env.fog_density = 0.006 + 0.012 * wk + 0.016 * morning_mist()
 	_color_mood(day, dusk, wk)
 	for gm in grass_mats:
 		gm.set_shader_parameter("wind", 0.25 + wk * (0.5 + 0.25 * weather_storm_k))
 	is_night = day < 0.3
 	Game.clock_text = "Tag %d · %02d:%02d%s" % [day_count, int(hour), int(fmod(hour, 1.0) * 60.0), "  ☾" if is_night else ""]
+
+
+## Morgennebel: an etwa jedem zweiten Tag liegt früh Dunst über dem Land (4:30–8:30 Uhr,
+## am dichtesten gegen 6 Uhr). Hängt nur von Weltsaat und Tag ab, also bei allen Spielern gleich.
+func morning_mist() -> float:
+	if day_count < 2 or absi(hash(world_seed * 31 + day_count)) % 2 == 1:
+		return 0.0
+	var k := 1.0 - absf(hour - 6.2) / 2.2
+	return smoothstep(0.0, 0.5, clampf(k, 0.0, 1.0)) * (1.0 - cave_dim)
 
 
 ## Farbstimmung: morgens warm-golden, mittags klar, abends orange-violett, nachts kühl blau.
