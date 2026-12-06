@@ -5,6 +5,7 @@ extends Node3D
 ## - Tagsüber flattern Schmetterlinge über die Wiesen, ab und zu zieht ein Vogelschwarm vorbei.
 ## - In Seen springt ab und zu ein Fisch, in Höhlen und Dungeons schwebt Staub im Fackellicht.
 ## - Nachts funkeln Sterne am Himmel, dazu ein blasser Mond (bei Regen verdeckt).
+## - Hört es tagsüber auf zu regnen, steht eine Weile ein Regenbogen gegenüber der Sonne.
 ## Laufstaub und Landewolken macht der Spieler selbst (player.gd), Wasser hat einen eigenen Shader.
 
 const LEAF_MAX := 70
@@ -30,6 +31,11 @@ var _bird_t := 20.0
 var _fish_t := 6.0
 var fish_jumps: Array = []    # {"n": Node3D, "from": Vector3, "to": Vector3, "t": float, "splashed": bool}
 var dust: CPUParticles3D
+var rainbow: MeshInstance3D
+var rainbow_mat: ShaderMaterial
+var rainbow_t := 0.0     # Sekunden, die der Regenbogen noch steht
+var _was_wet := false
+const RAINBOW_TIME := 110.0
 
 
 func _ready() -> void:
@@ -45,6 +51,7 @@ func _ready() -> void:
 	_make_fireflies()
 	_make_stars()
 	_make_dust()
+	_make_rainbow()
 
 
 func _cam() -> Camera3D:
@@ -71,6 +78,7 @@ func _process(delta: float) -> void:
 			_spawn_leaf(_near_trees.pick_random())
 	_move_leaves(delta, wind)
 	_update_sky(cam)
+	_update_rainbow(cam, delta)
 	_update_butterflies(cam, delta)
 	_update_birds(cam, delta)
 	_update_fish(cam, delta)
@@ -596,3 +604,46 @@ func _make_dust() -> void:
 	dust.mesh = qm
 	dust.emitting = false
 	add_child(dust)
+
+
+func _make_rainbow() -> void:
+	var qm := QuadMesh.new()
+	qm.size = Vector2.ONE
+	rainbow = MeshInstance3D.new()
+	rainbow.mesh = qm
+	rainbow_mat = ShaderMaterial.new()
+	rainbow_mat.shader = load("res://shaders/rainbow.gdshader")
+	rainbow_mat.render_priority = -8
+	rainbow.material_override = rainbow_mat
+	rainbow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rainbow.visible = false
+	add_child(rainbow)
+
+
+## Nach einem Regen am Tag: Regenbogen um den Punkt gegenüber der Sonne (blendet ein und aus).
+func _update_rainbow(cam: Camera3D, delta: float) -> void:
+	var wk: float = float(world.get("weather_k") if world.get("weather_k") != null else 0.0)
+	if wk > 0.7:
+		_was_wet = true
+	elif _was_wet and wk < 0.45 and str(world.get("weather")) == "clear":
+		_was_wet = false
+		if _daylight_k() > 0.5:
+			rainbow_t = RAINBOW_TIME
+	rainbow_t = maxf(0.0, rainbow_t - delta)
+	var sun = world.get("sun")
+	var at := cam.global_position
+	var k := smoothstep(0.0, 15.0, rainbow_t) * smoothstep(RAINBOW_TIME, RAINBOW_TIME - 20.0, rainbow_t)
+	k *= _daylight_k() * clampf(1.0 - (wk - 0.25) * 3.0, 0.0, 1.0) * (1.0 if _outside(at) else 0.0)
+	rainbow.visible = k > 0.01 and sun is Node3D
+	if not rainbow.visible:
+		return
+	var to_sun: Vector3 = (sun as Node3D).global_transform.basis.z.normalized()
+	var anti := -to_sun
+	anti.y = clampf(anti.y, -0.35, -0.02)   # Mitte knapp unter dem Horizont: schöner Bogen
+	anti = anti.normalized()
+	var rad := cam.far * 0.55   # Bogen liegt schräg weiter weg: muss vor der Sichtgrenze bleiben
+	var c := at + anti * rad
+	var size := rad * 2.0   # Quad reicht bis 45 Grad um die Mitte
+	rainbow.global_transform = Transform3D(Basis.looking_at(at - c, Vector3.UP).scaled(Vector3.ONE * size), c)
+	rainbow_mat.set_shader_parameter("strength", k)
+	rainbow_mat.set_shader_parameter("cam_y", at.y)
