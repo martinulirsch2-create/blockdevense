@@ -7,6 +7,7 @@ var blocks: Array = []   # [pos, size, speed, color]
 var t := 0.0
 var bg_tex: GradientTexture2D
 var slots_box: VBoxContainer
+var mp_note: Label
 
 
 func _ready() -> void:
@@ -34,28 +35,46 @@ func _ready() -> void:
 	var gap := Control.new()
 	gap.custom_minimum_size.y = 30
 	col.add_child(gap)
-	var buttons := []
-	if Game.has_save():
-		buttons.append(UI.button("Spiel fortsetzen", _continue))
-		buttons.append(UI.button("Spiel laden", _toggle_slots))
-	buttons += [UI.button("Neues Spiel" if Game.has_save() else "Spiel starten", _start), UI.button("Beenden", _quit)]
-	for b in buttons:
-		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		col.add_child(b)
+	# oben nebeneinander: Einzelspieler / Mehrspieler
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 16)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(UI.button("Singleplayer", _start))
+	row.add_child(UI.button("Multiplayer", _multiplayer))
+	col.add_child(row)
+	mp_note = UI.label("Mehrspieler kommt in einer späteren Version.", 18, Color(1, 0.8, 0.5))
+	mp_note.visible = false
+	col.add_child(mp_note)
+	# darunter: Spiel laden (klappt die Spielstände auf)
+	var load_b := UI.button("Spiel laden", _toggle_slots)
+	load_b.custom_minimum_size.x = 616
+	load_b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	if not Game.has_save():
+		load_b.disabled = true
+		load_b.modulate.a = 0.7
+		load_b.tooltip_text = "Noch kein Spielstand gespeichert"
+	col.add_child(load_b)
 	slots_box = VBoxContainer.new()
 	slots_box.add_theme_constant_override("separation", 6)
 	slots_box.visible = false
 	col.add_child(slots_box)
-	col.move_child(slots_box, col.get_child_count() - 3)   # direkt unter "Spiel laden"
+	var newest := Game.newest_save()
 	for p in Game.SAVE_SLOTS + [Game.AUTO_SAVE]:
 		var info: String = Game.save_info(p)
 		if info == "":
 			continue
 		var name := "Automatisch" if p == Game.AUTO_SAVE else "Platz %d" % (Game.SAVE_SLOTS.find(p) + 1)
-		var b := UI.button("%s:  %s" % [name, info], _load.bind(p))
+		var b := UI.button("%s:  %s%s" % [name, info, "  (neuester)" if p == newest else ""], _load.bind(p))
 		b.add_theme_font_size_override("font_size", 17)
 		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		slots_box.add_child(b)
+	# ganz unten: Verlassen
+	var gap2 := Control.new()
+	gap2.custom_minimum_size.y = 40
+	col.add_child(gap2)
+	var quit_b := UI.button("Verlassen", _quit)
+	quit_b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	col.add_child(quit_b)
 	var hint := UI.label("WASD laufen · Maus umsehen · E sprechen · F bauen · Esc Pause · F11 Vollbild", 16, Color(0.9, 0.9, 0.85, 0.8))
 	hint.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	hint.position.y -= 40
@@ -100,6 +119,10 @@ func _start() -> void:
 
 func _continue() -> void:
 	_load(Game.newest_save())
+
+
+func _multiplayer() -> void:
+	mp_note.visible = true
 
 
 func _toggle_slots() -> void:

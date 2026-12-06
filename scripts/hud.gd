@@ -1649,7 +1649,25 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 
 
 ## Einfache gezeichnete Symbole für die Rohstoffe.
+## Werkzeuge und Waffen: Bilder der Blender-Modelle (tests/make_icons.tscn rendert sie).
+const MODEL_ICONS := ["axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow"]
+static var _model_icon_cache := {}
+
+
+static func model_icon(id: String) -> Texture2D:
+	if not id in MODEL_ICONS:
+		return null
+	if not _model_icon_cache.has(id):
+		var path := "res://assets/icons/%s.png" % id
+		_model_icon_cache[id] = load(path) if ResourceLoader.exists(path) else null
+	return _model_icon_cache[id]
+
+
 func _draw_icon(c: Control, id: String) -> void:
+	var tex := model_icon(id)
+	if tex:
+		c.draw_texture_rect(tex, Rect2(-4, -4, 56, 56), false)
+		return
 	var col: Color = ICON_COLORS.get(id, Color.GRAY)
 	var dark := col.darkened(0.4)
 	match id:
