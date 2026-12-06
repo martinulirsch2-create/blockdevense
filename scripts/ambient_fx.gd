@@ -2,6 +2,7 @@ extends Node3D
 ## Stimmung in der Welt (nur Optik, jeder Spieler sieht seine eigene):
 ## - Blätter lösen sich aus den Baumkronen in der Nähe, trudeln zu Boden und bleiben kurz liegen.
 ## - Nachts tanzen Glühwürmchen über Wiesen und Ufern.
+## - Nachts funkeln Sterne am Himmel, dazu ein blasser Mond (bei Regen verdeckt).
 ## Laufstaub und Landewolken macht der Spieler selbst (player.gd), Wasser hat einen eigenen Shader.
 
 const LEAF_MAX := 70
@@ -16,6 +17,10 @@ var _near_trees: Array = []
 var _scan_t := 0.0
 var _leaf_t := 0.0
 var fireflies: CPUParticles3D
+var stars: MultiMeshInstance3D
+var star_mat: StandardMaterial3D
+var moon_disc: MeshInstance3D
+var moon_mat: StandardMaterial3D
 
 
 func _ready() -> void:
@@ -29,6 +34,7 @@ func _ready() -> void:
 		m.roughness = 0.9
 		_leaf_mats.append(m)
 	_make_fireflies()
+	_make_stars()
 
 
 func _cam() -> Camera3D:
@@ -54,6 +60,7 @@ func _process(delta: float) -> void:
 		if leaves.size() < LEAF_MAX:
 			_spawn_leaf(_near_trees.pick_random())
 	_move_leaves(delta, wind)
+	_update_sky(cam)
 	# Glühwürmchen: nachts, draußen, um die Kamera herum
 	var hour: float = world.get("hour") if world.get("hour") != null else 12.0
 	var night := hour >= 20.5 or hour < 4.5
@@ -150,3 +157,103 @@ func _make_fireflies() -> void:
 	fireflies.mesh = sm
 	fireflies.emitting = false
 	add_child(fireflies)
+
+
+func _make_stars() -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = 9001
+	var qm := QuadMesh.new()
+	qm.size = Vector2.ONE
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = qm
+	mm.instance_count = 700
+	for i in mm.instance_count:
+		# gleichmäßig auf der oberen Halbkugel (etwas unter dem Horizont beginnend)
+		var y := r.randf_range(0.05, 1.0)
+		var a := r.randf() * TAU
+		var dir := Vector3(cos(a) * sqrt(1.0 - y * y), y, sin(a) * sqrt(1.0 - y * y))
+		var sz := (0.8 + pow(r.randf(), 6.0) * 2.4) * 0.0045   # wenige helle, viele schwache
+		var t := Transform3D(Basis.looking_at(-dir, Vector3.UP if absf(dir.y) < 0.99 else Vector3.FORWARD).scaled(Vector3.ONE * sz), dir)
+		mm.set_instance_transform(i, t)
+		var tint := Color(0.85, 0.9, 1.0).lerp(Color(1.0, 0.9, 0.75), r.randf())
+		mm.set_instance_color(i, Color(tint, r.randf_range(0.35, 1.0)))
+	stars = MultiMeshInstance3D.new()
+	stars.multimesh = mm
+	star_mat = StandardMaterial3D.new()
+	star_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	star_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	star_mat.vertex_color_use_as_albedo = true
+	star_mat.disable_fog = true
+	star_mat.no_depth_test = false
+	star_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	star_mat.render_priority = -10
+	var tex := GradientTexture2D.new()   # runder, weicher Punkt
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(0.5, 0.0)
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(1, Color(1, 1, 1, 0))
+	tex.gradient = g
+	tex.width = 32
+	tex.height = 32
+	star_mat.albedo_texture = tex
+	stars.material_override = star_mat
+	stars.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	stars.visible = false
+	add_child(stars)
+	var qm2 := QuadMesh.new()
+	qm2.size = Vector2.ONE
+	moon_disc = MeshInstance3D.new()
+	moon_disc.mesh = qm2
+	moon_mat = StandardMaterial3D.new()
+	moon_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	moon_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	moon_mat.disable_fog = true
+	moon_mat.render_priority = -9
+	moon_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mt := GradientTexture2D.new()   # Mondscheibe mit hellem Hof
+	mt.fill = GradientTexture2D.FILL_RADIAL
+	mt.fill_from = Vector2(0.5, 0.5)
+	mt.fill_to = Vector2(0.5, 0.0)
+	var mg := Gradient.new()
+	mg.offsets = PackedFloat32Array([0.0, 0.28, 0.33, 1.0])
+	mg.colors = PackedColorArray([Color(0.95, 0.96, 1.0, 1), Color(0.88, 0.9, 0.98, 1), Color(0.7, 0.8, 1.0, 0.25), Color(0.6, 0.7, 1.0, 0)])
+	mt.gradient = mg
+	mt.width = 64
+	mt.height = 64
+	moon_mat.albedo_texture = mt
+	moon_disc.material_override = moon_mat
+	moon_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	moon_disc.visible = false
+	add_child(moon_disc)
+
+
+## Sterne und Mond: sichtbar je dunkler es ist, ausgeblendet bei Regen und unter der Erde.
+func _update_sky(cam: Camera3D) -> void:
+	var hour: float = world.get("hour") if world.get("hour") != null else 12.0
+	var elev := sin((hour - 6.0) / 12.0 * PI)
+	var night := 1.0 - smoothstep(-0.25, 0.05, elev)
+	var wk: float = float(world.get("weather_k") if world.get("weather_k") != null else 0.0)
+	var dim: float = float(world.get("cave_dim") if world.get("cave_dim") != null else 0.0)
+	var k := night * clampf(1.0 - wk * 1.5, 0.0, 1.0) * (1.0 - dim)
+	stars.visible = k > 0.01
+	moon_disc.visible = k > 0.01
+	if not stars.visible:
+		return
+	var rad := cam.far * 0.96   # hinter allem, was man sieht
+	var at := cam.global_position
+	stars.global_transform = Transform3D(Basis.from_euler(Vector3(0, hour / 24.0 * TAU * 0.25, 0)).scaled(Vector3.ONE * rad), at)
+	var tw := 0.85 + 0.15 * sin(Time.get_ticks_msec() / 700.0)
+	star_mat.albedo_color = Color(1, 1, 1, k * tw)
+	var ml = world.get("moon")
+	var mdir := Vector3(0.3, 0.8, 0.5).normalized()
+	if ml is Node3D:
+		mdir = ml.global_transform.basis.z.normalized()
+		if mdir.y < 0.15:
+			mdir = Vector3(mdir.x, 0.15, mdir.z).normalized()
+	var mp := at + mdir * rad * 0.9
+	moon_disc.global_transform = Transform3D(Basis.looking_at(at - mp, Vector3.UP).scaled(Vector3.ONE * rad * 0.22), mp)
+	moon_mat.albedo_color = Color(1, 1, 1, k)
