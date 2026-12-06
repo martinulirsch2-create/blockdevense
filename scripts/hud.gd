@@ -881,6 +881,14 @@ func _draw_map() -> void:
 			v.draw_circle(cp, 6.0, Color(0.4, 0.25, 0.1))
 			v.draw_arc(cp, 6.0, 0, TAU, 16, Color(0.9, 0.3, 0.2), 1.5)
 			v.draw_string(font, cp + Vector2(10, 5), "Feindlager", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.75, 0.6))
+	for dg in world.dungeons:
+		var de: Vector2i = dg.origin - dg.fwd * 10   # Eingang
+		if world.is_explored(de.x, de.y):
+			var dp := _world_to_map(Vector2(de))
+			var temple: bool = dg.kind == "temple"
+			_sym_cave(v, dp, Color(0.75, 0.35, 1.0) if temple else Color(1.0, 0.6, 0.25), false)
+			var nm: String = dg.name + (" ✔" if dg.get("cleared", false) else "")
+			v.draw_string(font, dp + Vector2(13, 5), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.88, 0.7, 1.0) if temple else Color(1.0, 0.8, 0.55))
 	for ps in world.pitch_spots:
 		if ps.found or world.is_explored(ps.center.x, ps.center.y):
 			var pp := _world_to_map(Vector2(ps.center))
@@ -2000,6 +2008,24 @@ func _draw_wear(c: Control, id: String) -> void:
 	c.draw_rect(Rect2(3, 51, 42 * f, 3), Color(1.0 - f, 0.2 + 0.7 * f, 0.15).lerp(Color(0.9, 0.1, 0.1), 0.0 if f > 0.25 else 0.4))
 
 
+## Schlüssel: Ring als Griff, langer Schaft, Bart mit Zacken. Bronze, Silber, Gold; Tempel mit violettem Stein.
+func _draw_key(c: Control, id: String) -> void:
+	var tier := int(id.right(1))
+	var col: Color = [Color(0.75, 0.5, 0.25), Color(0.8, 0.82, 0.86), Color(0.95, 0.78, 0.25)][clampi(tier - 1, 0, 2)]
+	var dark := col.darkened(0.5)
+	var bow := Vector2(14, 14)
+	c.draw_arc(bow, 8, 0, TAU, 24, dark, 6)
+	c.draw_arc(bow, 8, 0, TAU, 24, col, 3.5)
+	c.draw_line(Vector2(19, 19), Vector2(40, 40), dark, 6)
+	c.draw_line(Vector2(19, 19), Vector2(40, 40), col, 3.5)
+	for t in [Vector2(30, 30), Vector2(36, 36)]:   # Bart
+		c.draw_line(t, t + Vector2(6, -6), dark, 5)
+		c.draw_line(t, t + Vector2(6, -6), col, 2.5)
+	c.draw_arc(bow, 7, PI * 1.1, PI * 1.5, 6, col.lightened(0.5), 1.5)
+	if id.begins_with("key_t"):
+		c.draw_circle(bow, 3, Color(0.6, 0.2, 0.85))
+
+
 ## Ringe: Goldreif (Königsring mit Krone) mit einem Stein in der Farbe seiner Wirkung.
 const RING_GEMS := {"ring_strength": Color(0.85, 0.15, 0.12), "ring_guard": Color(0.3, 0.45, 0.9), "ring_archer": Color(0.2, 0.7, 0.3),
 	"ring_swift": Color(0.6, 0.9, 1.0), "ring_life": Color(1.0, 0.45, 0.6), "ring_stamina": Color(1.0, 0.75, 0.15),
@@ -2025,6 +2051,9 @@ func _draw_icon(c: Control, id: String) -> void:
 		return
 	if id.begins_with("ring_"):
 		_draw_ring(c, id)
+		return
+	if id.begins_with("key_"):
+		_draw_key(c, id)
 		return
 	var col: Color = ICON_COLORS.get(id, Color.GRAY)
 	var dark := col.darkened(0.4)

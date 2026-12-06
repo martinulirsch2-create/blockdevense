@@ -279,8 +279,23 @@ func make_castle_boss() -> void:
 	_update_label()
 
 
+## Dungeon-Boss oder Schlüsselträger: eigener Name, mehr Leben und Schaden, größer.
+func make_dungeon_boss(title: String, hp_mult: float, dmg_mult: float, size_mult: float, boss := true) -> void:
+	hp *= hp_mult
+	damage *= dmg_mult
+	set_meta("max_hp", hp)
+	set_meta("title", title)
+	if model:
+		model.scale *= size_mult
+	if boss:
+		set_meta("boss_name", title)
+		add_to_group("bosses")
+	_update_label()
+
+
 func _update_label() -> void:
-	label.text = "%s%s ♥ %d" % [("Burgherr " if has_meta("castle") else "") + STATS[kind].name, " (Wut!)" if enraged else "", maxi(0, ceili(hp))]
+	var title := str(get_meta("title", ("Burgherr " if has_meta("castle") else "") + STATS[kind].name))
+	label.text = "%s%s ♥ %d" % [title, " (Wut!)" if enraged else "", maxi(0, ceili(hp))]
 	if enraged:
 		label.modulate = Color(1, 0.35, 0.25)
 
@@ -442,7 +457,7 @@ func _pick_target() -> Node3D:
 	var me := _near_player()
 	var pd := me.global_position.distance_to(global_position) if me else INF
 	if guard:
-		if not alerted and pd < aggro_range and (not has_meta("mine") or absf(me.global_position.y - global_position.y) < 4.0):
+		if not alerted and pd < aggro_range and (not (has_meta("mine") or has_meta("dungeon")) or absf(me.global_position.y - global_position.y) < 4.0):
 			alerted = true   # Höhlenwächter merken nichts von jemandem, der oben drüber läuft
 		elif alerted and pd > GIVE_UP and provoked <= 0.0:
 			alerted = false   # Spieler entkommen: zurück zur Ruine
@@ -929,6 +944,13 @@ func take_damage(amount: float, trap := false) -> void:
 			get_parent().kill_count += 1
 		if kind == "chief" and guard:   # Burgherr besiegt: Häuptlingshelm (Baupläne nur von Alten, Jungem und Truhen)
 			get_parent().drop_items(global_position + Vector3.UP * 0.8, {"chief_helmet": 1})
+		if has_meta("drops"):   # Schlüssel, Dungeon-Beute
+			get_parent().drop_items(global_position + Vector3.UP * 0.8, get_meta("drops"))
+			for id in get_meta("drops"):
+				if str(id).begins_with("key_"):
+					Game.announce("%s ist zu Boden gefallen!" % Game.item_name(id))
+		if has_meta("dungeon_boss") and get_parent().has_method("dungeon_boss_down"):
+			get_parent().dungeon_boss_down.call_deferred(get_meta("dungeon_boss"))
 		if has_meta("mine") and get_parent().has_method("mine_guard_down"):
 			get_parent().mine_guard_down.call_deferred(get_meta("mine"))
 		if has_meta("castle") and get_parent().has_method("castle_won"):   # Burgherr: Burg ist erobert

@@ -348,6 +348,7 @@ func _ready() -> void:
 	print("Welt-Seed: ", rng.seed)
 	_plan_ruins()
 	_plan_pitch()
+	_plan_dungeons()
 	_make_environment()
 	var amb := Node3D.new()   # fallende Blätter, Glühwürmchen (nur Optik)
 	amb.name = "AmbientFx"
@@ -379,6 +380,7 @@ func _ready() -> void:
 	_make_pitch_pits()
 	for i in mines.size():
 		_make_mine(mines[i], i)
+	_make_dungeons()
 	pause_menu = CanvasLayer.new()
 	pause_menu.set_script(preload("res://scripts/pause_menu.gd"))
 	add_child(pause_menu)
@@ -655,6 +657,9 @@ func _find_near(group: String, p: Vector3, r := 0.6) -> Node:
 func net_apply(kind: String, a: Array) -> void:
 	net_quiet = true
 	match kind:
+		"dgdoor":
+			if a[0] >= 0 and a[0] < dungeon_doors.size():
+				dungeon_doors[a[0]].open_door(true)
 		"place":
 			if not structures.has(a[1]):
 				place_structure(a[0], a[1], a[2])
@@ -903,6 +908,8 @@ func save_data() -> Dictionary:
 		"guests": Net.guest_saves.duplicate(true)}
 	d.mines = mines.map(func(m): return m.discovered)
 	d.mines_cleared = mines.map(func(m): return m.get("cleared", false))
+	d.dg_doors = dungeon_doors.filter(func(o): return o.opened).map(func(o): return o.idx)
+	d.dg_cleared = dungeons.map(func(o): return o.get("cleared", false))
 	d.pitch_found = pitch_spots.map(func(ps): return ps.found)
 	d.scholar = has_node("Camp/Gelehrter")
 	var gd := []
@@ -1008,12 +1015,20 @@ func _load_rest_inner(d: Dictionary) -> void:
 	var md: Array = d.get("mines", [])
 	for i in mini(md.size(), mines.size()):
 		mines[i].discovered = md[i]
+	for di in d.get("dg_doors", []):
+		if di >= 0 and di < dungeon_doors.size():
+			dungeon_doors[di].open_door(false, true)
+	var dgc: Array = d.get("dg_cleared", [])
+	for i in mini(dgc.size(), dungeons.size()):
+		dungeons[i].cleared = dgc[i]
 	var mc: Array = d.get("mines_cleared", [])
 	for i in mini(mc.size(), mines.size()):
 		mines[i].cleared = mc[i]
 	for e in get_tree().get_nodes_in_group("enemies"):
 		if e.has_meta("mine") and mines[e.get_meta("mine")].get("cleared", false):
 			e.queue_free()
+		elif e.has_meta("dungeon") and dungeons[e.get_meta("dungeon")].get("cleared", false):
+			e.queue_free()   # bezwungener Dungeon bleibt leer
 	var pf: Array = d.get("pitch_found", [])
 	for i in mini(pf.size(), pitch_spots.size()):
 		pitch_spots[i].found = pf[i]
@@ -1301,6 +1316,8 @@ func _make_heights() -> void:
 		m.h0 = maxi(CAMP_H, roundi(_noise_h(noise, m.start.x, m.start.y)))
 	for l in lakes:
 		l.h = maxi(3, roundi(_noise_h(noise, l.center.x, l.center.y, false)))
+	for dg in dungeons:
+		dg.h = maxi(9, roundi(_noise_h(noise, dg.center.x, dg.center.y)))
 	heights.resize(SIZE * SIZE)
 	for z in range(-HALF, HALF):
 		for x in range(-HALF, HALF):
@@ -1346,6 +1363,7 @@ func _make_heights() -> void:
 					h = lerpf(l.h, h, (ld - l.r - 3) / 11.0)
 			for m in mines:
 				h = _mine_height(m, x, z, h)
+			h = _dungeon_height(x, z, h)
 			var edge := maxf(absf(x + 0.5), absf(z + 0.5))
 			if edge > HALF - 8:
 				h += (edge - (HALF - 8)) * 1.6   # Hügelrand als Weltgrenze
@@ -1990,6 +2008,8 @@ func _discover_mines() -> void:
 	var pp: Vector3 = player.global_position
 	var im := in_mine(pp)
 	var want := 0.0 if im.is_empty() else clampf((im.h0 - pp.y) / 5.0, 0.0, 1.0)
+	if im.is_empty() and not in_dungeon(pp).is_empty():
+		want = 0.85
 	if absf(want - cave_dim) > 0.01:
 		cave_dim = move_toward(cave_dim, want, get_process_delta_time() * 1.5)
 		_update_daylight()
@@ -2210,7 +2230,11 @@ func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
 			var mm := mine_at(x, z)
 			var cave: bool = not mm.is_empty() and h < mm.h0 - 1
 			var top_tex := _cave_tex(x, h, z) if cave else (Tex.DIRT if dug.has(Vector2i(x, z)) else Tex.GRASS_TOP)   # Höhlenboden aus Stein, abgegraben: Erde
-			if not cave and not dug.has(Vector2i(x, z)):
+			var dgc := dungeon_cell(x, z)
+			if not dgc.is_empty() and h < dgc.d.h:   # Dungeon: Boden aus Pflaster bzw. Kies
+				cave = true
+				top_tex = DG_INFO[dgc.d.kind].floor if dgc.d.kind == "temple" or _hash01(x, h, z) < 0.6 else Tex.CAVE_STONE
+			elif not cave and not dug.has(Vector2i(x, z)):
 				var ps := pitch_soil(x, z)
 				if ps > 0:
 					top_tex = [Tex.GRASS_TOP, Tex.DEAD_GRASS_TOP, Tex.BARREN_TOP, Tex.TAR_SOIL][ps]
@@ -2220,25 +2244,25 @@ func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
 					mm = mine_at(x + nb.x, z + nb.y)
 					if not mm.is_empty():
 						break
-			var wd := 0.2 if not mm.is_empty() else 0.0   # Höhlenwände etwas dunkler
+			var wd := 0.2 if not mm.is_empty() else (0.12 if not dgc.is_empty() else 0.0)   # Höhlenwände etwas dunkler
 			# Seitenflächen nur wo der Nachbar niedriger ist
 			# Seitenwände: unten am Fuß (wo sie auf den tieferen Boden treffen) dunkler, die Kante oben normal
 			var hn := h_at(x + 1, z)
 			for y in range(hn, h):
 				var lo_k := 0.7 if y == hn else 1.0
-				_quad(st, Vector3(x + 1, y, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y + 1, z + 1), Vector3(x + 1, y, z + 1), Vector3.RIGHT, _grey(x, y, z, 0.1 + wd), _side_tex(x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
+				_quad(st, Vector3(x + 1, y, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y + 1, z + 1), Vector3(x + 1, y, z + 1), Vector3.RIGHT, _grey(x, y, z, 0.1 + wd), _wall_tex(dgc, x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
 			hn = h_at(x - 1, z)
 			for y in range(hn, h):
 				var lo_k := 0.7 if y == hn else 1.0
-				_quad(st, Vector3(x, y, z + 1), Vector3(x, y + 1, z + 1), Vector3(x, y + 1, z), Vector3(x, y, z), Vector3.LEFT, _grey(x, y, z, 0.1 + wd), _side_tex(x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
+				_quad(st, Vector3(x, y, z + 1), Vector3(x, y + 1, z + 1), Vector3(x, y + 1, z), Vector3(x, y, z), Vector3.LEFT, _grey(x, y, z, 0.1 + wd), _wall_tex(dgc, x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
 			hn = h_at(x, z + 1)
 			for y in range(hn, h):
 				var lo_k := 0.7 if y == hn else 1.0
-				_quad(st, Vector3(x + 1, y, z + 1), Vector3(x + 1, y + 1, z + 1), Vector3(x, y + 1, z + 1), Vector3(x, y, z + 1), Vector3.BACK, _grey(x, y, z, 0.2 + wd), _side_tex(x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
+				_quad(st, Vector3(x + 1, y, z + 1), Vector3(x + 1, y + 1, z + 1), Vector3(x, y + 1, z + 1), Vector3(x, y, z + 1), Vector3.BACK, _grey(x, y, z, 0.2 + wd), _wall_tex(dgc, x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
 			hn = h_at(x, z - 1)
 			for y in range(hn, h):
 				var lo_k := 0.7 if y == hn else 1.0
-				_quad(st, Vector3(x, y, z), Vector3(x, y + 1, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y, z), Vector3.FORWARD, _grey(x, y, z, 0.2 + wd), _side_tex(x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
+				_quad(st, Vector3(x, y, z), Vector3(x, y + 1, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y, z), Vector3.FORWARD, _grey(x, y, z, 0.2 + wd), _wall_tex(dgc, x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
 	var mesh := st.commit()
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
@@ -2562,6 +2586,10 @@ func _near_site(x: float, z: float) -> bool:
 			return true
 	for p in pitch_spots:
 		if Vector2(x - p.center.x, z - p.center.y).length() < 6:
+			return true
+	for dg in dungeons:
+		var l := _dg_local(dg, floori(x), floori(z))
+		if l.x >= -DG_RAMP - 7 and l.x <= DG_LEN + 6 and absi(l.y) <= 11:
 			return true
 	return false
 
@@ -4431,6 +4459,9 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
 		return cell == plot_cell(id) and not plot_built(id)
 	if in_safe_zone(cell):
 		return false
+	var dgc := dungeon_cell(cell.x, cell.z)
+	if not dgc.is_empty() and dgc.t != "wall" and cell.y < dgc.d.h:
+		return false   # nicht im Gewölbe bauen (Türen und Gänge bleiben frei)
 	var pc := Vector3i(floori(player_pos.x), floori(player_pos.y + 0.1), floori(player_pos.z))
 	for c in _cells_for(id, cell):
 		if structures.has(c) or c.y < h_at(c.x, c.z):
@@ -5961,3 +5992,442 @@ func _end_continue() -> void:
 		get_tree().change_scene_to_file("res://menu.tscn")
 		return
 	get_tree().reload_current_scene()
+
+
+# ---------------------------------------------------------------- Dungeons
+## Zwei Gewölbe unter der Erde: der Kultistentempel und die Zwergenmine. Eine Treppe führt hinab,
+## dahinter vier Räume in einer Reihe, getrennt durch verschlossene Türen. Den Schlüssel zur nächsten
+## Tür findet man im Raum davor (bei einem Gegner oder in einer Truhe). Im letzten Raum wartet ein Boss.
+## Lage: u = Schritte vom ersten Raum weg in die Tiefe (Treppe bei u < 0), v = seitlich (-4..4 im Raum).
+const DG_DEPTH := 6          # Boden liegt so tief unter dem Gelände
+const DG_ROOM := 9           # Raumlänge (u) – Breite ist immer 9 (v -4..4)
+const DG_ROOMS := 4
+const DG_RAMP := 9           # Treppe: u -9..-1
+const DG_LEN := DG_ROOMS * (DG_ROOM + 1) - 1   # letzte Wandreihe (u = 39)
+const DG_INFO := {
+	"temple": {"name": "Kultistentempel", "floor": Tex.COBBLE, "keys": ["key_t1", "key_t2", "key_t3"], "flame": Color(0.7, 0.3, 1.0)},
+	"dwarf": {"name": "Zwergenmine", "floor": Tex.GRAVEL, "keys": ["key_d1", "key_d2", "key_d3"], "flame": Color(1.0, 0.6, 0.25)},
+}
+var dungeons: Array = []
+var dungeon_doors: Array = []   # Reihenfolge gleich bei allen Spielern (Mehrspieler, Spielstand)
+
+
+## Plätze suchen (eigener Zufall: die übrige Welt bleibt bei gleichem Seed gleich).
+func _plan_dungeons() -> void:
+	var dr := RandomNumberGenerator.new()
+	dr.seed = world_seed + 4111
+	for kind in ["dwarf", "temple"]:
+		var ring := Vector2(95.0, 150.0) if kind == "dwarf" else Vector2(125.0, 185.0)
+		var best := {}
+		for t in 300:
+			var a := dr.randf() * TAU
+			var r := dr.randf_range(ring.x, ring.y)
+			var p := Vector2(cos(a), sin(a)) * r
+			# Eingang zeigt zum Lager, die Räume reichen nach außen
+			var fwd := Vector2i(signi(roundi(p.x)), 0) if absf(p.x) >= absf(p.y) else Vector2i(0, signi(roundi(p.y)))
+			var origin := Vector2i(roundi(p.x), roundi(p.y))
+			var d := {"kind": kind, "origin": origin, "fwd": fwd, "side": Vector2i(-fwd.y, fwd.x), "name": DG_INFO[kind].name}
+			var mid := Vector2(origin + fwd * 15)
+			if mid.length() > HALF - 30 or Vector2(origin).length() < 80.0:
+				continue
+			if _dg_clear(d, mid):
+				best = d
+				break
+		if not best.is_empty():
+			best.center = best.origin + best.fwd * 15   # für Karte und Abstände
+			dungeons.append(best)
+
+
+func _dg_clear(d: Dictionary, mid: Vector2) -> bool:
+	for o in ruins + caves + camps + lakes + dungeons:
+		var extra: float = castle_style(o).r + 12.0 if o in caves else (CAMP_RING + 8.0 if o in camps else (o.get("r", 0.0) + 10.0 if o in lakes else 14.0))
+		if Vector2(o.center).distance_to(mid) < 26.0 + extra:
+			return false
+	for m in mines:
+		if Vector2(m.start).distance_to(mid) < 60.0:
+			return false
+	for ps in pitch_spots:
+		if Vector2(ps.center).distance_to(mid) < 45.0:
+			return false
+	return true
+
+
+func _dg_local(d: Dictionary, x: int, z: int) -> Vector2i:
+	var rx: int = x - d.origin.x
+	var rz: int = z - d.origin.y
+	return Vector2i(rx * d.fwd.x + rz * d.fwd.y, rx * d.side.x + rz * d.side.y)
+
+
+## Weltposition (Mitte der Zelle u, v) in Höhe y; u, v dürfen auch Bruchteile sein.
+func _dg_pos(d: Dictionary, u: float, v: float, y: float) -> Vector3:
+	return Vector3(d.origin.x + 0.5 + d.fwd.x * u + d.side.x * v, y, d.origin.y + 0.5 + d.fwd.y * u + d.side.y * v)
+
+
+func _dg_type(u: int, v: int) -> String:
+	if u >= -DG_RAMP and u <= -1 and absi(v) <= 1:
+		return "ramp"
+	if u < 0 or u >= DG_LEN or absi(v) > 4:
+		return ""
+	if u % (DG_ROOM + 1) == DG_ROOM:
+		return "door" if absi(v) <= 1 else ""
+	return "room"
+
+
+## Zelle in einem Dungeon: {"d", "t" (room/door/ramp/wall), "u", "v"} oder {}.
+func dungeon_cell(x: int, z: int) -> Dictionary:
+	for d in dungeons:
+		var l := _dg_local(d, x, z)
+		if l.x < -DG_RAMP - 1 or l.x > DG_LEN or absi(l.y) > 5:
+			continue
+		var t := _dg_type(l.x, l.y)
+		return {"d": d, "t": t if t != "" else "wall", "u": l.x, "v": l.y}
+	return {}
+
+
+## Steht der Punkt unten in einem Gewölbe (unter der Decke)? Dann den Dungeon, sonst {}.
+func in_dungeon(p: Vector3) -> Dictionary:
+	var c := dungeon_cell(floori(p.x), floori(p.z))
+	if not c.is_empty() and c.t in ["room", "door"] and p.y < c.d.h - 2.2:
+		return c.d
+	return {}
+
+
+## Gelände: Räume und Treppe ausgehoben, drumherum eben auf Eingangshöhe.
+func _dungeon_height(x: int, z: int, h: float) -> float:
+	for d in dungeons:
+		var l := _dg_local(d, x, z)
+		var du := maxi(maxi(-DG_RAMP - 1 - l.x, l.x - DG_LEN), 0)
+		var dv := maxi(absi(l.y) - 5, 0)
+		var dist := Vector2(du, dv).length()
+		if dist > 10.0:
+			continue
+		var t := _dg_type(l.x, l.y)
+		if t == "room" or t == "door":
+			if d.kind == "dwarf" and l.x >= 23 and l.x <= 25 and l.y != 0:
+				return d.h - DG_DEPTH - 1   # Lavagraben
+			return d.h - DG_DEPTH
+		if t == "ramp":
+			return d.h - roundi((l.x + DG_RAMP + 1) * DG_DEPTH / float(DG_RAMP + 1))
+		if dist <= 3.0:
+			return d.h
+		return lerpf(d.h, h, (dist - 3.0) / 7.0)
+	return h
+
+
+## Wandkachel im Dungeon: Tempel aus Ziegeln (unten bemoost), Mine aus Fels mit Erzadern.
+func _dg_wall_tex(d: Dictionary, x: int, y: int, z: int) -> int:
+	var k := _hash01(x, y, z)
+	if d.kind == "temple":
+		if y <= d.h - DG_DEPTH or k < 0.18:
+			return Tex.MOSSY_STONE
+		return Tex.CRACKED_BRICK
+	if k < 0.07:
+		return Tex.IRON_ORE
+	if k < 0.13:
+		return Tex.COPPER_ORE
+	if k < 0.2:
+		return Tex.GRAVEL
+	return Tex.CAVE_STONE
+
+
+func _wall_tex(dgc: Dictionary, x: int, y: int, z: int, h: int, mm: Dictionary) -> int:
+	if not dgc.is_empty():
+		return _dg_wall_tex(dgc.d, x, y, z)
+	return _side_tex(x, y, z, h, mm)
+
+
+func _make_dungeons() -> void:
+	for i in dungeons.size():
+		var d: Dictionary = dungeons[i]
+		d.idx = i
+		_dg_roof(d)
+		_dg_entrance(d)
+		for r in DG_ROOMS:
+			_dg_room(d, r)
+		for r in DG_ROOMS - 1:
+			_dg_door(d, r)
+
+
+## Decke über Räumen und Türen: unten Gewölbe, oben Gras (von außen sieht man nur Wiese).
+func _dg_roof(d: Dictionary) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var top: float = d.h
+	var low: float = d.h - 2
+	var ceil_tex: int = Tex.CRACKED_BRICK if d.kind == "temple" else Tex.CAVE_STONE
+	for u in range(0, DG_LEN):
+		for v in range(-4, 5):
+			var t := _dg_type(u, v)
+			if t != "room" and t != "door":
+				continue
+			var a := _dg_pos(d, u - 0.5, v - 0.5, 0)
+			var b := _dg_pos(d, u + 0.5, v - 0.5, 0)
+			var c := _dg_pos(d, u + 0.5, v + 0.5, 0)
+			var e := _dg_pos(d, u - 0.5, v + 0.5, 0)
+			var w := _dg_pos(d, u, v, 0)
+			_quad(st, Vector3(a.x, top, a.z), Vector3(b.x, top, b.z), Vector3(c.x, top, c.z), Vector3(e.x, top, e.z), Vector3.UP, _grey(floori(w.x), 0, floori(w.z), 0.0), Tex.GRASS_TOP)
+			_quad(st, Vector3(a.x, low, a.z), Vector3(e.x, low, e.z), Vector3(c.x, low, c.z), Vector3(b.x, low, b.z), Vector3.DOWN, _grey(floori(w.x), 1, floori(w.z), 0.35), ceil_tex)
+			if u == 0 and absi(v) <= 1:   # Sturz über dem Eingang (zur Treppe hin)
+				_quad(st, Vector3(a.x, low, a.z), Vector3(a.x, top, a.z), Vector3(e.x, top, e.z), Vector3(e.x, low, e.z), Vector3(-d.fwd.x, 0, -d.fwd.y), _grey(floori(w.x), 2, floori(w.z), 0.1), ceil_tex)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = _block_material()
+	add_child(mi)
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var shape: ConcavePolygonShape3D = mi.mesh.create_trimesh_shape()
+	shape.backface_collision = true
+	cs.shape = shape
+	body.add_child(cs)
+	mi.add_child(body)
+
+
+func _dg_floor(d: Dictionary) -> float:
+	return d.h - DG_DEPTH
+
+
+## Wandfackel an der Seitenwand (v = ±4.4), Flamme in der Farbe des Dungeons.
+func _dg_torch(d: Dictionary, u: float, v: float, y_off := 2.3) -> void:
+	var p := _dg_pos(d, u, v, _dg_floor(d) + y_off)
+	_torch_light(p, DG_INFO[d.kind].flame, 9.0)
+
+
+func _dg_part(d: Dictionary, size: Vector3, col: Color, u: float, v: float, y: float, along := true) -> MeshInstance3D:
+	# along: Länge (size.x) zeigt in Tiefenrichtung, sonst quer
+	var mi := _part_box(Vector3(size.z, size.y, size.x) if along == (d.fwd.x == 0) else size, col, _dg_pos(d, u, v, y))
+	add_child(mi)
+	return mi
+
+
+func _dg_glow(d: Dictionary, size: Vector3, col: Color, u: float, v: float, y: float) -> void:
+	add_child(_mesh_box(size, _glow_mat(col), _dg_pos(d, u, v, y)))
+
+
+## Eingang oben: Tempel mit Säulen, Sturz und Feuerschalen; Mine mit Holzrahmen, Lore und Erzhaufen.
+func _dg_entrance(d: Dictionary) -> void:
+	var top: float = d.h
+	var u0 := -DG_RAMP - 1.0
+	if d.kind == "temple":
+		var stone := Color(0.32, 0.3, 0.33)
+		for sv in [-2.0, 2.0]:
+			_dg_part(d, Vector3(0.9, 4.2, 0.9), stone, u0, sv, top + 2.1)
+			_dg_part(d, Vector3(1.2, 0.4, 1.2), stone.darkened(0.2), u0, sv, top + 0.2)
+			_dg_part(d, Vector3(1.2, 0.4, 1.2), stone.darkened(0.2), u0, sv, top + 4.2)
+			# violettes Banner
+			_dg_part(d, Vector3(0.08, 2.2, 0.7), Color(0.35, 0.1, 0.45), u0 - 0.5, sv, top + 2.6)
+			_torch_light(_dg_pos(d, u0 - 1.2, sv * 1.6, top + 1.1), DG_INFO[d.kind].flame, 8.0)
+			_dg_part(d, Vector3(0.3, 1.0, 0.3), stone.darkened(0.3), u0 - 1.2, sv * 1.6, top + 0.5)
+		_dg_part(d, Vector3(5.6, 0.7, 1.3), stone.darkened(0.1), u0, 0.0, top + 4.6, false)
+		# Obelisken an den Ecken über dem Gewölbe
+		for corner in [Vector2(2, -5.5), Vector2(2, 5.5), Vector2(DG_LEN - 1, -5.5), Vector2(DG_LEN - 1, 5.5)]:
+			_dg_part(d, Vector3(0.8, 3.5, 0.8), Color(0.18, 0.16, 0.2), corner.x, corner.y, top + 1.75)
+			_dg_glow(d, Vector3(0.3, 0.3, 0.3), Color(0.7, 0.3, 1.0), corner.x, corner.y, top + 3.7)
+	else:
+		var wood := Color(0.38, 0.26, 0.14)
+		for sv in [-1.7, 1.7]:
+			_dg_part(d, Vector3(0.35, 3.4, 0.35), wood, u0, sv, top + 1.7)
+			_dg_part(d, Vector3(0.35, 3.4, 0.35), wood, -1.0, sv, _dg_floor(d) + 1.7)
+		_dg_part(d, Vector3(4.2, 0.45, 0.45), wood.darkened(0.15), u0, 0.0, top + 3.4, false)
+		# Lore mit Erz neben dem Eingang
+		var cart_u := u0 - 1.5
+		_dg_part(d, Vector3(1.4, 0.7, 0.9), Color(0.3, 0.3, 0.32), cart_u, 3.2, top + 0.6)
+		_dg_part(d, Vector3(1.2, 0.3, 0.7), Color(0.45, 0.35, 0.3), cart_u, 3.2, top + 1.0)
+		for wu in [-0.45, 0.45]:
+			for wv in [-0.5, 0.5]:
+				_dg_part(d, Vector3(0.3, 0.3, 0.1), Color(0.15, 0.15, 0.15), cart_u + wu, 3.2 + wv, top + 0.2)
+		for k in 5:
+			_dg_part(d, Vector3(0.5, 0.4, 0.5), Color(0.4, 0.38, 0.36).lerp(Color(0.6, 0.4, 0.25), float(k % 2)), u0 - 1.0 + k * 0.4, -3.3 + (k % 2) * 0.5, top + 0.2 + (k % 3) * 0.15)
+		_torch_light(_dg_pos(d, u0, -1.7, top + 3.0), DG_INFO[d.kind].flame, 8.0)
+		_torch_light(_dg_pos(d, u0, 1.7, top + 3.0), DG_INFO[d.kind].flame, 8.0)
+	# Treppe hinab: Fackeln an den Wänden
+	for sv in [-1.45, 1.45]:
+		_torch_light(_dg_pos(d, -5.0, sv, d.h - 3 + 1.6), DG_INFO[d.kind].flame, 8.0)
+
+
+## Ein Raum: Einrichtung, Fackeln, Gegner, Schlüssel bzw. Boss.
+func _dg_room(d: Dictionary, r: int) -> void:
+	var u0 := r * (DG_ROOM + 1)       # erste Zelle des Raums
+	var um := u0 + 4.0                # Mitte
+	var f := _dg_floor(d)
+	for tu in [u0 + 1.0, u0 + 7.0]:
+		_dg_torch(d, tu, -4.35)
+		_dg_torch(d, tu, 4.35)
+	var keys: Array = DG_INFO[d.kind].keys
+	if d.kind == "temple":
+		_dg_temple_room(d, r, u0, um, f)
+	else:
+		_dg_mine_room(d, r, u0, um, f)
+	# Wachen
+	var crews := {
+		"temple": [["cultist", "cultist", "skeleton", "skeleton"], ["skeleton", "skeleton", "skeleton", "wraith"], ["cultist", "cultist", "cultist", "wraith", "wraith"], []],
+		"dwarf": [["dwarf", "dwarf", "spider", "spider"], ["dwarf", "dwarf", "dwarf", "troll"], ["dwarf", "dwarf", "spider", "spider", "spider"], []],
+	}
+	var crew: Array = crews[d.kind][r]
+	for i in crew.size():
+		var g = _guard_at(crew[i], _dg_pos(d, u0 + 2.0 + (i % 3) * 2.5, -2.5 + (i % 2) * 5.0, f + 0.3))
+		g.home = _dg_pos(d, um, 0, f)
+		g.aggro_range = 9.0
+		g.set_meta("dungeon", d.idx)
+	# Schlüssel: Raum 1 und 3 trägt ein Anführer, Raum 2 liegt er in einer Truhe
+	if r == 0 or r == 2:
+		var lead_kind := "cultist" if d.kind == "temple" else "dwarf"
+		var title := ("Torwächter" if r == 0 else "Ritualmeister") if d.kind == "temple" else ("Vorarbeiter" if r == 0 else "Schmiedemeister")
+		var lead = _guard_at(lead_kind, _dg_pos(d, um + 2.0, 0, f + 0.3))
+		lead.home = _dg_pos(d, um, 0, f)
+		lead.aggro_range = 9.0
+		lead.set_meta("dungeon", d.idx)
+		lead.make_dungeon_boss(title, 3.0, 1.3, 1.15, false)
+		lead.set_meta("drops", {keys[r]: 1, "gold": 6})
+	elif r == 1:
+		_make_chest(_dg_pos(d, u0 + 7.6, 3.4, f), {keys[1]: 1, "gold": 10}, "")
+	else:   # letzter Raum: Boss und Schatz
+		var boss_kind := "wraith" if d.kind == "temple" else "dwarf"
+		var boss = _guard_at(boss_kind, _dg_pos(d, um + 1.0, 0, f + 0.3))
+		boss.home = _dg_pos(d, um, 0, f)
+		boss.aggro_range = 12.0
+		boss.set_meta("dungeon", d.idx)
+		if d.kind == "temple":
+			boss.make_dungeon_boss("Hohepriester", 12.0, 2.0, 1.5)
+			boss.set_meta("drops", {"ring_life": 1})
+		else:
+			boss.make_dungeon_boss("Zwergenkönig", 12.0, 2.0, 1.7)
+			boss.set_meta("drops", {"ring_strength": 1})
+		boss.set_meta("dungeon_boss", d.idx)
+		var loot := {"gold": 90, "iron": 14, "copper_bar": 8} if d.kind == "temple" else {"gold": 90, "iron": 24, "copper_bar": 12, "stone": 30}
+		_make_chest(_dg_pos(d, u0 + DG_ROOM - 1.0, 3.0, f), loot, "")
+
+
+func _dg_temple_room(d: Dictionary, r: int, u0: int, um: float, f: float) -> void:
+	var stone := Color(0.3, 0.28, 0.31)
+	# Säulenreihen
+	for pu in [u0 + 1.5, u0 + 4.0, u0 + 6.5]:
+		for pv in [-3.0, 3.0]:
+			_dg_part(d, Vector3(0.7, 4.0, 0.7), stone, pu, pv, f + 2.0)
+			_dg_part(d, Vector3(0.95, 0.3, 0.95), stone.darkened(0.25), pu, pv, f + 0.15)
+	# violetter Teppich in der Mitte
+	_dg_part(d, Vector3(DG_ROOM - 0.4, 0.04, 2.0), Color(0.32, 0.08, 0.4), um, 0, f + 0.02)
+	_dg_part(d, Vector3(DG_ROOM - 0.4, 0.05, 0.15), Color(0.75, 0.6, 0.25), um, -1.0, f + 0.03)
+	_dg_part(d, Vector3(DG_ROOM - 0.4, 0.05, 0.15), Color(0.75, 0.6, 0.25), um, 1.0, f + 0.03)
+	match r:
+		1:   # Gruft: Sarkophage
+			for su in [u0 + 2.5, u0 + 5.5]:
+				for sv in [-3.6, 3.6]:
+					_dg_part(d, Vector3(2.0, 0.8, 0.9), stone.lightened(0.1), su, sv, f + 0.4)
+					_dg_part(d, Vector3(2.1, 0.15, 1.0), stone.darkened(0.2), su, sv, f + 0.85)
+		2:   # Ritualkammer: leuchtender Runenkreis
+			for k in 10:
+				var a := k * TAU / 10.0
+				_dg_glow(d, Vector3(0.5, 0.03, 0.12), Color(0.7, 0.25, 1.0), um + cos(a) * 2.2, sin(a) * 2.2, f + 0.04)
+			for k in 5:
+				var a := k * TAU / 5.0
+				_dg_part(d, Vector3(0.12, 0.35, 0.12), Color(0.9, 0.85, 0.7), um + cos(a) * 2.8, sin(a) * 2.8, f + 0.18)
+				_dg_glow(d, Vector3(0.06, 0.1, 0.06), Color(1, 0.7, 0.3), um + cos(a) * 2.8, sin(a) * 2.8, f + 0.42)
+		3:   # Altarraum: Altar mit Kristall, Feuerschalen
+			_dg_part(d, Vector3(1.4, 1.0, 3.0), stone.lightened(0.05), u0 + DG_ROOM - 2.2, 0, f + 0.5)
+			_dg_part(d, Vector3(1.6, 0.15, 3.2), Color(0.32, 0.08, 0.4), u0 + DG_ROOM - 2.2, 0, f + 1.05)
+			_dg_glow(d, Vector3(0.35, 0.8, 0.35), Color(0.75, 0.3, 1.0), u0 + DG_ROOM - 2.2, 0, f + 1.55)
+			var lt := OmniLight3D.new()
+			lt.light_color = Color(0.7, 0.3, 1.0)
+			lt.light_energy = 2.0
+			lt.omni_range = 7.0
+			lt.position = _dg_pos(d, u0 + DG_ROOM - 2.2, 0, f + 2.0)
+			add_child(lt)
+			for bv in [-2.5, 2.5]:
+				_dg_part(d, Vector3(0.25, 1.1, 0.25), Color(0.2, 0.2, 0.2), u0 + 2.0, bv, f + 0.55)
+				_torch_light(_dg_pos(d, u0 + 2.0, bv, f + 1.2), DG_INFO.temple.flame, 7.0)
+
+
+func _dg_mine_room(d: Dictionary, r: int, u0: int, um: float, f: float) -> void:
+	var wood := Color(0.36, 0.24, 0.12)
+	# Stützbalken: Pfosten an den Wänden, Querbalken unter der Decke
+	for bu in [u0 + 0.6, u0 + 4.0, u0 + 7.4]:
+		for bv in [-4.25, 4.25]:
+			_dg_part(d, Vector3(0.3, 4.0, 0.3), wood, bu, bv, f + 2.0)
+		_dg_part(d, Vector3(8.8, 0.35, 0.35), wood.darkened(0.15), bu, 0, f + 3.8, false)
+	# Gleise in der Mitte mit Schwellen
+	for rv in [-0.45, 0.45]:
+		_dg_part(d, Vector3(DG_ROOM, 0.06, 0.07), Color(0.45, 0.42, 0.4), um, rv, f + 0.1)
+	for k in 9:
+		_dg_part(d, Vector3(0.22, 0.06, 1.3), wood.darkened(0.3), u0 + 0.5 + k, 0, f + 0.04)
+	# Erzadern zum Abbauen an den Wänden
+	for k in 3:
+		var side := -4 if k % 2 == 0 else 4
+		var cell := _dg_pos(d, u0 + 1.5 + k * 2.5, side, f)
+		_rock_cube(_block_material(), floori(cell.x), roundi(f), floori(cell.z), true, k == 1)
+	match r:
+		1:   # Lore mit Erz, darin der Schlüssel liegt in der Truhe daneben
+			_dg_part(d, Vector3(1.4, 0.7, 0.9), Color(0.3, 0.3, 0.32), um, 0, f + 0.45)
+			_dg_part(d, Vector3(1.2, 0.3, 0.7), Color(0.5, 0.35, 0.25), um, 0, f + 0.85)
+		2:   # Lavagraben quer durch den Raum, schmale Brücke in der Mitte
+			var lava_mat := ShaderMaterial.new()
+			lava_mat.shader = preload("res://shaders/lava.gdshader")
+			_dg_part(d, Vector3(3.0, 0.12, 1.0), wood, u0 + 4.0, 0, f + 0.06)   # Brücke
+			for sv in [-1, 1]:
+				var lm := _mesh_box(Vector3(3.0, 0.1, 4.0) if d.fwd.x != 0 else Vector3(4.0, 0.1, 3.0), lava_mat, _dg_pos(d, u0 + 4.0, sv * 2.5, f - 0.55))
+				lm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				add_child(lm)
+			var area := Area3D.new()
+			area.set_script(preload("res://scripts/lava.gd"))
+			for sv in [-1, 1]:
+				var cs := CollisionShape3D.new()
+				var bx := BoxShape3D.new()
+				bx.size = Vector3(2.9, 1.4, 3.8) if d.fwd.x != 0 else Vector3(3.8, 1.4, 2.9)
+				cs.shape = bx
+				cs.position = _dg_pos(d, u0 + 4.0, sv * 2.5, f - 0.2)
+				area.add_child(cs)
+			add_child(area)
+			var lt := OmniLight3D.new()
+			lt.light_color = Color(1, 0.4, 0.1)
+			lt.light_energy = 2.2
+			lt.omni_range = 8.0
+			lt.position = _dg_pos(d, u0 + 4.0, 0, f + 1.0)
+			add_child(lt)
+		3:   # Schatzhalle: Goldhaufen
+			for k in 6:
+				_dg_part(d, Vector3(0.45, 0.25, 0.45), Color(0.95, 0.78, 0.25), u0 + DG_ROOM - 2.0 + (k % 3) * 0.4, -1.4 + (k / 3) * 2.8, f + 0.12)
+
+
+## Verschlossene Tür zwischen Raum r und r+1: schweres Gitter (Tempel: dunkles Eisen mit Runen, Mine: Holz mit Eisenbändern).
+func _dg_door(d: Dictionary, r: int) -> void:
+	var u := r * (DG_ROOM + 1) + DG_ROOM
+	var f := _dg_floor(d)
+	var door := StaticBody3D.new()
+	door.set_script(preload("res://scripts/dungeon_door.gd"))
+	door.key_id = DG_INFO[d.kind].keys[r]
+	door.idx = dungeon_doors.size()
+	door.position = _dg_pos(d, u, 0, f)
+	door.rotation.y = atan2(float(d.fwd.x), float(d.fwd.y))
+	var leaf := Node3D.new()
+	door.add_child(leaf)
+	door.leaf = leaf
+	var main_col := Color(0.18, 0.17, 0.19) if d.kind == "temple" else Color(0.4, 0.27, 0.14)
+	var band := Color(0.3, 0.29, 0.3) if d.kind == "temple" else Color(0.22, 0.21, 0.2)
+	leaf.add_child(_part_box(Vector3(3.0, 4.0, 0.25), main_col, Vector3(0, 2.0, 0)))
+	for by in [0.6, 2.0, 3.4]:
+		leaf.add_child(_part_box(Vector3(3.05, 0.18, 0.32), band, Vector3(0, by, 0)))
+	for bx in [-1.0, 0.0, 1.0]:
+		leaf.add_child(_part_box(Vector3(0.12, 4.0, 0.3), band.darkened(0.2), Vector3(bx, 2.0, 0)))
+	# Schloss mit Farbe des Schlüssels
+	var lock_col: Color = [Color(0.75, 0.5, 0.25), Color(0.8, 0.82, 0.86), Color(0.95, 0.78, 0.25)][r]
+	leaf.add_child(_part_box(Vector3(0.4, 0.5, 0.4), lock_col, Vector3(0, 1.5, 0)))
+	if d.kind == "temple":
+		for k in 3:
+			var g := _mesh_box(Vector3(0.12, 0.5, 0.05), _glow_mat(Color(0.7, 0.3, 1.0)), Vector3(-0.9 + k * 0.9, 2.7, 0.17))
+			leaf.add_child(g)
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(3.0, 4.0, 0.5)
+	cs.shape = box
+	cs.position.y = 2.0
+	door.add_child(cs)
+	add_child(door)
+	dungeon_doors.append(door)
+
+
+## Boss eines Dungeons besiegt.
+func dungeon_boss_down(i: int) -> void:
+	if i < 0 or i >= dungeons.size():
+		return
+	dungeons[i].cleared = true
+	Game.announce("%s ist bezwungen! Der Schatz gehört euch." % dungeons[i].name)
+	Sfx.ui("levelup", 0.0)

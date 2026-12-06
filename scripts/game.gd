@@ -70,6 +70,12 @@ const ITEM_NAMES := {
 	"ring_stamina": "Ausdauerring",
 	"ring_gold": "Goldring",
 	"ring_king": "Königsring",
+	"key_t1": "Bronzeschlüssel (Tempel)",
+	"key_t2": "Silberschlüssel (Tempel)",
+	"key_t3": "Goldschlüssel (Tempel)",
+	"key_d1": "Bronzeschlüssel (Mine)",
+	"key_d2": "Silberschlüssel (Mine)",
+	"key_d3": "Goldschlüssel (Mine)",
 }
 ## Ringe: findet man in Truhen oder erkämpft sie (Bosse, selten Trolle). Zwei Ringplätze beim Spieler.
 ## melee/bow: mehr Schaden, armor: Schutz, speed: Lauftempo, regen: schneller heilen,

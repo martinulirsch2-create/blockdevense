@@ -64,7 +64,7 @@ func _process(delta: float) -> void:
 		fireflies.global_position = Vector3(at.x, gy + 1.3, at.z)
 
 
-func _spawn_leaf(tree: Node3D) -> void:
+func _spawn_leaf(tree) -> void:
 	if not is_instance_valid(tree):
 		return
 	var th: float = tree.get_meta("crown_h", -1.0)
