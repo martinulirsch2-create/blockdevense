@@ -176,8 +176,8 @@ func _make_mp_box(col: VBoxContainer) -> void:
 	var jrow := HBoxContainer.new()
 	jrow.alignment = BoxContainer.ALIGNMENT_CENTER
 	jrow.add_theme_constant_override("separation", 10)
-	jrow.add_child(UI.label("Adresse:", 20))
-	ip_edit = _edit(Net.last_ip, 220)
+	jrow.add_child(UI.label("Code oder IP:", 20))
+	ip_edit = _edit(Net.last_ip, 300)
 	ip_edit.text_submitted.connect(func(_t): _join())
 	jrow.add_child(ip_edit)
 	jrow.add_child(_small(UI.button("Beitreten", _join)))

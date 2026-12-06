@@ -158,6 +158,8 @@ func _fill_mp_box() -> void:
 	var addrs: Array = Net.local_ips() if Net.hosting else [Net.last_ip]
 	if Net.hosting and addrs.is_empty():
 		addrs = ["127.0.0.1"]
+	if Net.hosting and Net.code != "":
+		addrs.push_front(Net.code)
 	mp_box.add_child(UI.label("Mehrspieler – Adresse (klicken zum Kopieren):", 17, Color(0.95, 0.8, 0.6)))
 	mp_box.add_child(UI.label("Chat: Taste T", 15, Color(0.8, 0.8, 0.75)))
 	for a in addrs:
@@ -166,6 +168,7 @@ func _fill_mp_box() -> void:
 			Game.notify("Adresse %s kopiert" % a))
 		b.add_theme_font_size_override("font_size", 20)
 		b.tooltip_text = "In die Zwischenablage kopieren"
+		b.text = ("Code: " if Net.is_code(str(a)) else "Heimnetz: ") + str(a)
 		mp_box.add_child(b)
 
 

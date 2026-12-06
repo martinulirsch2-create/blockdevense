@@ -23,6 +23,12 @@ const RemotePlayerScript := preload("res://scripts/remote_player.gd")
 var remotes := {}          # Peer-ID -> Figur des Mitspielers in der Welt
 var _snap_t := 0.0
 const SNAP_RATE := 0.1     # so oft schickt der Host Gegner und Arbeiter
+# Vermittlung über noray (Spiel-Code statt IP, auch ohne Portfreigabe)
+var noray: Node
+var code := ""             # Host: Code für Mitspieler
+var _join_code := ""       # Mitspieler: gesuchter Code
+var _join_try := ""        # "", "nat" (direkt) oder "relay" (Weiterleitung)
+var _client_port := -1
 
 
 func _ready() -> void:
@@ -36,6 +42,10 @@ func _ready() -> void:
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(_on_failed)
 	multiplayer.server_disconnected.connect(_on_server_gone)
+	noray = preload("res://scripts/noray.gd").new()
+	add_child(noray)
+	noray.connect_nat.connect(_on_noray_nat)
+	noray.connect_relay.connect(_on_noray_relay)
 
 
 func remember() -> void:
@@ -62,13 +72,111 @@ func host() -> bool:
 	hosting = true
 	names = {1: my_name}
 	remember()
+	if OS.get_environment("BD_NO_NORAY") == "":
+		_noray_host()
 	return true
+
+
+## Host: bei noray anmelden und den Spiel-Code holen (läuft nebenher; Heimnetz geht auch ohne).
+func _noray_host() -> void:
+	if await noray.connect_server() != OK or await noray.register() != OK:
+		if hosting:
+			Game.notify("Vermittlung nicht erreichbar – Beitritt nur über IP-Adresse")
+		return
+	if not hosting:
+		noray.disconnect_server()
+		return
+	code = noray.oid
+	var mp := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if mp:
+		noray.register_enet(mp.host)
+	Game.notify("Spiel-Code für Freunde: %s (Pausenmenü: kopieren)" % code)
+
+
+func _on_noray_nat(addr: String, port: int) -> void:
+	if hosting:
+		var mp := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+		if mp:
+			noray.punch_enet(mp.host, addr, port)
+	elif _join_try == "nat":
+		_join_try = "nat_punch"
+		status.emit("Verbinde direkt ...")
+		if await noray.punch_udp(_client_port, addr, port):
+			_enet_client(addr, port)
+		else:
+			_try_relay()
+
+
+func _on_noray_relay(addr: String, port: int) -> void:
+	if hosting:
+		var mp := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+		if mp:
+			noray.punch_enet(mp.host, addr, port)
+	elif _join_try == "relay":
+		_join_try = "relay_wait"
+		status.emit("Verbinde über Weiterleitung ...")
+		await noray.punch_udp(_client_port, addr, port, 1.0)
+		_enet_client(addr, port)
+
+
+## Ein Spiel-Code (keine IP)?
+func is_code(t: String) -> bool:
+	t = t.strip_edges()
+	return t.length() >= 8 and not t.is_valid_ip_address() and not "." in t
+
+
+## Mitspieler: über noray zum Host mit diesem Code.
+func _join_noray(c: String) -> void:
+	_join_code = c
+	_join_try = "start"
+	status.emit("Suche Spiel %s ..." % c)
+	if await noray.connect_server() != OK or await noray.register() != OK:
+		_join_try = ""
+		status.emit("Vermittlung nicht erreichbar – Internet da?")
+		return
+	_client_port = await noray.register_udp()
+	if _client_port < 0 or _join_code != c:
+		_join_try = ""
+		status.emit("Anmeldung bei der Vermittlung ging nicht.")
+		return
+	if OS.get_environment("BD_FORCE_RELAY") != "":   # Test: gleich die Weiterleitung nehmen
+		_try_relay()
+		return
+	_join_try = "nat"
+	noray.ask_nat(c)
+	await get_tree().create_timer(10.0).timeout
+	if _join_code == c and _join_try == "nat":   # keine Antwort: falscher Code oder Host weg
+		_join_try = ""
+		status.emit("Kein Spiel mit Code %s gefunden." % c)
+
+
+func _try_relay() -> void:
+	_join_try = "relay"
+	status.emit("Direkt geht nicht – versuche Weiterleitung ...")
+	noray.ask_relay(_join_code)
+
+
+func _enet_client(addr: String, port: int) -> void:
+	var peer := ENetMultiplayerPeer.new()
+	var err := peer.create_client(addr, port, 0, 0, 0, _client_port)
+	if err != OK:
+		if _join_try == "nat_punch":
+			_try_relay()
+		else:
+			status.emit("Verbindung geht nicht: %s" % error_string(err))
+		return
+	multiplayer.multiplayer_peer = peer
+	active = true
+	hosting = false
 
 
 func join(ip: String) -> void:
 	leave()
 	last_ip = ip.strip_edges()
 	remember()
+	if is_code(last_ip):
+		_join_noray(last_ip)
+		return
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_client(last_ip, PORT)
 	if err != OK:
@@ -99,6 +207,11 @@ func leave() -> void:
 	active = false
 	hosting = false
 	names.clear()
+	if noray:
+		noray.disconnect_server()
+	code = ""
+	_join_code = ""
+	_join_try = ""
 
 
 ## Eigene Adressen im Heimnetz (zum Weitersagen an die Mitspieler).
@@ -397,12 +510,20 @@ func ev(kind: String, args: Array) -> void:
 
 # ---------------------------------------------------------------- Mitspieler
 func _on_connected() -> void:
+	if _join_try != "":   # über noray verbunden: Vermittlung wird nicht mehr gebraucht
+		_join_try = ""
+		noray.disconnect_server()
 	_patient(1)
 	status.emit("Verbunden – lade die Welt ...")
 	hello.rpc_id(1, my_name)
 
 
 func _on_failed() -> void:
+	if _join_try == "nat_punch":   # direkt hat nicht geklappt: Weiterleitung
+		multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+		active = false
+		_try_relay()
+		return
 	leave()
 	status.emit("Keine Verbindung zu %s. Läuft dort ein gehostetes Spiel?" % last_ip)
 
