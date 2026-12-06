@@ -315,7 +315,7 @@ const SPIRAL_R0 := 16.5   # Radius der Spirale am Eingang
 const SPIRAL_R1 := 6.5    # Radius am Ende (vor der Halle) – Windungen liegen weit genug auseinander, keine Klippen
 const SPIRAL_TURNS := 1.8 # Umdrehungen
 const TUBE_R := 1.5       # Röhre: 3 Blöcke Durchmesser
-const MINE_HALF := 3      # halbe Hallenbreite
+const MINE_HALF := 2      # Höhlenende: Halbmesser der runden Ausbuchtung am Gangende
 var lakes: Array = []
 var water_mat: StandardMaterial3D
 var structures: Dictionary = {}   # Vector3i -> Bauwerk
@@ -704,9 +704,9 @@ func net_apply(kind: String, a: Array) -> void:
 			if Net.hosting and w and is_instance_valid(w) and not w.puppet and w.has_method(a[1]):
 				w.callv(a[1], a[2])
 		"buyw":   # Mitspieler kauft einen Arbeiter: Host zahlt aus der gemeinsamen Kasse
-			if Net.hosting and Game.money >= a[2]:
+			if Net.hosting and Game.money >= a[2] and free_huts() > 0:
 				Game.add_money(-a[2])
-				spawn_worker(a[0], a[1])
+				hire_worker(a[0], a[1])
 		"castle_won":
 			var best := -1
 			for i in caves.size():
@@ -897,7 +897,7 @@ func save_data() -> Dictionary:
 			continue
 		ws.append({"name": w.worker_name, "stats": w.stats.duplicate(), "job": w.job, "area": w.area.duplicate(),
 			"gear": w.gear.duplicate(), "bag": w.bag.slots.duplicate(true), "hp": w.hp, "pos": w.global_position,
-			"idle": w.idle_spot, "hunger": w.hunger, "xp": w.xp.duplicate(), "thirst": w.thirst, "mood": w.mood, "water_q": w.water_q})
+			"idle": w.idle_spot, "hunger": w.hunger, "xp": w.xp.duplicate(), "thirst": w.thirst, "mood": w.mood, "water_q": w.water_q, "bought": w.bought})
 	d.workers = ws
 	return d
 
@@ -1022,6 +1022,7 @@ func _load_rest_inner(d: Dictionary) -> void:
 		w.thirst = e.get("thirst", 100.0)
 		w.mood = e.get("mood", 70.0)
 		w.water_q = e.get("water_q", 1.0)
+		w.bought = e.get("bought", 0)
 		w.xp = e.xp
 		w.bag.slots = e.bag
 		w.set_job(e.job, true)
@@ -1363,11 +1364,14 @@ func _gen_mine(c: Vector2i) -> Dictionary:
 		touch.call(pc, yc)
 	var floor_rel := floori(yc - TUBE_R)
 	var hall: Array = []
+	# kein eigener Raum: der Gang endet in einer kleinen runden Ausbuchtung, kaum höher als der Gang
 	for dz in range(-MINE_HALF, MINE_HALF + 1):
 		for dx in range(-MINE_HALF, MINE_HALF + 1):
+			if Vector2(dx, dz).length() > MINE_HALF + 0.45:
+				continue
 			var q := c + Vector2i(dx, dz)
 			hall.append(q)
-			var top := floor_rel + 5 + _rough(0.6, 0.3)
+			var top := floor_rel + 4 + _rough(0.4, 0.0)
 			cells[q] = Vector2i(mini(cells[q].x, floor_rel), maxi(cells[q].y, top)) if cells.has(q) else Vector2i(floor_rel, top)
 	if path[-1] != c:
 		path.append(c)
@@ -2922,6 +2926,21 @@ func _rock_cube(mat: Material, x: int, y: int, z: int, ore := false, copper := f
 	return b
 
 
+## Steinklumpen für den Haufen im Höhlenende: kleiner, schief liegend, dunkel wie Höhlengestein.
+func _rock_lump(mat: Material, pos: Vector3, s: float, ore: String, turn: float) -> StaticBody3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var tex := Tex.COPPER_ORE if ore == "copper" else (Tex.IRON_ORE if ore == "iron" else Tex.STONE)
+	var col := Color(0.42, 0.41, 0.43) if ore == "stone" else Color(0.6, 0.58, 0.58)
+	_cube(st, Vector3(-s / 2.0, 0, -s / 2.0), col, s, tex)
+	var item := "copper_ore" if ore == "copper" else ("iron" if ore == "iron" else "stone")
+	var b := _make_harvestable(st, mat, pos, Vector3(s, s, s), item, {"copper": 5, "iron": 6}.get(ore, 4), 1)
+	b.every = {"copper": 2, "iron": 3}.get(ore, 2)
+	b.chip_h = s * 0.5
+	b.rotation = Vector3(0.12 * sin(turn), turn, 0.1 * cos(turn * 1.3))
+	return b
+
+
 func _make_harvestable(st: SurfaceTool, mat: Material, pos: Vector3, box_size: Vector3, item: String, hp: int, bonus: int) -> StaticBody3D:
 	var body := StaticBody3D.new()
 	body.set_script(TreeScript)
@@ -3604,37 +3623,27 @@ func _make_mine(mine: Dictionary, index: int) -> void:
 		var g = _guard_at(crew[gi], _cell_point(mine, hc + goff) + Vector3.UP * 0.3)
 		g.set_meta("mine", index)
 		g.aggro_range = 11.0
-	# Steinquelle: jeder zweite Block am Hallenrand (außer am Zugang)
+	# Steinquelle: ein Haufen aus Klumpen hinten im Höhlenende (vom Gang aus gesehen)
 	var entry: Vector2i = mine.path[-2]
-	var k := 0
-	for q: Vector2i in mine.hall:
-		var edge := absi(q.x - hc.x) == MINE_HALF or absi(q.y - hc.y) == MINE_HALF
-		if not edge or Vector2(q - entry).length() < 2.5:
-			continue
-		k += 1
-		if k % 2 == 0:
-			continue
-		var ore: String = mine.get("ore", "stone")
-		var vein := _rock_cube(mat, q.x, h0 + mine.cells[q].x, q.y, ore == "iron", ore == "copper")
+	for pi in mine.path.size():   # erstes Gangstück außerhalb der Ausbuchtung = Zugang
+		if not mine.hall.has(mine.path[-1 - pi]):
+			entry = mine.path[-1 - pi]
+			break
+	var back := Vector2(hc - entry).normalized()
+	var mid := Vector2(hc) + Vector2(0.5, 0.5) + back * 0.9
+	var ore: String = mine.get("ore", "stone")
+	var floor_y: int = h0 + mine.cells[hc].x
+	var lumps := [Vector3(0, 0, 0), Vector3(0.62, 0, 0.1), Vector3(-0.58, 0, 0.15), Vector3(0.1, 0, 0.6), Vector3(-0.1, 0, -0.55),
+		Vector3(0.05, 0.5, 0.05)]
+	for li in lumps.size():
+		var o: Vector3 = lumps[li]
+		var side := Vector2(o.x, o.z).rotated(back.angle())
+		var sz := 0.62 if o.y == 0.0 else 0.5
+		var vein := _rock_lump(mat, Vector3(mid.x + side.x, floor_y + o.y, mid.y + side.y), sz, ore, li * 1.7)
 		vein.endless = true
 		vein.hp = 1000
 		vein.add_to_group("mine_veins")
 		vein.set_meta("mine", index)
-		for c2 in vein.get_children():   # Quellsteine bläulich, leicht schimmernd (Erz bleibt wie es ist)
-			if c2 is MeshInstance3D and ore == "stone":
-				c2.material_override = _vein_mat()
-
-
-var _vein_material: StandardMaterial3D
-
-
-func _vein_mat() -> StandardMaterial3D:
-	if _vein_material == null:
-		_vein_material = _block_material().duplicate()
-		_vein_material.albedo_color = Color(0.75, 0.78, 0.9)
-		_vein_material.emission_enabled = true
-		_vein_material.emission = Color(0.15, 0.17, 0.25)
-	return _vein_material
 
 
 func _part_mat_plain(col: Color) -> StandardMaterial3D:
@@ -3946,6 +3955,37 @@ func spawn_worker(wname: String, wstats: Dictionary, quiet := false) -> Node:
 	return w
 
 
+## Gekaufter Arbeiter: bekommt eine fortlaufende Nummer (wer zuletzt kam, geht zuerst, wenn Hütten fehlen).
+func hire_worker(wname: String, wstats: Dictionary) -> Node:
+	var w := spawn_worker(wname, wstats)
+	var top := 0
+	for o in get_tree().get_nodes_in_group("workers"):
+		top = maxi(top, o.bought)
+	w.bought = top + 1
+	return w
+
+
+## Freie Hütten: stehende Hütten minus Arbeiter (eine Hütte = ein Arbeiter). Ohne freie Hütte kann man keinen kaufen.
+func free_huts(except: Node = null) -> int:
+	var huts := 0
+	for h in get_tree().get_nodes_in_group("huts"):
+		if h != except and h.hp > 0 and not h.is_queued_for_deletion():
+			huts += 1
+	return huts - get_tree().get_nodes_in_group("workers").size()
+
+
+## Hütte abgerissen und jetzt fehlt eine: der zuletzt gekaufte Arbeiter packt und geht (nur der Host entscheidet).
+func _hut_demolished(hut: Node) -> void:
+	if Net.is_client() or free_huts(hut) >= 0:
+		return
+	var last: Node = null
+	for w in get_tree().get_nodes_in_group("workers"):
+		if w.bought > 0 and (last == null or w.bought > last.bought):
+			last = w
+	if last:
+		last.leave_camp("%s hat keine Hütte mehr und verlässt das Lager!\nSeine Sachen liegen am Lagerfeuer." % last.worker_name)
+
+
 ## Freier Warteplatz im Halbkreis vor dem Lagerfeuer (jeder Arbeiter hat seinen eigenen).
 func free_idle_spot() -> Vector3:
 	var taken: Array = []
@@ -4203,6 +4243,8 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
 			return false
 		if c == pc or c == pc + Vector3i.UP:
 			return false
+		if farmland.has(Vector2i(c.x, c.z)) or till_marks.has(Vector2i(c.x, c.z)):
+			return false   # nichts auf Beete bauen (Palisaden, Mauern, Blöcke ...)
 	if id in WALLS:   # keine Palisade/Mauer auf eine andere Palisade/Mauer
 		var under = structures.get(cell + Vector3i.DOWN)
 		if under != null and is_instance_valid(under) and under.id in WALLS:
@@ -5197,6 +5239,8 @@ func near_structure(sid: String, pos: Vector3, dist := 5.0) -> bool:
 
 
 func remove_structure(s: Node) -> void:
+	if s.id == "hut":
+		_hut_demolished(s)
 	if not s.cells.is_empty():
 		net_send("remove", [s.cells[0]])
 	_on_structure_destroyed(s)
@@ -5465,7 +5509,16 @@ const REINFORCE := {"wolf": 4, "orc_archer": 3, "troll": 1, "ram": 1, "cultist":
 const REINFORCE_DELAY := 50.0
 
 
+## Schwerer als normal: 40 % mehr Fußvolk in jeder Welle (Häuptling, Rammböcke und Leiterträger nicht).
 func _wave_kinds(n: int) -> Array:
+	var kinds := _wave_kinds_base(n)
+	var foot := kinds.filter(func(k): return k not in ["chief", "ram", "ladder"])
+	for i in roundi(foot.size() * 0.4):
+		kinds.append(foot[i % foot.size()])
+	return kinds
+
+
+func _wave_kinds_base(n: int) -> Array:
 	var kinds := []
 	if n <= WAVE_PLAN.size():
 		for k in WAVE_PLAN[n - 1]:
@@ -5504,9 +5557,9 @@ func _wave_kinds(n: int) -> Array:
 	return kinds
 
 
-## Gegner späterer Wellen werden zäher (ab Welle 6 je Welle +8 % Leben).
+## Wellengegner sind zäher als normal: +25 % Leben, ab Welle 4 je Welle noch +10 %.
 func wave_hp_mult(n: int) -> float:
-	return 1.0 + 0.08 * maxi(0, n - 5)
+	return 1.25 + 0.1 * maxi(0, n - 3)
 
 
 ## Schwerpunkt-Gegner ab Welle 6 (reihum, damit die Wellen verschieden sind).
@@ -5647,7 +5700,8 @@ func _on_wave_enemy_killed(_e: Node) -> void:
 	wave_alive -= 1
 	if wave_alive <= 0 and not game_over:
 		var gold := 25 + wave * 15
-		Game.add_money(gold)
+		if not Net.is_client():
+			Game.add_money(gold, false)   # Wellenlohn bekommt nur der Host (wird nicht geteilt)
 		Game.waves_done = maxi(Game.waves_done, wave)
 		Sfx.ui("victory", -3.0)
 		Game.announce("%s abgewehrt! +%d Gold" % [wave_name(wave), gold])

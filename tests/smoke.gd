@@ -126,10 +126,10 @@ func _ready() -> void:
 	var after := get_tree().current_scene.get_children().filter(func(n): return n is RigidBody3D).size()
 	print("TEST skeleton_pieces=", after - before)
 	# Herstellen
-	Game.add_item("stick", 10)
+	Game.add_item("stick", 20)
 	Game.add_item("pebble", 5)
-	Game.add_item("wood", 10)
-	Game.add_item("stone", 10)
+	Game.add_item("wood", 30)
+	Game.add_item("stone", 20)
 	print("TEST craft arrows='", Game.craft("arrows", false), "' arrows=", Game.count("arrow"))
 	print("TEST craft pickaxe_no_bench='", Game.craft("pickaxe", false), "'")
 	main.place_structure("workbench", Vector3i(6, main.h_at(6, 6), 6), 1)
@@ -209,7 +209,14 @@ func _ready() -> void:
 	main._spawn_merchant()
 	var m = main.get_node("Haendler")
 	var gold0 := Game.money
-	print("TEST merchant buy=", m.buy(0), " paid=", gold0 - Game.money)
+	print("TEST merchant no_hut buy=", m.buy(0), " free=", main.free_huts())
+	main.place_structure("hut", Vector3i(-6, main.h_at(-6, 6), 6), 1)
+	print("TEST merchant buy=", m.buy(0), " paid=", gold0 - Game.money, " free_after=", main.free_huts())
+	var w2 = main.hire_worker("Zweiter", {})
+	main.place_structure("hut", Vector3i(-9, main.h_at(-9, 6), 6), 1)
+	main.remove_structure(main.structures.get(Vector3i(-9, main.h_at(-9, 6), 6)))
+	await get_tree().process_frame
+	print("TEST hut_demolished last_bought_leaves=", w2.is_in_group("leaving"), " workers=", get_tree().get_nodes_in_group("workers").size())
 	await get_tree().process_frame
 	var w = get_tree().get_nodes_in_group("workers")[0]
 	print("TEST new_worker job='", w.job, "' idle_spot=", w.idle_spot)

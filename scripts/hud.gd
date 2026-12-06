@@ -38,6 +38,8 @@ var banner_timer := 0.0
 var alert: Label
 var alert_timer := 0.0
 var hotbar_slots: Array[PanelContainer] = []
+var hotbar_box: HBoxContainer
+var inv_hotbar_spot: VBoxContainer   # hier sitzt die Hotbar, solange das Inventar offen ist
 var inv_panel: PanelContainer
 var inv_grid: GridContainer
 var inv_info: Label
@@ -199,10 +201,10 @@ func _make_dialog() -> void:
 
 func _make_hotbar() -> void:
 	var box := HBoxContainer.new()
+	hotbar_box = box
 	box.add_theme_constant_override("separation", 6)
-	var w := Game.HOTBAR_SIZE * 84
-	_place(box, Control.PRESET_CENTER_BOTTOM, -w / 2, -96, w / 2, -36)
 	add_child(box)
+	_place_hotbar_bottom()
 	for i in Game.HOTBAR_SIZE:
 		var slot := PanelContainer.new()
 		slot.custom_minimum_size = Vector2(78, 60)
@@ -248,10 +250,30 @@ func _make_hotbar() -> void:
 			func(_p, d): _drop_on_slot(idx, d))
 
 
+## Hotbar am unteren Bildschirmrand.
+func _place_hotbar_bottom() -> void:
+	var w := Game.HOTBAR_SIZE * 84
+	_place(hotbar_box, Control.PRESET_CENTER_BOTTOM, -w / 2, -96, w / 2, -36)
+
+
+## Offenes Inventar: die Hotbar rutscht unten ins Inventarfenster (nichts liegt übereinander);
+## beim Schließen kommt sie wieder an den Bildschirmrand.
+func _dock_hotbar(into_inventory: bool) -> void:
+	var parent: Node = inv_hotbar_spot if into_inventory else self
+	if hotbar_box.get_parent() == parent:
+		return
+	hotbar_box.get_parent().remove_child(hotbar_box)
+	parent.add_child(hotbar_box)
+	if into_inventory:
+		hotbar_box.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		hotbar_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	else:
+		_place_hotbar_bottom()
+
+
 func _make_inventory() -> void:
-	inv_panel = _panel(800, 500)
-	inv_panel.offset_top -= 55   # oberhalb der Hotbar, damit man hineinziehen kann
-	inv_panel.offset_bottom -= 55
+	inv_panel = _panel(820, 600)
+	inv_panel.visibility_changed.connect(func(): _dock_hotbar(inv_panel.visible))
 	# Aus der Hotbar zurück ins Inventar ziehen = Platz leeren; Rüstung ablegen
 	inv_panel.set_drag_forwarding(Callable(),
 		func(_p, d): return d is Dictionary and (d.has("from") or d.has("gear")),
@@ -302,6 +324,13 @@ func _make_inventory() -> void:
 	row.add_child(inv_gear)
 	center.add_child(row)
 	inv_items.add_child(center)
+	# Hotbar (beim Öffnen hierher verschoben): hineinziehen, herausziehen, tauschen
+	inv_hotbar_spot = VBoxContainer.new()
+	inv_hotbar_spot.add_theme_constant_override("separation", 2)
+	var hl := _label("Hotbar", 14, inv_hotbar_spot)
+	hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hl.modulate.a = 0.7
+	inv_items.add_child(inv_hotbar_spot)
 	var bottom := HBoxContainer.new()
 	bottom.add_theme_constant_override("separation", 10)
 	inv_items.add_child(bottom)
@@ -1836,7 +1865,11 @@ func _refresh_shop() -> void:
 		buy.text = "Kaufen"
 		buy.custom_minimum_size = Vector2(0, 32)
 		buy.focus_mode = Control.FOCUS_NONE
-		buy.disabled = Game.money < o.price
+		var no_hut: bool = shop_merchant.get_parent().free_huts() <= 0
+		buy.disabled = Game.money < o.price or no_hut
+		if no_hut:
+			buy.text = "Kein freies Haus"
+			buy.tooltip_text = "Jeder Arbeiter braucht eine eigene Hütte. Baue erst eine."
 		buy.pressed.connect(func():
 			if shop_merchant.buy(i):
 				_refresh_shop())
@@ -2415,7 +2448,7 @@ func _build_tile(id: String, bp: Dictionary, info: RichTextLabel) -> Button:
 	if bp.get("oven", false):
 		lines.append("[color=#f2cc73]Nur am Ofen[/color]")
 		plain.append("Nur am Ofen")
-	lines.append("[color=#bbbbbb]Klick: %s[/color]" % ("herstellen" if is_item else "in die Hotbar, dann bauen"))
+	lines.append("[color=#bbbbbb]Klick: %s[/color]" % ("herstellen" if is_item else "in die Hotbar ziehen, dann bauen"))
 	b.tooltip_text = "
 ".join(PackedStringArray(plain))
 	var rich := "
@@ -2443,7 +2476,11 @@ func _build_tile(id: String, bp: Dictionary, info: RichTextLabel) -> Button:
 	if is_item:
 		b.pressed.connect(func(): _craft(id))
 	else:
-		b.pressed.connect(func(): Game.put_in_hotbar(id); close_menus())
+		# Baupläne kommen nicht von selbst in die Hotbar: man zieht sie auf einen Platz unten
+		b.set_drag_forwarding(func(_p): return _drag_data(b, id, -1), Callable(), Callable())
+		b.pressed.connect(func():
+			build_hint.text = "%s: auf einen Platz der Hotbar ziehen, dann damit bauen." % bp.name
+			build_hint.modulate.a = 1.0)
 	return b
 
 

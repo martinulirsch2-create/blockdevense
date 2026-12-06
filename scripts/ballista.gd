@@ -78,6 +78,11 @@ func ammo_count() -> int:
 
 func get_prompt() -> String:
 	var ammo := ("Kiste: %d %s" % [box_count(), Game.item_name(ammo_id())]) if _box() else "keine Munitionskiste"
+	if id == "archer_tower":   # Spieler schießen hier mit dem eigenen Bogen, Arbeiter mit den Turmpfeilen
+		if operator == null:
+			return "[E] Auf den Bogenturm (mit deinem Bogen schießen)  ·  Turm: %s" % ammo
+		if operator.is_in_group("player"):
+			return "[E] Verlassen  ·  Linksklick halten: Bogen spannen (deine Pfeile: %d)" % (Game.count("arrow") + Game.count("fire_arrow"))
 	if operator == null:
 		return "[E] %s bemannen  (%s)" % [w.name, ammo]
 	if operator.is_in_group("player"):

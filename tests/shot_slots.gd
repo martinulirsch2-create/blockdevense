@@ -25,12 +25,50 @@ func _ready() -> void:
 	p.take_damage(10.0)
 	print("TEST damage 10 -> ", snappedf(hp0 - p.hp, 0.01))
 	p.hp = hp0
+	Game.add_item("bow", 1)
+	Game.add_item("wood", 40)
+	Game.set_hotbar_slot(1, "bow")
 	p.hud.toggle_inventory()
 	await get_tree().create_timer(0.4).timeout
+	var listed := false   # liegt etwas aus der Hotbar zusätzlich im Raster?
+	for tile in p.hud.inv_grid.get_children():
+		if tile.tooltip_text == Game.item_name("bow"):
+			listed = true
+	print("TEST inventory hotbar_inside=", p.hud.inv_panel.is_ancestor_of(p.hud.hotbar_box), " bow_twice=", listed)
 	_shot("inventory_gear")
 	Game.unequip_player("head")
 	print("TEST unequip head -> ", Game.player_gear.head, " helmet back=", Game.count("iron_helmet"))
 	p.hud.toggle_inventory()
+	print("TEST inventory closed hotbar_back=", p.hud.hotbar_box.get_parent() == p.hud, " visible=", p.hud.hotbar_box.is_visible_in_tree())
+	# Baumenü: Klick legt den Bauplan nicht mehr in die Hotbar
+	var hb0: Array = Game.hotbar.duplicate()
+	p.hud.toggle_build_menu()
+	await get_tree().create_timer(0.3).timeout
+	var tiles: Array = p.hud.build_list.find_children("*", "Button", true, false)
+	for b in tiles:
+		if b.get_signal_connection_list("pressed").size() > 0 and b.tooltip_text.begins_with(Game.BLUEPRINTS.wood_block.name):
+			b.pressed.emit()
+	print("TEST build click hotbar_same=", Game.hotbar == hb0, " hint='", p.hud.build_hint.text, "'")
+	p.hud.close_menus()
+	# Bogenturm: der Spieler schießt mit dem eigenen Bogen und eigenen Pfeilen, nicht mit der Turmmunition
+	Game.add_item("arrow", 10)
+	Game.select_slot(0)
+	var ac := Vector3i(8, main.h_at(8, -8), -8)
+	main.place_structure("archer_tower", ac, 0)
+	var at = main.structures[ac]
+	p.man(at)
+	await get_tree().create_timer(0.2).timeout
+	var arrows0 := Game.count("arrow")
+	p.stamina = 100.0
+	p.attack_cd = 0.0
+	p._start_draw()
+	p.draw_t = 5.0
+	p._release_bow()
+	print("TEST bow_tower manned=", p.on_bow_tower(), " bow_selected=", Game.selected_item() == "bow", " bow_visible=", p.bow.visible, " own_arrows_used=", arrows0 - Game.count("arrow"), " at_top=", p.global_position.y > ac.y + 2.0)
+	p.cam.rotation.x = -0.2
+	await get_tree().create_timer(0.3).timeout
+	_shot("bow_tower")
+	p.unman()
 	# Arbeiter: nur passende Plätze
 	var w = main.spawn_worker("Test", {}, true)
 	for j in ["fish", "warrior", "cook", "wood"]:

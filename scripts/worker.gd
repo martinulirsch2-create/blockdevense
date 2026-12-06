@@ -88,6 +88,7 @@ var _p_carry := ""
 var _p_bag := ""
 const HUNGER_RATE := 100.0 / 1200.0   # in 20 Minuten hungrig
 const THIRST_RATE := 100.0 / 900.0    # in 15 Minuten durstig
+var bought := 0   # gekauft als Nummer n (0 = nicht gekauft, z. B. geschenkt)
 const DEFENDER_JOBS := ["ballista", "warrior"]   # schlafen tagsüber, wachen nachts
 const MOOD_W := {"Behausung": 0.3, "Essen": 0.25, "Wasser": 0.25, "Wetter": 0.2}
 var thirst := 100.0      # 100 = kein Durst
@@ -320,7 +321,7 @@ func take_damage(amount: float) -> void:
 	set_physics_process(false)
 	if Net.active and net_id != 0:
 		Net.send("wdie", [net_id])
-	Game.announce("%s ist gefallen! Seine Ausrüstung liegt wieder im Vorrat." % worker_name)
+	Game.announce("%s ist gefallen! Seine Sachen liegen am Boden." % worker_name)
 	if anim:
 		anim.stop()
 	var tw := create_tween()
@@ -1384,7 +1385,7 @@ func _check_leave() -> void:
 		leave_camp()
 
 
-func leave_camp() -> void:
+func leave_camp(why := "") -> void:
 	if sleeping > 0:
 		_wake()
 	var left := bag.contents()   # Ausrüstung und Tasche lässt er am Lagerfeuer liegen
@@ -1406,8 +1407,7 @@ func leave_camp() -> void:
 	collision_layer = 0
 	leaving = 25.0
 	home = null
-	Game.announce("%s ist unzufrieden und verlässt das Lager!
-Seine Ausrüstung liegt im Vorrat." % worker_name)
+	Game.announce(why if why != "" else "%s ist unzufrieden und verlässt das Lager!\nSeine Sachen liegen am Lagerfeuer." % worker_name)
 
 
 func _walk_away(delta: float) -> void:

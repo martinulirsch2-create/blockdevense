@@ -269,7 +269,7 @@ func _on_hotbar_changed() -> void:
 	var holding := bow.visible
 	for id in tools:
 		holding = holding or tools[id].visible
-	hand.visible = not holding and manning == null
+	hand.visible = not holding and (manning == null or on_bow_tower())
 	sleeve_mat.albedo_color = Color(0.55, 0.57, 0.6) if Game.player_gear.chest != "" else SHIRT
 	# Nur Bauwerke haben eine Bauvorschau (Gegenstände wie Bogen nicht)
 	var bp := item if Game.BLUEPRINTS.has(item) and not Game.BLUEPRINTS[item].has("item") else ""
@@ -326,7 +326,12 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e.is_action_pressed("interact") and manning:
 		unman()
 	elif e.is_action_pressed("attack") and manning:
-		manning.fire(-cam.global_transform.basis.z)
+		if not on_bow_tower():
+			manning.fire(-cam.global_transform.basis.z)
+		elif Game.selected_item() == "bow":
+			_start_draw()
+		else:
+			Game.notify("Nimm deinen Bogen in die Hand (Hotbar), um vom Turm zu schießen.")
 	elif e.is_action_pressed("interact"):
 		var target = _target()
 		if target:
@@ -587,7 +592,7 @@ func draw_frac() -> float:
 func _update_bow(delta: float) -> void:
 	var skill := Game.skill_frac("archery")
 	if draw_t >= 0.0:
-		if Game.selected_item() != "bow" or Game.ui_open or manning:
+		if Game.selected_item() != "bow" or Game.ui_open or (manning and not on_bow_tower()):
 			_cancel_draw()
 		elif not Input.is_action_pressed("attack"):
 			_release_bow()
@@ -917,12 +922,30 @@ func revive(by: String) -> void:
 
 ## Geschütz bemannen: Spieler steht fest dahinter und zielt mit der Maus.
 func man(b: Node) -> void:
+	if b.id == "archer_tower":   # Bogenturm: oben stehen und mit dem eigenen Bogen schießen
+		if Game.count("bow") <= 0:
+			Game.notify("Auf dem Bogenturm schießt du mit deinem eigenen Bogen – du hast keinen.")
+			return
+		manning = b
+		b.operator = self
+		var i := Game.hotbar.find("bow")
+		if i != -1:
+			Game.select_slot(i)
+		else:
+			Game.put_in_hotbar("bow")
+		_on_hotbar_changed()
+		return
 	manning = b
 	b.operator = self
 	for t in tools.values():
 		t.visible = false
 	bow.visible = false
 	hand.visible = false
+
+
+## Steht auf einem Bogenturm (schießt mit dem eigenen Bogen statt mit dem Turm).
+func on_bow_tower() -> bool:
+	return manning != null and is_instance_valid(manning) and manning.id == "archer_tower"
 
 
 func unman() -> void:
@@ -995,7 +1018,7 @@ var cooldown_max := 0.0   # für den Abklingkreis ums Fadenkreuz
 
 ## Abklingzeit 0..1 (1 = gerade erst geschossen), für den Kreis ums Fadenkreuz.
 func cooldown_frac() -> float:
-	if manning and is_instance_valid(manning) and manning.has_method("reload_frac"):
+	if manning and is_instance_valid(manning) and manning.has_method("reload_frac") and not on_bow_tower():
 		return manning.reload_frac()
 	if Game.selected_item() != "bow" or cooldown_max <= 0.0 or attack_cd <= 0.0:
 		return 0.0

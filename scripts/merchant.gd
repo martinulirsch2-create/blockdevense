@@ -170,7 +170,7 @@ func make_offer(cheap := false) -> Dictionary:
 	for k in stats:
 		total += stats[k]
 	# ca. 45-55 Gold für Lehrlinge, 65-100 für gewöhnliche, gute Spezialisten mehr
-	return {"name": _free_name(), "stats": stats, "price": 20 + total + stats[best] * 3}
+	return {"name": _free_name(), "stats": stats, "price": roundi((20 + total + stats[best] * 3) * 1.5)}
 
 
 ## Ein Name, den kein Arbeiter und kein anderes Angebot trägt.
@@ -222,13 +222,16 @@ func buy(i: int) -> bool:
 	var o: Dictionary = offers[i]
 	if Game.money < o.price:
 		return false
+	if get_parent().free_huts() <= 0:
+		Game.notify("Kein freies Haus: baue erst eine Hütte für den neuen Arbeiter.")
+		return false
 	if Net.is_client():   # der Host stellt ihn ein und zahlt aus der gemeinsamen Kasse
 		Net.send("buyw", [o.name, o.stats, o.price])
 		Game.notify("%s kommt gleich ans Lagerfeuer" % o.name)
 		offers[i] = make_offer()
 		return true
 	Game.add_money(-o.price)
-	get_parent().spawn_worker(o.name, o.stats)
+	get_parent().hire_worker(o.name, o.stats)
 	offers[i] = make_offer()
 	return true
 

@@ -65,10 +65,13 @@ func _ready() -> void:
 	w2.set_job("wood", true)
 	w2.set_area({"circle": Vector2.ZERO, "r": 60.0})
 	main.spawn_worker("Otto", {"accuracy": 5, "speed": 5, "wood": 2, "stone": 2, "farm": 9}).set_job("farm", true)
+	for g in get_tree().get_nodes_in_group("enemies"):   # Wächter der Höhle weg: hier geht es nur um den Weg zum Steinhaufen
+		if g.get_meta("mine", -1) == 0:
+			g.free()
 	var reached := false
-	for i in 60:
+	for i in 240:
 		await get_tree().create_timer(0.5).timeout
-		if w.target and w.global_position.distance_to(w.target.global_position) < 2.0:
+		if w.target and w.global_position.distance_to(w.target.global_position) < 2.0 and w.target.is_in_group("mine_veins"):
 			reached = true
 			break
 	print("TEST miner in_mine=", not main.in_mine(w.global_position).is_empty(), " reached_vein=", reached, " activity=", w.activity())
