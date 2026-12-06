@@ -78,6 +78,9 @@ func _ready() -> void:
 
 ## Speicherplätze unter den Knöpfen zeigen (nochmal drücken klappt sie wieder zu).
 func _show_slots(saving: bool) -> void:
+	if Net.is_client():
+		Game.notify("Im Mehrspieler speichert und lädt nur der Host.")
+		return
 	for c in slots_box.get_children():
 		c.queue_free()
 	var mode := 1 if saving else 2
@@ -111,6 +114,7 @@ func _slot_pressed(path: String, saving: bool) -> void:
 			Game.notify("Speichern geht gerade nicht.")
 		return
 	get_tree().paused = false
+	Net.leave()   # anderen Spielstand laden: Mitspieler werden getrennt
 	Game.reset()
 	Game.load_path = path
 	Game.load_pending = true
@@ -123,7 +127,7 @@ func is_open() -> bool:
 
 func open() -> void:
 	root.visible = true
-	get_tree().paused = true
+	get_tree().paused = not Net.active   # im Mehrspieler läuft die Welt weiter
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
@@ -146,6 +150,7 @@ func _unhandled_input(e: InputEvent) -> void:
 
 func _leave() -> void:
 	get_tree().paused = false
+	Net.leave()
 	get_tree().change_scene_to_file("res://menu.tscn")
 
 

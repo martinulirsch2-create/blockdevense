@@ -221,7 +221,8 @@ func _ready() -> void:
 	var save := {}
 	if Game.load_pending:   # "Spiel fortsetzen": gleiche Welt aus dem gespeicherten Seed
 		Game.load_pending = false
-		save = Game.read_save(Game.load_path)
+		save = Game.load_data if not Game.load_data.is_empty() else Game.read_save(Game.load_path)
+		Game.load_data = {}
 		Game.load_path = ""
 	if save.is_empty():
 		rng.randomize()   # jede Partie eine neue, prozedural erzeugte Welt
@@ -263,6 +264,9 @@ func _ready() -> void:
 	add_child(pause_menu)
 	if not save.is_empty():
 		_load_rest(save)
+	if Net.hosting:
+		var ips: Array = Net.local_ips()
+		get_tree().create_timer(2.5).timeout.connect(func(): Game.announce("Dein Spiel ist offen für Mitspieler!\nAdresse: %s" % (", ".join(ips) if not ips.is_empty() else "127.0.0.1")))
 
 
 # ---------------------------------------------------------------- Umgebung
@@ -439,8 +443,23 @@ var dig_log := {}   # Zelle -> neue Höhe (abgegrabene Erde)
 ## Alles Wichtige in user://save.dat schreiben: Welt-Seed, Zeit, Gelände, Bauwerke,
 ## Äcker, Arbeiter, Spieler. Gegner, Ruinen und Bäume entstehen beim Laden neu.
 func save_game(auto := false, path := "") -> bool:
-	if game_over or player == null:
+	if Net.is_client():
+		Game.notify("Im Mehrspieler speichert nur der Host.")
 		return false
+	var d := save_data()
+	if d.is_empty():
+		return false
+	var ok := Game.write_save(d, Game.AUTO_SAVE if auto else path)
+	if ok:
+		var slot := Game.SAVE_SLOTS.find(path)
+		Game.notify("Automatisch gespeichert." if auto else ("Spiel gespeichert (Platz %d)." % (slot + 1) if slot >= 0 else "Spiel gespeichert."))
+	return ok
+
+
+## Alles für einen Spielstand (auch das Welt-Paket für Mitspieler). {} = geht gerade nicht.
+func save_data() -> Dictionary:
+	if game_over or player == null:
+		return {}
 	var d := {"version": 1, "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "weather": weather,
 		"dig_log": dig_log, "dug": dug, "fog": fog, "game": Game.save_state(),
 		"player": {"pos": player.global_position, "rot": player.rotation.y, "hp": player.hp},
@@ -484,16 +503,28 @@ func save_game(auto := false, path := "") -> bool:
 			"gear": w.gear.duplicate(), "bag": w.bag.slots.duplicate(true), "hp": w.hp, "pos": w.global_position,
 			"idle": w.idle_spot, "hunger": w.hunger, "xp": w.xp.duplicate()})
 	d.workers = ws
-	var ok := Game.write_save(d, Game.AUTO_SAVE if auto else path)
-	if ok:
-		var slot := Game.SAVE_SLOTS.find(path)
-		Game.notify("Automatisch gespeichert." if auto else ("Spiel gespeichert (Platz %d)." % (slot + 1) if slot >= 0 else "Spiel gespeichert."))
-	return ok
+	return d
 
 
 ## Nach dem Erzeugen der Welt: Bauwerke, Arbeiter und Spieler wiederherstellen.
 func _load_rest(d: Dictionary) -> void:
 	Game.load_state(d.get("game", {}))
+	if Net.is_client():   # Rucksack, Leiste, Fähigkeiten sind pro Spieler: Mitspieler fangen leer an
+		var axe := Game.has_axe
+		var bps := Game.blueprints.duplicate()
+		var gold := Game.money
+		var quests := Game.quests.duplicate(true)
+		var waves := Game.waves_done
+		Game.reset()
+		Game.money = gold
+		Game.blueprints.assign(bps)
+		Game.quests = quests
+		Game.waves_done = waves
+		if axe:
+			Game.give_axe()
+		d.erase("player")
+		Game.inventory_changed.emit()
+		Game.quest_changed.emit()
 	hour = d.get("hour", 8.0)
 	day_count = d.get("day", 1)
 	wave = d.get("wave", 0)
@@ -576,7 +607,10 @@ func _load_rest(d: Dictionary) -> void:
 		player.hp = p.hp
 		Game.player_hp = p.hp
 	_update_daylight()
-	Game.announce("Spielstand geladen – Tag %d" % day_count)
+	if Net.is_client():
+		Game.announce("Mitspielen bei %s – Tag %d" % [Net.last_ip, day_count])
+	else:
+		Game.announce("Spielstand geladen – Tag %d" % day_count)
 
 
 func _advance_time(delta: float) -> void:
@@ -584,8 +618,8 @@ func _advance_time(delta: float) -> void:
 	hour += delta * ((24.0 - 8.0) / FIRST_DAY if day_count == 1 else 24.0 / DAY_LENGTH)
 	if hour >= 24.0:
 		hour -= 24.0
-		if not game_over and Game.has_axe:
-			_start_wave()   # Punkt Mitternacht: große Welle
+		if not game_over and Game.has_axe and not Net.is_client():
+			_start_wave()   # Punkt Mitternacht: große Welle (im Mehrspieler nur beim Host)
 	if before < 20.0 and hour >= 20.0:
 		Game.announce("Die Nacht bricht herein")
 	if before < 22.0 and hour >= 22.0 and not game_over and Game.has_axe:
@@ -595,7 +629,7 @@ func _advance_time(delta: float) -> void:
 		Game.announce("Tag %d bricht an" % day_count)
 		if day_count >= 2 and not has_node("Haendler") and not game_over:
 			_spawn_merchant()
-		if not game_over and Game.has_axe and get_tree().current_scene == self:
+		if not game_over and Game.has_axe and get_tree().current_scene == self and not Net.is_client():
 			save_game(true)   # Morgens wird automatisch gespeichert (nicht in Tests)
 	_update_daylight()
 
@@ -4378,7 +4412,7 @@ func _make_clouds() -> void:
 
 
 func _update_waves(delta: float) -> void:
-	if game_over or not Game.has_axe:
+	if game_over or not Game.has_axe or Net.is_client():
 		Game.set_wave_text("")
 		return
 	if Game.waves_done < 1:   # vor der ersten Welle (am ersten Tag) bleibt es ruhig
@@ -4577,10 +4611,15 @@ func _on_wave_enemy_killed(_e: Node) -> void:
 
 ## Fällt auch nur ein Bewohner, ist das Spiel verloren.
 func _on_inhabitant_died(npc: Node) -> void:
-	if game_over:
+	if game_over or Net.is_client():   # Mitspieler: über Sieg und Niederlage entscheidet der Host
 		return
 	game_over = true
 	Game.announce("%s ist gefallen!\nDas Lager ist verloren... (Neustart in 6 Sekunden)" % npc.npc_name)
 	await get_tree().create_timer(6.0).timeout
 	Game.reset()
+	if Net.active:   # Mehrspieler: alle zurück ins Hauptmenü
+		Net.leave()
+		Net.leave_reason = "Das Lager ist verloren."
+		get_tree().change_scene_to_file("res://menu.tscn")
+		return
 	get_tree().reload_current_scene()

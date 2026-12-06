@@ -7,6 +7,9 @@ func _ready() -> void:
 	add_child(menu)
 	await get_tree().create_timer(1.0).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/menu.png")
+	menu._multiplayer()
+	await get_tree().create_timer(0.3).timeout
+	get_viewport().get_texture().get_image().save_png(dir + "/menu_mp.png")
 	menu.queue_free()
 	var main: Node3D = load("res://main.tscn").instantiate()
 	add_child(main)

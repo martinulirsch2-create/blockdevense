@@ -7,7 +7,13 @@ var blocks: Array = []   # [pos, size, speed, color]
 var t := 0.0
 var bg_tex: GradientTexture2D
 var slots_box: VBoxContainer
-var mp_note: Label
+var mp_box: VBoxContainer
+var subtitle: Label
+var hint: Label
+var gap2: Control
+var mp_status: Label
+var name_edit: LineEdit
+var ip_edit: LineEdit
 
 
 func _ready() -> void:
@@ -31,7 +37,8 @@ func _ready() -> void:
 	col.add_theme_constant_override("separation", 16)
 	center.add_child(col)
 	col.add_child(UI.label("BLOCKDEVENSE", 76, Color(1, 0.85, 0.5)))
-	col.add_child(UI.label("Baue. Verteidige. Überlebe die Nacht.", 22))
+	subtitle = UI.label("Baue. Verteidige. Überlebe die Nacht.", 22)
+	col.add_child(subtitle)
 	var gap := Control.new()
 	gap.custom_minimum_size.y = 30
 	col.add_child(gap)
@@ -42,9 +49,14 @@ func _ready() -> void:
 	row.add_child(UI.button("Singleplayer", _start))
 	row.add_child(UI.button("Multiplayer", _multiplayer))
 	col.add_child(row)
-	mp_note = UI.label("Mehrspieler kommt in einer späteren Version.", 18, Color(1, 0.8, 0.5))
-	mp_note.visible = false
-	col.add_child(mp_note)
+	_make_mp_box(col)
+	mp_status = UI.label(Net.leave_reason, 18, Color(1, 0.8, 0.5))
+	mp_status.visible = Net.leave_reason != ""
+	Net.leave_reason = ""
+	col.add_child(mp_status)
+	Net.status.connect(func(t):
+		mp_status.text = t
+		mp_status.visible = true)
 	# darunter: Spiel laden (klappt die Spielstände auf)
 	var load_b := UI.button("Spiel laden", _toggle_slots)
 	load_b.custom_minimum_size.x = 616
@@ -69,13 +81,13 @@ func _ready() -> void:
 		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		slots_box.add_child(b)
 	# ganz unten: Verlassen
-	var gap2 := Control.new()
+	gap2 = Control.new()
 	gap2.custom_minimum_size.y = 40
 	col.add_child(gap2)
 	var quit_b := UI.button("Verlassen", _quit)
 	quit_b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	col.add_child(quit_b)
-	var hint := UI.label("WASD laufen · Maus umsehen · E sprechen · F bauen · Esc Pause · F11 Vollbild", 16, Color(0.9, 0.9, 0.85, 0.8))
+	hint = UI.label("WASD laufen · Maus umsehen · E sprechen · F bauen · Esc Pause · F11 Vollbild", 16, Color(0.9, 0.9, 0.85, 0.8))
 	hint.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	hint.position.y -= 40
 	hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -113,6 +125,7 @@ func _draw() -> void:
 
 
 func _start() -> void:
+	Net.leave()
 	Game.reset()
 	get_tree().change_scene_to_file("res://main.tscn")
 
@@ -122,7 +135,90 @@ func _continue() -> void:
 
 
 func _multiplayer() -> void:
-	mp_note.visible = true
+	mp_box.visible = not mp_box.visible
+	subtitle.visible = not mp_box.visible   # Platz sparen, damit "Verlassen" sichtbar bleibt
+	gap2.visible = not mp_box.visible
+	hint.visible = not mp_box.visible
+
+
+## Mehrspieler: Name, eigenes Spiel hosten (neu oder aus einem Spielstand) oder per IP beitreten.
+func _make_mp_box(col: VBoxContainer) -> void:
+	mp_box = VBoxContainer.new()
+	mp_box.add_theme_constant_override("separation", 8)
+	mp_box.visible = false
+	col.add_child(mp_box)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UI.box(Color(0.1, 0.08, 0.06, 0.9), Color(0.45, 0.35, 0.2)))
+	mp_box.add_child(panel)
+	var inner := VBoxContainer.new()
+	inner.add_theme_constant_override("separation", 10)
+	panel.add_child(inner)
+	var nrow := HBoxContainer.new()
+	nrow.alignment = BoxContainer.ALIGNMENT_CENTER
+	nrow.add_theme_constant_override("separation", 10)
+	nrow.add_child(UI.label("Dein Name:", 20))
+	name_edit = _edit(Net.my_name, 260)
+	nrow.add_child(name_edit)
+	inner.add_child(nrow)
+	# Hosten
+	var hrow := HBoxContainer.new()
+	hrow.alignment = BoxContainer.ALIGNMENT_CENTER
+	hrow.add_theme_constant_override("separation", 10)
+	hrow.add_child(_small(UI.button("Neue Welt hosten", _host.bind(""))))
+	var newest := Game.newest_save()
+	if newest != "":
+		hrow.add_child(_small(UI.button("Letzten Spielstand hosten", _host.bind(newest))))
+	inner.add_child(hrow)
+	var ips: Array = Net.local_ips()
+	if not ips.is_empty():
+		inner.add_child(UI.label("Mitspieler im Heimnetz geben ein: %s" % ", ".join(ips), 16, Color(0.9, 0.85, 0.7)))
+	# Beitreten
+	var jrow := HBoxContainer.new()
+	jrow.alignment = BoxContainer.ALIGNMENT_CENTER
+	jrow.add_theme_constant_override("separation", 10)
+	jrow.add_child(UI.label("Adresse:", 20))
+	ip_edit = _edit(Net.last_ip, 220)
+	ip_edit.text_submitted.connect(func(_t): _join())
+	jrow.add_child(ip_edit)
+	jrow.add_child(_small(UI.button("Beitreten", _join)))
+	inner.add_child(jrow)
+
+
+func _edit(text: String, w: float) -> LineEdit:
+	var e := LineEdit.new()
+	e.text = text
+	e.custom_minimum_size = Vector2(w, 44)
+	e.add_theme_font_size_override("font_size", 20)
+	return e
+
+
+func _small(b: Button) -> Button:
+	b.custom_minimum_size = Vector2(240, 46)
+	b.add_theme_font_size_override("font_size", 20)
+	return b
+
+
+func _take_name() -> void:
+	var n := name_edit.text.strip_edges()
+	Net.my_name = n.left(20) if n != "" else "Spieler"
+
+
+func _host(path: String) -> void:
+	_take_name()
+	if not Net.host():
+		return
+	Game.reset()
+	if path != "":
+		Game.load_path = path
+		Game.load_pending = true
+	get_tree().change_scene_to_file("res://main.tscn")
+
+
+func _join() -> void:
+	_take_name()
+	if ip_edit.text.strip_edges() == "":
+		return
+	Net.join(ip_edit.text)
 
 
 func _toggle_slots() -> void:
@@ -130,6 +226,7 @@ func _toggle_slots() -> void:
 
 
 func _load(path: String) -> void:
+	Net.leave()
 	Game.reset()
 	Game.load_path = path
 	Game.load_pending = true

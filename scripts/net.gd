@@ -1,0 +1,195 @@
+extends Node
+## Mehrspieler (Schritt 1): Einer hostet, die anderen treten per IP bei.
+## Der Host ist der "Chef" der Welt. Wer beitritt, bekommt die Welt als Paket
+## (Seed + Spielstand-Daten) und baut sie daraus selbst nach.
+## Gegner, Wellen und Arbeiter laufen noch nicht gemeinsam (kommt in späteren Schritten).
+
+signal status(text: String)   # für das Menü: "Verbinde ...", Fehler usw.
+
+const PORT := 24565
+const MAX_PLAYERS := 4
+const CFG := "user://net.cfg"
+
+var active := false        # läuft gerade ein Mehrspieler-Spiel?
+var hosting := false
+var my_name := "Spieler"
+var last_ip := "127.0.0.1"
+var names := {}            # Peer-ID -> Name (beim Host alle, beim Mitspieler nur er selbst)
+var leave_reason := ""     # wird im Hauptmenü angezeigt
+var _sync_t := 0.0
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	var cf := ConfigFile.new()
+	if cf.load(CFG) == OK:
+		my_name = cf.get_value("net", "name", my_name)
+		last_ip = cf.get_value("net", "ip", last_ip)
+	multiplayer.peer_connected.connect(_on_peer_connected)
+	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+	multiplayer.connected_to_server.connect(_on_connected)
+	multiplayer.connection_failed.connect(_on_failed)
+	multiplayer.server_disconnected.connect(_on_server_gone)
+
+
+func remember() -> void:
+	var cf := ConfigFile.new()
+	cf.set_value("net", "name", my_name)
+	cf.set_value("net", "ip", last_ip)
+	cf.save(CFG)
+
+
+func is_client() -> bool:
+	return active and not hosting
+
+
+## Spiel für andere öffnen. Danach startet das Menü die Welt ganz normal.
+func host() -> bool:
+	leave()
+	var peer := ENetMultiplayerPeer.new()
+	var err := peer.create_server(PORT, MAX_PLAYERS - 1)
+	if err != OK:
+		status.emit("Hosten geht nicht (Port %d belegt?)" % PORT)
+		return false
+	multiplayer.multiplayer_peer = peer
+	active = true
+	hosting = true
+	names = {1: my_name}
+	remember()
+	return true
+
+
+func join(ip: String) -> void:
+	leave()
+	last_ip = ip.strip_edges()
+	remember()
+	var peer := ENetMultiplayerPeer.new()
+	var err := peer.create_client(last_ip, PORT)
+	if err != OK:
+		status.emit("Verbindung geht nicht: %s" % error_string(err))
+		return
+	multiplayer.multiplayer_peer = peer
+	active = true
+	hosting = false
+	status.emit("Verbinde mit %s ..." % last_ip)
+
+
+func leave() -> void:
+	if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+		multiplayer.multiplayer_peer.close()
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	active = false
+	hosting = false
+	names.clear()
+
+
+## Eigene Adressen im Heimnetz (zum Weitersagen an die Mitspieler).
+func local_ips() -> Array:
+	var out := []
+	for a in IP.get_local_addresses():
+		if a.begins_with("192.168.") or a.begins_with("10.") or (a.begins_with("172.") and a.split(".").size() == 4 and int(a.split(".")[1]) in range(16, 32)):
+			out.append(a)
+	return out
+
+
+func _world() -> Node:
+	var w := get_tree().current_scene
+	if w and not w.has_method("save_data"):   # Tests: Welt steckt unter der Testszene
+		for c in w.get_children():
+			if c.has_method("save_data"):
+				return c
+		return null
+	return w
+
+
+# ---------------------------------------------------------------- Host
+func _on_peer_connected(id: int) -> void:
+	if hosting:
+		_send_world.call_deferred(id)
+
+
+func _send_world(id: int) -> void:
+	var w := _world()
+	if w == null:
+		return
+	var d: Dictionary = w.save_data()
+	var bytes := var_to_bytes(d)
+	var packed := bytes.compress(FileAccess.COMPRESSION_ZSTD)
+	receive_world.rpc_id(id, packed, bytes.size())
+
+
+func _on_peer_disconnected(id: int) -> void:
+	if hosting and names.has(id):
+		Game.notify("%s hat das Spiel verlassen." % names[id])
+		names.erase(id)
+
+
+@rpc("any_peer", "reliable")
+func hello(n: String) -> void:
+	if not hosting:
+		return
+	var id := multiplayer.get_remote_sender_id()
+	names[id] = n.strip_edges().left(20) if n.strip_edges() != "" else "Spieler %d" % names.size()
+	Game.announce("%s ist beigetreten!" % names[id])
+	Sfx.ui("levelup", -6.0)
+
+
+## Tageszeit und Wetter: alle paar Sekunden vom Host an alle.
+func _process(delta: float) -> void:
+	if not (active and hosting):
+		return
+	_sync_t -= delta
+	if _sync_t > 0.0:
+		return
+	_sync_t = 4.0
+	var w := _world()
+	if w and multiplayer.get_peers().size() > 0:
+		sync_time.rpc(w.hour, w.day_count, w.weather, Game.money, Game.waves_done)
+
+
+# ---------------------------------------------------------------- Mitspieler
+func _on_connected() -> void:
+	status.emit("Verbunden – lade die Welt ...")
+	hello.rpc_id(1, my_name)
+
+
+func _on_failed() -> void:
+	leave()
+	status.emit("Keine Verbindung zu %s. Läuft dort ein gehostetes Spiel?" % last_ip)
+
+
+func _on_server_gone() -> void:
+	leave()
+	leave_reason = "Die Verbindung zum Host wurde getrennt."
+	get_tree().paused = false
+	get_tree().change_scene_to_file("res://menu.tscn")
+
+
+@rpc("authority", "reliable")
+func receive_world(packed: PackedByteArray, size: int) -> void:
+	var d = bytes_to_var(packed.decompress(size, FileAccess.COMPRESSION_ZSTD))
+	if not d is Dictionary:
+		status.emit("Die Welt kam beschädigt an.")
+		leave()
+		return
+	Game.reset()
+	Game.load_data = d
+	Game.load_pending = true
+	get_tree().paused = false
+	get_tree().change_scene_to_file("res://main.tscn")
+
+
+@rpc("authority", "unreliable_ordered")
+func sync_time(hour: float, day: int, weather: String, money: int, waves: int) -> void:
+	var w := _world()
+	if w == null:
+		return
+	if absf(w.hour - hour) > 0.05:
+		w.hour = hour
+	w.day_count = day
+	if w.weather != weather:
+		w.set_weather(weather)
+	if Game.money != money:   # Gold gehört allen
+		Game.money = money
+		Game.inventory_changed.emit()
+	Game.waves_done = waves

@@ -218,6 +218,7 @@ var hunger := 100.0   # 100 = satt, 0 = verhungert (kostet Leben)
 var save_path := "user://save.dat"   # Tests nutzen eine eigene Datei
 var load_pending := false   # Hauptmenü "Spiel fortsetzen": die Welt lädt den Spielstand
 var load_path := ""         # welcher Spielstand geladen wird ("" = save_path)
+var load_data := {}         # Mehrspieler: Welt-Paket vom Host (statt aus einer Datei)
 ## Drei Speicherplätze zum Selbstspeichern und einer für das automatische Speichern am Morgen.
 const SAVE_SLOTS := ["user://save.dat", "user://save2.dat", "user://save3.dat"]
 const AUTO_SAVE := "user://autosave.dat"
