@@ -327,12 +327,15 @@ var inv_gear: VBoxContainer
 func _build_player_gear() -> void:
 	for c in inv_gear.get_children():
 		c.queue_free()
-	for slot in ["head", "chest", "legs", "feet"]:
+	for slot in ["head", "chest", "legs", "feet", "ring1", "ring2"]:
 		var id: String = Game.player_gear[slot]
 		var t := Panel.new()
 		t.custom_minimum_size = Vector2(70, 70)
 		t.add_theme_stylebox_override("panel", _style(Color(0.16, 0.14, 0.12) if id != "" else Color(0.1, 0.09, 0.08, 0.8), Color(0.6, 0.5, 0.3) if id != "" else Color(0.3, 0.25, 0.18)))
-		t.tooltip_text = Game.item_name(id) if id != "" else Game.GEAR_NAMES[slot]
+		t.tooltip_text = (Game.item_name(id) + ("\n" + Game.RINGS[id].desc if id in Game.RINGS else "")) if id != "" else Game.GEAR_NAMES[slot]
+		if slot.begins_with("ring"):   # Ringplätze: kleiner, golden umrandet
+			t.custom_minimum_size = Vector2(70, 46)
+			t.add_theme_stylebox_override("panel", _style(Color(0.16, 0.14, 0.12) if id != "" else Color(0.1, 0.09, 0.08, 0.8), Color(0.85, 0.7, 0.3) if id != "" else Color(0.45, 0.38, 0.2)))
 		var sl: String = slot
 		if id != "":
 			var icon := Control.new()
@@ -353,9 +356,9 @@ func _build_player_gear() -> void:
 					return null
 				t.set_drag_preview(_tile(Game.player_gear[sl], 0))
 				return {"id": Game.player_gear[sl], "gear": sl},
-			func(_p, d): return d is Dictionary and d.has("id") and not d.has("gear") and Game.gear_slot(d.id) == sl,
+			func(_p, d): return d is Dictionary and d.has("id") and not d.has("gear") and Game.player_slot_ok(d.id, sl),
 			func(_p, d):
-				Game.equip_player(d.id)
+				Game.equip_player(d.id, sl)
 				_refresh_inventory())
 		t.gui_input.connect(func(ev):
 			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT and ev.shift_pressed:
@@ -1669,13 +1672,13 @@ func _refresh_research() -> void:
 		var head := _label(r.name, 19, info)
 		head.add_theme_color_override("font_color", Color(1, 0.85, 0.5))
 		_label(r.desc, 15, info).modulate.a = 0.85
-		var done := Game.has_research(id)
+		var done := Game.research_known(id)
 		if not done:
 			var cl := _label(Game.research_cost_text(r.cost), 14, info)
 			cl.add_theme_color_override("font_color", Color(0.7, 1, 0.6) if Game.can_pay(r.cost) else Color(1, 0.6, 0.5))
 		var right: Control
 		if done:
-			right = _label("✓ erforscht", 17)
+			right = _label("✓ erforscht" if Game.has_research(id) else "✓ schon bekannt", 17)
 			right.add_theme_color_override("font_color", Color(0.6, 1, 0.6))
 		elif Game.research_active == id:
 			right = _label("forscht ... %d s" % ceili(Game.research_left), 17)
@@ -1839,7 +1842,7 @@ func _tile(id: String, amount: int) -> Panel:
 	t.gui_input.connect(func(ev):
 		# Shift+Linksklick: auf den ersten freien Hotbarplatz
 		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT and ev.shift_pressed:
-			if Game.player_gear.has(Game.gear_slot(id)):   # Rüstung: gleich anlegen
+			if Game.player_gear.has(Game.gear_slot(id)) or id in Game.RINGS:   # Rüstung und Ringe: gleich anlegen
 				Game.equip_player(id)
 				_refresh_inventory()
 			else:
@@ -1911,10 +1914,31 @@ func _draw_wear(c: Control, id: String) -> void:
 	c.draw_rect(Rect2(3, 51, 42 * f, 3), Color(1.0 - f, 0.2 + 0.7 * f, 0.15).lerp(Color(0.9, 0.1, 0.1), 0.0 if f > 0.25 else 0.4))
 
 
+## Ringe: Goldreif (Königsring mit Krone) mit einem Stein in der Farbe seiner Wirkung.
+const RING_GEMS := {"ring_strength": Color(0.85, 0.15, 0.12), "ring_guard": Color(0.3, 0.45, 0.9), "ring_archer": Color(0.2, 0.7, 0.3),
+	"ring_swift": Color(0.6, 0.9, 1.0), "ring_life": Color(1.0, 0.45, 0.6), "ring_stamina": Color(1.0, 0.75, 0.15),
+	"ring_gold": Color(1.0, 0.95, 0.5), "ring_king": Color(0.6, 0.2, 0.85)}
+func _draw_ring(c: Control, id: String) -> void:
+	var band := Color(0.92, 0.74, 0.25) if id != "ring_guard" else Color(0.8, 0.82, 0.86)
+	c.draw_arc(Vector2(24, 30), 13, 0, TAU, 32, band.darkened(0.45), 7)
+	c.draw_arc(Vector2(24, 30), 13, 0, TAU, 32, band, 4)
+	c.draw_arc(Vector2(24, 30), 13, PI * 1.1, PI * 1.5, 8, band.lightened(0.5), 1.5)
+	var gem: Color = RING_GEMS.get(id, Color.WHITE)
+	var g := PackedVector2Array([Vector2(24, 8), Vector2(32, 16), Vector2(24, 24), Vector2(16, 16)])
+	c.draw_colored_polygon(g, gem)
+	c.draw_polyline(g + PackedVector2Array([g[0]]), gem.darkened(0.5), 1.5)
+	c.draw_colored_polygon(PackedVector2Array([Vector2(24, 10), Vector2(28, 14), Vector2(24, 15)]), gem.lightened(0.6))
+	if id == "ring_king":   # kleine Krone über dem Stein
+		c.draw_colored_polygon(PackedVector2Array([Vector2(15, 7), Vector2(17, 1), Vector2(20, 5), Vector2(24, 0), Vector2(28, 5), Vector2(31, 1), Vector2(33, 7)]), Color(1, 0.82, 0.2))
+
+
 func _draw_icon(c: Control, id: String) -> void:
 	var tex := model_icon(id)
 	if tex:
 		c.draw_texture_rect(tex, Rect2(-4, -4, 56, 56), false)
+		return
+	if id.begins_with("ring_"):
+		_draw_ring(c, id)
 		return
 	var col: Color = ICON_COLORS.get(id, Color.GRAY)
 	var dark := col.darkened(0.4)

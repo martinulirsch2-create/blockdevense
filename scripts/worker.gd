@@ -1418,7 +1418,7 @@ func _has_home() -> bool:
 	return home != null and is_instance_valid(home) and home.hp > 0
 
 
-## Freien Schlafplatz in einer Hütte suchen (2 je Hütte).
+## Freie Hütte suchen (eine Hütte = ein Arbeiter).
 func _find_home() -> void:
 	if _has_home():
 		return
@@ -1432,7 +1432,7 @@ func _find_home() -> void:
 		for o in get_tree().get_nodes_in_group("workers"):
 			if o != self and o.get("home") == h:
 				n += 1
-		if n >= 2:
+		if n >= 1:
 			continue
 		var d: float = h.global_position.distance_to(idle_spot)
 		if d < bd:
@@ -1456,7 +1456,7 @@ func _sleep_time() -> bool:
 
 func _bed_spot() -> Vector3:
 	if _has_home():
-		return home.global_position + home.global_transform.basis.z * 0.95
+		return home.global_position + home.global_transform.basis.z * 1.9
 	return idle_spot
 
 

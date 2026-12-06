@@ -9,10 +9,12 @@ extends StaticBody3D
 ##   requires_axe: (optional) erst wenn der Spieler die Axt hat
 ##   requires_waves: (optional) erst wenn so viele Wellen abgewehrt sind
 ##   merchant: (optional) danach kommt der Händler ins Lager
+##   scholar: (optional) danach kommt der Gelehrte ans Feuer
 
 signal died(npc: Node)
 signal all_done(npc: Node)   # letzter Auftrag erledigt
 signal summon_merchant(npc: Node)   # Auftrag mit "merchant": der Händler kommt
+signal summon_scholar(npc: Node)    # Auftrag mit "scholar": der Gelehrte kommt ans Feuer
 
 const AnimUtil := preload("res://scripts/anim_util.gd")
 
@@ -120,6 +122,8 @@ func interact(_player: Node) -> void:
 	talked = false
 	if q.get("merchant", false):
 		summon_merchant.emit(self)
+	if q.get("scholar", false):
+		summon_scholar.emit(self)
 	if stage >= quests.size():
 		all_done.emit(self)
 

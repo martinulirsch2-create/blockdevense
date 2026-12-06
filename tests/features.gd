@@ -96,8 +96,19 @@ func _ready() -> void:
 	await _wait(1.0)
 	print("TEST after boss: music=", Sfx.mood, " kills=", main.kill_count)
 	# Gelehrter und Forschung
+	print("TEST scholar before quest: exists=", main.get_node_or_null("Camp/Gelehrter") != null)
+	var om = main.get_node("Camp/AlterMann")
+	om.stage = 5   # Auftrag nach der zweiten Welle (Kupferbrustpanzer)
+	om.talked = false
+	Game.waves_done = 2
+	Game.add_item("copper_bar", 4)
+	Game.add_item("hide", 4)
+	om.interact(main.player)
+	om.interact(main.player)
+	await _wait(0.5)
 	var sch = main.get_node_or_null("Camp/Gelehrter")
-	print("TEST scholar: exists=", sch != null, " prompt=", sch.get_prompt() if sch else "")
+	print("TEST scholar: exists=", sch != null, " prompt=", sch.get_prompt() if sch else "", " stage=", om.stage)
+	print("TEST research ids=", Game.RESEARCH.keys(), " no_cannon=", not Game.RESEARCH.has("cannon"), " copper_bp_before=", "copper_armor" in Game.blueprints)
 	for k in Game.RESEARCH.tools.cost:
 		if k != "gold":
 			Game.add_item(k, Game.RESEARCH.tools.cost[k])
@@ -110,6 +121,46 @@ func _ready() -> void:
 	Game.research_left = 0.5
 	await _wait(1.5)
 	print("TEST research done tools=", Game.has_research("tools"), " active='", Game.research_active, "' axe_max=", Game.max_wear("axe"))
+	Game.add_money(100)
+	for k in Game.RESEARCH.copper.cost:
+		if k != "gold":
+			Game.add_item(k, Game.RESEARCH.copper.cost[k])
+	hud._do_research("copper")
+	Game.research_left = 0.5
+	await _wait(1.5)
+	print("TEST research copper: done=", Game.has_research("copper"), " copper_bp=", "copper_armor" in Game.blueprints, " boots=", "copper_boots" in Game.blueprints)
+	hud.close_menus()
+	# Burggeschütze: Anzahl je Burg, ein Geschütz schießt auf den Spieler und lässt sich zerstören
+	var per := {}
+	for g in main.castle_guns:
+		var st: String = main.caves[g.castle].get("style", "")
+		per[st] = per.get(st, 0) + 1
+	print("TEST castle guns per style=", per)
+	var tg = main.CastleGunScript.new()
+	tg.kind = "ballista"
+	tg.idx = -1
+	tg.position = main.player.global_position + Vector3(12, 0.5, 0)
+	main.add_child(tg)
+	tg.setup(main.make_visual("ballista"))
+	main.player.hp = 100.0
+	await _wait(5.0)
+	var hp_after: float = main.player.hp
+	var gold0 := Game.money
+	tg.take_damage(1e4)
+	await _wait(0.3)
+	print("TEST castle gun: player_hit=", hp_after < 100.0, " hp=", hp_after, " destroyed=", not is_instance_valid(tg), " gold=", Game.money - gold0)
+	# Ringe: zwei Ringplätze
+	Game.add_item("ring_strength", 1)
+	Game.add_item("ring_swift", 1)
+	Game.add_item("ring_king", 1)
+	Game.equip_player("ring_strength")
+	Game.equip_player("ring_swift")
+	print("TEST rings: slots=", Game.player_gear.ring1, ",", Game.player_gear.ring2, " melee=", Game.ring_bonus("melee"), " speed=", Game.ring_bonus("speed"))
+	Game.equip_player("ring_king", "ring1")
+	print("TEST rings swap: slots=", Game.player_gear.ring1, ",", Game.player_gear.ring2, " back_in_bag=", Game.count("ring_strength"), " armor=", snappedf(Game.player_armor(), 0.01))
+	hud.toggle_inventory()
+	await _wait(0.5)
+	await _shot("rings_inventory")
 	hud.close_menus()
 	# Königsburg und König
 	var royal := -1

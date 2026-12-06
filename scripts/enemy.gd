@@ -912,7 +912,14 @@ func take_damage(amount: float, trap := false) -> void:
 		collision_layer = 0
 		if Net.active and net_id != 0:
 			Net.send("edie", [net_id])
-		Game.add_money(BOUNTY.get(kind, 2))
+		Game.add_money(roundi(BOUNTY.get(kind, 2) * (1.0 + Game.ring_bonus("gold"))))
+		# Ringe erkämpfen: der König trägt den Königsring, Häuptlinge und selten Trolle einen anderen
+		if kind == "king":
+			_drop_ring("ring_king")
+		elif kind == "chief" and not guard:
+			_drop_ring("ring_gold")
+		elif kind == "troll" and randf() < 0.05:
+			_drop_ring(["ring_strength", "ring_guard", "ring_life"].pick_random())
 		if "kill_count" in get_parent():
 			get_parent().kill_count += 1
 		if kind == "chief" and guard:   # Burgherr besiegt: Häuptlingshelm (Baupläne nur von Alten, Jungem und Truhen)
@@ -925,6 +932,12 @@ func take_damage(amount: float, trap := false) -> void:
 			Sfx.ui("levelup", 0.0)
 		killed.emit(self)
 		_death_fx()
+
+
+func _drop_ring(id: String) -> void:
+	Game.add_item(id, 1)
+	Game.announce("%s erbeutet!\n%s – im Inventar (Tab) an einen Ringplatz ziehen" % [Game.item_name(id), Game.RINGS[id].desc])
+	FxLib.burst(get_parent(), global_position + Vector3.UP * 1.5, Color(1, 0.85, 0.3), 30, 4.0, 0.07)
 
 
 ## Umfallen und verschwinden (auch beim Abbild, wenn der Host meldet: gefallen).

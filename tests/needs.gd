@@ -30,13 +30,20 @@ func _ready() -> void:
 	main.place_structure("hut", hc, 1)
 	var hut = main.structures.get(hc)
 	print("TEST hut placed=", hut != null, " cells=", hut.cells if hut else [], " in_group=", hut.is_in_group("huts") if hut else false)
+	var hc2 := Vector3i(-6, main.h_at(-6, 4), 4)
+	main.place_structure("hut", hc2, 1)
+	var hut2 = main.structures.get(hc2)
 	var a = main.spawn_worker("Anna", {}, true)
 	var b = main.spawn_worker("Bodo", {}, true)
 	var c = main.spawn_worker("Carl", {}, true)
 	b.set_job("warrior", true)
 	b.toggle_hold()
 	await _wait(2.0)
-	print("TEST homes a=", a.home == hut, " b=", b.home == hut, " c=", c.home != null)
+	print("TEST homes a=", a.home != null, " b=", b.home != null, " different=", a.home != b.home, " c=", c.home != null, " (eine Hütte je Arbeiter)")
+	if a.home != hut:   # Rest des Tests: Anna wohnt in "hut", Bodo in "hut2"
+		var t0 = hut
+		hut = hut2
+		hut2 = t0
 	# Durst: Arbeiter geht zum Brunnen
 	a.thirst = 20.0
 	a.water_q = 0.7
@@ -52,7 +59,7 @@ func _ready() -> void:
 	while b.sleeping == 0 and t < 40.0:
 		await _wait(0.5)
 		t += 0.5
-	print("TEST noon: warrior_sleeping=", b.sleeping, " worker_sleeping=", a.sleeping, " zzz=", hut.get_node("Zzz").visible, " took=", t)
+	print("TEST noon: warrior_sleeping=", b.sleeping, " worker_sleeping=", a.sleeping, " zzz=", hut2.get_node("Zzz").visible, " took=", t)
 	print("TEST hut prompt: ", hut.get_prompt())
 	# Nacht: Arbeiter schlafen, Krieger wach
 	main.hour = 22.0

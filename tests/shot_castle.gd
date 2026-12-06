@@ -33,6 +33,17 @@ func _ready() -> void:
 			cam.look_at(cc + Vector3.UP * 4.0)
 			await get_tree().create_timer(1.0).timeout
 			get_viewport().get_texture().get_image().save_png(dir + "/castle_%d_%d.png" % [i, a])
+	# Nahbild: Geschütze auf den Türmen der Königsburg
+	var shown := 0
+	for g in main.castle_guns:
+		if is_instance_valid(g) and main.caves[g.castle].get("style", "") == "royal" and g.kind in ["cannon", "catapult"] and shown < 2:
+			var c: Dictionary = main.caves[g.castle]
+			var out: Vector3 = (g.global_position - Vector3(c.center.x, g.global_position.y, c.center.y)).normalized()
+			cam.global_position = g.global_position + out * 7.0 + Vector3.UP * 3.0 + out.cross(Vector3.UP) * 3.0
+			cam.look_at(g.global_position + Vector3.UP * 0.5)
+			await get_tree().create_timer(1.0).timeout
+			get_viewport().get_texture().get_image().save_png(dir + "/castle_gun_%d.png" % shown)
+			shown += 1
 	for i in main.camps.size():
 		var c: Dictionary = main.camps[i]
 		var cc := Vector3(c.center.x, c.h, c.center.y)

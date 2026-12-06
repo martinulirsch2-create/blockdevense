@@ -19,6 +19,8 @@ const HudScript := preload("res://scripts/hud.gd")
 const PickupScript := preload("res://scripts/pickup.gd")
 const NpcScript := preload("res://scripts/npc.gd")
 const ScholarScript := preload("res://scripts/scholar.gd")
+const CastleGunScript := preload("res://scripts/castle_gun.gd")
+var castle_guns: Array = []   # Verteidigungsgeschütze der Burgen (Reihenfolge gleich bei allen Spielern)
 const TreeScript := preload("res://scripts/tree.gd")
 const EnemyScript := preload("res://scripts/enemy.gd")
 const StructureScript := preload("res://scripts/structure.gd")
@@ -36,9 +38,9 @@ var kill_count := 0           # Statistik: besiegte Gegner (alle zusammen)
 ## und es gibt eine Belohnung. Stufen gehen nie verloren.
 const CAMP_LEVELS := [
 	{"name": "Lager"},
-	{"name": "Siedlung", "need": {"hut": 2, "well": 1, "workers": 3}, "gold": 50},
-	{"name": "Dorf", "need": {"hut": 4, "storage": 1, "food_storage": 1, "oven": 1, "workers": 6, "mood": 60}, "gold": 120},
-	{"name": "Burgdorf", "need": {"hut": 6, "workbench": 1, "watchtower": 1, "workers": 9, "mood": 70}, "gold": 250},
+	{"name": "Siedlung", "need": {"hut": 3, "well": 1, "workers": 3}, "gold": 50},
+	{"name": "Dorf", "need": {"hut": 6, "storage": 1, "food_storage": 1, "oven": 1, "workers": 6, "mood": 60}, "gold": 120},
+	{"name": "Burgdorf", "need": {"hut": 9, "workbench": 1, "watchtower": 1, "workers": 9, "mood": 70}, "gold": 250},
 ]
 const CAMP_NEED_NAMES := {"hut": "Hütten", "well": "Brunnen", "workers": "Arbeiter", "storage": "Werkstofflager",
 	"food_storage": "Lebensmittellager", "oven": "Ofen", "workbench": "Werkbank", "watchtower": "Wachturm", "mood": "Ø Zufriedenheit %"}
@@ -210,8 +212,9 @@ const OLD_MAN_QUESTS := [
 		"intro": "Ihr habt zwei Nächte überlebt – nicht schlecht. Aber eure Haut ist dünn. Schmelze mir 4 Kupferbarren und bring 4 Felle, dann fertige ich dir einen Brustpanzer.",
 		"need": {"copper_bar": 4, "hide": 4},
 		"reward": {"item": "copper_armor", "gold": 40},
-		"thanks": "Kupfer auf Leder genietet – trag ihn, er fängt manchen Keulenschlag ab.",
+		"thanks": "Kupfer auf Leder genietet – trag ihn, er fängt manchen Keulenschlag ab. Und hör: Ich habe nach einem alten Freund geschickt, einem Gelehrten. Er kann vieles erforschen, was selbst ich nicht weiß.",
 		"requires_waves": 2,
+		"scholar": true,
 	},
 	{
 		"intro": "Holzpalisaden brennen, Steine nicht. Bring mir 30 Stein und 6 Eisen, und ich zeige dir einen Turm, aus dem Armbrüste die Orks auf Abstand halten.",
@@ -224,7 +227,7 @@ const OLD_MAN_QUESTS := [
 		"intro": "Mein Großvater erzählte von schwarzem Pech, das weit draußen aus der Erde quillt – fast am Rand der Welt. Schöpfe mir 6 Pech an einer Pechquelle, dann lehre ich dich das alte Burgwissen.",
 		"need": {"pitch": 6},
 		"reward": {"blueprint": "pitch_nose"},
-		"thanks": "Heißes Pech von der Mauer – das hat schon ganze Heere aufgehalten! Und tauch deine Pfeile hinein: Brandpfeile setzen Gegner in Flammen.",
+		"thanks": "Heißes Pech von der Mauer – das hat schon ganze Heere aufgehalten! Wie man Brandpfeile macht, weiß der Gelehrte.",
 		"requires_waves": 3,
 	},
 	{
@@ -714,6 +717,14 @@ func net_apply(kind: String, a: Array) -> void:
 			EnemyScript.slam_fx(a[0])
 		"rstart":
 			start_research(a[0], true)
+		"scholar":
+			spawn_scholar(true)
+		"cgun_hp":
+			if a[0] >= 0 and a[0] < castle_guns.size() and is_instance_valid(castle_guns[a[0]]):
+				var g = castle_guns[a[0]]
+				g.hp = minf(g.hp, a[1])
+				if g.hp <= 0:
+					g.destroyed(false)
 		"fb":
 			var fb := Area3D.new()
 			fb.set_script(preload("res://scripts/fireball.gd"))
@@ -805,6 +816,12 @@ func save_data() -> Dictionary:
 	d.mines = mines.map(func(m): return m.discovered)
 	d.mines_cleared = mines.map(func(m): return m.get("cleared", false))
 	d.pitch_found = pitch_spots.map(func(ps): return ps.found)
+	d.scholar = has_node("Camp/Gelehrter")
+	var gd := []
+	for i in castle_guns.size():
+		if not is_instance_valid(castle_guns[i]) or castle_guns[i].hp <= 0:
+			gd.append(i)
+	d.guns_down = gd
 	var npcs := {}
 	for n in get_tree().get_nodes_in_group("inhabitants"):
 		npcs[n.npc_name] = {"stage": n.stage, "talked": n.talked, "hp": n.hp}
@@ -915,7 +932,12 @@ func _load_rest_inner(d: Dictionary) -> void:
 		_win_castle(cw.i, cw.pos)
 		if cw.i < caves.size() and caves[cw.i].get("style", "") == "royal":
 			royal_done = true
+	for i in d.get("guns_down", []):
+		if i < castle_guns.size() and is_instance_valid(castle_guns[i]):
+			castle_guns[i].queue_free()
 	var npcs: Dictionary = d.get("npcs", {})
+	if d.get("scholar", npcs.has("Gelehrter")):
+		spawn_scholar(true)
 	for n in get_tree().get_nodes_in_group("inhabitants"):
 		if npcs.has(n.npc_name):
 			n.stage = npcs[n.npc_name].stage
@@ -1005,7 +1027,7 @@ func _plan_ruins() -> void:
 	ruins = [
 		{"r": rng.randf_range(75, 95), "blueprint": "torch", "loot": {"wood": 6, "stone": 4, "stick": 4}, "guards": ["skeleton", "skeleton", "rat", "rat", "orc"]},
 		{"r": rng.randf_range(105, 125), "blueprint": "spikes", "loot": {"stone": 8, "iron": 2}, "guards": ["cultist", "cultist", "orc_archer", "skeleton", "orc", "spider", "wolf"]},
-		{"r": rng.randf_range(140, 165), "blueprint": "stone_block", "loot": {"stone": 12, "iron": 4}, "guards": ["dwarf", "cultist", "skeleton", "wraith", "dwarf", "wraith", "troll"]},
+		{"r": rng.randf_range(140, 165), "blueprint": "stone_block", "loot": {"stone": 12, "iron": 4, "ring_life": 1}, "guards": ["dwarf", "cultist", "skeleton", "wraith", "dwarf", "wraith", "troll"]},
 	]
 	var a0 := rng.randf() * TAU
 	var order := [0, 1, 2]
@@ -1017,9 +1039,9 @@ func _plan_ruins() -> void:
 	# Höhlen: weit draußen, mit Abstand zu den Ruinen
 	# Burgen: Schatztruhe mit zwei Bauplänen, dazu eine Vorratstruhe
 	var cave_loot := [
-		{"blueprint": "ballista,crossbow_tower", "loot": {"iron": 10, "gold": 90, "stone": 30}, "supply": {"wood": 25, "stone": 25, "arrow": 20, "bread": 4}},
-		{"blueprint": "armor,catapult", "loot": {"iron": 14, "gold": 140, "copper_bar": 6}, "supply": {"wood": 30, "stone": 30, "arrow": 25, "cooked_meat": 5}},
-		{"blueprint": "iron_sword", "loot": {"iron": 20, "gold": 220, "stone": 40}, "supply": {"wood": 35, "stone": 35, "fire_arrow": 15, "cooked_meat": 6}},
+		{"blueprint": "ballista,crossbow_tower", "loot": {"iron": 10, "gold": 90, "stone": 30, "ring_strength": 1}, "supply": {"wood": 25, "stone": 25, "arrow": 20, "bread": 4}},
+		{"blueprint": "armor,catapult", "loot": {"iron": 14, "gold": 140, "copper_bar": 6, "ring_guard": 1}, "supply": {"wood": 30, "stone": 30, "arrow": 25, "cooked_meat": 5}},
+		{"blueprint": "iron_sword", "loot": {"iron": 20, "gold": 220, "stone": 40, "ring_archer": 1}, "supply": {"wood": 35, "stone": 35, "fire_arrow": 15, "cooked_meat": 6}},
 	]
 	for c in cave_loot:
 		var spot := _free_spot(100.0, 172.0, 40.0)
@@ -1046,11 +1068,11 @@ func _plan_ruins() -> void:
 	var camp_plan := [
 		{"ring": Vector2(60.0, 90.0), "blueprint": "archer_tower", "loot": {"wood": 20, "arrow": 15, "gold": 30, "cooked_meat": 4},
 			"guards": ["orc", "orc", "orc", "orc_archer", "wolf", "wolf", "rat", "rat"]},
-		{"ring": Vector2(85.0, 125.0), "blueprint": "iron_axe", "loot": {"iron": 6, "wood": 20, "gold": 50},
+		{"ring": Vector2(85.0, 125.0), "blueprint": "iron_axe", "loot": {"iron": 6, "wood": 20, "gold": 50, "ring_stamina": 1},
 			"guards": ["orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "cultist"]},
 		{"ring": Vector2(115.0, 155.0), "blueprint": "iron_pickaxe", "loot": {"iron": 8, "stone": 20, "gold": 70},
 			"guards": ["orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "dwarf", "cultist", "troll"]},
-		{"ring": Vector2(140.0, 175.0), "blueprint": "fire_arrows", "loot": {"pitch": 4, "fire_arrow": 10, "iron": 8, "gold": 90},
+		{"ring": Vector2(140.0, 175.0), "blueprint": "fire_arrows", "loot": {"pitch": 4, "fire_arrow": 10, "iron": 8, "gold": 90, "ring_swift": 1},
 			"guards": ["orc", "orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "orc_archer", "wolf", "wolf", "wolf", "cultist", "troll", "troll"]},
 	]
 	for c in camp_plan:
@@ -3195,6 +3217,39 @@ func _make_caves() -> void:
 					_guard_at("cultist", wpos.call(sx * INNER, WH + 6.3, sz * INNER), true)
 		for p in [Vector2(-2, kcz - 2), Vector2(2, kcz + 2)]:
 			_guard_at("cultist" if tier > 0 else "orc_archer", wpos.call(p.x, KT + 0.3, p.y), true)
+		# Verteidigungsgeschütze auf Türmen und Mauern (je größer die Burg, desto mehr)
+		var guns := []   # [x, y, z, Art] lokal
+		var style_id: String = cave.get("style", "stone")
+		for sx in [-1, 1]:
+			for sz in [-1, 1]:
+				var corner_kind := "ballista"
+				if style_id == "keep" and sz < 0:
+					continue
+				if (style_id == "fortress" and sz > 0) or royal:
+					corner_kind = "cannon"
+				guns.append([sx * (R - 1), st.corner[1], sz * (R - 1), corner_kind])
+				if royal:
+					guns.append([sx * (INNER - 1), WH + 6, sz * (INNER - 1), "ballista"])
+					guns.append([sx * KH, KT + st.turrets, kcz + sz * KH, "cannon"])
+		if st.mid and style_id in ["fortress", "royal"]:
+			for p in [Vector2i(-R, 0), Vector2i(R, 0), Vector2i(0, -R)]:
+				guns.append([p.x, WH + 3, p.y, "catapult"])
+		if royal:
+			guns.append([-3, WH + 2, R, "ballista"])
+			guns.append([3, WH + 2, R, "ballista"])
+		for g in guns:
+			var gun := StaticBody3D.new()
+			gun.set_script(CastleGunScript)
+			gun.kind = g[3]
+			gun.castle = ci
+			gun.idx = castle_guns.size()
+			gun.position = wpos.call(float(g[0]), float(g[1]), float(g[2]))
+			var out: Vector3 = gun.position - wpos.call(0.0, float(g[1]), 0.0)
+			gun.rotation.y = atan2(-out.x, -out.z) if out.length() > 0.1 else 0.0
+			add_child(gun)
+			gun.setup(make_visual(g[3]))
+			far_cull(gun, 140.0)
+			castle_guns.append(gun)
 		# Halle des Bergfrieds: der Letzte ist der Burgherr (bei der Königsburg der König)
 		var hall: Array = ROYAL_HALL if royal else CASTLE_HALL[tier]
 		var span := float(KH - 1)
@@ -3635,8 +3690,7 @@ func _make_camp() -> void:
 	old_man.summon_merchant.connect(func(_n): _spawn_merchant())
 	var boy = _make_npc(camp, "Junge", "res://assets/models/boy.glb", 1.05, Vector3(2.2, 0, -1.0), Vector3(0.6, 1.5, 0.6), 1.75)
 	boy.quests = BOY_QUESTS
-	var scholar = _make_npc(camp, "Gelehrter", "res://assets/models/old_man.glb", 1.15, Vector3(-2.2, 0, -1.0), Vector3(0.9, 1.4, 0.9), 1.75, ScholarScript)
-	_scholar_look(scholar)
+	old_man.summon_scholar.connect(func(_n): spawn_scholar())
 	boy.done_text = "Mehr Aufgaben habe ich gerade nicht. Pass auf uns auf!"
 
 
@@ -3719,6 +3773,9 @@ func _win_castle(ci: int, pos: Vector3) -> void:
 	for e in get_tree().get_nodes_in_group("enemies"):
 		if e.hp > 0 and Vector2(e.global_position.x, e.global_position.z).distance_to(c) < 26.0:
 			e.queue_free()
+	for g in castle_guns:   # erobert: die Geschütze schweigen
+		if is_instance_valid(g) and g.castle == ci:
+			g.queue_free()
 	var t := StaticBody3D.new()
 	t.name = "Rohstoffhaendler%d" % ci
 	t.set_script(TraderScript)
@@ -3808,6 +3865,21 @@ func _make_npc(parent: Node3D, npc_name: String, scene: String, model_scale: flo
 	return npc
 
 
+## Der Gelehrte zieht ans Lagerfeuer (nach dem Auftrag des alten Mannes nach der zweiten Welle).
+func spawn_scholar(quiet := false) -> void:
+	var camp := get_node_or_null("Camp")
+	if camp == null or camp.has_node("Gelehrter"):
+		return
+	var scholar = _make_npc(camp, "Gelehrter", "res://assets/models/old_man.glb", 1.15, Vector3(-2.2, 0, -1.0), Vector3(0.9, 1.4, 0.9), 1.75, ScholarScript)
+	_scholar_look(scholar)
+	net_send("scholar", [])
+	if quiet:
+		return
+	preload("res://scripts/fx.gd").burst(self, scholar.global_position + Vector3.UP, Color(0.5, 0.6, 1.0), 40, 3.0, 0.08)
+	Game.announce("Ein Gelehrter ist ans Lagerfeuer gekommen!
+Bring ihm Rohstoffe, dann erforscht er Neues für euch.")
+
+
 ## Gelehrter: blaue Robe, spitzer Hut, Buch unterm Arm.
 func _scholar_look(npc: Node3D) -> void:
 	for mi in npc.find_children("*", "MeshInstance3D", true, false):
@@ -3852,6 +3924,9 @@ func _research_tick(delta: float) -> void:
 
 
 func finish_research(id: String) -> void:
+	if not Game.RESEARCH.has(id):   # alter Spielstand mit einer Forschung, die es nicht mehr gibt
+		Game.research_active = ""
+		return
 	if Game.research.has(id):
 		return
 	Game.research[id] = true
@@ -3859,8 +3934,8 @@ func finish_research(id: String) -> void:
 		Game.research_active = ""
 		Game.research_left = 0.0
 	var r: Dictionary = Game.RESEARCH[id]
-	if r.has("blueprint"):
-		Game.unlock_blueprint(r.blueprint)
+	for bp in r.get("blueprint", []):
+		Game.unlock_blueprint(bp)
 	if id == "scouting":
 		_reveal_map()
 	Game.announce("Erforscht: %s\n%s" % [r.name, r.desc])
@@ -3929,8 +4004,14 @@ func _cells_for(id: String, cell: Vector3i) -> Array[Vector3i]:
 	elif id in ["crossbow_tower", "archer_tower", "watchtower"]:
 		cells.append(cell + Vector3i.UP)
 		cells.append(cell + Vector3i.UP * 2)
-	elif id in ["rampart", "hut"]:
+	elif id == "rampart":
 		cells.append(cell + Vector3i.UP)
+	elif id == "hut":   # 2x2 Felder, 3 hoch
+		cells.clear()
+		for y in 3:
+			for dx in 2:
+				for dz in 2:
+					cells.append(cell + Vector3i(dx, y, dz))
 	elif id in ["storage", "ammo_depot"]:
 		cells.append(cell + Vector3i(1, 0, 0))
 		cells.append(cell + Vector3i(0, 0, 1))
@@ -4033,6 +4114,8 @@ const PLOTS := {
 	"oven": {"cell": Vector2i(5, -2), "size": 1, "label": "Ofen"},
 	"well": {"cell": Vector2i(-1, -7), "size": 1, "label": "Brunnen"},
 }
+## Frei baubare Bauwerke, die mehr als ein Feld groß sind (Kantenlänge).
+const BIG := {"hut": 2}
 var plot_labels: Array = []
 var plot_markers := {}
 
@@ -4049,7 +4132,7 @@ func plot_built(id: String) -> bool:
 
 ## Mitte eines Bauwerks auf dieser Zelle (2x2-Bauwerke liegen auf der Kreuzung ihrer vier Zellen).
 func structure_center(id: String, cell: Vector3i) -> Vector3:
-	var size: int = PLOTS[id].size if id in PLOTS else 1
+	var size: int = PLOTS[id].size if id in PLOTS else BIG.get(id, 1)
 	return Vector3(cell) + Vector3(size / 2.0, 0, size / 2.0)
 
 
@@ -4597,27 +4680,30 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			root.add_child(_part_box(Vector3(0.1, 1.2, 0.1), col.darkened(0.5), Vector3(0, 0.6, 0)))
 			root.add_child(_part_box(Vector3(0.16, 0.16, 0.16), Color(1, 0.7, 0.2), Vector3(0, 1.25, 0)))
 		"hut":
-			# kleine Holzhütte: Bretterwände, Satteldach, Tür vorne (+z), Fensterchen
-			root.add_child(_part_box(Vector3(0.96, 0.08, 0.96), col.darkened(0.35), Vector3(0, 0.04, 0)))
+			# Holzhütte (2x2 Felder, für einen Arbeiter): Bretterwände, Satteldach, Tür vorne (+z), Fensterchen
+			var hut_n := Node3D.new()
+			hut_n.scale = Vector3(2, 2, 2)
+			root.add_child(hut_n)
+			hut_n.add_child(_part_box(Vector3(0.96, 0.08, 0.96), col.darkened(0.35), Vector3(0, 0.04, 0)))
 			for i in 4:
-				root.add_child(_part_box(Vector3(0.92, 0.28, 0.9), col.darkened(0.08 * (i % 2)), Vector3(0, 0.22 + i * 0.28, 0)))
+				hut_n.add_child(_part_box(Vector3(0.92, 0.28, 0.9), col.darkened(0.08 * (i % 2)), Vector3(0, 0.22 + i * 0.28, 0)))
 			for cx in [-0.45, 0.45]:
 				for cz in [-0.44, 0.44]:
-					root.add_child(_part_box(Vector3(0.1, 1.2, 0.1), col.darkened(0.4), Vector3(cx, 0.6, cz)))
+					hut_n.add_child(_part_box(Vector3(0.1, 1.2, 0.1), col.darkened(0.4), Vector3(cx, 0.6, cz)))
 			var roof_col := Color(0.42, 0.24, 0.14)
 			for sx in [-1.0, 1.0]:
 				var r := _part_box(Vector3(0.72, 0.07, 1.12), roof_col.darkened(0.08 if sx > 0 else 0.0), Vector3(sx * 0.27, 1.42, 0))
 				r.rotation.z = -sx * 0.68
-				root.add_child(r)
+				hut_n.add_child(r)
 			for gz in [-0.44, 0.44]:   # Giebel
 				var g := _part_box(Vector3(0.62, 0.62, 0.06), col.darkened(0.15), Vector3(0, 1.2, gz))
 				g.rotation.z = PI / 4
 				g.scale = Vector3(1, 1, 1)
-				root.add_child(g)
-			root.add_child(_part_box(Vector3(0.36, 0.72, 0.04), col.darkened(0.55), Vector3(0, 0.44, 0.47)))   # Tür
-			root.add_child(_part_box(Vector3(0.05, 0.05, 0.03), Color(0.75, 0.65, 0.3), Vector3(0.12, 0.44, 0.5)))
-			root.add_child(_part_box(Vector3(0.04, 0.24, 0.24), Color(0.95, 0.8, 0.45), Vector3(0.47, 0.75, 0)))   # Fenster
-			root.add_child(_part_box(Vector3(0.12, 0.5, 0.12), Color(0.45, 0.45, 0.47), Vector3(0.25, 1.55, -0.25)))   # Schornstein
+				hut_n.add_child(g)
+			hut_n.add_child(_part_box(Vector3(0.36, 0.72, 0.04), col.darkened(0.55), Vector3(0, 0.44, 0.47)))   # Tür
+			hut_n.add_child(_part_box(Vector3(0.05, 0.05, 0.03), Color(0.75, 0.65, 0.3), Vector3(0.12, 0.44, 0.5)))
+			hut_n.add_child(_part_box(Vector3(0.04, 0.24, 0.24), Color(0.95, 0.8, 0.45), Vector3(0.47, 0.75, 0)))   # Fenster
+			hut_n.add_child(_part_box(Vector3(0.12, 0.5, 0.12), Color(0.45, 0.45, 0.47), Vector3(0.25, 1.55, -0.25)))   # Schornstein
 	if ghost:
 		for c in root.find_children("*", "MeshInstance3D", true, false):
 			var m := StandardMaterial3D.new()
@@ -4668,7 +4754,7 @@ func _part_mat(mi: MeshInstance3D, col: Color) -> void:
 ## rot: Drehung in 90°-Schritten (R-Taste), -1 = automatisch quer zum Spieler.
 func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 	if id == "hut" and rot < 0 and player:   # Tür zeigt zum Bauenden
-		var dh: Vector3 = player.global_position - (Vector3(cell) + Vector3(0.5, 0, 0.5))
+		var dh: Vector3 = player.global_position - structure_center(id, cell)
 		rot = posmod(roundi(atan2(dh.x, dh.z) / (PI / 2)), 4)
 	net_send("place", [id, cell, rot])
 	var bp: Dictionary = Game.BLUEPRINTS[id]
@@ -4721,7 +4807,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		"oven":
 			box.size = Vector3(1, 1.3, 1)
 		"hut":
-			box.size = Vector3(0.96, 1.6, 0.96)
+			box.size = Vector3(1.92, 3.2, 1.92)
 		"ladder":
 			box.size = Vector3(0.9, 1.0, 0.25)
 			s.collision_layer = 2   # man geht hindurch; klettern übernimmt der Spieler selbst
@@ -4777,7 +4863,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		zz.pixel_size = 0.004
 		zz.outline_size = 10
 		zz.modulate = Color(0.75, 0.85, 1.0)
-		zz.position.y = 2.1
+		zz.position.y = 4.0
 		zz.visible = false
 		s.add_child(zz)
 		# Lagerleben: Rauch aus dem Schornstein und Licht im Fenster, wenn jemand zu Hause ist
@@ -4785,7 +4871,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		smoke.name = "Smoke"
 		smoke.amount = 10
 		smoke.lifetime = 3.5
-		smoke.position = Vector3(0.25, 1.85, -0.25)
+		smoke.position = Vector3(0.5, 3.7, -0.5)
 		smoke.direction = Vector3.UP
 		smoke.spread = 12.0
 		smoke.gravity = Vector3(0.15, 0.25, 0)
@@ -4813,7 +4899,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		win.light_color = Color(1, 0.7, 0.35)
 		win.light_energy = 0.9
 		win.omni_range = 3.0
-		win.position = Vector3(0.7, 0.75, 0)
+		win.position = Vector3(1.4, 1.5, 0)
 		win.visible = false
 		s.add_child(win)
 	if id == "pitch_nose":

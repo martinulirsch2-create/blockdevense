@@ -119,7 +119,7 @@ func _on_body(b: Node) -> void:
 		FxLib.burst(self, global_position, color, 10, 3.0, 0.06)
 		queue_free()
 		return
-	if b.is_in_group("enemies") and not hit_enemies:
+	if (b.is_in_group("enemies") or b.is_in_group("foe_guns")) and not hit_enemies:
 		return
 	if hit_enemies and b.is_in_group("player"):
 		return
@@ -136,7 +136,7 @@ func _on_body(b: Node) -> void:
 			Sfx.play("magic_hit", global_position, -4.0, 0.1, 0.1)
 		else:
 			Sfx.play("arrow_hit", global_position, -4.0, 0.1, 0.05)
-		if not hit_enemies or n.is_in_group("enemies") or n.is_in_group("animals"):   # Pfeile verletzen nur Gegner (und Wild)
+		if not hit_enemies or n.is_in_group("enemies") or n.is_in_group("animals") or n.is_in_group("foe_guns"):   # Pfeile verletzen nur Gegner (und Wild)
 			if n.is_in_group("player"):
 				n.take_damage(damage, global_position - velocity)
 			elif n.is_in_group("enemies") and _is_headshot(n):
@@ -161,10 +161,15 @@ func _is_headshot(e: Node) -> bool:
 ## Einschlag mit Flächenschaden: alle Gegner im Radius, nach außen schwächer.
 func _explode() -> void:
 	Sfx.play("explosion", global_position, 0.0, 0.1, 0.05)
-	for e in get_tree().get_nodes_in_group("enemies"):
+	# eigene Geschütze treffen Gegner (und Burggeschütze), die der Burgen treffen Spieler
+	var victims: Array = get_tree().get_nodes_in_group("enemies") + get_tree().get_nodes_in_group("foe_guns") if hit_enemies else get_tree().get_nodes_in_group("player")
+	for e in victims:
 		var d: float = e.global_position.distance_to(global_position)
-		if d < splash + 0.8 and e.hp > 0:
-			e.take_damage(damage * clampf(1.2 - d / (splash + 0.8), 0.35, 1.0))
+		if d < splash + 0.8 and e.get("hp") != null and e.hp > 0:
+			if e.is_in_group("player"):
+				e.take_damage(damage * clampf(1.2 - d / (splash + 0.8), 0.35, 1.0), global_position)
+			else:
+				e.take_damage(damage * clampf(1.2 - d / (splash + 0.8), 0.35, 1.0))
 	FxLib.burst(self, global_position, Color(0.55, 0.45, 0.3), 30, 5.0, 0.12)
 	FxLib.burst(self, global_position + Vector3.UP * 0.3, Color(1, 0.7, 0.3), 16, 3.5, 0.08)
 	var pl := get_tree().get_first_node_in_group("player")

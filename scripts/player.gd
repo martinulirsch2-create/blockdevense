@@ -443,7 +443,7 @@ func _attack() -> void:
 				Game.use_tool(item)
 	else:
 		Sfx.play("hit", ray.get_collision_point(), -2.0)
-		n.take_damage(DAMAGE.get(item, 5.0) * (1.0 + Game.skill_frac("combat")))
+		n.take_damage(DAMAGE.get(item, 5.0) * (1.0 + Game.skill_frac("combat")) * (1.0 + Game.ring_bonus("melee")))
 		Game.add_xp("combat", 1.0)
 		Game.use_tool(item)
 		shake = maxf(shake, 0.08)
@@ -641,7 +641,7 @@ func _release_bow() -> void:
 	p.set_script(preload("res://scripts/projectile.gd"))
 	p.hit_enemies = true
 	get_tree().current_scene.add_child(p)
-	var dmg := ARROW_DAMAGE * pow(f, 1.5) * (1.0 + 0.8 * skill)
+	var dmg := ARROW_DAMAGE * pow(f, 1.5) * (1.0 + 0.8 * skill) * (1.0 + Game.ring_bonus("bow"))
 	p.setup(from, from + fwd * 50.0, 14.0 + 28.0 * f, dmg, Color(0.6, 0.45, 0.25), 0.06, false)
 	p.fall = 9.0   # Pfeile fliegen im Bogen
 	if fire:
@@ -769,7 +769,7 @@ func _update_ghost() -> void:
 		return
 	var p := ray.get_collision_point() + ray.get_collision_normal() * 0.5
 	ghost_cell = Vector3i(floori(p.x), floori(p.y), floori(p.z))
-	ghost.position = Vector3(ghost_cell) + Vector3(0.5, 0, 0.5)
+	ghost.position = world.structure_center(ghost_id, ghost_cell)
 	ghost.rotation.y = build_rot * PI / 2
 	if ghost_id in world.PLOTS:
 		# Lager und Werkstätten: schnappen auf ihren festen Platz, wenn man in die Nähe zielt
@@ -1013,7 +1013,7 @@ func _physics_process(delta: float) -> void:
 		if stamina <= 0:
 			exhausted = true
 	_regen_stamina(delta)
-	var speed := SPRINT if sprinting else SPEED
+	var speed := (SPRINT if sprinting else SPEED) * (1.0 + Game.ring_bonus("speed"))
 	if world and global_position.y + 0.3 < world.water_level(global_position.x, global_position.z):
 		speed *= 0.55   # im Wasser waten
 	if tar_slow > 0.0:
@@ -1032,7 +1032,7 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 	_hunger_thirst(delta, sprinting)
 	if hp < 100 and Game.hunger > 30.0 and Game.thirst > 30.0:
-		hp = minf(100, hp + delta / 60.0 * (2.0 if Game.has_research("medicine") else 1.0))   # 1 Leben pro Minute (nur satt und getrunken)
+		hp = minf(100, hp + delta / 60.0 * (2.0 if Game.has_research("medicine") else 1.0) * (1.0 + Game.ring_bonus("regen")))   # 1 Leben pro Minute (nur satt und getrunken)
 		Game.set_player_hp(hp)
 	_update_fishing(delta)
 	_update_ghost()
@@ -1154,6 +1154,7 @@ func _update_fishing(delta: float) -> void:
 
 
 func _use_stamina(amount: float) -> void:
+	amount *= 1.0 - Game.ring_bonus("stamina")
 	stamina = maxf(0.0, stamina - amount)
 	if stamina <= 0.0:
 		exhausted = true   # leer: kein Sprint und nur noch schwache Sprünge bis 25

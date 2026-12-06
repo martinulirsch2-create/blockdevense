@@ -62,7 +62,44 @@ const ITEM_NAMES := {
 	"pitch": "Pech",
 	"bucket": "Eimer",
 	"fire_arrow": "Brandpfeile",
+	"ring_strength": "Kraftring",
+	"ring_guard": "Schutzring",
+	"ring_archer": "Schützenring",
+	"ring_swift": "Windring",
+	"ring_life": "Lebensring",
+	"ring_stamina": "Ausdauerring",
+	"ring_gold": "Goldring",
+	"ring_king": "Königsring",
 }
+## Ringe: findet man in Truhen oder erkämpft sie (Bosse, selten Trolle). Zwei Ringplätze beim Spieler.
+## melee/bow: mehr Schaden, armor: Schutz, speed: Lauftempo, regen: schneller heilen,
+## stamina: weniger Ausdauer verbrauchen, gold: mehr Gold für besiegte Gegner (alles Anteile, 0.2 = 20 %)
+const RINGS := {
+	"ring_strength": {"desc": "+25 % Nahkampfschaden", "melee": 0.25},
+	"ring_guard": {"desc": "+8 % Schutz", "armor": 0.08},
+	"ring_archer": {"desc": "+25 % Bogenschaden", "bow": 0.25},
+	"ring_swift": {"desc": "+12 % Lauftempo", "speed": 0.12},
+	"ring_life": {"desc": "heilt doppelt so schnell", "regen": 1.0},
+	"ring_stamina": {"desc": "-35 % Ausdauerverbrauch", "stamina": 0.35},
+	"ring_gold": {"desc": "+50 % Gold von Gegnern", "gold": 0.5},
+	"ring_king": {"desc": "+15 % Schaden, +6 % Schutz, +8 % Tempo", "melee": 0.15, "bow": 0.15, "armor": 0.06, "speed": 0.08},
+}
+const RING_SLOTS := ["ring1", "ring2"]
+
+
+## Summe einer Ringwirkung aus beiden Ringplätzen (z. B. "melee" -> 0.25).
+func ring_bonus(key: String) -> float:
+	var b := 0.0
+	for sl in RING_SLOTS:
+		b += RINGS.get(player_gear.get(sl, ""), {}).get(key, 0.0)
+	return b
+
+
+## Passt der Gegenstand in diesen Platz des Spielers (Rüstung oder Ring)?
+func player_slot_ok(id: String, slot: String) -> bool:
+	if id in RINGS:
+		return slot in RING_SLOTS
+	return gear_slot(id) == slot
 ## Essbares: Heilung beim Essen (Linksklick mit dem Essen in der Hand)
 const EDIBLE := {"carrot": 6.0, "potato": 4.0, "baked_potato": 15.0, "bread": 25.0, "fish": 2.0, "cooked_fish": 20.0, "meat": 3.0, "cooked_meat": 25.0}
 ## Wie satt das Essen macht (Hunger 0-100)
@@ -84,26 +121,28 @@ const GEAR := {
 	"tool": ["hoe", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "shovel", "fishing_rod", "bucket"],
 	"weapon": ["sword", "iron_sword"],
 }
-const GEAR_NAMES := {"head": "Kopf", "chest": "Brust", "legs": "Beine", "feet": "Füße", "tool": "Werkzeug", "weapon": "Waffe"}
+const GEAR_NAMES := {"head": "Kopf", "chest": "Brust", "legs": "Beine", "feet": "Füße", "tool": "Werkzeug", "weapon": "Waffe", "ring1": "Ring", "ring2": "Ring"}
 ## Schutz je Rüstungsteil (Anteil weniger Schaden, wird addiert)
 const ARMOR_VALUE := {"fur_vest": 0.07, "fur_boots": 0.02, "copper_helmet": 0.06, "copper_armor": 0.12, "copper_legs": 0.09, "copper_boots": 0.03,
 	"iron_helmet": 0.09, "armor": 0.17, "iron_legs": 0.12, "iron_boots": 0.05, "chief_helmet": 0.16}
 
 
 ## Rüstung des Spielers (Kopf, Brust, Beine, Füße).
-var player_gear := {"head": "", "chest": "", "legs": "", "feet": ""}
+var player_gear := {"head": "", "chest": "", "legs": "", "feet": "", "ring1": "", "ring2": ""}
 
 
 func player_armor() -> float:
 	var a := 0.0
 	for k in player_gear:
 		a += ARMOR_VALUE.get(player_gear[k], 0.0)
-	return minf(a, 0.75)
+	return minf(a + ring_bonus("armor"), 0.8)
 
 
 ## Rüstungsteil aus dem Vorrat anlegen (ein vorher getragenes kommt zurück).
-func equip_player(id: String) -> bool:
+func equip_player(id: String, want := "") -> bool:
 	var slot := gear_slot(id)
+	if id in RINGS:   # Ring: in den gewünschten oder ersten freien Ringplatz
+		slot = want if want in RING_SLOTS else ("ring1" if player_gear.ring1 == "" or player_gear.ring2 != "" else "ring2")
 	if not player_gear.has(slot) or count(id) <= 0:
 		return false
 	remove_items({id: 1})
@@ -146,7 +185,7 @@ const BLUEPRINTS := {
 	"ladder": {"name": "Leiter (dockt an Mauern an)", "cat": "Verteidigung", "cost": {"wood": 2, "stick": 4}, "hp": 60.0, "color": Color(0.55, 0.38, 0.2)},
 	"gate": {"name": "Holztor (nur für Freunde offen)", "cat": "Verteidigung", "cost": {"wood": 6, "iron": 1}, "hp": 260.0, "color": Color(0.5, 0.34, 0.17)},
 	"pit_trap": {"name": "Fallgrube (bremst Gegner)", "cat": "Verteidigung", "cost": {"wood": 2, "stick": 3}, "hp": 90.0, "color": Color(0.32, 0.22, 0.12)},
-	"hut": {"name": "Hütte (Schlafplatz für 2 Arbeiter)", "cat": "Handwerk", "cost": {"wood": 14, "stone": 4}, "hp": 250.0, "color": Color(0.55, 0.38, 0.2)},
+	"hut": {"name": "Hütte (Zuhause für 1 Arbeiter)", "cat": "Handwerk", "cost": {"wood": 18, "stone": 6}, "hp": 400.0, "color": Color(0.55, 0.38, 0.2)},
 	"torch": {"name": "Fackel", "cat": "Licht", "cost": {"wood": 1, "stick": 1}, "hp": 20.0, "color": Color(0.9, 0.6, 0.2)},
 	"workbench": {"name": "Werkbank", "cat": "Handwerk", "cost": {"wood": 6, "stone": 2}, "hp": 120.0, "color": Color(0.5, 0.34, 0.18)},
 	# Gegenstände: werden hergestellt statt gebaut ("item"); "bench" = nur an einer Werkbank
@@ -223,15 +262,22 @@ var camp_level := 1
 var ui_open := false
 var wave_dir := Vector3.INF   # Wachturm: woher die nächste Welle kommt (Kompass)
 # Forschung beim Gelehrten: id -> {name, desc, cost (Gegenstände + "gold"), time (s), blueprint (optional)}
+## Alles Nützliche (Kupfer, Eisen, Brandpfeile ...). Pläne, die man erkämpfen muss (Katapult, Kanone ...), gibt es hier nicht.
 const RESEARCH := {
+	"copper": {"name": "Kupferschmiede", "desc": "Baupläne: Kupferhelm, -brustpanzer, -beinschienen und -stiefel.", "cost": {"copper_bar": 6, "hide": 4, "wood": 20, "gold": 40}, "time": 60.0,
+		"blueprint": ["copper_helmet", "copper_armor", "copper_legs", "copper_boots"]},
+	"iron_tools": {"name": "Eisenwerkzeug", "desc": "Baupläne: Eisenaxt und Eisenspitzhacke (doppelt so schnell).", "cost": {"iron": 10, "wood": 20, "gold": 50}, "time": 60.0,
+		"blueprint": ["iron_axe", "iron_pickaxe"]},
+	"iron_weapons": {"name": "Eisenwaffen", "desc": "Bauplan: Eisenschwert.", "cost": {"iron": 15, "wood": 20, "hide": 4, "gold": 80}, "time": 75.0, "blueprint": ["iron_sword"]},
+	"iron_armor": {"name": "Eisenrüstung", "desc": "Baupläne: Eisenhelm, -brustpanzer, -beinschienen und -stiefel.", "cost": {"iron": 25, "copper_bar": 5, "gold": 120}, "time": 100.0,
+		"blueprint": ["armor"]},
+	"fire_arrows": {"name": "Brandpfeile", "desc": "Bauplan: Brandpfeile und Pecheimer.", "cost": {"pitch": 8, "wood": 30, "arrow": 20}, "time": 60.0, "blueprint": ["fire_arrows", "pitch_bucket"]},
 	"scouting": {"name": "Kartenkunde", "desc": "Alle Burgen und Feindlager erscheinen auf der Karte.", "cost": {"wood": 20, "hide": 4, "gold": 60}, "time": 45.0},
 	"tools": {"name": "Werkzeugkunde", "desc": "Werkzeuge halten 50 % länger.", "cost": {"wood": 40, "stone": 30, "iron": 8}, "time": 60.0},
 	"farming": {"name": "Ackerbau", "desc": "Felder wachsen 40 % schneller.", "cost": {"wood": 30, "seed_wheat": 10, "bread": 5}, "time": 60.0},
-	"fire_arrows": {"name": "Brandpfeile", "desc": "Bauplan: Brandpfeile.", "cost": {"pitch": 8, "wood": 30, "arrow": 20}, "time": 60.0, "blueprint": "fire_arrows"},
 	"masonry": {"name": "Steinmetzkunst", "desc": "Neue Steinbauten haben 50 % mehr Leben.", "cost": {"stone": 80, "iron": 10}, "time": 90.0},
 	"medicine": {"name": "Heilkunde", "desc": "Du und die Arbeiter heilen doppelt so schnell.", "cost": {"cooked_meat": 10, "bread": 10, "hide": 5}, "time": 90.0},
 	"warcraft": {"name": "Kriegskunst", "desc": "Arbeiter und Krieger treffen 30 % härter.", "cost": {"iron": 20, "wood": 40, "gold": 150}, "time": 120.0},
-	"cannon": {"name": "Schießpulver", "desc": "Bauplan: Kanone.", "cost": {"iron": 40, "copper_bar": 15, "pitch": 15, "gold": 200}, "time": 150.0, "blueprint": "cannon"},
 }
 var research := {}           # fertig erforscht: id -> true (gehört allen)
 var research_active := ""    # wird gerade erforscht
@@ -240,6 +286,14 @@ var research_left := 0.0     # Sekunden bis fertig
 
 func has_research(id: String) -> bool:
 	return research.has(id)
+
+
+## Erforscht – oder alle Baupläne der Forschung schon anders gefunden?
+func research_known(id: String) -> bool:
+	if research.has(id):
+		return true
+	var bps: Array = RESEARCH[id].get("blueprint", [])
+	return not bps.is_empty() and bps.all(func(b): return b in blueprints)
 
 
 ## Kann man das bezahlen? (Gold zählt mit)
@@ -348,7 +402,7 @@ func reset() -> void:
 	has_axe = false
 	waves_done = 0
 	blueprints.clear()
-	player_gear = {"head": "", "chest": "", "legs": "", "feet": ""}
+	player_gear = {"head": "", "chest": "", "legs": "", "feet": "", "ring1": "", "ring2": ""}
 	quests.clear()
 	hotbar.clear()
 	hotbar.resize(HOTBAR_SIZE)
@@ -517,7 +571,7 @@ func load_state(d: Dictionary) -> void:
 	thirst = d.get("thirst", 100.0)
 	skill_xp = d.get("skill_xp", {})
 	skill_lv = d.get("skill_lv", {})
-	player_gear = {"head": "", "chest": "", "legs": "", "feet": ""}
+	player_gear = {"head": "", "chest": "", "legs": "", "feet": "", "ring1": "", "ring2": ""}
 	player_gear.merge(d.get("player_gear", {}), true)
 	if has_axe and not d.get("axe_item", false):   # alter Spielstand: Axt war kein Gegenstand
 		inventory["axe"] = count("axe") + 1
@@ -690,11 +744,11 @@ func slot_name(id: String) -> String:
 # ------------------------------------------------------------ Baupläne
 ## Diese Baupläne bekommt man zusammen mit einem anderen dazu.
 const BLUEPRINT_EXTRAS := {
-	"workbench": ["sticks", "pebbles", "shovel", "dirt_block", "hoe", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "fur_vest", "fur_boots", "water_barrel", "bucket"],
+	"workbench": ["sticks", "pebbles", "shovel", "dirt_block", "hoe", "fur_vest", "fur_boots", "water_barrel", "bucket"],
 	"armor": ["iron_helmet", "iron_legs", "iron_boots"],
 	"palisade": ["gate", "archer_tower", "watchtower"],
 	"spikes": ["pit_trap"],
-	"pitch_nose": ["fire_arrows", "pitch_bucket"],
+	"pitch_nose": ["pitch_bucket"],
 	"stone_block": ["stone_wall", "rampart", "ladder"],
 	"ballista": ["arrows", "ammo_depot", "ammo_box", "wall_crossbow"],
 	"crossbow_tower": ["arrows", "ammo_depot", "ammo_box", "wall_crossbow"],
