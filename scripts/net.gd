@@ -17,6 +17,10 @@ var last_ip := "127.0.0.1"
 var names := {}            # Peer-ID -> Name (beim Host alle, beim Mitspieler nur er selbst)
 var leave_reason := ""     # wird im Hauptmenü angezeigt
 var _sync_t := 0.0
+var _state_t := 0.0
+const STATE_RATE := 1.0 / 15.0   # so oft schickt jeder seinen Platz an die anderen
+const RemotePlayerScript := preload("res://scripts/remote_player.gd")
+var remotes := {}          # Peer-ID -> Figur des Mitspielers in der Welt
 
 
 func _ready() -> void:
@@ -75,6 +79,10 @@ func join(ip: String) -> void:
 
 
 func leave() -> void:
+	for r in remotes.values():
+		if is_instance_valid(r):
+			r.queue_free()
+	remotes.clear()
 	if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
 		multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
@@ -103,7 +111,18 @@ func _world() -> Node:
 
 
 # ---------------------------------------------------------------- Host
+## Beim Beitreten baut der Mitspieler die Welt auf und reagiert dabei bis zu ~30 s nicht:
+## so lange darf die Verbindung nicht als abgerissen gelten.
+func _patient(id: int) -> void:
+	var mp := multiplayer.multiplayer_peer
+	if mp is ENetMultiplayerPeer:
+		var pc: ENetPacketPeer = mp.get_peer(id)
+		if pc:
+			pc.set_timeout(256, 60000, 90000)
+
+
 func _on_peer_connected(id: int) -> void:
+	_patient(id)
 	if hosting:
 		_send_world.call_deferred(id)
 
@@ -119,9 +138,15 @@ func _send_world(id: int) -> void:
 
 
 func _on_peer_disconnected(id: int) -> void:
-	if hosting and names.has(id):
+	if names.has(id):
 		Game.notify("%s hat das Spiel verlassen." % names[id])
 		names.erase(id)
+		if hosting:
+			set_names.rpc(names)
+	if remotes.has(id):
+		if is_instance_valid(remotes[id]):
+			remotes[id].queue_free()
+		remotes.erase(id)
 
 
 @rpc("any_peer", "reliable")
@@ -132,11 +157,27 @@ func hello(n: String) -> void:
 	names[id] = n.strip_edges().left(20) if n.strip_edges() != "" else "Spieler %d" % names.size()
 	Game.announce("%s ist beigetreten!" % names[id])
 	Sfx.ui("levelup", -6.0)
+	set_names.rpc(names)
 
 
-## Tageszeit und Wetter: alle paar Sekunden vom Host an alle.
+## Namen aller Spieler (vom Host an alle).
+@rpc("authority", "reliable")
+func set_names(all: Dictionary) -> void:
+	for id in all:
+		if not names.has(id) and id != multiplayer.get_unique_id() and not names.is_empty():
+			Game.notify("%s ist dabei." % all[id])
+	names = all
+	for r in remotes.values():
+		if is_instance_valid(r):
+			r._update_label()
+
+
+## Eigener Platz an alle (jeder Spieler), Tageszeit und Wetter (nur der Host).
 func _process(delta: float) -> void:
-	if not (active and hosting):
+	if not active:
+		return
+	_send_state(delta)
+	if not hosting:
 		return
 	_sync_t -= delta
 	if _sync_t > 0.0:
@@ -147,8 +188,38 @@ func _process(delta: float) -> void:
 		sync_time.rpc(w.hour, w.day_count, w.weather, Game.money, Game.waves_done)
 
 
+# ---------------------------------------------------------------- Spielerfiguren
+func _send_state(delta: float) -> void:
+	_state_t -= delta
+	if _state_t > 0.0 or multiplayer.get_peers().is_empty():
+		return
+	_state_t = STATE_RATE
+	var w := _world()
+	if w == null or w.player == null or (not hosting and Game.load_pending):
+		return
+	var p: Node3D = w.player
+	player_state.rpc(p.global_position, p.rotation.y + PI, Game.selected_item(), p.swing_n, p.hp)
+
+
+@rpc("any_peer", "unreliable_ordered")
+func player_state(pos: Vector3, rot: float, held: String, swings: int, life: float) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	var w := _world()
+	if w == null or id == multiplayer.get_unique_id():
+		return
+	var r = remotes.get(id)
+	if r == null or not is_instance_valid(r) or r.get_parent() != w:
+		r = Node3D.new()
+		r.set_script(RemotePlayerScript)
+		w.add_child(r)
+		r.setup(id)
+		remotes[id] = r
+	r.apply(pos, rot, held, swings, life)
+
+
 # ---------------------------------------------------------------- Mitspieler
 func _on_connected() -> void:
+	_patient(1)
 	status.emit("Verbunden – lade die Welt ...")
 	hello.rpc_id(1, my_name)
 

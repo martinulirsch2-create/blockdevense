@@ -4,6 +4,7 @@ extends CharacterBody3D
 ## Linksklick: Axt schwingen oder Bauplan setzen, Rechtsklick: Bauwerk abreißen,
 ## Tab: Inventar, F: Baumenü.
 
+var swing_n := 0   # zählt Schläge (Mehrspieler: Mitspieler sehen das Ausholen)
 const SPEED := 4.0          # Gehen (etwas langsamer als früher: 5)
 const SPRINT := 6.8        # Sprinten (früher 8,5)
 const JUMP := 8.0
@@ -420,6 +421,7 @@ func _attack() -> void:
 	if tool_node == null or attack_cd > 0 or stamina < SWING_COST:
 		return
 	attack_cd = 0.45
+	swing_n += 1   # Mehrspieler: andere sehen den Schlag
 	var looked: Node = ray.get_collider() if _hit_distance() <= 2.8 else null
 	if looked and looked.has_method("chop") and not item.ends_with("sword"):
 		# Abbauen: wer geübt ist, schlägt schneller zu

@@ -19,13 +19,23 @@ func _ready() -> void:
 
 
 func _check() -> void:
+	get_tree().create_timer(160.0).timeout.connect(get_tree().quit)   # Test endet sicher
 	var t := 0.0
 	while t < 90.0:
 		await get_tree().create_timer(1.0).timeout
 		t += 1.0
 		var w := get_tree().current_scene
 		if w and w.has_method("save_data") and w.player:
-			await get_tree().create_timer(6.0).timeout   # Zeitabgleich abwarten
+			var p = w.player
+			p.global_position = Vector3(1.5, w.h_at(1, 6) + 0.2, 6.5)
+			p.rotation.y = -PI / 2   # schaut nach Osten zum Host
+			p.cam.rotation.x = -0.1
+			for i in 6:
+				p.swing_n += 1
+				await get_tree().create_timer(0.5).timeout
+			await get_tree().create_timer(3.0).timeout   # Zeitabgleich abwarten
+			var r = Net.remotes.values()[0] if not Net.remotes.is_empty() else null
+			print("TEST join remotes=", Net.remotes.size(), " host_item=", r.item if r else "", " host_label=", r.label.text if r else "", " host_pos=", r.global_position.round() if r else Vector3.ZERO)
 			var pal = w.structures.get(Vector3i(14, w.h_at(14, 3), 3))
 			print("TEST join seed=", w.world_seed, " structs=", w.structures.size(), " palisade=", pal != null,
 				" hour=", snappedf(w.hour, 0.1), " money=", Game.money, " wood=", Game.count("wood"), " axe=", Game.has_axe,
