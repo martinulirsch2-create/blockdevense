@@ -508,6 +508,7 @@ func _release() -> void:
 func _physics_process(delta: float) -> void:
 	_talk_tick(delta)
 	_torch_tick()
+	_greet_tick(delta)
 	if puppet:
 		_puppet(delta)
 		return
@@ -1460,6 +1461,37 @@ const TALK := {
 
 
 ## Ab und zu sagt ein Arbeiter etwas (nur zu sehen, wenn man in der Nähe ist).
+var _greet_cd := randf_range(5.0, 20.0)
+var _wave_t := 0.0
+const GREET := ["Hallo!", "Grüß dich!", "Na, alles gut?", "Schön, dich zu sehen!", "Moin!"]
+
+
+## Kommt der Spieler nah vorbei, winkt der Arbeiter kurz (höchstens alle ein, zwei Minuten).
+func _greet_tick(delta: float) -> void:
+	_greet_cd -= delta
+	if _wave_t > 0.0:
+		_wave_t -= delta
+		if pose:
+			pose.wave = clampf(minf(_wave_t, 1.8 - _wave_t) * 4.0, 0.0, 1.0)
+		if _wave_t <= 0.0 and pose:
+			pose.wave = 0.0
+		return
+	if _greet_cd > 0.0 or sleeping > 0 or not is_alive() or not visible or pose == null:
+		return
+	if pose.aim > 0.01 or absf(pose.swing) > 0.05 or manning:
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var d := cam.global_position.distance_to(global_position + Vector3.UP * 1.5)
+	if d > 5.0 or d < 1.2:
+		return
+	_greet_cd = randf_range(90.0, 160.0)
+	_wave_t = 1.8
+	if randf() < 0.5:
+		say(GREET.pick_random())
+
+
 ## Krieger: nachts (wach, draußen) Fackel in der linken Hand, immer aufrecht gehalten.
 func _torch_tick() -> void:
 	if torch_node == null:
