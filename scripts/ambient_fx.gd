@@ -47,6 +47,9 @@ var rainbow: MeshInstance3D
 var rainbow_mat: ShaderMaterial
 var rainbow_t := 0.0     # Sekunden, die der Regenbogen noch steht
 var _was_wet := false
+var aurora: MeshInstance3D
+var aurora_mat: ShaderMaterial
+var _aurora_k := 0.0
 const RAINBOW_TIME := 110.0
 
 
@@ -64,6 +67,7 @@ func _ready() -> void:
 	_make_stars()
 	_make_dust()
 	_make_rainbow()
+	_make_aurora()
 
 
 func _cam() -> Camera3D:
@@ -92,6 +96,7 @@ func _process(delta: float) -> void:
 	_update_sky(cam)
 	_update_rainbow(cam, delta)
 	_update_meteor(cam, delta)
+	_update_aurora(cam, delta)
 	_update_puddles(cam, delta)
 	_update_butterflies(cam, delta)
 	_update_birds(cam, delta)
@@ -725,6 +730,45 @@ func _update_meteor(cam: Camera3D, delta: float) -> void:
 	meteor.global_transform = Transform3D(b, p - x * length * 0.5)
 	meteor.visible = true
 	meteor_mat.albedo_color = Color(1, 1, 1, sin(u * PI) * _sky_k)
+
+
+func _make_aurora() -> void:
+	var qm := QuadMesh.new()
+	qm.size = Vector2.ONE
+	aurora = MeshInstance3D.new()
+	aurora.mesh = qm
+	aurora_mat = ShaderMaterial.new()
+	aurora_mat.shader = load("res://shaders/aurora.gdshader")
+	aurora_mat.render_priority = -9
+	aurora.material_override = aurora_mat
+	aurora.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	aurora.visible = false
+	add_child(aurora)
+
+
+## Ist heute eine Nordlicht-Nacht? Etwa jede dritte Nacht, für alle Mitspieler gleich (Weltsamen + Nacht).
+func aurora_night() -> bool:
+	var day := int(world.get("day_count") if world.get("day_count") != null else 0)
+	var hr := float(world.get("hour") if world.get("hour") != null else 12.0)
+	var night := day if hr >= 12.0 else day - 1
+	var seed_v := int(world.get("world_seed") if world.get("world_seed") != null else 0)
+	return absi(hash(seed_v * 53 + night * 7 + 3)) % 3 == 0
+
+
+## Nordlicht: breiter Lichtvorhang tief am Nordhimmel, nur in klaren Nordlicht-Nächten.
+func _update_aurora(cam: Camera3D, delta: float) -> void:
+	var want := _sky_k if aurora_night() else 0.0
+	_aurora_k = move_toward(_aurora_k, want, delta * 0.15)
+	aurora.visible = _aurora_k > 0.01
+	if not aurora.visible:
+		return
+	var at := cam.global_position
+	var rad := cam.far * 0.8
+	var dir := Vector3(0, 0.32, -1).normalized()   # Norden ist -z
+	var c := at + dir * rad
+	var b := Basis.looking_at(at - c, Vector3.UP)
+	aurora.global_transform = Transform3D(b.scaled(Vector3(rad * 2.6, rad * 0.9, 1.0)), c)
+	aurora_mat.set_shader_parameter("strength", _aurora_k)
 
 
 func _make_puddles() -> void:
