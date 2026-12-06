@@ -776,6 +776,8 @@ func _deliver() -> void:
 		else:
 			carry.erase(k)
 	if not brought.is_empty():
+		if get_parent() and get_parent().has_method("count_yield"):
+			get_parent().count_yield(brought)
 		var parts := []
 		for k in brought:
 			parts.append("%d %s" % [brought[k], Game.item_name(k)])

@@ -662,6 +662,8 @@ func _find_near(group: String, p: Vector3, r := 0.6) -> Node:
 func net_apply(kind: String, a: Array) -> void:
 	net_quiet = true
 	match kind:
+		"report":
+			Game.notify(a[0])
 		"dgdoor":
 			if a[0] >= 0 and a[0] < dungeon_doors.size():
 				dungeon_doors[a[0]].open_door(true)
@@ -1129,11 +1131,39 @@ func _advance_time(delta: float) -> void:
 	if before < 6.0 and hour >= 6.0:
 		day_count += 1
 		Game.announce("Tag %d bricht an" % day_count)
+		if not Net.is_client():
+			_day_report()
 		if day_count >= 2 and not has_node("Haendler") and not game_over:
 			_spawn_merchant()
 		if not game_over and Game.has_axe and get_tree().current_scene == self and not Net.is_client():
 			save_game(true)   # Morgens wird automatisch gespeichert (nicht in Tests)
 	_update_daylight()
+
+
+## Was die Arbeiter seit dem letzten Morgen ins Lager gebracht haben (nur beim Host gezählt).
+var day_yield := {}
+
+
+func count_yield(items: Dictionary) -> void:
+	for k in items:
+		day_yield[k] = day_yield.get(k, 0) + items[k]
+
+
+## Morgens: kurzer Bericht über die Ernte des Vortags (geht auch an die Mitspieler).
+func _day_report() -> void:
+	if day_yield.is_empty():
+		return
+	var ks := day_yield.keys()
+	ks.sort_custom(func(a, b): return day_yield[a] > day_yield[b])
+	var parts := []
+	for k in ks.slice(0, 6):
+		parts.append("%d %s" % [day_yield[k], Game.item_name(k)])
+	if ks.size() > 6:
+		parts.append("…")
+	var text := "Bericht von Tag %d – die Arbeiter brachten: %s" % [day_count - 1, ", ".join(PackedStringArray(parts))]
+	day_yield.clear()
+	Game.notify(text)
+	net_send("report", [text])
 
 
 # ---------------------------------------------------------------- Gelände
