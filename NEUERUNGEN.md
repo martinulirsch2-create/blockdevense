@@ -20,3 +20,5 @@ Die Kennung steht in der Liste vorne (z. B. `8c7d162`). Danach Godot neu starten
 | c3882cb | **Regenbogen**: hört es tagsüber auf zu regnen, steht knapp zwei Minuten ein Regenbogen gegenüber der Sonne (morgens/abends hoch, mittags flach), blendet sanft ein und aus. | nach dem Regen, Sonne im Rücken |
 | 42d0771 | **Sternschnuppen**: in klaren Nächten alle 20–50 Sekunden eine. | nachts nach oben schauen |
 | e7853e7 | **Morgenbericht**: um 6 Uhr steht unten, was die Arbeiter am Vortag ins Lager gebracht haben (z. B. „12 Holz, 3 Stein, 2 Rohe Fische“). Im Mehrspieler sehen es alle. | Meldung am Morgen |
+| ee81f68 | **Pfützen**: bei Regen sammeln sich spiegelnde Pfützen auf ebenem Boden, nach dem Regen trocknen sie in ein paar Minuten. | draußen bei Regen |
+| dc6cae3 | **Krieger mit Fackel**: nachts trägt jeder Krieger eine brennende Fackel in der linken Hand (mit Licht). | nachts bei den Kriegern |
