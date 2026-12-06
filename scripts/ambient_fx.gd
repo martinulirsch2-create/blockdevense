@@ -2,6 +2,7 @@ extends Node3D
 ## Stimmung in der Welt (nur Optik, jeder Spieler sieht seine eigene):
 ## - Blätter lösen sich aus den Baumkronen in der Nähe, trudeln zu Boden und bleiben kurz liegen.
 ## - Nachts tanzen Glühwürmchen über Wiesen und Ufern.
+## - Tagsüber flattern Schmetterlinge über die Wiesen, ab und zu zieht ein Vogelschwarm vorbei.
 ## - Nachts funkeln Sterne am Himmel, dazu ein blasser Mond (bei Regen verdeckt).
 ## Laufstaub und Landewolken macht der Spieler selbst (player.gd), Wasser hat einen eigenen Shader.
 
@@ -21,6 +22,10 @@ var stars: MultiMeshInstance3D
 var star_mat: StandardMaterial3D
 var moon_disc: MeshInstance3D
 var moon_mat: StandardMaterial3D
+const BUTTERFLY_MAX := 14
+var butterflies: Array = []   # {"n": Node3D, "l": wing, "r": wing, "home": Vector3, "ph": float, "spd": float}
+var birds: Array = []         # {"n": Node3D, "wings": [..], "vel": Vector3, "life": float}
+var _bird_t := 20.0
 
 
 func _ready() -> void:
@@ -61,6 +66,8 @@ func _process(delta: float) -> void:
 			_spawn_leaf(_near_trees.pick_random())
 	_move_leaves(delta, wind)
 	_update_sky(cam)
+	_update_butterflies(cam, delta)
+	_update_birds(cam, delta)
 	# Glühwürmchen: nachts, draußen, um die Kamera herum
 	var hour: float = world.get("hour") if world.get("hour") != null else 12.0
 	var night := hour >= 20.5 or hour < 4.5
@@ -257,3 +264,194 @@ func _update_sky(cam: Camera3D) -> void:
 	var mp := at + mdir * rad * 0.9
 	moon_disc.global_transform = Transform3D(Basis.looking_at(at - mp, Vector3.UP).scaled(Vector3.ONE * rad * 0.22), mp)
 	moon_mat.albedo_color = Color(1, 1, 1, k)
+
+
+func _daylight_k() -> float:
+	var hour: float = world.get("hour") if world.get("hour") != null else 12.0
+	return smoothstep(-0.05, 0.3, sin((hour - 6.0) / 12.0 * PI))
+
+
+func _outside(at: Vector3) -> bool:
+	if world.has_method("in_mine") and not world.in_mine(at).is_empty():
+		return false
+	if world.has_method("in_dungeon") and not world.in_dungeon(at).is_empty():
+		return false
+	return true
+
+
+func _wing_mat(col: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.roughness = 0.8
+	return m
+
+
+var _bf_mats: Array = []
+
+
+## Flügelbild: großer Vorderflügel, kleiner Hinterflügel, dunkler Rand und ein Augenfleck.
+func _bf_mat(col: Color) -> StandardMaterial3D:
+	var img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+	for y in 32:
+		for x in 32:
+			var fx := (x + 0.5) / 32.0   # 0 = am Körper, 1 = Flügelspitze
+			var fy := (y + 0.5) / 32.0   # 0 = vorn, 1 = hinten
+			var d1 := Vector2((fx - 0.5) / 0.5, (fy - 0.32) / 0.32).length()   # Vorderflügel
+			var d2 := Vector2((fx - 0.36) / 0.36, (fy - 0.74) / 0.25).length()  # Hinterflügel
+			var d := minf(d1, d2)
+			if d > 1.0:
+				img.set_pixel(x, y, Color(0, 0, 0, 0))
+				continue
+			var c := col.lerp(col.lightened(0.25), fx * 0.5)
+			if d > 0.78:
+				c = Color(0.12, 0.1, 0.1)   # dunkler Rand
+			elif Vector2(fx - 0.62, fy - 0.3).length() < 0.09:
+				c = Color(0.1, 0.1, 0.12)   # Augenfleck
+			elif Vector2(fx - 0.62, fy - 0.3).length() < 0.13:
+				c = Color(1, 1, 1)
+			img.set_pixel(x, y, c)
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = ImageTexture.create_from_image(img)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	m.alpha_scissor_threshold = 0.5
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.roughness = 0.8
+	return m
+
+
+func _new_butterfly() -> Dictionary:
+	var n := Node3D.new()
+	if _bf_mats.is_empty():
+		for c in [Color(0.95, 0.75, 0.2), Color(0.95, 0.95, 0.9), Color(0.35, 0.55, 0.95), Color(0.95, 0.45, 0.2), Color(0.8, 0.5, 0.85)]:
+			_bf_mats.append(_bf_mat(c))
+	var mat: StandardMaterial3D = _bf_mats.pick_random()
+	var body := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.02, 0.02, 0.09)
+	body.mesh = bm
+	body.material_override = _wing_mat(Color(0.12, 0.1, 0.08))
+	body.rotation.y = PI / 2
+	n.add_child(body)
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.1, 0.1)
+	qm.center_offset = Vector3(0.05, 0, 0)   # Flügel dreht sich am Körper
+	var wings := []
+	for side in [-1, 1]:
+		var piv := Node3D.new()
+		var w := MeshInstance3D.new()
+		w.mesh = qm
+		w.material_override = mat
+		w.rotation.x = -PI / 2
+		w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		piv.scale.x = side
+		piv.add_child(w)
+		n.add_child(piv)
+		wings.append(piv)
+	add_child(n)
+	return {"n": n, "l": wings[0], "r": wings[1], "home": Vector3.ZERO, "ph": randf() * TAU, "spd": randf_range(0.7, 1.3)}
+
+
+## Schmetterlinge: tagsüber bei trockenem Wetter in der Nähe der Kamera über Gras.
+func _update_butterflies(cam: Camera3D, delta: float) -> void:
+	var at := cam.global_position
+	var wk: float = float(world.get("weather_k") if world.get("weather_k") != null else 0.0)
+	var want := BUTTERFLY_MAX if _daylight_k() > 0.6 and wk < 0.3 and _outside(at) else 0
+	while butterflies.size() < want:
+		butterflies.append(_new_butterfly())
+		butterflies[-1].home = Vector3(INF, 0, 0)
+	while butterflies.size() > want:
+		butterflies.pop_back().n.queue_free()
+	var t := Time.get_ticks_msec() / 1000.0
+	for b in butterflies:
+		var n: Node3D = b.n
+		if Vector2(b.home.x - at.x, b.home.z - at.z).length() > 26.0:
+			# neuer Platz über einer Wiese in der Nähe (nicht im Wasser)
+			var a := randf() * TAU
+			var r := randf_range(5.0, 22.0)
+			var hx := at.x + cos(a) * r
+			var hz := at.z + sin(a) * r
+			var gy: float = world.h_at(floori(hx), floori(hz)) if world.has_method("h_at") else at.y - 1.6
+			if world.has_method("water_level") and world.water_level(hx, hz) > gy:
+				continue
+			b.home = Vector3(hx, gy, hz)
+			n.global_position = b.home + Vector3(0, 0.8, 0)
+		var ph: float = b.ph
+		var spd: float = b.spd
+		var off := Vector3(sin(t * 0.37 * spd + ph) * 2.5 + sin(t * 1.1 + ph * 2.0) * 0.6, 0.0, cos(t * 0.29 * spd + ph) * 2.5 + cos(t * 0.9 + ph) * 0.6)
+		var target: Vector3 = b.home + off
+		var gy: float = world.h_at(floori(target.x), floori(target.z)) if world.has_method("h_at") else b.home.y
+		target.y = gy + 0.6 + 0.4 * sin(t * 1.7 * spd + ph) + 0.3
+		var prev := n.global_position
+		n.global_position = prev.lerp(target, minf(1.0, delta * 2.0))
+		var mv := n.global_position - prev
+		if Vector2(mv.x, mv.z).length() > 0.001:
+			n.rotation.y = atan2(mv.x, mv.z) - PI / 2
+		var flap := sin(t * 18.0 * spd + ph) * 1.1
+		b.l.rotation.z = flap
+		b.r.rotation.z = flap
+
+
+## Vogelschwarm: alle ein bis zwei Minuten tagsüber, hoch am Himmel, in V-Form.
+func _update_birds(cam: Camera3D, delta: float) -> void:
+	var at := cam.global_position
+	_bird_t -= delta
+	if _bird_t <= 0.0:
+		_bird_t = randf_range(50.0, 110.0)
+		var wk: float = float(world.get("weather_k") if world.get("weather_k") != null else 0.0)
+		if _daylight_k() > 0.5 and wk < 0.6 and _outside(at):
+			_spawn_flock(at)
+	var t := Time.get_ticks_msec() / 1000.0
+	for i in range(birds.size() - 1, -1, -1):
+		var b: Dictionary = birds[i]
+		b.life -= delta
+		var n: Node3D = b.n
+		n.global_position += b.vel * delta
+		for k in b.wings.size():
+			var w: Node3D = b.wings[k]
+			w.rotation.z = sin(t * 7.0 + (k / 2) * 0.7) * 0.6
+		if b.life <= 0.0:
+			n.queue_free()
+			birds.remove_at(i)
+
+
+func _spawn_flock(at: Vector3) -> void:
+	var dir := Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU)
+	var side := dir.cross(Vector3.UP)
+	var start := at - dir * 140.0 + side * randf_range(-40.0, 40.0)
+	start.y = at.y + randf_range(35.0, 55.0)
+	var flock := Node3D.new()
+	add_child(flock)
+	flock.global_position = start
+	flock.look_at(start + dir, Vector3.UP)
+	var mat := _wing_mat(Color(0.12, 0.12, 0.14))
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.7, 0.05, 0.25)
+	var body := BoxMesh.new()
+	body.size = Vector3(0.12, 0.1, 0.45)
+	var wings := []
+	var count := randi_range(5, 9)
+	for i in count:
+		var row := (i + 1) / 2
+		var sgn := -1 if i % 2 == 1 else 1
+		var bird := Node3D.new()
+		bird.position = Vector3(sgn * row * 1.6, randf_range(-0.3, 0.3), row * 1.9)   # V-Form (Spitze vorn)
+		var bdy := MeshInstance3D.new()
+		bdy.mesh = body
+		bdy.material_override = mat
+		bird.add_child(bdy)
+		for s in [-1, 1]:
+			var piv := Node3D.new()
+			piv.scale.x = s
+			var w := MeshInstance3D.new()
+			w.mesh = bm
+			w.material_override = mat
+			w.position.x = 0.35
+			w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			piv.add_child(w)
+			bird.add_child(piv)
+			wings.append(piv)
+		bdy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		flock.add_child(bird)
+	birds.append({"n": flock, "wings": wings, "vel": dir * 9.0, "life": 32.0})
