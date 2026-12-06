@@ -2614,11 +2614,11 @@ func _make_hurt_overlay() -> void:
 var needs: Control
 
 
-## Zwei Holzbretter über der Lebenskugel: Hunger (Keule) und Durst (Tropfen),
-## mit Eisenkappen, Nieten und Kerben alle 10 %.
+## Ein Wandregal über der Lebenskugel: links ein Weidenkorb mit fünf Broten (je 20 % Hunger),
+## rechts eine Glasflasche, deren Wasserstand den Durst zeigt. Wird es knapp, glüht es rot dahinter.
 func _make_needs() -> void:
 	needs = Control.new()
-	_place(needs, Control.PRESET_BOTTOM_LEFT, 14, -236, 214, -176)
+	_place(needs, Control.PRESET_BOTTOM_LEFT, 18, -270, 178, -170)
 	needs.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	needs.draw.connect(_draw_needs)
 	add_child(needs)
@@ -2650,45 +2650,90 @@ func _plank(cv: CanvasItem, r: Rect2, seed_v: float) -> void:
 
 
 func _draw_needs() -> void:
-	var rows := [[Game.hunger, Color(0.86, 0.55, 0.2), "hunger"], [Game.thirst, Color(0.25, 0.5, 0.85), "thirst"]]
-	for i in 2:
-		var val: float = rows[i][0]
-		var col: Color = rows[i][1]
-		var y := 2.0 + i * 30.0
-		# Medaillon mit Symbol
-		var mc := Vector2(13, y + 13)
-		needs.draw_circle(mc, 12.5, IRON)
-		needs.draw_circle(mc, 10.0, Color(0.16, 0.11, 0.07))
-		needs.draw_arc(mc, 12.0, PI * 1.1, PI * 1.6, 8, IRON_HI, 1.2)
-		if rows[i][2] == "hunger":   # Keule: Fleisch mit Knochen
-			needs.draw_line(mc + Vector2(1, 1), mc + Vector2(6, 6), Color(0.95, 0.9, 0.8), 3.0)
-			needs.draw_circle(mc + Vector2(6.5, 5), 1.8, Color(0.95, 0.9, 0.8))
-			needs.draw_circle(mc + Vector2(5, 6.5), 1.8, Color(0.95, 0.9, 0.8))
-			needs.draw_circle(mc + Vector2(-2, -2), 5.5, Color(0.62, 0.28, 0.14))
-			needs.draw_circle(mc + Vector2(-3.5, -3.5), 2.0, Color(0.8, 0.45, 0.25))
-		else:   # Wassertropfen
-			needs.draw_colored_polygon(PackedVector2Array([mc + Vector2(0, -8), mc + Vector2(5.5, 1.5), mc + Vector2(3.5, 6), mc + Vector2(0, 7.5), mc + Vector2(-3.5, 6), mc + Vector2(-5.5, 1.5)]), Color(0.35, 0.62, 0.95))
-			needs.draw_circle(mc + Vector2(-1.8, 1.5), 1.4, Color(0.85, 0.95, 1.0))
-		# Brett mit Rinne, darin die Füllung
-		var plank := Rect2(28, y + 2, 166, 22)
-		_plank(needs, plank, i * 5.0)
-		var slot := Rect2(plank.position + Vector2(12, 6), Vector2(plank.size.x - 24, 10))
-		needs.draw_rect(slot.grow(1), Color(0.08, 0.05, 0.03))
-		var c := col if val > 25.0 else col.lerp(Color(0.9, 0.15, 0.1), 0.5 + 0.5 * sin(time * 6.0))
-		var fw := slot.size.x * clampf(val / 100.0, 0.0, 1.0)
-		if fw > 0.5:
-			needs.draw_rect(Rect2(slot.position, Vector2(fw, slot.size.y)), c.darkened(0.2))
-			needs.draw_rect(Rect2(slot.position, Vector2(fw, 3)), c.lightened(0.25))
-			needs.draw_rect(Rect2(slot.position + Vector2(0, slot.size.y - 2), Vector2(fw, 2)), c.darkened(0.45))
-		for k in range(1, 10):   # Kerben
-			var kx := slot.position.x + slot.size.x * k / 10.0
-			needs.draw_line(Vector2(kx, slot.position.y), Vector2(kx, slot.end.y), Color(0.08, 0.05, 0.03, 0.55), 1.0)
-		# Eisenkappen an beiden Enden mit Nieten
-		for ex in [plank.position.x, plank.end.x - 9]:
-			needs.draw_rect(Rect2(ex, plank.position.y - 1, 9, plank.size.y + 2), IRON)
-			needs.draw_rect(Rect2(ex, plank.position.y - 1, 9, 2), IRON_HI)
-			_rivet(needs, Vector2(ex + 4.5, plank.position.y + 5), 1.8)
-			_rivet(needs, Vector2(ex + 4.5, plank.end.y - 5), 1.8)
+	var shelf_y := 84.0
+	# Warnglühen hinter dem, was knapp wird
+	for pair in [[Game.hunger, Vector2(46, 58)], [Game.thirst, Vector2(118, 52)]]:
+		if pair[0] < 25.0:
+			var gl := 0.25 + 0.2 * sin(time * 6.0)
+			needs.draw_circle(pair[1], 34, Color(0.9, 0.15, 0.08, gl * 0.5))
+			needs.draw_circle(pair[1], 24, Color(1, 0.25, 0.1, gl * 0.6))
+	_draw_bread_basket(Vector2(46, shelf_y), Game.hunger)
+	_draw_water_bottle(Vector2(118, shelf_y), Game.thirst)
+	# Regalbrett mit zwei Eisenwinkeln
+	var plank := Rect2(0, shelf_y, 160, 10)
+	_plank(needs, plank, 3.0)
+	for bx in [18.0, 132.0]:
+		needs.draw_colored_polygon(PackedVector2Array([Vector2(bx, shelf_y + 10), Vector2(bx + 10, shelf_y + 10), Vector2(bx, shelf_y + 18)]), IRON)
+		_rivet(needs, Vector2(bx + 3, shelf_y + 5), 1.8)
+
+
+## Weidenkorb (Boden bei p) mit bis zu fünf Broten, das angebrochene ist kleiner.
+func _draw_bread_basket(p: Vector2, val: float) -> void:
+	var weave := Color(0.55, 0.38, 0.18)
+	var top := p.y - 26.0
+	# Rückwand
+	needs.draw_colored_polygon(PackedVector2Array([Vector2(p.x - 34, top), Vector2(p.x + 34, top), Vector2(p.x + 28, p.y), Vector2(p.x - 28, p.y)]), weave.darkened(0.45))
+	# Brote: unten drei, oben zwei
+	var spots := [Vector2(-18, -14), Vector2(0, -15), Vector2(18, -14), Vector2(-9, -27), Vector2(9, -27)]
+	for i in 5:
+		var f := clampf(val / 20.0 - i, 0.0, 1.0)
+		if f <= 0.0:
+			continue
+		var c: Vector2 = p + spots[i]
+		var sc := 0.55 + 0.45 * f
+		var pts := PackedVector2Array()
+		for k in 20:
+			var a := TAU * k / 20.0
+			pts.append(c + Vector2(cos(a) * 11.0, sin(a) * 6.5 - (2.5 if sin(a) < 0 else 0.0)) * sc)
+		needs.draw_colored_polygon(pts, Color(0.72, 0.45, 0.18))
+		needs.draw_arc(c + Vector2(0, 1) * sc, 9.0 * sc, PI * 1.1, PI * 1.9, 10, Color(0.88, 0.64, 0.3), 3.0 * sc)
+		for k in 3:   # Einschnitte
+			var x := (k - 1) * 5.0 * sc
+			needs.draw_line(c + Vector2(x - 2, -6) * Vector2(1, sc), c + Vector2(x + 2, -1) * Vector2(1, sc), Color(0.95, 0.82, 0.55), 1.4)
+	# Vorderseite: geflochten, deckt die unteren Brote halb
+	var front := PackedVector2Array([Vector2(p.x - 32, p.y - 14), Vector2(p.x + 32, p.y - 14), Vector2(p.x + 28, p.y), Vector2(p.x - 28, p.y)])
+	needs.draw_colored_polygon(front, weave)
+	for row in 2:
+		var y := p.y - 11.0 + row * 6.0
+		for k in 11:
+			var x := p.x - 29.0 + k * 5.8 + (2.9 if row == 1 else 0.0)
+			needs.draw_line(Vector2(x, y - 2), Vector2(x + 3, y + 2), weave.darkened(0.35), 1.6)
+	needs.draw_line(Vector2(p.x - 33, p.y - 14), Vector2(p.x + 33, p.y - 14), weave.lightened(0.25), 3.0)
+	# Henkel
+	needs.draw_arc(Vector2(p.x, top + 4), 30, PI * 1.08, PI * 1.92, 20, weave.darkened(0.2), 3.0)
+
+
+## Glasflasche mit Korken (Boden bei p), Wasserstand = Durst, die Oberfläche schwappt.
+func _draw_water_bottle(p: Vector2, val: float) -> void:
+	var bc := p + Vector2(0, -22)   # Mitte des Bauchs
+	var br := 21.0
+	var glass := PackedVector2Array()   # Umriss: Hals rechts, Bauch rundherum, Hals links
+	glass.append(bc + Vector2(6, -br - 12))
+	for k in 28:
+		var a := lerpf(-PI / 2 + 0.38, 3 * PI / 2 - 0.38, k / 27.0)
+		glass.append(bc + Vector2(cos(a), sin(a)) * br)
+	glass.append(bc + Vector2(-6, -br - 12))
+	needs.draw_colored_polygon(glass, Color(0.6, 0.75, 0.8, 0.18))
+	# Wasser bis zur Höhe des Werts (Hals zählt mit)
+	var full_top := bc.y - br - 8.0
+	var level := lerpf(p.y - 1.0, full_top, clampf(val / 100.0, 0.0, 1.0))
+	if val > 0.5:
+		var surf := PackedVector2Array()
+		for k in 13:
+			var x := bc.x - 30.0 + k * 5.0
+			surf.append(Vector2(x, level + sin(time * 2.6 + k * 0.9) * 1.3))
+		surf.append(Vector2(bc.x + 30, p.y + 4))
+		surf.append(Vector2(bc.x - 30, p.y + 4))
+		for poly in Geometry2D.intersect_polygons(glass, surf):
+			needs.draw_colored_polygon(poly, Color(0.2, 0.45, 0.85, 0.9))
+	# Glaskante, Lichtreflex, Korken
+	var outline := glass.duplicate()
+	outline.append(glass[0])
+	needs.draw_polyline(outline, Color(0.75, 0.88, 0.92, 0.75), 2.0)
+	needs.draw_arc(bc, br - 5.0, PI * 1.05, PI * 1.4, 10, Color(1, 1, 1, 0.45), 2.5)
+	needs.draw_rect(Rect2(bc + Vector2(-7, -br - 20), Vector2(14, 9)), Color(0.6, 0.42, 0.24))
+	needs.draw_rect(Rect2(bc + Vector2(-7, -br - 20), Vector2(14, 2)), Color(0.75, 0.56, 0.34))
+	needs.draw_line(bc + Vector2(-7, -br - 11), bc + Vector2(7, -br - 11), Color(0.4, 0.3, 0.2), 2.0)   # Schnur
 
 
 func _make_orb() -> void:
