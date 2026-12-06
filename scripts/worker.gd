@@ -1138,24 +1138,41 @@ func _warrior(delta: float) -> void:
 		global_position = pl.global_position + pl.global_transform.basis.z * 2.0 + Vector3.UP * 0.5
 		velocity = Vector3.ZERO
 		return
-	# Platz schräg hinter dem Spieler (mehrere Krieger stehen nebeneinander)
+	# Mit Abstand nachlaufen wie eine Leibwache: erst losgehen, wenn der Spieler sich ein Stück entfernt hat,
+	# dann bis auf etwa 3–5 m heran (jeder Krieger hält einen eigenen Abstand). Die Blickrichtung des
+	# Spielers zählt nicht: Umschauen lässt die Krieger nicht um ihn herumlaufen.
 	var n := 0
 	var me := 0
+	var push := Vector3.ZERO   # Abstand zu den anderen Kriegern halten
 	for w in get_tree().get_nodes_in_group("workers"):
-		if w.job == "warrior":
-			if w == self:
-				me = n
-			n += 1
-	var back: Vector3 = pl.global_transform.basis.z
-	back.y = 0
-	var side := back.cross(Vector3.UP).normalized()
-	var spot: Vector3 = pl.global_position + back.normalized() * 2.4 + side * (me - (n - 1) / 2.0) * 1.4
-	if _flat(spot) > (0.8 if not moving_to_spot else 0.4):   # erst ab 0.8 m losgehen, dann bis 0.4 m heran: kein Hin-und-her-Zappeln
-		moving_to_spot = not _go(spot, 0.4, delta, 3.0)
+		if w.job != "warrior":
+			continue
+		if w == self:
+			me = n
+		else:
+			var off: Vector3 = global_position - w.global_position
+			off.y = 0
+			if off.length() < 1.6:
+				push += off.normalized() * (1.6 - off.length()) if off.length() > 0.05 else Vector3(randf() - 0.5, 0, randf() - 0.5)
+		n += 1
+	var follow_d := 3.2 + (me % 3) * 1.1
+	var away: Vector3 = global_position - pl.global_position
+	away.y = 0
+	if away.length() < 0.1:
+		away = pl.global_transform.basis.z
+		away.y = 0
+	away = away.normalized()
+	if d > follow_d + 2.5 or (moving_to_spot and d > follow_d + 0.3):
+		var spot: Vector3 = pl.global_position + away * follow_d + push
+		moving_to_spot = not _go(spot, 0.5, delta, 3.0)
+	elif push.length() > 0.25:   # zu dicht an einem anderen Krieger: kurz zur Seite
+		moving_to_spot = false
+		_go(global_position + push.normalized(), 0.3, delta, 3.0)
 	else:
 		moving_to_spot = false
 		_halt()
-		rotation.y = lerp_angle(rotation.y, pl.rotation.y, 4 * delta)
+		var to_pl: Vector3 = pl.global_position - global_position
+		rotation.y = lerp_angle(rotation.y, atan2(to_pl.x, to_pl.z), 3 * delta)
 
 
 ## Stehen bleiben (sonst rutscht er mit der alten Geschwindigkeit weiter).
