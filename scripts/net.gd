@@ -100,6 +100,18 @@ func local_ips() -> Array:
 	return out
 
 
+## Die Spielwelt (oder null im Menü).
+func world() -> Node:
+	return _world()
+
+
+## Eigene Veränderung an der Welt weitergeben (Kurzform für Bäume, Truhen usw.).
+func send(kind: String, args: Array) -> void:
+	var w := _world()
+	if w:
+		w.net_send(kind, args)
+
+
 func _world() -> Node:
 	var w := get_tree().current_scene
 	if w and not w.has_method("save_data"):   # Tests: Welt steckt unter der Testszene
@@ -215,6 +227,21 @@ func player_state(pos: Vector3, rot: float, held: String, swings: int, life: flo
 		r.setup(id)
 		remotes[id] = r
 	r.apply(pos, rot, held, swings, life)
+
+
+# ---------------------------------------------------------------- Welt-Ereignisse
+## Ein Spieler hat die Welt verändert (gebaut, gefällt, gegraben ...): alle anderen machen es nach.
+## Der Host leitet die Nachricht eines Mitspielers automatisch an die übrigen weiter.
+func world_event(kind: String, args: Array) -> void:
+	if active and not multiplayer.get_peers().is_empty():
+		ev.rpc(kind, args)
+
+
+@rpc("any_peer", "reliable")
+func ev(kind: String, args: Array) -> void:
+	var w := _world()
+	if w:
+		w.net_apply(kind, args)
 
 
 # ---------------------------------------------------------------- Mitspieler

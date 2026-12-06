@@ -29,11 +29,18 @@ func chop(tool := "axe", quiet := false, bag = null, strength := 1.0, luck := 0.
 			Game.notify("Spitzhacke fehlt")
 		fx.burst(self, global_position + Vector3.UP * chip_h, chips, 4, 1.5, 0.04)
 		return false
+	if item == "wood" and tool not in ["axe", "iron_axe"]:   # Bäume fällt man nur mit der Axt
+		if not quiet:
+			Game.notify("Bäume kann man nur mit einer Axt fällen")
+		fx.burst(self, global_position + Vector3.UP * chip_h, chips, 4, 1.5, 0.04)
+		return false
 	if hp <= 0:
 		return false
 	prog += (2.0 if tool.begins_with("iron") else 1.0) * strength
 	var power := floori(prog)
 	prog -= power
+	if power > 0 and not quiet:   # Mehrspieler: Mitspieler sehen den Treffer (Arbeiter folgen später)
+		Net.send("hit", [item, global_position, power])
 	if power == 0:   # noch zu schwach für einen ganzen Treffer: nur Splitter
 		fx.burst(self, global_position + Vector3.UP * chip_h, chips, 4, 1.5, 0.04)
 		var tw0 := create_tween()
@@ -70,6 +77,30 @@ func chop(tool := "axe", quiet := false, bag = null, strength := 1.0, luck := 0.
 		_give(bag, "iron", 1)
 		if not quiet:
 			Game.notify("+1 Eisen")
+	_fell()
+	return true
+
+
+## Mehrspieler: ein Mitspieler hat hier zugeschlagen (ohne Ertrag für uns).
+func remote_hit(power: int) -> void:
+	if hp <= 0:
+		return
+	if not endless:
+		hp -= power
+	hits += power
+	var chips := Color(0.55, 0.38, 0.2) if item == "wood" else Color(0.5, 0.5, 0.5)
+	preload("res://scripts/fx.gd").burst(self, global_position + Vector3.UP * chip_h, chips, 10, 2.5, 0.06)
+	Sfx.play("chop" if item == "wood" else "mine", global_position + Vector3.UP * chip_h, -12.0)
+	if hp > 0:
+		var tw := create_tween()
+		tw.tween_property(self, "rotation:z", 0.04, 0.05)
+		tw.tween_property(self, "rotation:z", 0.0, 0.1)
+		return
+	_fell()
+
+
+## Baum fällt / Steinwürfel zerfällt.
+func _fell() -> void:
 	collision_layer = 0
 	# Steinwürfel darüber fällt eine Stufe nach unten
 	var above = get_meta("above") if has_meta("above") else null
@@ -78,7 +109,6 @@ func chop(tool := "axe", quiet := false, bag = null, strength := 1.0, luck := 0.
 	var tw := create_tween()
 	tw.tween_property(self, "scale", Vector3(0.01, 0.01, 0.01), 0.3 if item == "stone" else 0.4)
 	tw.tween_callback(queue_free)
-	return true
 
 
 func _give(bag, id: String, n: int) -> void:

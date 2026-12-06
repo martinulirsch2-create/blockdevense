@@ -362,6 +362,8 @@ func _missing() -> String:
 	var world := get_parent()
 	match job:
 		"wood":
+			if _job_tool() == "":
+				return "braucht eine Axt"
 			if not area.has("circle"):
 				return "braucht Arbeitsbereich (Karte M)"
 		"stone":
@@ -1316,8 +1318,8 @@ func _find_target() -> Node3D:
 				errand = {"kind": "fetch", "from": _food_store(), "to": null, "id": raw, "n": 6 if raw == "wheat" else 4, "stage": 0}
 			return null
 		"wood":
-			if not area.has("circle"):
-				return null   # Holzfäller arbeiten nur in ihrem Bereich
+			if not area.has("circle") or _job_tool() == "":
+				return null   # Holzfäller arbeiten nur in ihrem Bereich und nur mit Axt
 			return _nearest(get_tree().get_nodes_in_group(GROUPS[job]).filter(func(n): return n.hp > 0))
 		"stone":
 			if not area.has("circle") and not area.has("mine"):

@@ -58,8 +58,8 @@ const BOY_QUESTS := [
 	{
 		"intro": "Hallo! Ohne Werkzeug kommst du hier nicht weit. Bring mir 3 Stöcke und 2 Kieselsteine, dann baue ich dir eine Holzaxt!",
 		"need": {"stick": 3, "pebble": 2},
-		"reward": {"axe": true},
-		"thanks": "Fertig! Eine primitive Holzaxt. Damit kannst du Bäume fällen und dich gegen die Orks wehren.",
+		"reward": {"axe": true, "blueprint": "axe"},
+		"thanks": "Fertig! Eine primitive Holzaxt. Nur mit einer Axt fällst du Bäume, und gegen die Orks wehrt sie dich auch. Wie man eine schnitzt, zeig ich dir gleich mit – für dich oder einen Holzfäller.",
 	},
 	{
 		"intro": "Wir brauchen Holz für die Nacht. Fäll ein paar Bäume und bring mir 10 Holz!",
@@ -198,8 +198,8 @@ const MINE_COUNT := 4
 const MINE_ORES := ["stone", "stone", "copper", "iron"]   # was unten in der Halle abgebaut wird
 const MINE_NAMES := {"stone": "Steinhöhle", "copper": "Kupferhöhle", "iron": "Eisenhöhle"}
 const MINE_DEPTH := 32.0  # so tief windet sich die Höhlenspirale hinab
-const SPIRAL_R0 := 12.0   # Radius der Spirale am Eingang
-const SPIRAL_R1 := 7.0    # Radius am Ende (vor der Halle)
+const SPIRAL_R0 := 16.5   # Radius der Spirale am Eingang
+const SPIRAL_R1 := 6.5    # Radius am Ende (vor der Halle) – Windungen liegen weit genug auseinander, keine Klippen
 const SPIRAL_TURNS := 1.8 # Umdrehungen
 const TUBE_R := 1.5       # Röhre: 3 Blöcke Durchmesser
 const MINE_HALF := 3      # halbe Hallenbreite
@@ -456,6 +456,96 @@ func save_game(auto := false, path := "") -> bool:
 	return ok
 
 
+# ---------------------------------------------------------------- Mehrspieler: Welt-Ereignisse
+var net_quiet := false   # true, während ein Ereignis eines Mitspielers nachgemacht wird
+
+
+## Eigene Veränderung an die Mitspieler weitergeben (nicht beim Nachmachen fremder).
+func net_send(kind: String, args: Array) -> void:
+	if not net_quiet and Net.active:
+		Net.world_event(kind, args)
+
+
+func net_store(s: Node) -> void:
+	if s and not s.cells.is_empty() and s.inv:
+		net_send("store", [s.cells[0], s.inv.slots.duplicate(true), s.level])
+
+
+## Ernten, Fällen usw. finden das Ding beim Mitspieler über seinen Platz.
+func _find_near(group: String, p: Vector3, r := 0.6) -> Node:
+	var best: Node = null
+	var bd := r
+	for n in get_tree().get_nodes_in_group(group):
+		if n is Node3D and not n.is_queued_for_deletion():
+			var d: float = Vector2(n.global_position.x - p.x, n.global_position.z - p.z).length() + absf(n.global_position.y - p.y) * 0.3
+			if d < bd:
+				bd = d
+				best = n
+	return best
+
+
+func net_apply(kind: String, a: Array) -> void:
+	net_quiet = true
+	match kind:
+		"place":
+			if not structures.has(a[1]):
+				place_structure(a[0], a[1], a[2])
+		"remove":
+			var s = structures.get(a[0])
+			if s and is_instance_valid(s):
+				Sfx.play("demolish", s.global_position, -8.0)
+				remove_structure(s)
+		"hp":
+			var s = structures.get(a[0])
+			if s and is_instance_valid(s):
+				s.hp = a[1]
+				s._shade()
+		"meta":
+			var s = structures.get(a[0])
+			if s and is_instance_valid(s):
+				if a[1] == "water":
+					s.set_barrel(a[2])
+				else:
+					s.set_meta(a[1], a[2])
+		"store":
+			var s = structures.get(a[0])
+			if s and is_instance_valid(s) and s.inv:
+				if s.id == "storage" and a[2] != s.level:
+					s.level = a[2]
+					s.inv.resize(STORAGE_LEVELS[s.level - 1])
+				s.inv.slots = a[1]
+				s.inv.changed.emit()
+				refresh_store(s)
+		"hit":
+			var n := _find_near("harvest_" + a[0], a[1])
+			if n:
+				n.remote_hit(a[2])
+		"dig":
+			if h_at(a[0], a[1]) != a[2]:
+				_dig_apply(a[0], a[1], a[2])
+		"grass":
+			cut_grass(a[0])
+		"till":
+			till(a[0])
+		"crop":
+			plant_crop(a[0], a[1])
+		"sapling":
+			plant_sapling(a[0])
+		"harvest":
+			var c := _find_near("crops", a[0])
+			if c and c.ripe:
+				c.harvest(true, 1, {})
+		"pickup":
+			var p := _find_near("pickups", a[0])
+			if p:
+				p.queue_free()
+		"chest":
+			var ch := _find_near("chests", a[0], 1.0)
+			if ch:
+				ch.open_quiet()
+	net_quiet = false
+
+
 ## Alles für einen Spielstand (auch das Welt-Paket für Mitspieler). {} = geht gerade nicht.
 func save_data() -> Dictionary:
 	if game_over or player == null:
@@ -508,6 +598,12 @@ func save_data() -> Dictionary:
 
 ## Nach dem Erzeugen der Welt: Bauwerke, Arbeiter und Spieler wiederherstellen.
 func _load_rest(d: Dictionary) -> void:
+	net_quiet = true
+	_load_rest_inner(d)
+	net_quiet = false
+
+
+func _load_rest_inner(d: Dictionary) -> void:
 	Game.load_state(d.get("game", {}))
 	if Net.is_client():   # Rucksack, Leiste, Fähigkeiten sind pro Spieler: Mitspieler fangen leer an
 		var axe := Game.has_axe
@@ -746,6 +842,7 @@ func water_level(x: float, z: float) -> float:
 var mount_noise: FastNoiseLite
 var near_mount := Vector2(INF, INF)   # Mitte des Bergmassivs nahe am Lager
 var ripple_noise: FastNoiseLite
+var size_noise: FastNoiseLite   # wie hoch die Berge einer Gegend werden: hier Hügel, dort Gipfel
 
 
 ## Bodenhöhe: sanfte, weite Wellen + kleine Unruhe; Berge nur in großen Bergregionen (nicht am Lager).
@@ -756,8 +853,17 @@ func _noise_h(noise: FastNoiseLite, x: float, z: float, mountains := true) -> fl
 		# ein Bergmassiv liegt sicher in Sichtweite des Lagers (nicht zu nah)
 		m += 0.55 * exp(-Vector2(x, z).distance_squared_to(near_mount) / (2.0 * 20.0 * 20.0))
 		var away := clampf((Vector2(x, z).length() - 30.0) / 25.0, 0.0, 1.0)
+		# jede Burg thront auf einem eigenen Berg
+		var castle_bump := 0.0
+		for c in caves:
+			castle_bump = maxf(castle_bump, exp(-Vector2(x, z).distance_squared_to(Vector2(c.center)) / (2.0 * 24.0 * 24.0)))
+		m += 0.5 * castle_bump
 		if m > 0.14:
-			h += pow(minf((m - 0.14) / 0.46, 1.2), 1.4) * 80.0 * away
+			# manche Gegenden nur sanfte Hügel, andere hohe Gipfel (Burgberge und das Massiv am Lager immer hoch)
+			var big := smoothstep(-0.2, 0.25, size_noise.get_noise_2d(x, z)) if size_noise else 1.0
+			big = maxf(big, maxf(castle_bump, exp(-Vector2(x, z).distance_squared_to(near_mount) / (2.0 * 24.0 * 24.0))) * 1.3)
+			var amp := lerpf(20.0, 80.0, clampf(big, 0.0, 1.0))
+			h += pow(minf((m - 0.14) / 0.46, 1.2), 1.4) * amp * away
 	return h
 
 
@@ -781,6 +887,10 @@ func _make_heights() -> void:
 	mount_noise.fractal_octaves = 4
 	var ma := fposmod(noise.seed * 0.61803, 1.0) * TAU   # aus dem Seed, ohne den Welt-Zufall zu verstellen
 	near_mount = Vector2(cos(ma), sin(ma)) * 70.0
+	size_noise = FastNoiseLite.new()
+	size_noise.seed = noise.seed + 303
+	size_noise.frequency = 0.0045
+	size_noise.fractal_octaves = 2
 	ripple_noise = FastNoiseLite.new()
 	ripple_noise.seed = noise.seed + 202
 	ripple_noise.frequency = 0.09
@@ -885,7 +995,7 @@ func _gen_mine(c: Vector2i) -> Dictionary:
 	var yc := 0.0
 	while th <= th_max:
 		var u := th / th_max
-		var r := SPIRAL_R0 - (SPIRAL_R0 - SPIRAL_R1) * u + 0.7 * sin(th * 2.3 + ph)
+		var r := SPIRAL_R0 - (SPIRAL_R0 - SPIRAL_R1) * u + 0.25 * sin(th * 2.3 + ph)
 		pc = Vector2(c) + Vector2(0.5, 0.5) + Vector2(cos(a0 + spin * th), sin(a0 + spin * th)) * r
 		yc = 0.8 - MINE_DEPTH * u + 0.4 * sin(th * 3.1 + ph)
 		touch.call(pc, yc)
@@ -1114,7 +1224,8 @@ func find_path(from: Vector3, to: Vector3, reach := 1.2) -> Array:
 	var best_d := INF
 	var found := false
 	var iters := 0
-	while not open_c.is_empty() and iters < 14000:
+	var stall := 0   # lange keine Annäherung: Ziel unerreichbar, der beste Punkt reicht
+	while not open_c.is_empty() and iters < 14000 and stall < 2500:
 		iters += 1
 		# kleinster f-Wert aus dem Haufen
 		var cur: Vector2i = open_c[0]
@@ -1124,12 +1235,14 @@ func find_path(from: Vector3, to: Vector3, reach := 1.2) -> Array:
 			open_c[0] = last_c
 			open_f[0] = last_f
 			_heap_down(open_c, open_f)
-		var ck: int = key.call(cur)
+		var ck: int = (cur.x + HALF) + (cur.y + HALF) * SIZE
 		var ch: int = hts[ck]
 		var dd := Vector2(cur.x + 0.5, cur.y + 0.5).distance_to(goal2)
-		if dd < best_d:
+		stall += 1
+		if dd < best_d - 0.01:
 			best_d = dd
 			best = cur
+			stall = 0
 		if dd <= reach and absf(ch - to.y) < 1.6:
 			best = cur
 			found = true
@@ -1139,7 +1252,7 @@ func find_path(from: Vector3, to: Vector3, reach := 1.2) -> Array:
 			var nh := _nav_step(cur, ch, nb)
 			if nh == NAV_BLOCK:
 				continue
-			var nk: int = key.call(nb)
+			var nk: int = (nb.x + HALF) + (nb.y + HALF) * SIZE
 			var cost: float = g[ck] + (1.414 if d.x != 0 and d.y != 0 else 1.0) + (0.4 if nh != ch else 0.0)
 			if cost < g.get(nk, INF):
 				g[nk] = cost
@@ -1201,6 +1314,12 @@ func _nav_clear(a: Vector2, b: Vector2, h: int, enemy: bool) -> bool:
 const ENEMY_PASS := ["spikes", "torch", "pit_trap", "ladder"]
 var enemy_nav := {}   # Vector2i -> [Standhöhe oder NAV_BLOCK, Bauwerk im Weg oder null]
 var path_frame := -1  # pro Physik-Bild rechnet nur ein Gegner einen Weg
+var path_next_ms := 0  # Zeitbudget: nach einer teuren Wegsuche wartet der nächste Gegner kurz
+
+
+## Darf jetzt ein Gegner einen Weg suchen? (höchstens einer pro Bild und nicht mehr als ~1/4 der Rechenzeit)
+func path_ready() -> bool:
+	return path_frame != Engine.get_physics_frames() and Time.get_ticks_msec() >= path_next_ms
 
 
 func _enemy_col(c: Vector2i) -> Array:
@@ -1228,6 +1347,15 @@ func _enemy_col(c: Vector2i) -> Array:
 ## Weg für Gegner: {"pts": [Vector3...], "walls": [Bauwerk oder null je Punkt]}.
 ## break_cost: Felder pro Lebenspunkt eines Bauwerks (Tempo / Schaden pro Sekunde).
 func enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float) -> Dictionary:
+	path_frame = Engine.get_physics_frames()
+	var t0 := Time.get_ticks_msec()
+	var r := _enemy_path(from, to, reach, break_cost)
+	var now := Time.get_ticks_msec()
+	path_next_ms = now + (now - t0) * 3
+	return r
+
+
+func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float) -> Dictionary:
 	_nav_obstacles()
 	var start := Vector2i(floori(from.x), floori(from.z))
 	var goal2 := Vector2(to.x, to.z)
@@ -1241,7 +1369,8 @@ func enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float) -> 
 	var best_d := INF
 	var iters := 0
 	var via := {}   # Zielfeld -> Ork-Leiter, über die man dorthin kommt
-	while not open_c.is_empty() and iters < 9000:
+	var stall := 0   # Schritte ohne Annäherung: Ziel ist so nicht erreichbar, dann reicht der beste Punkt
+	while not open_c.is_empty() and iters < 9000 and stall < 900:
 		iters += 1
 		var cur: Vector2i = open_c[0]
 		var last_c: Vector2i = open_c.pop_back()
@@ -1250,29 +1379,39 @@ func enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float) -> 
 			open_c[0] = last_c
 			open_f[0] = last_f
 			_heap_down(open_c, open_f)
-		var ck: int = key.call(cur)
+		var ck: int = (cur.x + HALF) + (cur.y + HALF) * SIZE
 		var ch: int = hts[ck]
 		var dd := Vector2(cur.x + 0.5, cur.y + 0.5).distance_to(goal2)
-		if dd < best_d:
+		stall += 1
+		if dd < best_d - 0.01:
 			best_d = dd
 			best = cur
+			stall = 0
 		if dd <= reach:
 			best = cur
 			break
 		for d in NAV_DIRS:
 			var nb: Vector2i = cur + d
-			var col := _enemy_col(nb)
+			var col = enemy_nav.get(nb)
+			if col == null:
+				col = _enemy_col(nb)
 			var nh: int = col[0]
 			if nh == NAV_BLOCK or nh - ch > 1 or ch - nh > 4:
 				continue
 			var step := 1.0
 			if d.x != 0 and d.y != 0:   # schräg nicht durch Ecken
-				if _enemy_col(Vector2i(cur.x + d.x, cur.y))[1] != null or _enemy_col(Vector2i(cur.x, cur.y + d.y))[1] != null:
+				var sa = enemy_nav.get(Vector2i(cur.x + d.x, cur.y))
+				var sb = enemy_nav.get(Vector2i(cur.x, cur.y + d.y))
+				if sa == null:
+					sa = _enemy_col(Vector2i(cur.x + d.x, cur.y))
+				if sb == null:
+					sb = _enemy_col(Vector2i(cur.x, cur.y + d.y))
+				if sa[1] != null or sb[1] != null:
 					continue
 				step = 1.414
 			if col[1] != null:
 				step += 1.0 + col[1].hp * break_cost
-			var nk: int = key.call(nb)
+			var nk: int = (nb.x + HALF) + (nb.y + HALF) * SIZE
 			var cost: float = g[ck] + step
 			if cost < g.get(nk, INF):
 				g[nk] = cost
@@ -1621,8 +1760,14 @@ func dig(x: int, z: int) -> String:
 		if c.is_in_group("player") or c.is_in_group("workers"):
 			continue
 		return "Da steht etwas drauf."
-	heights[(x + HALF) + (z + HALF) * SIZE] = h - 1
-	dig_log[Vector2i(x, z)] = h - 1
+	net_send("dig", [x, z, h - 1])
+	_dig_apply(x, z, h - 1)
+	return ""
+
+
+func _dig_apply(x: int, z: int, new_h: int) -> void:
+	heights[(x + HALF) + (z + HALF) * SIZE] = new_h
+	dig_log[Vector2i(x, z)] = new_h
 	# oberste Schicht war Gras (noch nie gegraben, keine Steinhöhe): Gras verschwindet
 	var had_tufts := _remove_grass(Vector2i(x, z))
 	last_dig_grass = had_tufts or not dug.has(Vector2i(x, z))
@@ -1634,7 +1779,6 @@ func dig(x: int, z: int) -> String:
 			done[key] = true
 			chunks[key].queue_free()
 			_make_chunk(chunks[key].get_parent(), key.x, key.y)
-	return ""
 
 
 func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
@@ -2274,6 +2418,13 @@ var last_dig_grass := false   # letzter Spatenstich nahm Gras mit
 ## Gras und Blumen auf dieser Zelle verschwinden (beim Abgraben).
 ## Grasbüschel an dieser Stelle (oder direkt daneben) abmähen. true = es war Gras da.
 func cut_grass(p: Vector3) -> bool:
+	var ok := _cut_grass(p)
+	if ok:
+		net_send("grass", [p])
+	return ok
+
+
+func _cut_grass(p: Vector3) -> bool:
 	var c := Vector2i(floori(p.x), floori(p.z))
 	if _remove_grass(c):
 		return true
@@ -2975,15 +3126,20 @@ func _make_pickups() -> void:
 	var pebble_mat := StandardMaterial3D.new()
 	pebble_mat.albedo_color = Color(0.62, 0.6, 0.56)
 	pebble_mesh.material = pebble_mat
+	# eigener Zufall: Stöcke/Steine liegen beim Mitspieler am selben Platz wie beim Host
+	_pick_rng.seed = world_seed + 7
 	for i in 300:
 		_spawn_pickup("stick", stick_mesh, true, 4.0, 130.0)
 	for i in 230:
 		_spawn_pickup("pebble", pebble_mesh, false, 4.0, 130.0)
 
 
+var _pick_rng := RandomNumberGenerator.new()
+
+
 func _spawn_pickup(id: String, mesh: Mesh, lying: bool, rmin: float, rmax: float) -> void:
-	var a := rng.randf() * TAU
-	var r := sqrt(rng.randf_range(rmin * rmin, rmax * rmax))
+	var a := _pick_rng.randf() * TAU
+	var r := sqrt(_pick_rng.randf_range(rmin * rmin, rmax * rmax))
 	var px := cos(a) * r
 	var pz := sin(a) * r
 	var body = StaticBody3D.new()
@@ -3002,7 +3158,7 @@ func _spawn_pickup(id: String, mesh: Mesh, lying: bool, rmin: float, rmax: float
 	cs.shape = sph
 	body.add_child(cs)
 	body.position = Vector3(px, h_at(floori(px), floori(pz)) + 0.06, pz)
-	body.rotation.y = rng.randf() * TAU
+	body.rotation.y = _pick_rng.randf() * TAU
 	add_child(body)
 
 
@@ -3453,6 +3609,7 @@ func upgrade_storage(s: Node) -> String:
 	s.level += 1
 	s.inv.resize(STORAGE_LEVELS[s.level - 1])
 	refresh_store(s)
+	net_store(s)
 	return ""
 
 
@@ -3959,6 +4116,7 @@ func _part_mat(mi: MeshInstance3D, col: Color) -> void:
 
 ## rot: Drehung in 90°-Schritten (R-Taste), -1 = automatisch quer zum Spieler.
 func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
+	net_send("place", [id, cell, rot])
 	var bp: Dictionary = Game.BLUEPRINTS[id]
 	var s = StaticBody3D.new()
 	s.set_script(BallistaScript if id in BallistaScript.WEAPONS else StructureScript)
@@ -4219,6 +4377,8 @@ func near_structure(sid: String, pos: Vector3, dist := 5.0) -> bool:
 
 
 func remove_structure(s: Node) -> void:
+	if not s.cells.is_empty():
+		net_send("remove", [s.cells[0]])
 	_on_structure_destroyed(s)
 	s.queue_free()
 

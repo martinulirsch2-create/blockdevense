@@ -148,6 +148,7 @@ const BLUEPRINTS := {
 	"torch": {"name": "Fackel", "cat": "Licht", "cost": {"wood": 1, "stick": 1}, "hp": 20.0, "color": Color(0.9, 0.6, 0.2)},
 	"workbench": {"name": "Werkbank", "cat": "Handwerk", "cost": {"wood": 6, "stone": 2}, "hp": 120.0, "color": Color(0.5, 0.34, 0.18)},
 	# Gegenstände: werden hergestellt statt gebaut ("item"); "bench" = nur an einer Werkbank
+	"axe": {"name": "Holzaxt", "cat": "Werkzeug", "cost": {"stick": 3, "pebble": 2}, "item": "axe"},
 	"pickaxe": {"name": "Steinspitzhacke", "cat": "Werkzeug", "cost": {"wood": 2, "stick": 2, "stone": 3}, "item": "pickaxe", "bench": true},
 	"shovel": {"name": "Schaufel (gräbt Erde ab)", "cat": "Werkzeug", "cost": {"wood": 2, "stick": 2, "stone": 1}, "item": "shovel", "bench": true},
 	"hoe": {"name": "Hacke", "cat": "Werkzeug", "cost": {"wood": 2, "stick": 2, "stone": 1}, "item": "hoe", "bench": true},
@@ -202,6 +203,10 @@ var inventory: Dictionary = {}
 var money: int = 0
 var waves_done := 0   # abgewehrte Wellen (schaltet spätere Aufträge frei)
 var has_axe := false
+## Haltbarkeit: so viele Einsätze hält ein Werkzeug / eine Waffe, dann zerbricht es (das nächste gleiche ist neu).
+const DURABILITY := {"axe": 160, "pickaxe": 160, "shovel": 160, "hoe": 130, "sword": 140, "bow": 120, "fishing_rod": 60,
+	"iron_axe": 520, "iron_pickaxe": 520, "iron_sword": 460}
+var wear := {}   # Gegenstands-ID -> schon verbrauchte Einsätze des gerade benutzten Stücks
 var blueprints: Array[String] = []
 var hotbar: Array[String] = []
 var selected := 0
@@ -290,6 +295,7 @@ func _ready() -> void:
 
 func reset() -> void:
 	inventory.clear()
+	wear.clear()
 	money = 0
 	has_axe = false
 	waves_done = 0
@@ -432,11 +438,12 @@ func save_state() -> Dictionary:
 	return {"inventory": inventory.duplicate(), "money": money, "has_axe": has_axe, "blueprints": Array(blueprints),
 		"hotbar": Array(hotbar), "selected": selected, "quests": quests.duplicate(true), "hunger": hunger, "thirst": thirst,
 		"skill_xp": skill_xp.duplicate(), "skill_lv": skill_lv.duplicate(), "waves_done": waves_done,
-		"player_gear": player_gear.duplicate()}
+		"player_gear": player_gear.duplicate(), "axe_item": true, "wear": wear.duplicate()}
 
 
 func load_state(d: Dictionary) -> void:
 	inventory = d.get("inventory", {})
+	wear = d.get("wear", {})
 	money = d.get("money", 0)
 	has_axe = d.get("has_axe", false)
 	waves_done = d.get("waves_done", 0)
@@ -454,6 +461,10 @@ func load_state(d: Dictionary) -> void:
 	skill_lv = d.get("skill_lv", {})
 	player_gear = {"head": "", "chest": "", "legs": "", "feet": ""}
 	player_gear.merge(d.get("player_gear", {}), true)
+	if has_axe and not d.get("axe_item", false):   # alter Spielstand: Axt war kein Gegenstand
+		inventory["axe"] = count("axe") + 1
+		if "axe" not in blueprints:
+			blueprints.append("axe")
 	inventory_changed.emit()
 	hotbar_changed.emit()
 	quest_changed.emit()
@@ -482,6 +493,27 @@ func cost_text(req: Dictionary) -> String:
 	return ", ".join(PackedStringArray(parts))
 
 
+## Werkzeug/Waffe einmal benutzt: nutzt sich ab und zerbricht irgendwann.
+func use_tool(id: String, n := 1) -> void:
+	if not DURABILITY.has(id) or count(id) <= 0:
+		return
+	wear[id] = wear.get(id, 0) + n
+	if wear[id] >= DURABILITY[id]:
+		wear[id] = 0
+		remove_items({id: 1})
+		notify("%s ist zerbrochen!" % item_name(id))
+		Sfx.ui("demolish", -4.0)
+	else:
+		hotbar_changed.emit()   # Haltbarkeitsbalken neu zeichnen
+
+
+## Rest-Haltbarkeit 0..1 (1 = neu).
+func durability(id: String) -> float:
+	if not DURABILITY.has(id):
+		return 1.0
+	return 1.0 - float(wear.get(id, 0)) / DURABILITY[id]
+
+
 func add_money(amount: int) -> void:
 	money += amount
 	inventory_changed.emit()
@@ -491,7 +523,8 @@ func add_money(amount: int) -> void:
 
 # ------------------------------------------------------------ Werkzeug & Hotbar
 func give_axe() -> void:
-	has_axe = true
+	has_axe = true   # merkt sich: das Spiel hat begonnen (Wellen usw.)
+	add_item("axe", 1)   # die Axt selbst ist ein normaler Gegenstand (herstellbar, Holzfällern gebbar)
 	if "axe" not in hotbar:
 		put_in_hotbar("axe")
 	inventory_changed.emit()
@@ -581,8 +614,6 @@ func selected_item() -> String:
 
 
 func slot_name(id: String) -> String:
-	if id == "axe":
-		return "Holzaxt"
 	if id in TOOLS:
 		return item_name(id)
 	if BLUEPRINTS.has(id):

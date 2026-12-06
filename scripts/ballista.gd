@@ -247,6 +247,11 @@ func _aim(dir: Vector3) -> void:
 	head.global_basis = Basis.looking_at(dir.normalized(), Vector3.UP)
 
 
+## Nachladen 0..1 (1 = gerade abgefeuert), für den Kreis ums Fadenkreuz.
+func reload_frac() -> float:
+	return clampf(cd / w.cd, 0.0, 1.0) if cd > 0.0 else 0.0
+
+
 ## Abfeuern (Spieler oder Arbeiter). Gibt false zurück, wenn noch nachgeladen wird.
 func fire(dir: Vector3) -> bool:
 	if cd > 0:

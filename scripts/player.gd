@@ -31,7 +31,7 @@ var tools := {}   # Gegenstands-ID -> Modell vor der Kamera
 var manning: Node = null   # bemanntes Armbrustgeschütz
 const AnimUtil := preload("res://scripts/anim_util.gd")
 const IRON := Color(0.72, 0.74, 0.78)
-const ARROW_DAMAGE := 22.0
+const ARROW_DAMAGE := 13.0   # voll gespannt, ungeübt (früher 22 und sofort)
 const BOW_COST := 6.0
 var ghost: Node3D
 var ghost_id := ""
@@ -283,7 +283,7 @@ func _box(size: Vector3, color: Color, pos: Vector3) -> MeshInstance3D:
 func _on_hotbar_changed() -> void:
 	var item := Game.selected_item()
 	for id in tools:
-		tools[id].visible = item == id and (Game.has_axe if id == "axe" else Game.count(id) > 0)
+		tools[id].visible = item == id and Game.count(id) > 0
 	bow.visible = item == "bow" and Game.count("bow") > 0
 	var holding := bow.visible
 	for id in tools:
@@ -391,7 +391,7 @@ func _hold_mine() -> void:
 func _attack() -> void:
 	var item := Game.selected_item()
 	if item == "bow":
-		_shoot()
+		_start_draw()
 		return
 	if item == "fishing_rod" and Game.count(item) > 0:
 		_cast_rod()
@@ -453,10 +453,12 @@ func _attack() -> void:
 			var strength := 0.3 + 1.7 * Game.skill_frac(sk)
 			if n.chop(item, false, null, strength, Game.skill_frac(sk) * 0.6) and (n.item == "wood" or item.ends_with("pickaxe")):
 				Game.add_xp(sk, 1.0)
+				Game.use_tool(item)
 	else:
 		Sfx.play("hit", ray.get_collision_point(), -2.0)
 		n.take_damage(DAMAGE.get(item, 5.0) * (1.0 + Game.skill_frac("combat")))
 		Game.add_xp("combat", 1.0)
+		Game.use_tool(item)
 		shake = maxf(shake, 0.08)
 
 
@@ -492,12 +494,14 @@ func _plant(seed: String) -> void:
 	var p := _ground_point()
 	if seed == "sapling":
 		if p != Vector3.INF and world.plant_sapling(p):
+			world.net_send("sapling", [p])
 			Game.remove_items({seed: 1})
 			Game.notify("Setzling gepflanzt")
 		else:
 			Game.notify("Zu eng")
 		return
 	if p != Vector3.INF and world.plant_crop(seed.trim_prefix("seed_"), p):
+		world.net_send("crop", [seed.trim_prefix("seed_"), p])
 		Game.remove_items({seed: 1})
 		Game.notify("%s gesät" % Game.item_name(seed))
 	elif p != Vector3.INF and not world.farmland.has(Vector2i(floori(p.x), floori(p.z))):
@@ -516,10 +520,13 @@ func _try_till() -> bool:
 		Game.notify("Zu weit vom Wasser")
 		attack_cd = 0.4
 		return true
-	if not world.till(p):
+	if world.till(p):
+		world.net_send("till", [p])
+	else:
 		return false
 	attack_cd = 0.4
 	_use_stamina(SWING_COST * 0.5)
+	Game.use_tool("hoe")
 	var tw := create_tween()
 	tw.tween_property(tools["hoe"], "rotation:x", -1.1, 0.1)
 	tw.tween_property(tools["hoe"], "rotation:x", 0.2, 0.25)
@@ -544,6 +551,7 @@ func _try_dig() -> bool:
 		return true
 	_use_stamina(SWING_COST * 0.5)
 	Game.add_item("dirt", 1)
+	Game.use_tool("shovel")
 	Sfx.play("mine", p, -6.0, 0.2)
 	Game.notify("+1 Erde")
 	Game.add_xp("digging", 1.0)
@@ -556,31 +564,106 @@ func _try_dig() -> bool:
 	return true
 
 
-## Bogen: einen Pfeil in Blickrichtung schießen.
-func _shoot() -> void:
-	if Game.count("bow") <= 0 or attack_cd > 0 or stamina < BOW_COST:
+## Bogen wie in Minecraft: Linksklick halten spannt (kostet Ausdauer), Loslassen schießt.
+## Je länger gespannt, desto weiter und härter. Ungeübte Schützen wackeln beim Zielen.
+const BOW_DRAW := 1.0          # Sekunden bis voll gespannt (geübt schneller)
+const BOW_HOLD_COST := 9.0     # Ausdauer pro Sekunde beim Halten
+const BOW_COOLDOWN := 0.75
+var draw_t := -1.0             # < 0: nicht gespannt
+const BOW_AIM_PITCH := 0.45    # so weit kippt der Bogen beim Spannen nach vorn
+var sway := Vector2.ZERO       # aktuelles Zielwackeln (wird jedes Bild wieder herausgerechnet)
+var sway_clock := 0.0
+
+
+func _start_draw() -> void:
+	if Game.count("bow") <= 0 or attack_cd > 0 or draw_t >= 0.0:
 		return
-	var fire := Game.count("fire_arrow") > 0   # Brandpfeile werden zuerst verschossen
-	if not fire and Game.count("arrow") <= 0:
+	if Game.count("fire_arrow") <= 0 and Game.count("arrow") <= 0:
 		Game.notify("Keine Pfeile")
 		attack_cd = 0.5
 		return
-	attack_cd = 0.7
+	if stamina < BOW_COST or exhausted:
+		Game.notify("Zu erschöpft zum Spannen")
+		attack_cd = 0.4
+		return
+	draw_t = 0.0
+	Sfx.play("swing", global_position + Vector3.UP, -16.0, 0.05, 0.6)
+
+
+## Wie weit gespannt (0..1).
+func draw_frac() -> float:
+	if draw_t < 0.0:
+		return 0.0
+	return clampf(draw_t / (BOW_DRAW * (1.0 - 0.4 * Game.skill_frac("archery"))), 0.0, 1.0)
+
+
+func _update_bow(delta: float) -> void:
+	var skill := Game.skill_frac("archery")
+	if draw_t >= 0.0:
+		if Game.selected_item() != "bow" or Game.ui_open or manning:
+			_cancel_draw()
+		elif not Input.is_action_pressed("attack"):
+			_release_bow()
+		else:
+			draw_t += delta
+			_use_stamina(BOW_HOLD_COST * (1.0 - 0.5 * skill) * delta)
+			if stamina <= 0.0:
+				_release_bow()   # Arme geben nach: der Pfeil geht los
+	var f := draw_frac()
+	# Bogen zur Mitte ziehen, Pfeil zurückziehen, leicht heranzoomen
+	var e := 1.0 - pow(1.0 - f, 2.0)
+	bow.position = Vector3(0.3, -0.25, -0.55).lerp(Vector3(0.17, -0.2, -0.47), e)
+	bow.rotation.x = lerpf(0.0, -BOW_AIM_PITCH, e)   # nach vorn kippen: der Pfeil zeigt aufs Ziel
+	bow.rotation.z = lerpf(0.25, 0.4, e)
+	if f >= 1.0:   # voll gespannt: leichtes Zittern
+		bow.position += Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * 0.002
+	cam.fov = lerpf(cam.fov, 75.0 - 9.0 * f, minf(1.0, delta * 10.0))
+	# Wackeln: ungeübt stark, geübt kaum; lange voll gespannt halten wird zittrig
+	cam.rotation.x -= sway.x
+	rotation.y -= sway.y
+	if draw_t >= 0.0:
+		sway_clock += delta
+		var amp := (0.004 + 0.032 * (1.0 - skill)) * (0.4 + 0.6 * f) + maxf(0.0, draw_t - 2.5) * 0.01
+		sway = Vector2(sin(sway_clock * 1.9) + 0.5 * sin(sway_clock * 4.7 + 1.3), sin(sway_clock * 1.3 + 0.7) + 0.5 * sin(sway_clock * 3.9)) * amp
+	else:
+		sway = sway.lerp(Vector2.ZERO, minf(1.0, delta * 8.0))
+	cam.rotation.x += sway.x
+	rotation.y += sway.y
+
+
+func _cancel_draw() -> void:
+	draw_t = -1.0
+
+
+func _release_bow() -> void:
+	var f := draw_frac()
+	_cancel_draw()
+	if f < 0.15:   # kaum gespannt: Pfeil bleibt im Köcher
+		return
+	var fire := Game.count("fire_arrow") > 0   # Brandpfeile werden zuerst verschossen
+	if not fire and Game.count("arrow") <= 0:
+		return
+	attack_cd = BOW_COOLDOWN
+	cooldown_max = BOW_COOLDOWN
 	_use_stamina(BOW_COST)
 	Game.remove_items({"fire_arrow" if fire else "arrow": 1})
-	Sfx.play("bow", global_position + Vector3.UP, -4.0)
+	Game.use_tool("bow")
+	Sfx.play("bow", global_position + Vector3.UP, -4.0 - 6.0 * (1.0 - f))
+	var skill := Game.skill_frac("archery")
 	var fwd := -cam.global_transform.basis.z
 	var from := cam.global_position + fwd * 0.6
 	var p := Area3D.new()
 	p.set_script(preload("res://scripts/projectile.gd"))
 	p.hit_enemies = true
 	get_tree().current_scene.add_child(p)
-	p.setup(from, from + fwd * 50.0, 38.0, ARROW_DAMAGE * (1.0 + Game.skill_frac("archery")), Color(0.6, 0.45, 0.25), 0.06, false)
+	var dmg := ARROW_DAMAGE * pow(f, 1.5) * (1.0 + 0.8 * skill)
+	p.setup(from, from + fwd * 50.0, 14.0 + 28.0 * f, dmg, Color(0.6, 0.45, 0.25), 0.06, false)
+	p.fall = 9.0   # Pfeile fliegen im Bogen
 	if fire:
 		p.make_burning()
-	Game.add_xp("archery", 0.5)
+	Game.add_xp("archery", 0.3 + 0.5 * f)
 	var tw := create_tween()
-	tw.tween_property(bow, "position:z", -0.45, 0.06)
+	tw.tween_property(bow, "position:z", -0.42, 0.05)
 	tw.tween_property(bow, "position:z", -0.55, 0.2)
 
 
@@ -791,6 +874,7 @@ func unman() -> void:
 var step_t := 0.0
 var tar_slow := 0.0   # > 0: steckt im Pech
 var fall_v := 0.0
+const FALL_SAFE_V := 14.5   # Aufprall-Tempo ohne Schaden (~4 Blöcke tief bei Schwerkraft 25)
 
 
 ## Schritte und Landen hörbar machen.
@@ -801,6 +885,11 @@ func _step_sounds(delta: float, sprinting: bool) -> void:
 	if fall_v < -7.0:
 		Sfx.play("land", global_position, -6.0)
 		step_t = 0.0
+	# Fallschaden: ab etwa 4 Blöcken Fallhöhe, danach schnell mehr (Wasser fängt auf, Leitern auch)
+	if fall_v < -FALL_SAFE_V and not (world and global_position.y < world.water_level(global_position.x, global_position.z) + 0.2):
+		var dmg := (-fall_v - FALL_SAFE_V) * 4.5
+		take_damage(dmg)
+		Game.notify("Autsch! Sturz: -%d Leben" % ceili(dmg))
 	fall_v = 0.0
 	var hv := Vector2(velocity.x, velocity.z).length()
 	if hv < 1.0:
@@ -839,8 +928,21 @@ func _ground_kind() -> String:
 	return "grass"
 
 
+var cooldown_max := 0.0   # für den Abklingkreis ums Fadenkreuz
+
+
+## Abklingzeit 0..1 (1 = gerade erst geschossen), für den Kreis ums Fadenkreuz.
+func cooldown_frac() -> float:
+	if manning and is_instance_valid(manning) and manning.has_method("reload_frac"):
+		return manning.reload_frac()
+	if Game.selected_item() != "bow" or cooldown_max <= 0.0 or attack_cd <= 0.0:
+		return 0.0
+	return clampf(attack_cd / cooldown_max, 0.0, 1.0)
+
+
 func _physics_process(delta: float) -> void:
 	attack_cd -= delta
+	_update_bow(delta)
 	_hold_mine()
 	if manning:
 		if not is_instance_valid(manning):
@@ -890,7 +992,8 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 	_step_sounds(delta, sprinting)
 	_animate_legs(delta)
-	if global_position.y < -20:
+	if global_position.y < -70:   # durch die Welt gefallen (Höhlen reichen bis etwa -35)
+		fall_v = 0.0
 		global_position = SPAWN
 		velocity = Vector3.ZERO
 	_hunger_thirst(delta, sprinting)

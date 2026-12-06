@@ -120,6 +120,7 @@ func interact(p: Node) -> void:
 			return
 		Game.remove_items({"pitch": n})
 		set_meta("pitch", get_meta("pitch", 0) + n)
+		Net.send("meta", [cells[0], "pitch", get_meta("pitch")])
 		Sfx.play("pitch_pour", global_position, -6.0)
 		Game.notify("%d Pech eingefüllt (%d/%d)" % [n, get_meta("pitch"), NOSE_MAX])
 		return
@@ -128,6 +129,7 @@ func interact(p: Node) -> void:
 			Game.notify("Fass leer")
 		elif p._drink():
 			set_barrel(get_meta("water", 0) - 1)
+			Net.send("meta", [cells[0], "water", get_meta("water")])
 		return
 	if hp >= max_hp - 0.5:
 		return
@@ -138,6 +140,7 @@ func interact(p: Node) -> void:
 	Game.remove_items(cost)
 	hp = max_hp
 	_shade()
+	Net.send("hp", [cells[0], hp])
 	Game.notify("%s repariert" % Game.BLUEPRINTS[id].name)
 
 

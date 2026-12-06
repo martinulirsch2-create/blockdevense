@@ -674,10 +674,8 @@ func take_damage(amount: float, trap := false) -> void:
 		set_physics_process(false)
 		collision_layer = 0
 		Game.add_money(BOUNTY.get(kind, 2))
-		if kind == "chief" and guard:   # Burgherr besiegt: Häuptlingshelm und Kanonen-Bauplan
+		if kind == "chief" and guard:   # Burgherr besiegt: Häuptlingshelm (Baupläne nur von Alten, Jungem und Truhen)
 			Game.add_item("chief_helmet", 1)
-			Game.unlock_blueprint("cannon")
-			Game.announce("Neue Blaupause: Kanone")
 		if has_meta("mine") and get_parent().has_method("mine_guard_down"):
 			get_parent().mine_guard_down.call_deferred(get_meta("mine"))
 		if has_meta("castle") and get_parent().has_method("castle_won"):   # Burgherr: Burg ist erobert
@@ -896,9 +894,7 @@ func _path_goal(delta: float, target: Node3D, reach: float) -> Vector3:
 	path_t -= delta
 	if target != path_target:
 		path_t = minf(path_t, 0.0)
-	var frame := Engine.get_physics_frames()
-	if path_t <= 0.0 and w.path_frame != frame:
-		w.path_frame = frame
+	if path_t <= 0.0 and w.path_ready():
 		path_t = randf_range(2.0, 3.0)
 		path_target = target
 		path_pts.clear()

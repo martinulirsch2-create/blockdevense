@@ -36,7 +36,22 @@ func _check() -> void:
 			await get_tree().create_timer(3.0).timeout   # Zeitabgleich abwarten
 			var r = Net.remotes.values()[0] if not Net.remotes.is_empty() else null
 			print("TEST join remotes=", Net.remotes.size(), " host_item=", r.item if r else "", " host_label=", r.label.text if r else "", " host_pos=", r.global_position.round() if r else Vector3.ZERO)
+			# Schritt 3: eigene Änderungen, dann die des Hosts prüfen
+			var tree_pos: Vector3 = _nearest(w, "harvest_wood", Vector3(10, 0, 10)).global_position
+			w.place_structure("wood_block", Vector3i(16, w.h_at(16, 6), 6), 0)
 			var pal = w.structures.get(Vector3i(14, w.h_at(14, 3), 3))
+			if pal:
+				w.remove_structure(pal)
+			w.dig(18, -16)
+			var pick = _nearest(w, "pickups", Vector3(3, 0, 3))
+			if pick:
+				pick.interact(p)
+			await get_tree().create_timer(12.0).timeout
+			var tr = _nearest(w, "harvest_wood", Vector3(10, 0, 10))
+			var box = w.structures.get(Vector3i(-12, w.h_at(-12, 4), 4))
+			print("TEST join sees host: stone_wall=", w.structures.has(Vector3i(16, w.h_at(16, 3), 3)),
+				" tree_felled=", tr == null or tr.global_position.distance_to(tree_pos) > 0.5 or tr.hp <= 0,
+				" dug=", w.dig_log.has(Vector2i(-20, 20)), " ammo_box_arrows=", box.inv.count("arrow") if box else -1)
 			print("TEST join seed=", w.world_seed, " structs=", w.structures.size(), " palisade=", pal != null,
 				" hour=", snappedf(w.hour, 0.1), " money=", Game.money, " wood=", Game.count("wood"), " axe=", Game.has_axe,
 				" client=", Net.is_client(), " player_at=", w.player.global_position.round())
@@ -45,3 +60,14 @@ func _check() -> void:
 			return
 	print("TEST join FAILED no world")
 	get_tree().quit()
+
+
+static func _nearest(main: Node, group: String, at: Vector3) -> Node:
+	var best: Node = null
+	var bd := INF
+	for n in main.get_tree().get_nodes_in_group(group):
+		var d: float = Vector2(n.global_position.x - at.x, n.global_position.z - at.z).length()
+		if d < bd and not n.is_queued_for_deletion():
+			bd = d
+			best = n
+	return best

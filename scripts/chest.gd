@@ -7,6 +7,19 @@ var opened := false
 var lid: Node3D
 
 
+func _ready() -> void:
+	add_to_group("chests")
+
+
+## Mehrspieler: ein Mitspieler hat die Truhe schon geplündert.
+func open_quiet() -> void:
+	if opened:
+		return
+	opened = true
+	if lid:
+		create_tween().tween_property(lid, "rotation:x", -1.9, 0.4)
+
+
 func get_prompt() -> String:
 	return "" if opened else "[E] Truhe öffnen"
 
@@ -15,6 +28,7 @@ func interact(_player: Node) -> void:
 	if opened:
 		return
 	opened = true
+	Net.send("chest", [global_position])
 	var lines := []
 	for id in loot:
 		if id == "gold":

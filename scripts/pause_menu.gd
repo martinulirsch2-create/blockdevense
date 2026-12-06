@@ -7,6 +7,7 @@ var root: Control
 var slots_box: VBoxContainer   # Speicherplätze (zum Speichern oder Laden)
 var slots_mode := 0            # 0 = zu, 1 = speichern, 2 = laden
 var extras: VBoxContainer
+var mp_box: VBoxContainer      # Mehrspieler: Adresse zum Weitergeben (Klick kopiert)
 const ENEMY_NAMES := {"orc": "Ork", "orc_archer": "Ork-Bogenschütze", "dwarf": "Zwerg", "cultist": "Kultist", "skeleton": "Skelett",
 	"troll": "Troll", "wolf": "Wolf", "spider": "Spinne", "wraith": "Geist", "rat": "Ratte", "ram": "Rammbock", "ladder": "Leiterträger", "chief": "Häuptling (Boss)"}
 
@@ -29,6 +30,9 @@ func _ready() -> void:
 	panel.add_child(col)
 	col.add_child(UI.label("Pause", 40, Color(1, 0.85, 0.5)))
 	col.add_child(UI.button("Zurück", close))
+	mp_box = VBoxContainer.new()
+	mp_box.add_theme_constant_override("separation", 6)
+	col.add_child(mp_box)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -127,8 +131,28 @@ func is_open() -> bool:
 
 func open() -> void:
 	root.visible = true
+	_fill_mp_box()
 	get_tree().paused = not Net.active   # im Mehrspieler läuft die Welt weiter
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+## Adresse für Mitspieler zeigen; ein Klick kopiert sie in die Zwischenablage.
+func _fill_mp_box() -> void:
+	for c in mp_box.get_children():
+		c.queue_free()
+	if not Net.active:
+		return
+	var addrs: Array = Net.local_ips() if Net.hosting else [Net.last_ip]
+	if Net.hosting and addrs.is_empty():
+		addrs = ["127.0.0.1"]
+	mp_box.add_child(UI.label("Mehrspieler – Adresse (klicken zum Kopieren):", 17, Color(0.95, 0.8, 0.6)))
+	for a in addrs:
+		var b := UI.button(str(a), func():
+			DisplayServer.clipboard_set(str(a))
+			Game.notify("Adresse %s kopiert" % a))
+		b.add_theme_font_size_override("font_size", 20)
+		b.tooltip_text = "In die Zwischenablage kopieren"
+		mp_box.add_child(b)
 
 
 func close() -> void:

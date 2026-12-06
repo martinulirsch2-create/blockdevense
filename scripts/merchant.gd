@@ -189,7 +189,7 @@ func interact(p: Node) -> void:
 
 
 ## Baupläne für Geschütze, die man noch nicht hat.
-const PLANS := {"crossbow_tower": 150, "catapult": 220, "cannon": 320}
+const PLANS := {}   # Baupläne gibt es nur beim alten Mann, beim Jungen und in Truhen
 
 
 func plan_offers() -> Array:

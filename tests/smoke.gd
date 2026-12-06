@@ -2,6 +2,9 @@ extends Node
 ## Rauchtest: Aufträge, Baumfällen, Bauen, Truhe, Wellen und Kampf automatisch.
 
 func _ready() -> void:
+	get_tree().create_timer(420.0, true, false, true).timeout.connect(func():
+		print("TEST TIMEOUT")
+		get_tree().quit())   # hängt ein Schritt (Skriptfehler), endet der Test trotzdem
 	var main: Node3D = load("res://main.tscn").instantiate()
 	add_child(main)
 	await get_tree().process_frame
@@ -211,6 +214,8 @@ func _ready() -> void:
 	var w = get_tree().get_nodes_in_group("workers")[0]
 	print("TEST new_worker job='", w.job, "' idle_spot=", w.idle_spot)
 	w.set_job("wood", true)
+	Game.add_item("axe", 1)
+	print("TEST worker_without_axe_missing=", w._missing(), " equip_axe=", w.equip("axe"))
 	w.set_area({"circle": Vector2(0, 6), "r": 40.0})
 	w.global_position = Vector3(0, main.h_at(0, 6) + 0.5, 6)
 	await get_tree().physics_frame

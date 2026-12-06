@@ -74,6 +74,7 @@ func get_prompt() -> String:
 func interact(_player: Node) -> void:
 	if not ripe:
 		return
+	Net.send("harvest", [global_position])
 	harvest(false, randi_range(1, 2) + (1 if randf() < Game.skill_frac("farming") * 0.7 else 0))
 	Game.add_xp("farming", 2.0)
 
@@ -93,8 +94,6 @@ func harvest(quiet: bool, amount := 0, into = null) -> int:
 		Game.add_item(seed, 1)   # jede Ernte gibt auch Saatgut
 	if not quiet:
 		Game.notify("+%d %s, +1 %s" % [n, Game.item_name(item), Game.item_name(seed)])
-		if Game.unlock_blueprint("hoe"):
-			Game.announce("Neuer Bauplan: Hacke – lege damit Äcker an und säe dort")
 	if planted:   # Acker-Pflanze: geerntet ist geerntet, der Acker wird wieder frei
 		queue_free()
 		return n

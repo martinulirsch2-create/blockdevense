@@ -57,6 +57,12 @@ func _ready() -> void:
 	_place(cross, Control.PRESET_CENTER, -20, -20, 20, 20)
 	cross.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	cross.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	# Kreis ums Fadenkreuz: Nachladen (Geschütz, Bogen) und wie weit der Bogen gespannt ist
+	cd_ring = Control.new()
+	cd_ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(cd_ring, Control.PRESET_CENTER, -1, -1, 1, 1)
+	cd_ring.draw.connect(_draw_cd_ring)
+	add_child(cd_ring)
 
 	prompt = _label("", 20)
 	_place(prompt, Control.PRESET_CENTER, -250, 30, 250, 70)
@@ -201,7 +207,8 @@ func _make_hotbar() -> void:
 		_place(icon, Control.PRESET_CENTER, -24, -24, 24, 24)
 		icon.draw.connect(func():
 			if Game.hotbar[idx] != "":
-				_draw_icon(icon, Game.hotbar[idx]))
+				_draw_icon(icon, Game.hotbar[idx])
+				_draw_wear(icon, Game.hotbar[idx]))
 		inner.add_child(icon)
 		var num := Label.new()
 		num.text = str(i + 1)
@@ -274,7 +281,12 @@ func _make_inventory() -> void:
 	var center := CenterContainer.new()
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 18)
-	row.add_child(inv_grid)
+	# viele Sachen: im Raster scrollen (Mausrad), 3 Reihen sind immer zu sehen
+	var inv_scroll := ScrollContainer.new()
+	inv_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	inv_scroll.custom_minimum_size.y = 3 * 92 + 2 * 8 + 4
+	inv_scroll.add_child(inv_grid)
+	row.add_child(inv_scroll)
 	inv_gear = VBoxContainer.new()
 	inv_gear.add_theme_constant_override("separation", 6)
 	row.add_child(inv_gear)
@@ -379,13 +391,7 @@ func _make_trash() -> Control:
 
 func _trash(d: Dictionary) -> void:
 	var id: String = d.id
-	if id == "axe" and Game.has_axe:
-		Game.has_axe = false
-		if "axe" in Game.hotbar:
-			Game.clear_hotbar_slot(Game.hotbar.find("axe"))
-		Game.inventory_changed.emit()
-		Game.notify("Holzaxt weggeworfen")
-	elif Game.count(id) > 0:
+	if Game.count(id) > 0:
 		var n := Game.count(id)
 		Game.remove_items({id: n})
 		Game.notify("%d %s weggeworfen" % [n, Game.item_name(id)])
@@ -445,12 +451,19 @@ func _make_build_menu() -> void:
 	cats_box = VBoxContainer.new()
 	cats_box.custom_minimum_size.x = 160
 	cats_box.add_theme_constant_override("separation", 6)
-	h.add_child(cats_box)
+	var cats_scroll := ScrollContainer.new()   # lange Listen: mit dem Mausrad scrollen
+	cats_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	cats_scroll.add_child(cats_box)
+	h.add_child(cats_scroll)
 	var sep := VSeparator.new()
 	h.add_child(sep)
 	build_list = VBoxContainer.new()
 	build_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	h.add_child(build_list)
+	var list_scroll := ScrollContainer.new()
+	list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	list_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list_scroll.add_child(build_list)
+	h.add_child(list_scroll)
 	build_hint = _label("", 14, v)
 	build_hint.modulate.a = 0.6
 
@@ -1340,6 +1353,7 @@ func _build_store() -> void:
 				cur.n -= n
 				s.inv.changed.emit()
 			Game.add_item(id, n)
+			_store_sync(s)
 			_build_store()))
 	var bh := HBoxContainer.new()
 	bh.add_theme_constant_override("separation", 10)
@@ -1353,6 +1367,7 @@ func _build_store() -> void:
 		for k in c:
 			s.inv.take(k, c[k])
 			Game.add_item(k, c[k])
+		_store_sync(s)
 		_build_store())
 	bh.add_child(all)
 	var put := Button.new()
@@ -1373,6 +1388,7 @@ func _build_store() -> void:
 			if left > 0:
 				full = true
 		Game.notify(("%d Sachen eingelagert." % moved) + (" Das Lager ist voll." if full else ""))
+		_store_sync(s)
 		_build_store())
 	bh.add_child(put)
 	if s.id == "storage":
@@ -1404,8 +1420,16 @@ func _build_store() -> void:
 		Game.remove_items({id: n - left})
 		if left > 0:
 			Game.notify("Das Lager ist voll." + (" Ausbauen geht unten." if s.id == "storage" else ""))
+		_store_sync(s)
 		_build_store()))
 	_label("Klick: ganzen Stapel verschieben · Rechtsklick: 1 Stück · Shift+Klick: alle einlagern · E / Esc: schließen", 13, store_box).modulate.a = 0.6
+
+
+## Mehrspieler: Lagerinhalt an die Mitspieler (Lager gehören allen).
+func _store_sync(s: Node) -> void:
+	var w := Net.world()
+	if w:
+		w.net_store(s)
 
 
 # ------------------------------------------------------------ Rohstoffhändler (Burg)
@@ -1568,13 +1592,11 @@ func _refresh_inventory() -> void:
 	for c in inv_grid.get_children():
 		c.queue_free()
 	var items := []
-	if Game.has_axe:
-		items.append(["axe", 1])
 	for id in Game.inventory:
 		if Game.inventory[id] > 0:
 			items.append([id, Game.inventory[id]])
 	items = items.filter(func(it): return not Game.hotbar.has(it[0]))   # liegt schon in der Hotbar
-	for i in 18:
+	for i in maxi(18, ceili(items.size() / 6.0) * 6):
 		inv_grid.add_child(_tile(items[i][0], items[i][1]) if i < items.size() else _tile("", 0))
 	inv_info.text = "Gold: %d" % Game.money
 	_build_player_gear()
@@ -1661,6 +1683,15 @@ static func model_icon(id: String) -> Texture2D:
 		var path := "res://assets/icons/%s.png" % id
 		_model_icon_cache[id] = load(path) if ResourceLoader.exists(path) else null
 	return _model_icon_cache[id]
+
+
+## Haltbarkeitsbalken unter einem Werkzeug (nur wenn schon abgenutzt).
+func _draw_wear(c: Control, id: String) -> void:
+	var f := Game.durability(id)
+	if f >= 0.999 or Game.count(id) <= 0:
+		return
+	c.draw_rect(Rect2(2, 50, 44, 5), Color(0, 0, 0, 0.75))
+	c.draw_rect(Rect2(3, 51, 42 * f, 3), Color(1.0 - f, 0.2 + 0.7 * f, 0.15).lerp(Color(0.9, 0.1, 0.1), 0.0 if f > 0.25 else 0.4))
 
 
 func _draw_icon(c: Control, id: String) -> void:
@@ -2350,8 +2381,28 @@ func _draw_orb() -> void:
 	orb.draw_string(font, c + Vector2(-w / 2, 9), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color.WHITE)
 
 
+var cd_ring: Control
+
+
+func _draw_cd_ring() -> void:
+	var pl = get_parent().player if get_parent() and "player" in get_parent() else null
+	if pl == null or not is_instance_valid(pl):
+		return
+	var r := 17.0
+	var cdf: float = pl.cooldown_frac()
+	var draw: float = pl.draw_frac()
+	if draw > 0.0:   # Bogen spannen: füllt sich, voll = golden
+		cd_ring.draw_arc(Vector2.ZERO, r, 0, TAU, 40, Color(0, 0, 0, 0.35), 4.0, true)
+		cd_ring.draw_arc(Vector2.ZERO, r, -PI / 2, -PI / 2 + TAU * draw, 40, Color(1, 0.85, 0.3) if draw >= 1.0 else Color(1, 1, 1, 0.85), 3.0, true)
+	elif cdf > 0.0:   # Nachladen: leert sich im Uhrzeigersinn
+		cd_ring.draw_arc(Vector2.ZERO, r, 0, TAU, 40, Color(0, 0, 0, 0.35), 4.0, true)
+		cd_ring.draw_arc(Vector2.ZERO, r, -PI / 2, -PI / 2 + TAU * cdf, 40, Color(1, 0.45, 0.3, 0.9), 3.0, true)
+
+
 func _process(delta: float) -> void:
 	time += delta
+	if cd_ring:
+		cd_ring.queue_redraw()
 	if map_panel and map_panel.visible:
 		map_tick -= delta
 		if map_tick <= 0:

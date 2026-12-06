@@ -25,6 +25,7 @@ func _ready() -> void:
 	Game.put_in_hotbar("iron_sword")
 	Game.selected = Game.hotbar.find("iron_sword")
 	Game.hotbar_changed.emit()
+	var pick = _nearest(main, "pickups", Vector3(3, 0, 3))   # den hebt der Gast gleich auf
 	var t := 0.0
 	while Net.remotes.is_empty() and t < 80.0:
 		await get_tree().create_timer(0.5).timeout
@@ -37,6 +38,33 @@ func _ready() -> void:
 	for i in 4:
 		p.swing_n += 1
 		await get_tree().create_timer(0.6).timeout
-	await get_tree().create_timer(6.0).timeout
+	# Schritt 3: Welt verändern – Mitspieler muss es sehen
+	main.place_structure("stone_wall", Vector3i(16, main.h_at(16, 3), 3), 0)
+	var tree = _nearest(main, "harvest_wood", Vector3(10, 0, 10))
+	var tree_pos: Vector3 = tree.global_position
+	for i in 12:
+		if is_instance_valid(tree) and tree.hp > 0:
+			tree.chop("iron_axe", false, null, 2.0)
+	main.dig(-20, 20)
+	main.place_structure("ammo_box", Vector3i(-12, main.h_at(-12, 4), 4), 0)
+	var box = main.structures.get(Vector3i(-12, main.h_at(-12, 4), 4))
+	box.inv.add("arrow", 7)
+	main.net_store(box)
+	print("TEST host did: wall, tree at ", tree_pos.round(), ", dig, ammo_box; guest pickup target ", pick.global_position.round() if is_instance_valid(pick) else "schon weg")
+	await get_tree().create_timer(14.0).timeout
+	print("TEST host sees guest: wood_block=", main.structures.has(Vector3i(16, main.h_at(16, 6), 6)), " palisade_removed=", not main.structures.has(Vector3i(14, main.h_at(14, 3), 3)),
+		" dug=", main.dig_log.has(Vector2i(18, -16)), " pickup_gone=", pick == null or not is_instance_valid(pick) or pick.is_queued_for_deletion())
+	await get_tree().create_timer(4.0).timeout
 	print("TEST host peers=", multiplayer.get_peers())
 	get_tree().quit()
+
+
+static func _nearest(main: Node, group: String, at: Vector3) -> Node:
+	var best: Node = null
+	var bd := INF
+	for n in main.get_tree().get_nodes_in_group(group):
+		var d: float = Vector2(n.global_position.x - at.x, n.global_position.z - at.z).length()
+		if d < bd and not n.is_queued_for_deletion():
+			bd = d
+			best = n
+	return best
