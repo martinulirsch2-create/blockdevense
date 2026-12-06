@@ -611,11 +611,44 @@ func add_stat(k: String, n := 1) -> void:
 	stats[k] = stats.get(k, 0) + n
 
 
+## Erfolge: [Kennung, Name, Beschreibung]. Freigeschaltet wird in world.gd (_check_achievements).
+const ACHIEVEMENTS := [
+	["tree1", "Erster Baum", "Fälle deinen ersten Baum."],
+	["trees25", "Holzfäller", "Fälle 25 Bäume."],
+	["stones25", "Steinbrecher", "Baue 25 Steine ab."],
+	["built50", "Baumeister", "Baue 50 Dinge."],
+	["wave1", "Erste Verteidigung", "Wehre die erste Angriffswelle ab."],
+	["wave10", "Unbezwingbar", "Wehre 10 Angriffswellen ab."],
+	["kills100", "Hundert Feinde", "Besiegt zusammen 100 Gegner."],
+	["rich", "Reich wie ein Fürst", "Besitze 1000 Gold auf einmal."],
+	["week", "Eine Woche", "Überlebe sieben Tage."],
+	["workers5", "Dorfgemeinschaft", "Habe fünf Arbeiter im Lager."],
+	["camp3", "Wachsendes Dorf", "Baue das Lager auf Stufe 3 aus."],
+	["castle", "Burgstürmer", "Erobere eine Burg."],
+	["doors", "Schlüsselmeister", "Schließe drei Dungeon-Türen auf."],
+	["temple", "Tempelreiniger", "Bezwinge den Hohepriester im Kultistentempel."],
+	["dwarf", "Königsmörder der Tiefe", "Bezwinge den Zwergenkönig in der Zwergenmine."],
+]
+var achievements: Array = []   # freigeschaltete Kennungen (pro Spieler, im Spielstand)
+
+
+func unlock_achievement(id: String) -> void:
+	if id in achievements:
+		return
+	achievements.append(id)
+	for a in ACHIEVEMENTS:
+		if a[0] == id:
+			announce("🏆 Erfolg: %s
+%s" % [a[1], a[2]])
+	Sfx.ui("levelup", -2.0)
+
+
 func save_state() -> Dictionary:
 	return {"stats": stats.duplicate(), "inventory": inventory.duplicate(), "money": money, "has_axe": has_axe, "blueprints": Array(blueprints),
 		"hotbar": Array(hotbar), "selected": selected, "quests": quests.duplicate(true), "hunger": hunger, "thirst": thirst,
 		"skill_xp": skill_xp.duplicate(), "skill_lv": skill_lv.duplicate(), "waves_done": waves_done,
-		"player_gear": player_gear.duplicate(), "axe_item": true, "wear": wear.duplicate(), "chests": opened_chests.duplicate()}
+		"player_gear": player_gear.duplicate(), "axe_item": true, "wear": wear.duplicate(), "chests": opened_chests.duplicate(),
+		"achievements": achievements.duplicate()}
 
 
 func load_state(d: Dictionary) -> void:
@@ -626,6 +659,7 @@ func load_state(d: Dictionary) -> void:
 	has_axe = d.get("has_axe", false)
 	waves_done = d.get("waves_done", 0)
 	opened_chests = d.get("chests", []).duplicate()
+	achievements = d.get("achievements", []).duplicate()
 	blueprints.assign(d.get("blueprints", []))
 	hotbar.assign(d.get("hotbar", []))
 	hotbar.resize(HOTBAR_SIZE)

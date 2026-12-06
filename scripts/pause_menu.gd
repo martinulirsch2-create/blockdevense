@@ -8,6 +8,7 @@ var slots_box: VBoxContainer   # Speicherplätze (zum Speichern oder Laden)
 var slots_mode := 0            # 0 = zu, 1 = speichern, 2 = laden
 var extras: VBoxContainer
 var mp_box: VBoxContainer      # Mehrspieler: Adresse zum Weitergeben (Klick kopiert)
+var ach_box: VBoxContainer     # Erfolge (aufklappbar)
 const ENEMY_NAMES := {"orc": "Ork", "orc_archer": "Ork-Bogenschütze", "dwarf": "Zwerg", "cultist": "Kultist", "skeleton": "Skelett",
 	"troll": "Troll", "wolf": "Wolf", "spider": "Spinne", "wraith": "Geist", "rat": "Ratte", "ram": "Rammbock", "ladder": "Leiterträger", "chief": "Häuptling (Boss)"}
 
@@ -42,6 +43,10 @@ func _ready() -> void:
 	slots_box = VBoxContainer.new()
 	slots_box.add_theme_constant_override("separation", 6)
 	col.add_child(slots_box)
+	col.add_child(UI.button("Erfolge", _show_achievements))
+	ach_box = VBoxContainer.new()
+	ach_box.add_theme_constant_override("separation", 2)
+	col.add_child(ach_box)
 	col.add_child(UI.button("Spiel verlassen", _leave))
 	extras = VBoxContainer.new()   # Lautstärke und Testhilfen (zu, solange Speicherplätze offen sind)
 	extras.add_theme_constant_override("separation", 14)
@@ -99,6 +104,8 @@ func _show_slots(saving: bool) -> void:
 		Game.notify("Im Mehrspieler speichert und lädt nur der Host.")
 		return
 	for c in slots_box.get_children():
+		c.queue_free()
+	for c in ach_box.get_children():
 		c.queue_free()
 	var mode := 1 if saving else 2
 	if slots_mode == mode:
@@ -178,6 +185,8 @@ func close() -> void:
 	extras.visible = true
 	for c in slots_box.get_children():
 		c.queue_free()
+	for c in ach_box.get_children():
+		c.queue_free()
 	get_tree().paused = false
 	if not Game.ui_open:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -228,3 +237,26 @@ func _unlock_all() -> void:
 		world._spawn_merchant()
 	Game.announce("Alles freigeschaltet: alle Baupläne, 10000 Gold und 100 von jedem Rohstoff")
 	close()
+
+
+## Erfolge aufklappen: geschaffte golden mit Häkchen, offene grau mit Aufgabe.
+func _show_achievements() -> void:
+	var was_open := ach_box.get_child_count() > 0
+	for c in ach_box.get_children():
+		c.queue_free()
+	extras.visible = was_open   # Einstellungen ausblenden, solange die Liste offen ist
+	if was_open:
+		return
+	slots_mode = 0
+	for c in slots_box.get_children():
+		c.queue_free()
+	ach_box.add_child(UI.label("%d von %d geschafft" % [Game.achievements.size(), Game.ACHIEVEMENTS.size()], 18, Color(1, 0.85, 0.5)))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 16)
+	grid.add_theme_constant_override("v_separation", 2)
+	for a in Game.ACHIEVEMENTS:
+		var got: bool = a[0] in Game.achievements
+		grid.add_child(UI.label(("🏆 " if got else "·  ") + a[1], 16, Color(1, 0.82, 0.35) if got else Color(0.6, 0.58, 0.55)))
+		grid.add_child(UI.label(a[2], 15, Color(0.9, 0.88, 0.8) if got else Color(0.55, 0.53, 0.5)))
+	ach_box.add_child(grid)

@@ -381,6 +381,11 @@ func _ready() -> void:
 	for i in mines.size():
 		_make_mine(mines[i], i)
 	_make_dungeons()
+	var ach := Timer.new()   # Erfolge prüfen (alle paar Sekunden)
+	ach.wait_time = 3.0
+	ach.autostart = true
+	ach.timeout.connect(_check_achievements)
+	add_child(ach)
 	pause_menu = CanvasLayer.new()
 	pause_menu.set_script(preload("res://scripts/pause_menu.gd"))
 	add_child(pause_menu)
@@ -6431,3 +6436,25 @@ func dungeon_boss_down(i: int) -> void:
 	dungeons[i].cleared = true
 	Game.announce("%s ist bezwungen! Der Schatz gehört euch." % dungeons[i].name)
 	Sfx.ui("levelup", 0.0)
+
+
+## Erfolge freischalten, deren Bedingung jetzt erfüllt ist.
+func _check_achievements() -> void:
+	if game_over or player == null:
+		return
+	var st: Dictionary = Game.stats
+	var done := {
+		"tree1": st.get("trees", 0) >= 1, "trees25": st.get("trees", 0) >= 25, "stones25": st.get("stones", 0) >= 25,
+		"built50": st.get("built", 0) >= 50, "wave1": Game.waves_done >= 1, "wave10": Game.waves_done >= 10,
+		"kills100": kill_count >= 100, "rich": Game.money >= 1000, "week": day_count >= 8,
+		"workers5": get_tree().get_nodes_in_group("workers").size() >= 5, "camp3": Game.camp_level >= 3,
+		"castle": not castles_won.is_empty(),
+		"doors": dungeon_doors.filter(func(o): return o.opened).size() >= 3,
+	}
+	for dg in dungeons:
+		if dg.get("cleared", false):
+			done[dg.kind] = true
+	for id in done:
+		if done[id] and not id in Game.achievements:
+			Game.unlock_achievement(id)
+			return   # höchstens einer auf einmal (sonst stapeln sich die Meldungen)
