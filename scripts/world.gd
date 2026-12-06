@@ -165,6 +165,7 @@ var fire_light: OmniLight3D
 var player
 var t := 0.0
 const DAY_LENGTH := 1200.0  # Sekunden für einen ganzen Tag (24 Stunden)
+const FIRST_DAY := 1800.0   # Tag 1 von 8 Uhr bis zur ersten Welle um Mitternacht: 30 Minuten
 var hour := 8.0
 var day_count := 1
 var is_night := false
@@ -564,7 +565,7 @@ func _load_rest(d: Dictionary) -> void:
 
 func _advance_time(delta: float) -> void:
 	var before := hour
-	hour += delta * 24.0 / DAY_LENGTH
+	hour += delta * ((24.0 - 8.0) / FIRST_DAY if day_count == 1 else 24.0 / DAY_LENGTH)
 	if hour >= 24.0:
 		hour -= 24.0
 		if not game_over and Game.has_axe:
