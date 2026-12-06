@@ -1492,7 +1492,7 @@ func _update_worker_rows() -> void:
 		if r.has("food"):
 			r.food.text = "Satt %d %% · Wasser %d %% · ☺ %d %%" % [int(w.hunger), int(w.thirst), int(w.mood)]
 			r.food.tooltip_text = w.mood_text() + "
-Unter 50 %% arbeitet er langsamer, über 80 %% schneller."
+Unter 50 % arbeitet er langsamer, über 80 % schneller."
 			r.food.mouse_filter = Control.MOUSE_FILTER_PASS
 			r.food.add_theme_color_override("font_color", Color(0.95, 0.5, 0.4) if w.mood < 40.0 else (Color(0.6, 0.9, 0.55) if w.mood > 75.0 else Color(0.9, 0.88, 0.8)))
 		if r.has("job"):

@@ -93,6 +93,9 @@ const DEFENDER_JOBS := ["ballista", "warrior"]   # schlafen tagsüber, wachen na
 const MOOD_W := {"Behausung": 0.3, "Essen": 0.25, "Wasser": 0.25, "Wetter": 0.2}
 var thirst := 100.0      # 100 = kein Durst
 var water_q := 1.0       # Güte des letzten Wassers: Brunnen/Fass 1.0, See 0.7
+var recent_food: Array = []   # die letzten Mahlzeiten (Abwechslung macht froh)
+var _extras := {}
+var _extras_t := 0.0
 var drink_check := 0.0
 var mood := 70.0         # Zufriedenheit 0..100 (Behausung, Essen, Wasser, Wetter)
 var _mood_t := 0.0
@@ -166,6 +169,9 @@ func _eat_errand(delta: float) -> void:
 	else:
 		ok = from.inv.take(id, 1) == 1
 	if ok:
+		recent_food.append(id)
+		if recent_food.size() > 5:
+			recent_food.pop_front()
 		hunger = minf(100.0, hunger + Game.NUTRITION.get(id, 10.0) * 1.3)
 		hp = minf(MAX_HP, hp + Game.EDIBLE.get(id, 5.0))
 		_update_label()
@@ -1296,7 +1302,47 @@ func mood_target() -> float:
 	var m := 0.0
 	for k in MOOD_W:
 		m += parts[k] * MOOD_W[k]
-	return minf(100.0, m * 100.0 + (Game.camp_level - 1) * 4.0)   # größeres Lager: man lebt lieber hier
+	for k in mood_extras():
+		m += mood_extras()[k] / 100.0
+	return clampf(m * 100.0 + (Game.camp_level - 1) * 4.0, 0.0, 100.0)   # größeres Lager: man lebt lieber hier
+
+
+## Kleine Zusatzpunkte (Prozentpunkte): abwechslungsreiches und gekochtes Essen, ein gemütlich
+## beleuchtetes Lager, Gesellschaft und ein Wachturm, der Sicherheit gibt. Alle 5 s neu berechnet.
+func mood_extras() -> Dictionary:
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - _extras_t < 5.0 and not _extras.is_empty():
+		return _extras
+	_extras_t = now
+	var ex := {}
+	var kinds := {}
+	var cooked := 0
+	for f in recent_food:
+		kinds[f] = true
+		if f in ["cooked_fish", "cooked_meat", "baked_potato", "bread"]:
+			cooked += 1
+	if kinds.size() >= 2:
+		ex["Abwechslung"] = mini(6, (kinds.size() - 1) * 2)
+	if cooked >= 2:
+		ex["Warme Mahlzeiten"] = 3
+	var w := get_parent()
+	if w and "structures" in w:
+		var torches := 0
+		for c in w.structures:
+			var st = w.structures[c]
+			if is_instance_valid(st) and st.get("id") == "torch" and Vector2(c.x, c.z).length() < 22.0:
+				torches += 1
+		if torches > 0:
+			ex["Gemütliches Licht"] = mini(5, torches)
+	var mates := get_tree().get_nodes_in_group("workers").size() - 1
+	if mates >= 2:
+		ex["Gesellschaft"] = 3 if mates < 5 else 5
+	if not get_tree().get_nodes_in_group("watchtowers").is_empty():
+		ex["Sicherheit (Wachturm)"] = 4
+	if w and w.get("weather") == "clear" and w.get("hour") != null and w.hour > 18.0 and w.hour < 21.5:
+		ex["Feierabend"] = 2
+	_extras = ex
+	return ex
 
 
 ## Zufriedene arbeiten schneller, unzufriedene langsamer.
@@ -1315,6 +1361,8 @@ func mood_text() -> String:
 	var bits := []
 	for k in MOOD_W:
 		bits.append("%s %d %%" % [k, int(parts[k] * 100.0)])
+	for k in mood_extras():
+		bits.append("%s +%d" % [k, mood_extras()[k]])
 	return "Zufriedenheit %d %%: %s" % [int(mood), ", ".join(PackedStringArray(bits))]
 
 
