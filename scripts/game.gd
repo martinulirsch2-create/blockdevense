@@ -217,6 +217,10 @@ var growth_mult := 1.0   # Wetter: bei Regen wachsen Pflanzen schneller
 var hunger := 100.0   # 100 = satt, 0 = verhungert (kostet Leben)
 var save_path := "user://save.dat"   # Tests nutzen eine eigene Datei
 var load_pending := false   # Hauptmenü "Spiel fortsetzen": die Welt lädt den Spielstand
+var load_path := ""         # welcher Spielstand geladen wird ("" = save_path)
+## Drei Speicherplätze zum Selbstspeichern und einer für das automatische Speichern am Morgen.
+const SAVE_SLOTS := ["user://save.dat", "user://save2.dat", "user://save3.dat"]
+const AUTO_SAVE := "user://autosave.dat"
 var thirst := 100.0   # 100 = getrunken, 0 = verdurstet (kostet Leben)
 
 ## Fähigkeiten des Spielers (Leveln durch Tun, Stufe 1-100)
@@ -374,23 +378,52 @@ func _sort_group(id: String) -> int:
 
 # ------------------------------------------------------------ Spielstand
 func has_save() -> bool:
-	return FileAccess.file_exists(save_path)
+	return newest_save() != ""
 
 
-func read_save() -> Dictionary:
-	var f := FileAccess.open(save_path, FileAccess.READ)
+## Zuletzt geschriebener Spielstand (Speicherplätze und Autospeicher) oder "".
+func newest_save() -> String:
+	var best := ""
+	var best_t := -1
+	for p in SAVE_SLOTS + [AUTO_SAVE]:
+		if FileAccess.file_exists(p):
+			var t := FileAccess.get_modified_time(p)
+			if t > best_t:
+				best_t = t
+				best = p
+	return best
+
+
+func read_save(path := "") -> Dictionary:
+	var f := FileAccess.open(path if path != "" else save_path, FileAccess.READ)
 	if f == null:
 		return {}
 	var d = f.get_var()
 	return d if d is Dictionary else {}
 
 
-func write_save(d: Dictionary) -> bool:
-	var f := FileAccess.open(save_path, FileAccess.WRITE)
+func write_save(d: Dictionary, path := "") -> bool:
+	d.saved_at = Time.get_datetime_string_from_system(false, true)
+	var f := FileAccess.open(path if path != "" else save_path, FileAccess.WRITE)
 	if f == null:
 		return false
 	f.store_var(d)
 	return true
+
+
+## Kurzbeschreibung eines Spielstands für die Menüs ("" = leer).
+func save_info(path: String) -> String:
+	if not FileAccess.file_exists(path):
+		return ""
+	var d := read_save(path)
+	if d.is_empty():
+		return "beschädigt"
+	var h: float = d.get("hour", 0.0)
+	var txt := "Tag %d, %02d:%02d Uhr" % [d.get("day", 1), int(h), int(fmod(h, 1.0) * 60.0)]
+	var at: String = d.get("saved_at", "")
+	if at.length() >= 16:   # "2026-12-06 15:02:11" -> "06.12. 15:02"
+		txt += "  ·  gespeichert %s.%s. %s" % [at.substr(8, 2), at.substr(5, 2), at.substr(11, 5)]
+	return txt
 
 
 ## Eigener Zustand (Vorrat, Pläne, Fähigkeiten ...) für den Spielstand.

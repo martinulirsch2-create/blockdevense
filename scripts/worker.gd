@@ -543,7 +543,7 @@ func _physics_process(delta: float) -> void:
 				errand = {}
 	else:
 		stuck_t = maxf(0.0, stuck_t - delta)
-	AnimUtil.loop(anim, "walk" if moving else "idle", 1.0 + stats.speed * 0.05)
+	AnimUtil.loop(anim, "walk" if moving else "idle", (1.0 + stats.speed * 0.05) * 0.8)
 	_update_pose(delta, moving)
 
 
@@ -582,7 +582,7 @@ func _steer(wp: Vector3, delta: float) -> void:
 	var to := wp - global_position
 	to.y = 0
 	var d := to.length()
-	var spd: float = (2.2 + stats.speed * 0.25) * hunger_mult()
+	var spd: float = (2.2 + stats.speed * 0.25) * 0.8 * hunger_mult()   # 0.8: alle etwas langsamer
 	_train("speed", delta * 0.04)
 	var climbing := false
 	var lad: Node = get_parent().ladder_at(global_position)

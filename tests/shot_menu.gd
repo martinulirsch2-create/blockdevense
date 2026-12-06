@@ -13,6 +13,7 @@ func _ready() -> void:
 	await get_tree().create_timer(1.0).timeout
 	main.pause_menu.open()
 	var paused_ok := get_tree().paused
+	main.pause_menu._show_slots(true)
 	await get_tree().create_timer(0.5).timeout   # Timer laufen auch pausiert
 	get_viewport().get_texture().get_image().save_png(dir + "/pause.png")
 	main.pause_menu.close()

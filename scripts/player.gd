@@ -4,8 +4,8 @@ extends CharacterBody3D
 ## Linksklick: Axt schwingen oder Bauplan setzen, Rechtsklick: Bauwerk abreißen,
 ## Tab: Inventar, F: Baumenü.
 
-const SPEED := 5.0
-const SPRINT := 8.5
+const SPEED := 4.0          # Gehen (etwas langsamer als früher: 5)
+const SPRINT := 6.8        # Sprinten (früher 8,5)
 const JUMP := 8.0
 const SENS := 0.0025
 ## Schaden je Werkzeug/Waffe

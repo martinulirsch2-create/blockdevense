@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cothmc0543jer"
-path="res://.godot/imported/orc_chief_ork_Häuptling_basecolor.jpg-82d9dc45f6abac49e6754fd6f4f92751.ctex"
+path.s3tc="res://.godot/imported/orc_chief_ork_Häuptling_basecolor.jpg-82d9dc45f6abac49e6754fd6f4f92751.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "d296866f0aab3a328091ab96a056e958"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/orc_chief_ork_Häuptling_basecolor.jpg"
-dest_files=["res://.godot/imported/orc_chief_ork_Häuptling_basecolor.jpg-82d9dc45f6abac49e6754fd6f4f92751.ctex"]
+dest_files=["res://.godot/imported/orc_chief_ork_Häuptling_basecolor.jpg-82d9dc45f6abac49e6754fd6f4f92751.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://wbrisu32bd3c"
-path="res://.godot/imported/grip_pickaxe_b5f169b6-3789-4281-99f4-b32ed3cb1e47_basecolor.jpg-81f0929c234597dad77828b74f8c6b42.ctex"
+path.s3tc="res://.godot/imported/grip_pickaxe_b5f169b6-3789-4281-99f4-b32ed3cb1e47_basecolor.jpg-81f0929c234597dad77828b74f8c6b42.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "7c6182163db13ff4a3ea33453d5470b6"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/items/grip_pickaxe_b5f169b6-3789-4281-99f4-b32ed3cb1e47_basecolor.jpg"
-dest_files=["res://.godot/imported/grip_pickaxe_b5f169b6-3789-4281-99f4-b32ed3cb1e47_basecolor.jpg-81f0929c234597dad77828b74f8c6b42.ctex"]
+dest_files=["res://.godot/imported/grip_pickaxe_b5f169b6-3789-4281-99f4-b32ed3cb1e47_basecolor.jpg-81f0929c234597dad77828b74f8c6b42.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

@@ -221,7 +221,8 @@ func _ready() -> void:
 	var save := {}
 	if Game.load_pending:   # "Spiel fortsetzen": gleiche Welt aus dem gespeicherten Seed
 		Game.load_pending = false
-		save = Game.read_save()
+		save = Game.read_save(Game.load_path)
+		Game.load_path = ""
 	if save.is_empty():
 		rng.randomize()   # jede Partie eine neue, prozedural erzeugte Welt
 	else:
@@ -437,7 +438,7 @@ var dig_log := {}   # Zelle -> neue Höhe (abgegrabene Erde)
 
 ## Alles Wichtige in user://save.dat schreiben: Welt-Seed, Zeit, Gelände, Bauwerke,
 ## Äcker, Arbeiter, Spieler. Gegner, Ruinen und Bäume entstehen beim Laden neu.
-func save_game(auto := false) -> bool:
+func save_game(auto := false, path := "") -> bool:
 	if game_over or player == null:
 		return false
 	var d := {"version": 1, "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "weather": weather,
@@ -483,9 +484,10 @@ func save_game(auto := false) -> bool:
 			"gear": w.gear.duplicate(), "bag": w.bag.slots.duplicate(true), "hp": w.hp, "pos": w.global_position,
 			"idle": w.idle_spot, "hunger": w.hunger, "xp": w.xp.duplicate()})
 	d.workers = ws
-	var ok := Game.write_save(d)
+	var ok := Game.write_save(d, Game.AUTO_SAVE if auto else path)
 	if ok:
-		Game.notify("Automatisch gespeichert." if auto else "Spiel gespeichert.")
+		var slot := Game.SAVE_SLOTS.find(path)
+		Game.notify("Automatisch gespeichert." if auto else ("Spiel gespeichert (Platz %d)." % (slot + 1) if slot >= 0 else "Spiel gespeichert."))
 	return ok
 
 
@@ -708,6 +710,7 @@ func water_level(x: float, z: float) -> float:
 
 
 var mount_noise: FastNoiseLite
+var near_mount := Vector2(INF, INF)   # Mitte des Bergmassivs nahe am Lager
 var ripple_noise: FastNoiseLite
 
 
@@ -716,7 +719,9 @@ func _noise_h(noise: FastNoiseLite, x: float, z: float, mountains := true) -> fl
 	var h := 4.0 + noise.get_noise_2d(x, z) * 2.6 + ripple_noise.get_noise_2d(x, z) * 0.9
 	if mountains:
 		var m := mount_noise.get_noise_2d(x, z)
-		var away := clampf((Vector2(x, z).length() - 45.0) / 40.0, 0.0, 1.0)
+		# ein Bergmassiv liegt sicher in Sichtweite des Lagers (nicht zu nah)
+		m += 0.55 * exp(-Vector2(x, z).distance_squared_to(near_mount) / (2.0 * 20.0 * 20.0))
+		var away := clampf((Vector2(x, z).length() - 30.0) / 25.0, 0.0, 1.0)
 		if m > 0.14:
 			h += pow(minf((m - 0.14) / 0.46, 1.2), 1.4) * 80.0 * away
 	return h
@@ -740,6 +745,8 @@ func _make_heights() -> void:
 	mount_noise.seed = noise.seed + 101
 	mount_noise.frequency = 0.0055
 	mount_noise.fractal_octaves = 4
+	var ma := fposmod(noise.seed * 0.61803, 1.0) * TAU   # aus dem Seed, ohne den Welt-Zufall zu verstellen
+	near_mount = Vector2(cos(ma), sin(ma)) * 70.0
 	ripple_noise = FastNoiseLite.new()
 	ripple_noise.seed = noise.seed + 202
 	ripple_noise.frequency = 0.09
@@ -1199,6 +1206,7 @@ func enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float) -> 
 	var best := start
 	var best_d := INF
 	var iters := 0
+	var via := {}   # Zielfeld -> Ork-Leiter, über die man dorthin kommt
 	while not open_c.is_empty() and iters < 9000:
 		iters += 1
 		var cur: Vector2i = open_c[0]
@@ -1236,9 +1244,25 @@ func enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float) -> 
 				g[nk] = cost
 				came[nk] = cur
 				hts[nk] = nh
+				via.erase(nk)
 				open_c.append(nb)
 				open_f.append(cost + Vector2(nb.x + 0.5, nb.y + 0.5).distance_to(goal2) * 1.2)
 				_heap_up(open_c, open_f)
+		# Ork-Leiter: hinauf, über die Mauer und auf der anderen Seite hinunter
+		var lad = enemy_ladders.get(cur)
+		if lad != null and is_instance_valid(lad) and lad.hp > 0:
+			var lcol := _enemy_col(lad.land)
+			if lcol[0] != NAV_BLOCK and lcol[1] == null:
+				var lk: int = key.call(lad.land)
+				var lcost: float = g[ck] + 3.0 + (lad.top - ch) * 0.5
+				if lcost < g.get(lk, INF):
+					g[lk] = lcost
+					came[lk] = cur
+					hts[lk] = lcol[0]
+					via[lk] = lad
+					open_c.append(lad.land)
+					open_f.append(lcost + Vector2(lad.land.x + 0.5, lad.land.y + 0.5).distance_to(goal2) * 1.2)
+					_heap_up(open_c, open_f)
 	var cells: Array = []
 	var c := best
 	while c != start:
@@ -1251,16 +1275,94 @@ func enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float) -> 
 	var i := 0
 	while i < cells.size():
 		var j := i
-		while j + 1 < cells.size() and j - i < 24 and _enemy_col(cells[j])[1] == null and hts[key.call(cells[j + 1])] == ah \
+		while j + 1 < cells.size() and j - i < 24 and not via.has(key.call(cells[j])) and not via.has(key.call(cells[j + 1])) \
+				and _enemy_col(cells[j])[1] == null and hts[key.call(cells[j + 1])] == ah \
 				and hts[key.call(cells[j])] == ah and _nav_clear(anchor, Vector2(cells[j + 1]) + Vector2(0.5, 0.5), ah, true):
 			j += 1
 		var q: Vector2i = cells[j]
 		pts.append(Vector3(q.x + 0.5, hts[key.call(q)], q.y + 0.5))
-		walls.append(_enemy_col(q)[1])
+		walls.append(via.get(key.call(q), _enemy_col(q)[1]))
 		anchor = Vector2(q) + Vector2(0.5, 0.5)
 		ah = hts[key.call(q)]
 		i = j + 1
 	return {"pts": pts, "walls": walls}
+
+
+# ---------------------------------------------------------------- Ork-Leitern
+const SiegeLadderScript := preload("res://scripts/siege_ladder.gd")
+const LADDER_WALLS := ["palisade", "stone_wall", "rampart"]
+var enemy_ladders := {}   # Vector2i (Säule vor der Mauer) -> Ork-Leiter
+
+
+## Höchste Mauerkrone in dieser Säule (Welt-y) oder -1.
+func _wall_top(c: Vector2i) -> int:
+	var h := h_at(c.x, c.y)
+	var top := -1
+	for k in range(-2, 10):
+		var n = structures.get(Vector3i(c.x, h + k, c.y))
+		if n != null and is_instance_valid(n) and n.id in CLIMBABLE:
+			top = h + k + 1
+	return top
+
+
+## Leiterträger steht vor einer Mauer: Leiter an die nächste passende Stelle lehnen.
+## Gibt die Leiter zurück (oder null, wenn es dort nicht geht).
+func place_enemy_ladder(from: Vector3, wall: Node) -> Node:
+	if wall == null or not is_instance_valid(wall) or not wall.id in LADDER_WALLS:
+		return null
+	_nav_obstacles()
+	var best := {}
+	var best_d := 3.2
+	var seen := {}
+	for wc in wall.cells:
+		var w := Vector2i(wc.x, wc.z)
+		if seen.has(w):
+			continue
+		seen[w] = true
+		for d3 in PAL_DIRS:
+			var d := Vector2i(d3.x, d3.z)
+			var foot := w - d
+			if enemy_ladders.has(foot):
+				continue
+			var fc := _enemy_col(foot)
+			if fc[0] == NAV_BLOCK or fc[1] != null:
+				continue
+			var dist := Vector2(from.x, from.z).distance_to(Vector2(foot) + Vector2(0.5, 0.5))
+			if dist >= best_d:
+				continue
+			# hinter der Mauer (höchstens 3 Felder dick) muss man landen können
+			var land := Vector2i(999999, 0)
+			for k in range(1, 4):
+				var lc := _enemy_col(w + d * k)
+				if lc[0] != NAV_BLOCK and lc[1] == null:
+					land = w + d * k
+					break
+			if land.x == 999999:
+				continue
+			var top := _wall_top(w)
+			if top < 0:
+				continue
+			best_d = dist
+			best = {"foot": foot, "d": d, "top": top, "land": land, "ground": fc[0]}
+	if best.is_empty():
+		return null
+	var lad := StaticBody3D.new()
+	lad.set_script(SiegeLadderScript)
+	lad.setup(self, best.foot, best.d, best.ground, best.top, best.land)
+	add_child(lad)
+	enemy_ladders[best.foot] = lad
+	nav_obst_t = -100.0   # Wege neu rechnen lassen
+	for e in get_tree().get_nodes_in_group("enemies"):
+		e.path_t = minf(e.path_t, randf_range(0.0, 1.5))
+	Sfx.play("hit_wood", lad.global_position + Vector3.UP * 2.0, 0.0)
+	Game.notify("Orks haben eine Leiter an deine Mauer gelehnt! Zerhacke sie mit der Axt!")
+	return lad
+
+
+func ladder_gone(lad: Node) -> void:
+	if enemy_ladders.get(lad.cell) == lad:
+		enemy_ladders.erase(lad.cell)
+	nav_obst_t = -100.0
 
 
 func _heap_up(c: Array, f: Array) -> void:
@@ -4184,7 +4286,7 @@ func _spawn_enemy(kind: String, pos: Vector3) -> Node:
 
 
 func _edge_pos(angle: float) -> Vector3:
-	var r := rng.randf_range(65.0, 75.0)
+	var r := rng.randf_range(100.0, 112.0)   # weit genug weg: man hat kurz Zeit, sich zu orientieren
 	var x := cos(angle) * r
 	var z := sin(angle) * r
 	return Vector3(x, h_at(floori(x), floori(z)) + 0.5, z)
@@ -4309,10 +4411,10 @@ func _update_waves(delta: float) -> void:
 ## Häuptling mit großem Heer. Danach wächst die Welle nach Formel weiter.
 const WAVE_PLAN := [
 	{"orc": 5, "rat": 2, "orc_archer": 1},
-	{"orc": 5, "rat": 2, "wolf": 4, "skeleton": 2, "orc_archer": 2, "cultist": 1},
-	{"orc": 6, "dwarf": 2, "skeleton": 3, "spider": 2, "orc_archer": 2, "cultist": 2, "wolf": 3, "ram": 1},
-	{"orc": 7, "dwarf": 3, "skeleton": 3, "spider": 2, "orc_archer": 3, "cultist": 2, "wolf": 4, "wraith": 2, "troll": 1, "ram": 1},
-	{"orc": 10, "dwarf": 4, "skeleton": 4, "spider": 3, "orc_archer": 4, "cultist": 3, "wolf": 6, "wraith": 2, "troll": 2, "ram": 2, "chief": 1},
+	{"orc": 5, "rat": 2, "wolf": 4, "skeleton": 2, "orc_archer": 2, "cultist": 1, "ladder": 1},
+	{"orc": 6, "dwarf": 2, "skeleton": 3, "spider": 2, "orc_archer": 2, "cultist": 2, "wolf": 3, "ram": 1, "ladder": 2},
+	{"orc": 7, "dwarf": 3, "skeleton": 3, "spider": 2, "orc_archer": 3, "cultist": 2, "wolf": 4, "wraith": 2, "troll": 1, "ram": 1, "ladder": 2},
+	{"orc": 10, "dwarf": 4, "skeleton": 4, "spider": 3, "orc_archer": 4, "cultist": 3, "wolf": 6, "wraith": 2, "troll": 2, "ram": 2, "ladder": 3, "chief": 1},
 ]
 ## Verstärkung, die bei Häuptlingswellen nachrückt (aus einer anderen Richtung).
 const REINFORCE := {"wolf": 4, "orc_archer": 3, "troll": 1, "ram": 1, "cultist": 2}
@@ -4348,6 +4450,8 @@ func _wave_kinds(n: int) -> Array:
 		kinds.append("troll")
 	for i in int((n - 1) / 2.0):
 		kinds.append("ram")
+	for i in 1 + int(n / 3.0):   # Leiterträger
+		kinds.append("ladder")
 	if n % 5 == 0:   # alle 5 Wellen führt ein Ork-Häuptling an
 		kinds.append("chief")
 	else:   # später hat jede Welle einen Schwerpunkt: ein paar mehr von einer Art
@@ -4445,7 +4549,7 @@ func _ring_bell() -> void:
 	if towers.is_empty():
 		return
 	var a := next_angle()
-	var p := Vector3(cos(a), 0, sin(a)) * 70.0
+	var p := Vector3(cos(a), 0, sin(a)) * 105.0
 	Game.wave_dir = p
 	var deg := fposmod(rad_to_deg(atan2(p.x, -p.z)), 360.0)
 	var dn: String = DIR_NAMES[int(round(deg / 45.0)) % 8]

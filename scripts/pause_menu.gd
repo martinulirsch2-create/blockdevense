@@ -4,8 +4,11 @@ extends CanvasLayer
 const UI := preload("res://scripts/ui_style.gd")
 
 var root: Control
+var slots_box: VBoxContainer   # Speicherplätze (zum Speichern oder Laden)
+var slots_mode := 0            # 0 = zu, 1 = speichern, 2 = laden
+var extras: VBoxContainer
 const ENEMY_NAMES := {"orc": "Ork", "orc_archer": "Ork-Bogenschütze", "dwarf": "Zwerg", "cultist": "Kultist", "skeleton": "Skelett",
-	"troll": "Troll", "wolf": "Wolf", "spider": "Spinne", "wraith": "Geist", "rat": "Ratte", "ram": "Rammbock", "chief": "Häuptling (Boss)"}
+	"troll": "Troll", "wolf": "Wolf", "spider": "Spinne", "wraith": "Geist", "rat": "Ratte", "ram": "Rammbock", "ladder": "Leiterträger", "chief": "Häuptling (Boss)"}
 
 
 func _ready() -> void:
@@ -26,12 +29,20 @@ func _ready() -> void:
 	panel.add_child(col)
 	col.add_child(UI.label("Pause", 40, Color(1, 0.85, 0.5)))
 	col.add_child(UI.button("Zurück", close))
-	col.add_child(UI.button("Spiel speichern", func():
-		if get_parent().save_game():
-			close()
-		else:
-			Game.notify("Speichern geht gerade nicht.")))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(UI.button("Spiel speichern", _show_slots.bind(true)))
+	row.add_child(UI.button("Spiel laden", _show_slots.bind(false)))
+	col.add_child(row)
+	slots_box = VBoxContainer.new()
+	slots_box.add_theme_constant_override("separation", 6)
+	col.add_child(slots_box)
 	col.add_child(UI.button("Spiel verlassen", _leave))
+	extras = VBoxContainer.new()   # Lautstärke und Testhilfen (zu, solange Speicherplätze offen sind)
+	extras.add_theme_constant_override("separation", 14)
+	col.add_child(extras)
+	col = extras
 	# Lautstärke: Musik, Geräusche, Umgebung (wird gespeichert)
 	var vol := GridContainer.new()
 	vol.columns = 2
@@ -65,6 +76,47 @@ func _ready() -> void:
 	root.visible = false
 
 
+## Speicherplätze unter den Knöpfen zeigen (nochmal drücken klappt sie wieder zu).
+func _show_slots(saving: bool) -> void:
+	for c in slots_box.get_children():
+		c.queue_free()
+	var mode := 1 if saving else 2
+	if slots_mode == mode:
+		slots_mode = 0
+		extras.visible = true
+		return
+	slots_mode = mode
+	extras.visible = false
+	slots_box.add_child(UI.label("Wohin speichern?" if saving else "Welchen Spielstand laden?", 18, Color(0.95, 0.8, 0.6)))
+	var paths: Array = Game.SAVE_SLOTS.duplicate()
+	if not saving:
+		paths.append(Game.AUTO_SAVE)
+	for p in paths:
+		var info: String = Game.save_info(p)
+		var name := "Automatisch" if p == Game.AUTO_SAVE else "Platz %d" % (Game.SAVE_SLOTS.find(p) + 1)
+		var b := UI.button("%s:  %s" % [name, info if info != "" else "leer"], _slot_pressed.bind(p, saving))
+		b.add_theme_font_size_override("font_size", 17)
+		b.disabled = not saving and info == ""
+		slots_box.add_child(b)
+
+
+func _slot_pressed(path: String, saving: bool) -> void:
+	if saving:
+		if get_parent().save_game(false, path):
+			slots_mode = 0
+			for c in slots_box.get_children():
+				c.queue_free()
+			close()
+		else:
+			Game.notify("Speichern geht gerade nicht.")
+		return
+	get_tree().paused = false
+	Game.reset()
+	Game.load_path = path
+	Game.load_pending = true
+	get_tree().change_scene_to_file("res://main.tscn")
+
+
 func is_open() -> bool:
 	return root.visible
 
@@ -77,6 +129,10 @@ func open() -> void:
 
 func close() -> void:
 	root.visible = false
+	slots_mode = 0
+	extras.visible = true
+	for c in slots_box.get_children():
+		c.queue_free()
 	get_tree().paused = false
 	if not Game.ui_open:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED

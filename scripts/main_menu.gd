@@ -6,6 +6,7 @@ const UI := preload("res://scripts/ui_style.gd")
 var blocks: Array = []   # [pos, size, speed, color]
 var t := 0.0
 var bg_tex: GradientTexture2D
+var slots_box: VBoxContainer
 
 
 func _ready() -> void:
@@ -36,10 +37,25 @@ func _ready() -> void:
 	var buttons := []
 	if Game.has_save():
 		buttons.append(UI.button("Spiel fortsetzen", _continue))
+		buttons.append(UI.button("Spiel laden", _toggle_slots))
 	buttons += [UI.button("Neues Spiel" if Game.has_save() else "Spiel starten", _start), UI.button("Beenden", _quit)]
 	for b in buttons:
 		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		col.add_child(b)
+	slots_box = VBoxContainer.new()
+	slots_box.add_theme_constant_override("separation", 6)
+	slots_box.visible = false
+	col.add_child(slots_box)
+	col.move_child(slots_box, col.get_child_count() - 3)   # direkt unter "Spiel laden"
+	for p in Game.SAVE_SLOTS + [Game.AUTO_SAVE]:
+		var info: String = Game.save_info(p)
+		if info == "":
+			continue
+		var name := "Automatisch" if p == Game.AUTO_SAVE else "Platz %d" % (Game.SAVE_SLOTS.find(p) + 1)
+		var b := UI.button("%s:  %s" % [name, info], _load.bind(p))
+		b.add_theme_font_size_override("font_size", 17)
+		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		slots_box.add_child(b)
 	var hint := UI.label("WASD laufen · Maus umsehen · E sprechen · F bauen · Esc Pause · F11 Vollbild", 16, Color(0.9, 0.9, 0.85, 0.8))
 	hint.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	hint.position.y -= 40
@@ -83,7 +99,16 @@ func _start() -> void:
 
 
 func _continue() -> void:
+	_load(Game.newest_save())
+
+
+func _toggle_slots() -> void:
+	slots_box.visible = not slots_box.visible
+
+
+func _load(path: String) -> void:
 	Game.reset()
+	Game.load_path = path
 	Game.load_pending = true
 	get_tree().change_scene_to_file("res://main.tscn")
 

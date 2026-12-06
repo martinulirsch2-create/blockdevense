@@ -23,9 +23,11 @@ const STATS := {
 	"wraith": {"hp": 70.0, "speed": 3.4, "damage": 10.0, "height": 2.2, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/wraith.glb", "name": "Schattengeist", "reach": 1.9, "blood": Color(0.5, 0.95, 0.85)},
 	"chief": {"hp": 1500.0, "speed": 1.8, "damage": 32.0, "height": 4.2, "radius": 1.0, "scale": 1.5, "scene": "res://assets/models/orc_chief.glb", "name": "Ork-Häuptling", "reach": 3.0, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
 	"ram": {"hp": 140.0, "speed": 2.4, "damage": 22.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Rammbock", "ram": true, "reach": 2.7},
-	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.75, "radius": 0.33, "scale": 1.0, "scene": "res://assets/models/rat.glb", "name": "Riesenratte", "reach": 1.3},
+	"ladder": {"hp": 70.0, "speed": 3.0, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Ork-Leiterträger", "ladder": true},
+	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.55, "radius": 0.25, "scale": 0.7, "scene": "res://assets/models/rat.glb", "name": "Riesenratte", "reach": 1.3},
 }
 const CAST_RANGE := 12.0       # Kultisten zaubern aus dieser Entfernung
+const SLOW := 0.8             # alle Gegner etwas gemächlicher als in STATS
 const GIVE_UP := 60.0          # so weit weg verlieren ausgelöste Wächter den Spieler
 const SKELETON_PARTS := [      # Knochen, in die ein Skelett zerfällt: [Knochen, Endknochen, Dicke]
 	["head", "", 0.1], ["spine01", "neck01", 0.11], ["spine04", "spine02", 0.03], ["spine05", "", 0.08],
@@ -86,6 +88,14 @@ var unstick := Vector3.ZERO   # kurzer Schritt zur Seite, wenn er festhängt
 var unstick_t := 0.0
 ## Ork-Häuptling: Feuerbälle aus dem Stab
 var fire_cd := 4.0
+## Leiterträger: trägt die Leiter mit ausgestreckten Armen über dem Kopf, bis eine Mauer kommt.
+const SiegeLadder := preload("res://scripts/siege_ladder.gd")
+const CARRY_LEN := 4.0
+var carried: Node3D = null
+## Klettern an einer Ork-Leiter: 1 = hinauf, 2 = über die Mauer
+var climb: Node = null
+var climb_phase := 0
+var climb_t := 0.0
 
 
 func setup(k: String, the_player: Node3D) -> void:
@@ -93,7 +103,7 @@ func setup(k: String, the_player: Node3D) -> void:
 	player = the_player
 	var s: Dictionary = STATS[k]
 	hp = s.hp
-	speed = s.speed * randf_range(0.9, 1.1)
+	speed = s.speed * SLOW * randf_range(0.9, 1.1)
 	damage = s.damage
 	if k == "wolf" and randf() < 0.4:   # Wolfsrudel kündigt sich an
 		Sfx.get_tree().create_timer(randf_range(0.5, 4.0)).timeout.connect(func(): if is_instance_valid(self) and hp > 0: Sfx.play("howl", global_position + Vector3.UP, 0.0, 0.1, 2.0))
@@ -106,6 +116,8 @@ func setup(k: String, the_player: Node3D) -> void:
 		anim = AnimUtil.setup(model)
 	if kind == "orc":
 		_give_club(model)
+	if s.get("ladder", false):
+		_take_ladder()
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = s.radius
@@ -287,6 +299,9 @@ func _physics_process(delta: float) -> void:
 	provoked -= delta
 	slowed -= delta
 	fire_cd -= delta
+	if climb != null:
+		_climb(delta)
+		return
 	if not is_on_floor():
 		velocity.y -= gravity * delta
 	var target := _pick_target()
@@ -327,6 +342,12 @@ func _physics_process(delta: float) -> void:
 	if target and (sentry or (ranged and td <= reach)):   # Schützen (auch auf Türmen) drehen sich zum Ziel
 		rotation.y = lerp_angle(rotation.y, atan2(target.global_position.x - global_position.x, target.global_position.z - global_position.z), 8 * delta)
 	var smash: Node = blocker if is_instance_valid(blocker) else (wall_goal if is_instance_valid(wall_goal) else null)
+	if carried and smash and smash.is_in_group("structures") and get_parent().has_method("place_enemy_ladder"):
+		if get_parent().place_enemy_ladder(global_position, smash):
+			_drop_ladder(false)
+			path_t = 0.0
+			smash = null
+			attack_cd = 0.6
 	if STATS[kind].get("fire", false) and target and attack_cd <= 0 and fire_cd <= 0 and td > 4.5 and td < 24.0:
 		# Häuptling: Feuerbälle aus dem Stab
 		fire_cd = randf_range(5.0, 8.0)
@@ -349,7 +370,10 @@ func _physics_process(delta: float) -> void:
 		velocity.x = 0
 		velocity.z = 0
 		if target and attack_cd <= 0 and (not sentry or td < STATS[kind].get("range", CAST_RANGE) + 4.0):
-			if ranged:
+			if carried:   # kein Mauerstück auf dem Weg: Leiter fallen lassen und mit der Keule kämpfen
+				_drop_ladder(true)
+				attack_cd = 0.8
+			elif ranged:
 				attack_cd = 2.8 if kind == "orc_archer" else 2.2
 				_cast(target)
 			else:
@@ -562,8 +586,8 @@ func _shatter() -> void:
 
 
 ## Kopfgeld: so viel Gold bringt ein besiegter Gegner.
-const BOUNTY := {"rat": 1, "wolf": 2, "orc": 2, "orc_archer": 3, "skeleton": 3, "cultist": 3, "spider": 3, "dwarf": 4, "wraith": 5, "ram": 6, "troll": 10, "chief": 60}
-const VOICE := {"orc": "grunt", "orc_archer": "grunt", "dwarf": "grunt", "chief": "roar", "troll": "roar", "wolf": "growl", "spider": "hiss", "rat": "squeak", "wraith": "whisper", "skeleton": "bones"}
+const BOUNTY := {"ladder": 3, "rat": 1, "wolf": 2, "orc": 2, "orc_archer": 3, "skeleton": 3, "cultist": 3, "spider": 3, "dwarf": 4, "wraith": 5, "ram": 6, "troll": 10, "chief": 60}
+const VOICE := {"ladder": "grunt", "orc": "grunt", "orc_archer": "grunt", "dwarf": "grunt", "chief": "roar", "troll": "roar", "wolf": "growl", "spider": "hiss", "rat": "squeak", "wraith": "whisper", "skeleton": "bones"}
 
 
 ## Stimme beim Angriff (nicht jedes Mal, damit es nicht nervt).
@@ -685,6 +709,9 @@ func take_damage(amount: float, trap := false) -> void:
 
 
 func _loop(n: String, sp := 1.0) -> void:
+	if carried and anim and anim.has_animation("ladder_" + n):
+		AnimUtil.loop(anim, "ladder_" + n, sp)
+		return
 	if anim2:   # Rammbock-Träger gehen mit dem Stamm unter den Armen
 		for ap in [anim, anim2]:
 			AnimUtil.loop(ap, "carry", sp if n == "walk" else 0.15)
@@ -877,7 +904,8 @@ func _path_goal(delta: float, target: Node3D, reach: float) -> Vector3:
 		path_pts.clear()
 		path_walls.clear()
 		if flat > reach + 1.0:
-			var r: Dictionary = w.enemy_path(global_position, target.global_position, maxf(reach - 0.3, 0.8), speed * 1.2 / maxf(damage, 1.0))
+			var bc := 0.0 if carried else speed * 1.2 / maxf(damage, 1.0)   # Leiterträger: Mauern sind kein Hindernis
+			var r: Dictionary = w.enemy_path(global_position, target.global_position, maxf(reach - 0.3, 0.8), bc)
 			path_pts = r.pts
 			path_walls = r.walls
 	wall_goal = null
@@ -887,6 +915,19 @@ func _path_goal(delta: float, target: Node3D, reach: float) -> Vector3:
 		var p: Vector3 = path_pts[0]
 		var d := Vector2(p.x - global_position.x, p.z - global_position.z).length()
 		var wl = path_walls[0]
+		if wl != null and is_instance_valid(wl) and wl.is_in_group("enemy_ladders"):
+			if wl.hp <= 0:   # Leiter zerhackt: neuen Weg suchen
+				path_pts.clear()
+				path_walls.clear()
+				path_t = 0.0
+				return Vector3.INF
+			var ft: Vector3 = wl.foot()
+			if Vector2(ft.x - global_position.x, ft.z - global_position.z).length() < 0.7:
+				_start_climb(wl)
+				path_pts.pop_front()
+				path_walls.pop_front()
+				return Vector3.INF
+			return ft
 		if wl != null:
 			if not is_instance_valid(wl) or wl.hp <= 0:
 				path_walls[0] = null   # zerschlagen: durch die Lücke weiter
@@ -958,3 +999,128 @@ func _staff_tip() -> Vector3:
 			var hp3: Vector3 = sk.global_transform * sk.get_bone_global_pose(bi).origin
 			return hp3 + Vector3.UP * 0.9 + global_basis.z * 0.5
 	return global_position + Vector3.UP * 3.2 + global_basis.z * 1.0
+
+
+# ---------------------------------------------------------------- Leiterträger
+## Arme nach oben strecken (eigene Animationen ohne Armschwingen) und Leiter auflegen.
+func _take_ladder() -> void:
+	var skels := model.find_children("*", "Skeleton3D", true, false)
+	if anim == null or skels.is_empty():
+		return
+	var sk: Skeleton3D = skels[0]
+	var hand_y := _make_ladder_anims(sk)
+	carried = Node3D.new()
+	SiegeLadder.make_ladder(carried, CARRY_LEN)
+	carried.rotation.x = PI / 2   # flach, Holme nach vorn
+	carried.position = Vector3(0, hand_y - 0.42, -CARRY_LEN / 2.0 + 0.2)
+	model.add_child(carried)
+
+
+## Kopien von idle/walk, in denen beide Arme senkrecht nach oben zeigen.
+## Gibt die Höhe der Hände (Modell-Raum, ohne Skalierung) zurück.
+func _make_ladder_anims(sk: Skeleton3D) -> float:
+	var arm := {}   # Knochen -> Drehung (lokal)
+	var hand_y := 0.0
+	for side in ["L", "R"]:
+		var sx := 1.0 if side == "L" else -1.0
+		var up_i := sk.find_bone("upperarm." + side)
+		var fo_i := sk.find_bone("forearm." + side)
+		var ha_i := sk.find_bone("hand." + side)
+		if up_i < 0 or fo_i < 0:
+			return 2.0
+		var parent_g := sk.get_bone_global_rest(sk.get_bone_parent(up_i)).basis.orthonormalized()
+		var up_rest := sk.get_bone_global_rest(up_i)
+		var fo_rest := sk.get_bone_global_rest(fo_i)
+		var up_g := _aim(up_rest.basis.orthonormalized(), Vector3(0.12 * sx, 1.0, 0.04).normalized())
+		var fo_g := _aim(fo_rest.basis.orthonormalized(), Vector3(0.02 * sx, 1.0, 0.0).normalized())
+		arm["upperarm." + side] = (parent_g.inverse() * up_g).get_rotation_quaternion()
+		arm["forearm." + side] = (up_g.inverse() * fo_g).get_rotation_quaternion()
+		var l1 := up_rest.origin.distance_to(fo_rest.origin)
+		var l2 := fo_rest.origin.distance_to(sk.get_bone_global_rest(ha_i).origin) if ha_i >= 0 else 0.2
+		hand_y = up_rest.origin.y + l1 + l2 + 0.08
+	if anim.has_animation("ladder_walk"):
+		return hand_y
+	var lib := anim.get_animation_library("")
+	for n in ["idle", "walk"]:
+		if not anim.has_animation(n):
+			continue
+		var a: Animation = anim.get_animation(n).duplicate(true)
+		for t in a.get_track_count():
+			var bone := String(a.track_get_path(t).get_concatenated_subnames())
+			if arm.has(bone) and a.track_get_type(t) == Animation.TYPE_ROTATION_3D:
+				while a.track_get_key_count(t) > 0:
+					a.track_remove_key(t, 0)
+				a.rotation_track_insert_key(t, 0.0, arm[bone])
+		lib.add_animation("ladder_" + n, a)
+	return hand_y
+
+
+## Knochen-Ausrichtung so drehen, dass seine Länge (y) in Richtung dir zeigt.
+static func _aim(b: Basis, dir: Vector3) -> Basis:
+	return Basis(Quaternion(b.y.normalized(), dir)) * b
+
+
+## Leiter weg: angelehnt (lean = false) oder einfach fallen gelassen. Danach kämpft er mit der Keule.
+func _drop_ladder(fall: bool) -> void:
+	if carried == null:
+		return
+	if fall:
+		var tw := carried.create_tween()
+		var c := carried
+		tw.tween_property(c, "position:y", 0.2, 0.35).set_ease(Tween.EASE_IN)
+		tw.tween_interval(3.0)
+		tw.tween_callback(c.queue_free)
+		Sfx.play("hit_wood", global_position + Vector3.UP, -4.0)
+	else:
+		carried.queue_free()
+	carried = null
+	AnimUtil.loop(anim, "idle")
+	_give_club(model)
+
+
+## Ork-Leiter hinaufklettern, über die Mauer steigen und drüben hinunterspringen.
+func _start_climb(lad: Node) -> void:
+	climb = lad
+	climb_phase = 1
+	climb_t = 0.0
+	velocity = Vector3.ZERO
+	knock = Vector3.ZERO
+	collision_mask = 0   # durch die Mauerkante hindurch
+	rotation.y = atan2(float(lad.dir.x), float(lad.dir.y))
+
+
+func _climb(delta: float) -> void:
+	climb_t += delta
+	var lad := climb
+	var ok := is_instance_valid(lad)
+	if not ok or climb_t > 12.0:
+		_end_climb()
+		return
+	var top: float = lad.top + 0.15
+	if climb_phase == 1:
+		var ft: Vector3 = lad.foot()
+		global_position.x = move_toward(global_position.x, ft.x, delta * 2.0)
+		global_position.z = move_toward(global_position.z, ft.z, delta * 2.0)
+		global_position.y += delta * 2.2 * (0.3 if slowed > 0.0 else 1.0)
+		_loop("walk", 1.2)
+		if global_position.y >= top:
+			global_position.y = top
+			climb_phase = 2
+	else:
+		var to := Vector3(lad.land.x + 0.5, top, lad.land.y + 0.5)
+		var flat := Vector2(to.x - global_position.x, to.z - global_position.z)
+		if flat.length() < 0.15:
+			_end_climb()
+			return
+		var stepv := flat.normalized() * minf(flat.length(), delta * 2.4)
+		global_position.x += stepv.x
+		global_position.z += stepv.y
+		_loop("walk", 1.0)
+
+
+func _end_climb() -> void:
+	climb = null
+	climb_phase = 0
+	collision_mask = 1 | 4 | 8
+	velocity = Vector3.ZERO
+	path_t = minf(path_t, 0.3)
