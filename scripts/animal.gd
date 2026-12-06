@@ -155,11 +155,8 @@ func take_damage(amount: float, _from := Vector3.INF) -> void:
 	if hp > 0:
 		return
 	var loot: Dictionary = KINDS[kind].loot
-	var parts := []
-	for id in loot:
-		Game.add_item(id, loot[id])
-		parts.append("+%d %s" % [loot[id], Game.item_name(id)])
-	Game.notify("%s erlegt: %s" % [KINDS[kind].name, ", ".join(PackedStringArray(parts))])
+	Net.world().drop_items(global_position + Vector3.UP * 0.5, loot)
+	Game.notify("%s erlegt" % KINDS[kind].name)
 	set_physics_process(false)
 	collision_layer = 0
 	remove_from_group("animals")

@@ -290,7 +290,11 @@ func _unhandled_input(e: InputEvent) -> void:
 		hud.open_chat()
 		get_viewport().set_input_as_handled()
 		return
-	if downed > 0.0:
+	if game_ended and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode in [KEY_ENTER, KEY_KP_ENTER]:
+		hud.toggle_end()
+		get_viewport().set_input_as_handled()
+		return
+	if downed > 0.0 or game_ended:
 		return
 	if e.is_action_pressed("inventory"):
 		hud.toggle_inventory()
@@ -459,8 +463,7 @@ func _try_grass() -> void:
 	preload("res://scripts/fx.gd").burst(world, p + Vector3.UP * 0.2, Color(0.35, 0.58, 0.22), 8, 1.8, 0.05)
 	if randf() < 0.07:
 		var sid: String = ["seed_wheat", "seed_potato", "seed_carrot"].pick_random()
-		Game.add_item(sid, 1)
-		Game.notify("+1 %s" % Game.item_name(sid))
+		world.drop_items(p + Vector3.UP * 0.2, {sid: 1})
 
 
 ## Boden vor dem Spieler (frei, eben, nah)? Gibt den Punkt zurück oder INF.
@@ -535,16 +538,15 @@ func _try_dig() -> bool:
 		Game.notify(why)
 		return true
 	_use_stamina(SWING_COST * 0.5)
-	Game.add_item("dirt", 1)
+	var dug_items := {"dirt": 1}
 	Game.use_tool("shovel")
 	Sfx.play("mine", p, -6.0, 0.2)
-	Game.notify("+1 Erde")
 	Game.add_xp("digging", 1.0)
 	# Gras abgegraben: kleine Chance auf Samen
 	if world.last_dig_grass and randf() < 0.1 + 0.15 * Game.skill_frac("digging"):
 		var sid: String = ["seed_wheat", "seed_potato", "seed_carrot"].pick_random()
-		Game.add_item(sid, 1)
-		Game.notify("Im Gras gefunden: +1 %s" % Game.item_name(sid))
+		dug_items[sid] = 1
+	world.drop_items(p + Vector3.UP * 0.3, dug_items)
 	preload("res://scripts/fx.gd").burst(world, p, Color(0.42, 0.3, 0.18), 10, 2.0, 0.06)
 	return true
 
@@ -752,9 +754,8 @@ func _demolish() -> void:
 	var n: Node = ray.get_collider()
 	if n and n.is_in_group("structures"):
 		var refund: Dictionary = n.get_demolish_refund()
-		for k in refund:
-			Game.add_item(k, refund[k])
-		Game.notify("Abgerissen" + ((": +" + Game.cost_text(refund)) if not refund.is_empty() else ""))
+		world.drop_items(n.global_position + Vector3.UP * 0.6, refund)
+		Game.notify("Abgerissen")
 		Sfx.play("demolish", n.global_position, -4.0)
 		world.remove_structure(n)
 
@@ -820,7 +821,43 @@ func _eat(item: String) -> void:
 
 
 var downed := 0.0   # Mehrspieler: > 0 = liegt niedergeschlagen am Boden (Sekunden bis zum Lager)
-const DOWNED_TIME := 30.0
+const DOWNED_TIME := 15.0
+var spectator: Camera3D = null   # Zuschauen (nach dem Tod im Mehrspieler oder nach dem Spielende)
+var game_ended := false
+
+
+## Zuschauen beginnen: secs < 0 = ohne Ende (Spielende), others_only = nur Mitspieler anschauen.
+func start_spectating(secs: float, others_only := true) -> void:
+	stop_spectating()
+	if manning:
+		unman()
+	spectator = Camera3D.new()
+	spectator.set_script(preload("res://scripts/spectator.gd"))
+	spectator.time_left = secs
+	spectator.others_only = others_only
+	spectator.fov = cam.fov
+	spectator.global_transform = cam.global_transform
+	get_parent().add_child(spectator)
+	spectator.global_transform = cam.global_transform
+
+
+func stop_spectating() -> void:
+	if spectator and is_instance_valid(spectator):
+		spectator.queue_free()
+	spectator = null
+	cam.current = true
+	if hud:
+		hud.set_spectate("")
+
+
+func _spectate_tick() -> void:
+	if spectator == null or not is_instance_valid(spectator) or hud == null:
+		return
+	var who: String = spectator.target_name()
+	if game_ended:
+		hud.set_spectate("Das Lager ist verloren · Du schaust %s zu\nLeertaste: nächste Sicht · Enter: Übersicht" % who)
+	else:
+		hud.set_spectate("Du schaust %s zu · noch %d s\nLeertaste: nächste Sicht" % [who, ceili(downed)], downed / DOWNED_TIME)
 
 
 func take_damage(amount: float, from := Vector3.INF) -> void:
@@ -846,7 +883,8 @@ func take_damage(amount: float, from := Vector3.INF) -> void:
 			if manning:
 				unman()
 			cam.rotation.z = 0.5
-			Game.announce("Du bist niedergeschlagen!\nEin Mitspieler kann dir aufhelfen (E), sonst wachst du in %d s am Lager auf." % int(DOWNED_TIME))
+			start_spectating(DOWNED_TIME, true)
+			Game.announce("Du bist gefallen!\nEin Mitspieler kann dir aufhelfen (E), sonst wachst du in %d s am Lager auf." % int(DOWNED_TIME))
 		else:
 			_respawn()
 			Game.announce("Du wurdest niedergeschlagen!")
@@ -855,6 +893,8 @@ func take_damage(amount: float, from := Vector3.INF) -> void:
 
 func _respawn() -> void:
 	downed = 0.0
+	if not game_ended:
+		stop_spectating()
 	cam.rotation.z = 0.0
 	hp = 100
 	global_position = SPAWN
@@ -868,6 +908,8 @@ func revive(by: String) -> void:
 		return
 	downed = 0.0
 	cam.rotation.z = 0.0
+	if not game_ended:
+		stop_spectating()
 	hp = 40.0
 	Game.set_player_hp(hp)
 	Game.announce("%s hat dir aufgeholfen!" % by)
@@ -961,14 +1003,15 @@ func cooldown_frac() -> float:
 
 
 func _physics_process(delta: float) -> void:
-	if downed > 0.0:   # liegt am Boden: nur fallen, warten
-		var before := ceili(downed)
+	_spectate_tick()
+	if game_ended:   # Spiel vorbei: man schaut nur noch zu
+		velocity = Vector3.ZERO
+		return
+	if downed > 0.0:   # liegt am Boden: nur fallen, warten (und einem Mitspieler zuschauen)
 		downed -= delta
 		if downed <= 0.0:
 			_respawn()
 			Game.announce("Du bist am Lager wieder aufgewacht.")
-		elif ceili(downed) != before and ceili(downed) % 10 == 0:
-			Game.notify("Noch %d s, bis du am Lager aufwachst …" % ceili(downed))
 		velocity.x = 0.0
 		velocity.z = 0.0
 		if not is_on_floor():
@@ -1146,9 +1189,9 @@ func _update_fishing(delta: float) -> void:
 		preload("res://scripts/fx.gd").burst(world, p, Color(0.7, 0.85, 1.0), 12, 2.0, 0.06)
 		Game.add_xp("fishing", 3.0)
 		if randf() < 0.7 + 0.3 * Game.skill_frac("fishing"):
-			Game.add_item("fish", 1)
+			world.drop_items(global_position + Vector3.UP * 1.2, {"fish": 1})
 			Sfx.play("splash", bob.global_position, -2.0)
-			Game.notify("Ein Fisch hat angebissen: +1 Rohe Fische")
+			Game.notify("Ein Fisch hat angebissen!")
 		else:
 			Game.notify("Der Fisch ist entwischt …")
 

@@ -173,7 +173,6 @@ func destroyed(reward: bool) -> void:
 	Sfx.play("explosion", global_position, -2.0, 0.1, 0.05)
 	FxLib.burst(self, global_position + Vector3.UP * 0.6, Color(0.4, 0.32, 0.22), 30, 5.0, 0.1)
 	if reward:
-		Game.add_money(25)
-		Game.add_item("iron", 2)
-		Game.notify("%s zerstört: +25 Gold, +2 Eisen" % k.name)
+		get_parent().drop_items(global_position + Vector3.UP * 0.8, {"gold": 25, "iron": 2})
+		Game.notify("%s zerstört!" % k.name)
 	queue_free()

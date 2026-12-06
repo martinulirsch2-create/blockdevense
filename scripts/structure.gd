@@ -262,9 +262,8 @@ func take_damage(amount: float) -> void:
 		Sfx.play("break", global_position + Vector3.UP * 0.8, 0.0)
 		if id == "spikes":
 			Spikes.shatter(self)
-		if inv != null:   # Inhalt fällt nicht weg: kommt zum Spieler zurück
-			for k in inv.contents():
-				Game.add_item(k, inv.contents()[k])
+		if inv != null and not Net.is_client():   # Inhalt fällt heraus und bleibt liegen
+			get_parent().drop_items(global_position + Vector3.UP * 0.6, inv.contents())
 		destroyed.emit(self)
 		queue_free()
 

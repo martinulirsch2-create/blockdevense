@@ -29,6 +29,7 @@ func _ready() -> void:
 	main.place_structure("well", main.plot_cell("well"), 0)
 	main.place_structure("hut", Vector3i(-3, main.h_at(-3, 4), 4), 1)
 	main.place_structure("hut", Vector3i(-6, main.h_at(-6, 4), 4), 1)
+	main.place_structure("hut", Vector3i(-9, main.h_at(-9, 4), 4), 1)
 	var ws := []
 	for nm in ["Anna", "Bodo", "Carl"]:
 		ws.append(main.spawn_worker(nm, {}, true))
@@ -148,7 +149,7 @@ func _ready() -> void:
 	var gold0 := Game.money
 	tg.take_damage(1e4)
 	await _wait(0.3)
-	print("TEST castle gun: player_hit=", hp_after < 100.0, " hp=", hp_after, " destroyed=", not is_instance_valid(tg), " gold=", Game.money - gold0)
+	print("TEST castle gun: player_hit=", hp_after < 100.0, " hp=", hp_after, " destroyed=", not is_instance_valid(tg), " drops=", get_tree().get_nodes_in_group("drops").size(), " gold0=", gold0)
 	# Ringe: zwei Ringplätze
 	Game.add_item("ring_strength", 1)
 	Game.add_item("ring_swift", 1)
@@ -162,6 +163,48 @@ func _ready() -> void:
 	await _wait(0.5)
 	await _shot("rings_inventory")
 	hud.close_menus()
+	# Alles fällt zu Boden: Gegner lassen Gold fallen, man sammelt es im Vorbeigehen auf
+	var pl = main.player
+	var foe = main._spawn_enemy("orc", pl.global_position + Vector3(4, 1, 0))
+	await _wait(0.3)
+	foe.take_damage(1e5)
+	await _wait(1.5)
+	var golds := get_tree().get_nodes_in_group("drops").filter(func(d): return d.item == "gold")
+	print("TEST drop: gold_piles=", golds.size(), " landed=", golds[0].landed if golds.size() > 0 else false)
+	main.drop_items(pl.global_position + Vector3(2.5, 1.0, -2.0), {"wood": 3, "stone": 2, "ring_life": 1})
+	await _wait(1.5)
+	pl.rotation.y = atan2(-2.5, 2.0)
+	await _shot("drops")
+	var gold_before := Game.money
+	var wood_before := Game.count("wood")
+	for d in get_tree().get_nodes_in_group("drops"):
+		if not is_instance_valid(d) or d.taken:
+			continue
+		pl.global_position = d.global_position + Vector3.UP * 0.1
+		await _wait(0.6)
+	print("TEST pickup: gold+", Game.money - gold_before, " wood+", Game.count("wood") - wood_before, " left=", get_tree().get_nodes_in_group("drops").size())
+	# Gesetzte Blöcke: Holz = Bretter, Erde wird neben Gras zu Gras
+	var bx := floori(pl.global_position.x) + 3
+	var bz := floori(pl.global_position.z) + 3
+	var bc := Vector3i(bx, main.h_at(bx, bz), bz)
+	main.place_structure("dirt_block", bc, 0)
+	main.place_structure("wood_block", bc + Vector3i(1, 0, 0), 0)
+	main.place_structure("dirt_block", bc + Vector3i(0, 1, 0), 0)   # liegt auf dem unteren: der untere bleibt Erde
+	main.place_structure("dirt_block", bc + Vector3i(0, 0, 1), 0)   # frei am Boden neben Gras
+	var db = main.structures.get(bc + Vector3i(0, 1, 0))
+	var side_b = main.structures.get(bc + Vector3i(0, 0, 1))
+	var low = main.structures.get(bc)
+	for i in 60:
+		main._grow_grass()
+	print("TEST grass: ground_block=", side_b.get_meta("grass", false), " top_block(spreads from it)=", db.get_meta("grass", false), " covered_block=", low.get_meta("grass", false), " wood_tex=", main.structures.get(bc + Vector3i(1, 0, 0)).get_node_or_null("Block") != null)
+	var cam := Camera3D.new()
+	main.add_child(cam)
+	cam.global_position = Vector3(bc) + Vector3(-1.8, 2.6, -2.2)
+	cam.look_at(Vector3(bc) + Vector3(1.0, 0.8, 1.0))
+	cam.current = true
+	await _shot("blocks", 0.6)
+	cam.queue_free()
+	pl.cam.current = true
 	# Königsburg und König
 	var royal := -1
 	for i in main.caves.size():
@@ -178,5 +221,15 @@ func _ready() -> void:
 	await _wait(1.0)
 	print("TEST victory royal_done=", main.royal_done, " end_panel=", hud.end_panel != null and hud.end_panel.visible, " game_over=", main.game_over)
 	await _shot("victory")
+	# Spielende: man schaut zu (Übersicht mit Enter)
+	hud.close_end()
+	main.game_over = false
+	main._show_end("Testbewohner", main.end_stats())
+	await _wait(1.5)
+	print("TEST spectate: active=", main.player.spectator != null and main.player.spectator.current, " text='", hud.spectate_label.text.replace("\n", " / "), "' panel_hidden=", not hud.end_panel.visible)
+	await _shot("spectate")
+	hud.toggle_end()
+	await _wait(0.3)
+	await _shot("end_panel")
 	print("TEST DONE")
 	get_tree().quit()

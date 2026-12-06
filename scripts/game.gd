@@ -385,6 +385,10 @@ func _ready() -> void:
 	_add_mouse_action("attack", MOUSE_BUTTON_LEFT)
 	_add_mouse_action("demolish", MOUSE_BUTTON_RIGHT)
 	load_settings()
+	var ui := preload("res://scripts/ui_style.gd")
+	ThemeDB.fallback_font = ui.body_font()   # Buchschrift für alle Texte
+	ThemeDB.get_default_theme().merge_with(ui.make_theme())   # mittelalterlicher Look überall (auch in CanvasLayern)
+	get_tree().root.theme = ui.make_theme()
 	reset()
 
 

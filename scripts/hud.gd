@@ -1,4 +1,5 @@
 extends CanvasLayer
+const UiStyle := preload("res://scripts/ui_style.gd")
 const Inv := preload("res://scripts/inv.gd")
 ## HUD: Fadenkreuz, Hotbar, Status, Aufträge, Interaktionshinweis,
 ## Dialogfeld (nur wenn jemand spricht), Randmeldungen, Ansagen,
@@ -94,7 +95,10 @@ func _ready() -> void:
 	_place(status, Control.PRESET_CENTER_TOP, -250, 60, 250, 110)
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
-	banner = _label("", 34)
+	banner = _label("", 38)
+	banner.add_theme_font_override("font", UiStyle.title_font())
+	banner.add_theme_constant_override("outline_size", 6)
+	banner.add_theme_color_override("font_outline_color", Color(0.15, 0.08, 0.03))
 	_place(banner, Control.PRESET_CENTER_TOP, -450, 130, 450, 230)
 	banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	banner.add_theme_color_override("font_color", Color(1, 0.85, 0.5))
@@ -154,16 +158,26 @@ func _style(bg: Color, border := Color(0, 0, 0, 0)) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.set_content_margin_all(10)
-	sb.set_corner_radius_all(6)
+	sb.set_corner_radius_all(2)   # kantig wie geschmiedetes Eisen
 	if border.a > 0:
 		sb.border_color = border
 		sb.set_border_width_all(3)
+		sb.shadow_color = Color(0, 0, 0, 0.3)
+		sb.shadow_size = 2
 	return sb
+
+
+## Überschrift in gebrochener Schrift (mittelalterlich).
+func _title(text: String, size: int, parent: Node = self) -> Label:
+	var l := _label(text, size, parent)
+	l.add_theme_font_override("font", UiStyle.title_font())
+	l.add_theme_color_override("font_color", Color(1, 0.85, 0.5))
+	return l
 
 
 func _panel(w: float, h: float) -> PanelContainer:
 	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", _style(Color(0.1, 0.08, 0.06, 0.94), Color(0.45, 0.35, 0.2)))
+	p.add_theme_stylebox_override("panel", UiStyle.frame(Color(0.17, 0.12, 0.08), 0.96, 16))
 	_place(p, Control.PRESET_CENTER, -w / 2, -h / 2, w / 2, h / 2)
 	add_child(p)
 	p.hide()
@@ -172,12 +186,7 @@ func _panel(w: float, h: float) -> PanelContainer:
 
 func _make_dialog() -> void:
 	msg_panel = PanelContainer.new()
-	var sb := _style(Color(0.08, 0.06, 0.04, 0.78))
-	sb.content_margin_left = 12
-	sb.content_margin_right = 12
-	sb.content_margin_top = 6
-	sb.content_margin_bottom = 6
-	msg_panel.add_theme_stylebox_override("panel", sb)
+	msg_panel.add_theme_stylebox_override("panel", UiStyle.frame(Color(0.2, 0.15, 0.1), 0.85, 12))
 	_place(msg_panel, Control.PRESET_CENTER_BOTTOM, -250, -150, 250, -108)
 	msg_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	add_child(msg_panel)
@@ -1282,13 +1291,13 @@ func show_end(title: String, ws: Dictionary, on_continue: Callable, button := "W
 	if end_panel:
 		end_panel.queue_free()
 	end_panel = PanelContainer.new()
-	end_panel.add_theme_stylebox_override("panel", _style(Color(0.1, 0.08, 0.06, 0.95), Color(0.55, 0.43, 0.27)))
+	end_panel.add_theme_stylebox_override("panel", UiStyle.frame(Color(0.17, 0.12, 0.08), 0.96, 18))
 	_place(end_panel, Control.PRESET_CENTER, -330, -260, 330, 260)
 	add_child(end_panel)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 12)
 	end_panel.add_child(v)
-	var t := _label(title, 34, v)
+	var t := _title(title, 44, v)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	t.add_theme_color_override("font_color", Color(1, 0.6, 0.45))
 	var g := GridContainer.new()
@@ -1314,6 +1323,50 @@ func show_end(title: String, ws: Dictionary, on_continue: Callable, button := "W
 	v.add_child(b)
 	Game.ui_open = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+## Spielende: Übersicht ein-/ausblenden (dazwischen schaut man zu).
+func toggle_end() -> void:
+	if end_panel == null or not is_instance_valid(end_panel):
+		return
+	end_panel.visible = not end_panel.visible
+	Game.ui_open = end_panel.visible
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if end_panel.visible else Input.MOUSE_MODE_CAPTURED
+
+
+## Zuschauen: rote Anzeige unten (mit ablaufendem Balken nach dem Tod).
+var spectate_box: VBoxContainer
+var spectate_label: Label
+var spectate_bar: ProgressBar
+func set_spectate(text: String, frac := -1.0) -> void:
+	if spectate_box == null:
+		spectate_box = VBoxContainer.new()
+		_place(spectate_box, Control.PRESET_CENTER_BOTTOM, -360, -210, 360, -130)
+		spectate_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(spectate_box)
+		spectate_label = _label("", 24, spectate_box)
+		spectate_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		spectate_label.add_theme_color_override("font_color", Color(1, 0.25, 0.2))
+		spectate_label.add_theme_color_override("font_outline_color", Color(0.15, 0, 0))
+		spectate_label.add_theme_constant_override("outline_size", 8)
+		spectate_bar = ProgressBar.new()
+		spectate_bar.custom_minimum_size = Vector2(420, 12)
+		spectate_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		spectate_bar.show_percentage = false
+		spectate_bar.max_value = 1.0
+		var fill := StyleBoxFlat.new()
+		fill.bg_color = Color(0.85, 0.1, 0.08)
+		fill.set_corner_radius_all(4)
+		var bg := StyleBoxFlat.new()
+		bg.bg_color = Color(0.15, 0.03, 0.02, 0.8)
+		bg.set_corner_radius_all(4)
+		spectate_bar.add_theme_stylebox_override("fill", fill)
+		spectate_bar.add_theme_stylebox_override("background", bg)
+		spectate_box.add_child(spectate_bar)
+	spectate_box.visible = text != "" and not (end_panel != null and is_instance_valid(end_panel) and end_panel.visible)
+	spectate_label.text = text
+	spectate_bar.visible = frac >= 0.0
+	spectate_bar.value = clampf(frac, 0.0, 1.0)
 
 
 func close_end() -> void:
@@ -1643,7 +1696,7 @@ func open_research(_npc: Node) -> void:
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override("separation", 8)
 		research_panel.add_child(v)
-		var title := _label("Gelehrter – Forschung", 24, v)
+		var title := _title("Gelehrter – Forschung", 34, v)
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		title.add_theme_color_override("font_color", Color(0.7, 0.8, 1.0))
 		var sc := ScrollContainer.new()

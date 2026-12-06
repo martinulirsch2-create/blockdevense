@@ -165,6 +165,8 @@ func interact(p: Node) -> void:
 		return
 	charges -= 1
 	var n := 2 if randf() < 0.5 else 1
-	Game.add_item("pitch", n)
+	if p.is_in_group("player"):
+		Net.world().drop_items(global_position + Vector3.UP * 0.6, {"pitch": n})
+	else:
+		Game.add_item("pitch", n)
 	Sfx.play("pitch_pour", global_position, -4.0)
-	Game.notify("+%d Pech" % n)

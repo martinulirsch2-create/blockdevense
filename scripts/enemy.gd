@@ -912,7 +912,7 @@ func take_damage(amount: float, trap := false) -> void:
 		collision_layer = 0
 		if Net.active and net_id != 0:
 			Net.send("edie", [net_id])
-		Game.add_money(roundi(BOUNTY.get(kind, 2) * (1.0 + Game.ring_bonus("gold"))))
+		get_parent().drop_items(global_position + Vector3.UP * 0.8, {"gold": roundi(BOUNTY.get(kind, 2) * (1.0 + Game.ring_bonus("gold")))})
 		# Ringe erkämpfen: der König trägt den Königsring, Häuptlinge und selten Trolle einen anderen
 		if kind == "king":
 			_drop_ring("ring_king")
@@ -923,7 +923,7 @@ func take_damage(amount: float, trap := false) -> void:
 		if "kill_count" in get_parent():
 			get_parent().kill_count += 1
 		if kind == "chief" and guard:   # Burgherr besiegt: Häuptlingshelm (Baupläne nur von Alten, Jungem und Truhen)
-			Game.add_item("chief_helmet", 1)
+			get_parent().drop_items(global_position + Vector3.UP * 0.8, {"chief_helmet": 1})
 		if has_meta("mine") and get_parent().has_method("mine_guard_down"):
 			get_parent().mine_guard_down.call_deferred(get_meta("mine"))
 		if has_meta("castle") and get_parent().has_method("castle_won"):   # Burgherr: Burg ist erobert
@@ -935,8 +935,8 @@ func take_damage(amount: float, trap := false) -> void:
 
 
 func _drop_ring(id: String) -> void:
-	Game.add_item(id, 1)
-	Game.announce("%s erbeutet!\n%s – im Inventar (Tab) an einen Ringplatz ziehen" % [Game.item_name(id), Game.RINGS[id].desc])
+	get_parent().drop_items(global_position + Vector3.UP * 0.8, {id: 1})
+	Game.announce("Ein %s ist zu Boden gefallen!\n%s – aufheben und im Inventar (Tab) an einen Ringplatz ziehen" % [Game.item_name(id), Game.RINGS[id].desc])
 	FxLib.burst(get_parent(), global_position + Vector3.UP * 1.5, Color(1, 0.85, 0.3), 30, 4.0, 0.07)
 
 

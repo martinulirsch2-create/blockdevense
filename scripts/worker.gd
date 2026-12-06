@@ -305,14 +305,13 @@ func take_damage(amount: float) -> void:
 			last_alert = now
 			Game.alert("⚠ %s (%s) wird angegriffen!" % [worker_name, JOB_NAMES[job]])
 		return
-	# tot: Ausrüstung und Tasche bleiben liegen (kommen in den Vorrat zurück)
+	# tot: Ausrüstung und Tasche fallen zu Boden
+	var left := bag.contents()
 	for slot in gear:
 		if gear[slot] != "":
-			Game.add_item(gear[slot], 1)
+			left[gear[slot]] = left.get(gear[slot], 0) + 1
 			gear[slot] = ""
-	var c: Dictionary = bag.contents()
-	for k in c:
-		Game.add_item(k, c[k])
+	get_parent().drop_items(global_position + Vector3.UP * 0.6, left)
 	_release()
 	_drop_target()
 	target = null
@@ -1095,6 +1094,9 @@ func cycle_gear(slot: String) -> String:
 	return gear[slot]
 
 
+var moving_to_spot := false
+
+
 ## Krieger: folgt dem Spieler; sieht er (oder der Spieler) einen Gegner, geht er drauf los.
 func _warrior(delta: float) -> void:
 	var pl: Node3D = get_parent().player
@@ -1117,12 +1119,16 @@ func _warrior(delta: float) -> void:
 		fighting = true
 		if _flat(foe.global_position) > 1.6:
 			_go(foe.global_position, 1.5, delta, 3.0)
+		else:
+			_halt()
 		rotation.y = lerp_angle(rotation.y, atan2(foe.global_position.x - global_position.x, foe.global_position.z - global_position.z), 10 * delta)
 		return
 	fighting = false
 	if hold:   # zurück auf den Posten und stehen bleiben
 		if _flat(hold_pos) > 0.6:
 			_go(hold_pos, 0.4, delta, 3.0)
+		else:
+			_halt()
 		return
 	if pl == null:
 		return
@@ -1143,10 +1149,19 @@ func _warrior(delta: float) -> void:
 	back.y = 0
 	var side := back.cross(Vector3.UP).normalized()
 	var spot: Vector3 = pl.global_position + back.normalized() * 2.4 + side * (me - (n - 1) / 2.0) * 1.4
-	if _flat(spot) > 0.8:
-		_go(spot, 0.6, delta, 3.0)
+	if _flat(spot) > (0.8 if not moving_to_spot else 0.4):   # erst ab 0.8 m losgehen, dann bis 0.4 m heran: kein Hin-und-her-Zappeln
+		moving_to_spot = not _go(spot, 0.4, delta, 3.0)
 	else:
+		moving_to_spot = false
+		_halt()
 		rotation.y = lerp_angle(rotation.y, pl.rotation.y, 4 * delta)
+
+
+## Stehen bleiben (sonst rutscht er mit der alten Geschwindigkeit weiter).
+func _halt() -> void:
+	velocity.x = 0
+	velocity.z = 0
+	path.clear()
 
 
 ## Mit Waffe wehrt sich der Arbeiter gegen Gegner in Reichweite (Krieger auch mit Fäusten).
@@ -1372,14 +1387,13 @@ func _check_leave() -> void:
 func leave_camp() -> void:
 	if sleeping > 0:
 		_wake()
-	for slot in gear:   # Ausrüstung und Tasche lässt er da
+	var left := bag.contents()   # Ausrüstung und Tasche lässt er am Lagerfeuer liegen
+	for slot in gear:
 		if gear[slot] != "":
-			Game.add_item(gear[slot], 1)
+			left[gear[slot]] = left.get(gear[slot], 0) + 1
 			gear[slot] = ""
 	_refresh_gear()
-	var c: Dictionary = bag.contents()
-	for k in c:
-		Game.add_item(k, c[k])
+	get_parent().drop_items(global_position + Vector3.UP * 0.6, left)
 	for i in bag.slots.size():
 		bag.slots[i] = {}
 	bag.changed.emit()

@@ -54,8 +54,6 @@ func chop(tool := "axe", quiet := false, bag = null, strength := 1.0, luck := 0.
 		if hp > 0 and hits % every == 0:
 			var n1 := 1 + (1 if randf() < luck else 0)
 			_give(bag, item, n1)
-			if not quiet:
-				Game.notify("+%d %s" % [n1, Game.item_name(item)])
 		if hp <= 0:
 			break
 	fx.burst(self, global_position + Vector3.UP * chip_h, chips, 10, 2.5, 0.06)
@@ -66,17 +64,11 @@ func chop(tool := "axe", quiet := false, bag = null, strength := 1.0, luck := 0.
 		return true
 	var nb := bonus + (1 if randf() < luck else 0)
 	_give(bag, item, nb)
-	if not quiet:
-		Game.notify("+%d %s" % [nb, Game.item_name(item)])
 	if item == "wood":
 		var n := randi_range(1, 2)
 		_give(bag, "sapling", n)
-		if not quiet:
-			Game.notify("+%d Setzlinge" % n)
 	if item == "stone" and randf() < 0.25 + luck * 0.3:
 		_give(bag, "iron", 1)
-		if not quiet:
-			Game.notify("+1 Eisen")
 	if not quiet:
 		Game.add_stat("trees" if item == "wood" else "stones")
 	_fell()
@@ -116,5 +108,5 @@ func _fell() -> void:
 func _give(bag, id: String, n: int) -> void:
 	if bag is Dictionary:
 		bag[id] = bag.get(id, 0) + n
-	else:
-		Game.add_item(id, n)
+	else:   # Spieler: Holz, Stein, Setzlinge fallen heraus und werden aufgesammelt
+		Net.world().drop_items(global_position + Vector3.UP * 0.8, {id: n})

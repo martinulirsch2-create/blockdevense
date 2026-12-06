@@ -28,7 +28,7 @@ func _ready() -> void:
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 14)
 	panel.add_child(col)
-	col.add_child(UI.label("Pause", 40, Color(1, 0.85, 0.5)))
+	col.add_child(UI.title("Pause", 54, Color(1, 0.85, 0.5)))
 	col.add_child(UI.button("Zurück", close))
 	mp_box = VBoxContainer.new()
 	mp_box.add_theme_constant_override("separation", 6)

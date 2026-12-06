@@ -36,7 +36,7 @@ func _ready() -> void:
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 16)
 	center.add_child(col)
-	col.add_child(UI.label("BLOCKDEVENSE", 76, Color(1, 0.85, 0.5)))
+	col.add_child(UI.title("Blockdevense", 92, Color(1, 0.85, 0.5)))
 	subtitle = UI.label("Baue. Verteidige. Überlebe die Nacht.", 22)
 	col.add_child(subtitle)
 	var gap := Control.new()

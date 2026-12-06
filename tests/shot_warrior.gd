@@ -10,7 +10,7 @@ func _ready() -> void:
 	var main: Node3D = load("res://main.tscn").instantiate()
 	add_child(main)
 	await get_tree().process_frame
-	main.hour = 12.0
+	main.hour = 18.0   # Krieger sind abends wach (tagsüber schlafen sie)
 	main.trickle_timer = 9999.0
 	for e in get_tree().get_nodes_in_group("enemies"):
 		e.free()
@@ -30,9 +30,16 @@ func _ready() -> void:
 	print("TEST warrior gear ", w.gear, " armor=", w.armor_value())
 	var base: Vector3 = p.global_position
 	p.global_position = base + Vector3(10, 0, 10)
-	for i in 240:
+	for i in 720:
 		await get_tree().physics_frame
 	print("TEST warrior follows dist=", snappedf(w.global_position.distance_to(p.global_position), 0.1), " ", w.activity())
+	# steht der Spieler still, steht auch der Krieger still (kein Hin-und-her-Rutschen)
+	var wp0: Vector3 = w.global_position
+	var drift := 0.0
+	for i in 90:
+		await get_tree().physics_frame
+		drift = maxf(drift, Vector2(w.global_position.x - wp0.x, w.global_position.z - wp0.z).length())
+	print("TEST warrior still drift=", snappedf(drift, 0.01), " vel=", snappedf(Vector2(w.velocity.x, w.velocity.z).length(), 0.01))
 	var orc = main._spawn_enemy("orc", p.global_position + Vector3(5, 0.5, 0))
 	orc.set_physics_process(false)
 	var ohp: float = orc.hp

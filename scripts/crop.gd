@@ -90,10 +90,7 @@ func harvest(quiet: bool, amount := 0, into = null) -> int:
 		into[item] = into.get(item, 0) + n
 		into[seed] = into.get(seed, 0) + 1
 	else:
-		Game.add_item(item, n)
-		Game.add_item(seed, 1)   # jede Ernte gibt auch Saatgut
-	if not quiet:
-		Game.notify("+%d %s, +1 %s" % [n, Game.item_name(item), Game.item_name(seed)])
+		Net.world().drop_items(global_position + Vector3.UP * 0.4, {item: n, seed: 1})   # jede Ernte gibt auch Saatgut
 	if planted:   # Acker-Pflanze: geerntet ist geerntet, der Acker wird wieder frei
 		queue_free()
 		return n

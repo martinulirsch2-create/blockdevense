@@ -29,16 +29,7 @@ func interact(_player: Node) -> void:
 		return
 	opened = true
 	Net.send("chest", [global_position])
-	var lines := []
-	for id in loot:
-		if id == "gold":
-			Game.add_money(loot[id])
-			lines.append("+%d Gold" % loot[id])
-			continue
-		Game.add_item(id, loot[id])
-		lines.append("+%d %s" % [loot[id], Game.item_name(id)])
-	for l in lines:
-		Game.notify(l)
+	Net.world().drop_items(global_position + Vector3.UP * 0.8, loot)   # die Beute springt heraus
 	var found := []
 	for bp in blueprint.split(",", false):   # auch mehrere Baupläne, durch Komma getrennt
 		if Game.unlock_blueprint(bp.strip_edges()):

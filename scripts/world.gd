@@ -20,6 +20,34 @@ const PickupScript := preload("res://scripts/pickup.gd")
 const NpcScript := preload("res://scripts/npc.gd")
 const ScholarScript := preload("res://scripts/scholar.gd")
 const CastleGunScript := preload("res://scripts/castle_gun.gd")
+const DropScript := preload("res://scripts/drop.gd")
+var _drop_seq := 0
+
+
+## Gegenstände fallen lassen (statt sie gleich gutzuschreiben): je Sorte ein Häufchen, das herausspringt.
+## items: {Gegenstand: Menge}, "gold" = Goldmünzen. Mehrspieler: alle sehen es, wer es aufhebt, bekommt es.
+func drop_items(pos: Vector3, items: Dictionary) -> void:
+	for id in items:
+		var n: int = items[id]
+		if n <= 0:
+			continue
+		_drop_seq += 1
+		var uid := (multiplayer.get_unique_id() if Net.active else 1) * 1000000 + _drop_seq
+		var a := randf() * TAU
+		var vel := Vector3(cos(a) * randf_range(0.8, 2.0), randf_range(3.5, 5.0), sin(a) * randf_range(0.8, 2.0))
+		_spawn_drop(uid, pos, id, n, vel)
+		net_send("drop", [uid, pos, id, n, vel])
+
+
+func _spawn_drop(uid: int, pos: Vector3, id: String, n: int, vel: Vector3) -> void:
+	var d := Node3D.new()
+	d.set_script(DropScript)
+	d.uid = uid
+	d.item = id
+	d.amount = n
+	d.vel = vel
+	d.position = pos
+	add_child(d)
 var castle_guns: Array = []   # Verteidigungsgeschütze der Burgen (Reihenfolge gleich bei allen Spielern)
 const TreeScript := preload("res://scripts/tree.gd")
 const EnemyScript := preload("res://scripts/enemy.gd")
@@ -100,6 +128,7 @@ func _camp_life(delta: float) -> void:
 	if _life_t > 0.0:
 		return
 	_life_t = 4.0
+	_grow_grass()
 	for hut in get_tree().get_nodes_in_group("huts"):
 		hut.hut_refresh()
 	if int(hour) == 12 and _bell_day != day_count:
@@ -125,8 +154,8 @@ const C_BARK := Color(0.3, 0.2, 0.11)
 const C_LEAF := Color(0.18, 0.4, 0.14)
 # Texturatlas: Kacheln nebeneinander, je TILE_PX Pixel. 0 = weiß (nur Vertexfarbe).
 enum Tex { PLAIN, GRASS_TOP, GRASS_SIDE, DIRT, STONE, LEAVES, BARK, IRON_ORE, CAVE_STONE, GRAVEL, COPPER_ORE,
-	DEAD_GRASS_TOP, DEAD_GRASS_SIDE, BARREN_TOP, BARREN_SIDE, TAR_SOIL }
-const TILES := 16
+	DEAD_GRASS_TOP, DEAD_GRASS_SIDE, BARREN_TOP, BARREN_SIDE, TAR_SOIL, PLANKS }
+const TILES := 17
 const TILE_PX := 16
 var block_mat: StandardMaterial3D
 # Wolken: blockige Haufen hoch oben, ziehen langsam vorbei
@@ -719,6 +748,16 @@ func net_apply(kind: String, a: Array) -> void:
 			start_research(a[0], true)
 		"scholar":
 			spawn_scholar(true)
+		"drop":
+			_spawn_drop(a[0], a[1], a[2], a[3], a[4])
+		"dpick":
+			for d in get_tree().get_nodes_in_group("drops"):
+				if d.uid == a[0]:
+					d.queue_free()
+		"bgrass":
+			var gs = structures.get(a[0])
+			if gs and is_instance_valid(gs) and gs.id == "dirt_block":
+				set_block_grass(gs, a[1])
 		"cgun_hp":
 			if a[0] >= 0 and a[0] < castle_guns.size() and is_instance_valid(castle_guns[a[0]]):
 				var g = castle_guns[a[0]]
@@ -838,6 +877,8 @@ func save_data() -> Dictionary:
 			e.water = s.get_meta("water")
 		if s.has_meta("pitch"):
 			e.pitch = s.get_meta("pitch")
+		if s.get_meta("grass", false):
+			e.grass = true
 		sts.append(e)
 	d.structures = sts
 	var crops := []
@@ -961,6 +1002,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 			s.set_barrel(e.water)
 		if e.has("pitch"):
 			s.set_meta("pitch", e.pitch)
+		if e.get("grass", false):
+			set_block_grass(s, true)
 	for e in d.get("farmland", []):
 		_make_plot(e.cell)
 		if e.has("item"):
@@ -2152,6 +2195,77 @@ func _block_material() -> StandardMaterial3D:
 	return block_mat
 
 
+## Vom Spieler gesetzter Block mit Textur: Holzblock = Bretter, Erdblock = Erde (bewachsen: Gras oben, Grasrand an den Seiten).
+func block_cube(id: String, grassy: bool) -> MeshInstance3D:
+	var side := Tex.PLANKS if id == "wood_block" else (Tex.GRASS_SIDE if grassy else Tex.DIRT)
+	var top := Tex.PLANKS if id == "wood_block" else (Tex.GRASS_TOP if grassy else Tex.DIRT)
+	var bottom := Tex.PLANKS if id == "wood_block" else Tex.DIRT
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var g := Color(0.92, 0.92, 0.92)
+	var a := Vector3(-0.5, 0, -0.5)
+	var b := Vector3(0.5, 1, 0.5)
+	_quad(st, Vector3(a.x, b.y, a.z), Vector3(b.x, b.y, a.z), Vector3(b.x, b.y, b.z), Vector3(a.x, b.y, b.z), Vector3.UP, Color.WHITE, top)
+	_quad(st, Vector3(a.x, a.y, b.z), Vector3(b.x, a.y, b.z), Vector3(b.x, a.y, a.z), Vector3(a.x, a.y, a.z), Vector3.DOWN, g * 0.6, bottom)
+	_quad(st, Vector3(a.x, b.y, b.z), Vector3(b.x, b.y, b.z), Vector3(b.x, a.y, b.z), Vector3(a.x, a.y, b.z), Vector3.BACK, g, side)
+	_quad(st, Vector3(b.x, b.y, a.z), Vector3(a.x, b.y, a.z), Vector3(a.x, a.y, a.z), Vector3(b.x, a.y, a.z), Vector3.FORWARD, g * 0.85, side)
+	_quad(st, Vector3(b.x, b.y, b.z), Vector3(b.x, b.y, a.z), Vector3(b.x, a.y, a.z), Vector3(b.x, a.y, b.z), Vector3.RIGHT, g * 0.9, side)
+	_quad(st, Vector3(a.x, b.y, a.z), Vector3(a.x, b.y, b.z), Vector3(a.x, a.y, b.z), Vector3(a.x, a.y, a.z), Vector3.LEFT, g * 0.8, side)
+	var mi := MeshInstance3D.new()
+	mi.name = "Block"
+	mi.mesh = st.commit()
+	var m: StandardMaterial3D = _block_material().duplicate()
+	mi.material_override = m
+	mi.set_meta("base", Color.WHITE)
+	return mi
+
+
+## Erde wird zu Gras, wenn daneben Gras wächst (Gelände oder schon bewachsene Erdblöcke) und oben frei ist.
+## Der Host entscheidet, alle anderen bekommen es per Netz.
+func _grow_grass() -> void:
+	if Net.is_client():
+		return
+	for s in get_tree().get_nodes_in_group("dirt_blocks"):
+		if s.get_meta("grass", false) or s.hp <= 0 or s.cells.is_empty() or randf() > 0.25:
+			continue
+		var c: Vector3i = s.cells[0]
+		if structures.has(c + Vector3i.UP):
+			continue   # zugedeckt: kein Licht
+		if _grass_near(c):
+			set_block_grass(s, true)
+
+
+func _grass_near(c: Vector3i) -> bool:
+	for dx in range(-1, 2):
+		for dz in range(-1, 2):
+			if dx == 0 and dz == 0:
+				continue
+			var nx := c.x + dx
+			var nz := c.z + dz
+			# Gelände: oberster Block der Säule ist Gras (nicht abgegraben, kein Höhlenboden) und liegt höchstens 1 höher oder tiefer
+			var top := h_at(nx, nz) - 1
+			if absi(top - c.y) <= 1 and not dug.has(Vector2i(nx, nz)) and mine_at(nx, nz).is_empty() and pitch_soil(nx, nz) == 0:
+				return true
+			for dy in range(-1, 2):
+				var n = structures.get(Vector3i(nx, c.y + dy, nz))
+				if n != null and is_instance_valid(n) and n.id == "dirt_block" and n.get_meta("grass", false) and n.cells[0] == Vector3i(nx, c.y + dy, nz):
+					return true
+	return false
+
+
+func set_block_grass(s: Node, on: bool) -> void:
+	if s.get_meta("grass", false) == on:
+		return
+	s.set_meta("grass", on)
+	var old := s.get_node_or_null("Block")
+	if old:
+		s.remove_child(old)
+		old.queue_free()
+	s.add_child(block_cube("dirt_block", on))
+	s._shade()
+	net_send("bgrass", [s.cells[0], on])
+
+
 ## Pixel-Texturen für die Blöcke, prozedural erzeugt (keine Bilddateien nötig).
 func _make_atlas() -> ImageTexture:
 	var img := Image.create(TILE_PX * TILES, TILE_PX, false, Image.FORMAT_RGB8)
@@ -2237,6 +2351,16 @@ func _make_atlas() -> ImageTexture:
 							c = _dirt_px(n, px, py).darkened(0.2).lerp(Color(0.28, 0.23, 0.18), 0.5)
 					Tex.TAR_SOIL:
 						c = _tar_px(n, px, py)
+					Tex.PLANKS:
+						# vier waagrechte Bretter mit dunklen Fugen, versetzten Stößen und Nägeln
+						var board := py / 4
+						var wood := Color(0.62, 0.45, 0.26).darkened(0.06 * (board % 2))
+						c = wood.darkened(n * 0.12 + 0.06 * sin(px * 0.8 + board * 2.0))
+						var joint := (px == (5 + board * 6) % 16)
+						if py % 4 == 3 or joint:
+							c = Color(0.3, 0.2, 0.11)
+						elif (px == 1 or px == 14) and py % 4 == 1:
+							c = Color(0.25, 0.25, 0.27)   # Nagel
 				img.set_pixel(t * TILE_PX + px, py, c)
 	return ImageTexture.create_from_image(img)
 
@@ -4336,7 +4460,9 @@ func make_visual(id: String, ghost := false) -> Node3D:
 	var root := Node3D.new()
 	var col: Color = Game.BLUEPRINTS[id].color
 	match id:
-		"wood_block", "stone_block", "dirt_block":
+		"wood_block", "dirt_block":
+			root.add_child(block_cube(id, false))
+		"stone_block":
 			root.add_child(_part_box(Vector3(1, 1, 1), col, Vector3(0, 0.5, 0)))
 		"palisade":
 			for i in 3:
@@ -4853,6 +4979,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 			s.set_meta("water", 4)
 	if id == "watchtower":
 		s.add_to_group("watchtowers")
+	if id == "dirt_block":
+		s.add_to_group("dirt_blocks")
 	if id == "hut":
 		s.add_to_group("huts")
 		var zz := Label3D.new()
@@ -5547,6 +5675,10 @@ func _show_end(who: String, ws: Dictionary) -> void:
 	if player and player.hud:
 		player.hud.show_end("Das Lager ist verloren", ws, _end_continue)
 		player.hud.add_end_row(Net.my_name if Net.active else "Du", Game.stats)
+		# gleich zuschauen; die Übersicht kommt mit Enter
+		player.game_ended = true
+		player.start_spectating(-1.0, false)
+		player.hud.toggle_end()
 	Net.share_stats()
 
 
