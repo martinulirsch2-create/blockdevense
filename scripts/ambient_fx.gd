@@ -5,6 +5,7 @@ extends Node3D
 ## - Tagsüber flattern Schmetterlinge über die Wiesen, ab und zu zieht ein Vogelschwarm vorbei.
 ## - In Seen springt ab und zu ein Fisch, in Höhlen und Dungeons schwebt Staub im Fackellicht.
 ## - Nachts funkeln Sterne am Himmel, dazu ein blasser Mond (bei Regen verdeckt).
+## - In klaren Nächten zieht ab und zu eine Sternschnuppe über den Himmel.
 ## - Hört es tagsüber auf zu regnen, steht eine Weile ein Regenbogen gegenüber der Sonne.
 ## Laufstaub und Landewolken macht der Spieler selbst (player.gd), Wasser hat einen eigenen Shader.
 
@@ -31,6 +32,11 @@ var _bird_t := 20.0
 var _fish_t := 6.0
 var fish_jumps: Array = []    # {"n": Node3D, "from": Vector3, "to": Vector3, "t": float, "splashed": bool}
 var dust: CPUParticles3D
+var _sky_k := 0.0       # wie stark Sterne gerade zu sehen sind
+var meteor: MeshInstance3D
+var meteor_mat: StandardMaterial3D
+var _meteor_t := 25.0
+var _meteor := {}        # {"from": Vector3 (Richtung), "dir": Vector3, "t": float}
 var rainbow: MeshInstance3D
 var rainbow_mat: ShaderMaterial
 var rainbow_t := 0.0     # Sekunden, die der Regenbogen noch steht
@@ -79,6 +85,7 @@ func _process(delta: float) -> void:
 	_move_leaves(delta, wind)
 	_update_sky(cam)
 	_update_rainbow(cam, delta)
+	_update_meteor(cam, delta)
 	_update_butterflies(cam, delta)
 	_update_birds(cam, delta)
 	_update_fish(cam, delta)
@@ -263,6 +270,7 @@ func _update_sky(cam: Camera3D) -> void:
 	var wk: float = float(world.get("weather_k") if world.get("weather_k") != null else 0.0)
 	var dim: float = float(world.get("cave_dim") if world.get("cave_dim") != null else 0.0)
 	var k := night * clampf(1.0 - wk * 1.5, 0.0, 1.0) * (1.0 - dim)
+	_sky_k = k
 	stars.visible = k > 0.01
 	moon_disc.visible = k > 0.01
 	if not stars.visible:
@@ -647,3 +655,66 @@ func _update_rainbow(cam: Camera3D, delta: float) -> void:
 	rainbow.global_transform = Transform3D(Basis.looking_at(at - c, Vector3.UP).scaled(Vector3.ONE * size), c)
 	rainbow_mat.set_shader_parameter("strength", k)
 	rainbow_mat.set_shader_parameter("cam_y", at.y)
+
+
+## Sternschnuppe: heller Strich mit Schweif, fliegt in einer knappen Sekunde schräg über den Himmel.
+func _update_meteor(cam: Camera3D, delta: float) -> void:
+	if meteor == null:
+		var qm := QuadMesh.new()
+		qm.size = Vector2.ONE
+		meteor = MeshInstance3D.new()
+		meteor.mesh = qm
+		meteor_mat = StandardMaterial3D.new()
+		meteor_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		meteor_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		meteor_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		meteor_mat.disable_fog = true
+		meteor_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		meteor_mat.render_priority = -9
+		var tex := GradientTexture2D.new()   # Kopf rechts hell, Schweif nach links verblassend
+		tex.fill_from = Vector2(1, 0.5)
+		tex.fill_to = Vector2(0, 0.5)
+		var g := Gradient.new()
+		g.offsets = PackedFloat32Array([0.0, 0.08, 1.0])
+		g.colors = PackedColorArray([Color(1, 1, 1, 1), Color(0.85, 0.92, 1.0, 0.8), Color(0.6, 0.75, 1.0, 0.0)])
+		tex.gradient = g
+		tex.width = 64
+		tex.height = 4
+		meteor_mat.albedo_texture = tex
+		meteor.material_override = meteor_mat
+		meteor.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		meteor.visible = false
+		add_child(meteor)
+	if _meteor.is_empty():
+		meteor.visible = false
+		if _sky_k < 0.6:
+			return
+		_meteor_t -= delta
+		if _meteor_t > 0.0:
+			return
+		_meteor_t = randf_range(18.0, 50.0)
+		var a := randf() * TAU
+		var from := Vector3(cos(a), randf_range(0.35, 0.8), sin(a)).normalized()
+		var side := from.cross(Vector3.UP).normalized() * (1.0 if randf() < 0.5 else -1.0)
+		_meteor = {"from": from, "dir": (side - Vector3.UP * 0.45).normalized(), "t": 0.0, "len": randf_range(0.7, 1.1)}
+		return
+	_meteor.t += delta
+	var life: float = _meteor.len
+	if _meteor.t >= life:
+		_meteor = {}
+		meteor.visible = false
+		return
+	var u: float = _meteor.t / life
+	var rad := cam.far * 0.9
+	var at := cam.global_position
+	var head: Vector3 = (_meteor.from + _meteor.dir * u * 0.5).normalized()
+	var p := at + head * rad
+	var tail_dir: Vector3 = -_meteor.dir
+	var to_cam := (at - p).normalized()
+	var x := -tail_dir   # Quad-X zeigt zum Kopf
+	var y := to_cam.cross(x).normalized()
+	var length := rad * 0.12
+	var b := Basis(x * length, y * rad * 0.005, to_cam)
+	meteor.global_transform = Transform3D(b, p - x * length * 0.5)
+	meteor.visible = true
+	meteor_mat.albedo_color = Color(1, 1, 1, sin(u * PI) * _sky_k)
