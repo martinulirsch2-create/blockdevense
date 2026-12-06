@@ -87,7 +87,14 @@ func leave() -> void:
 			r.queue_free()
 	remotes.clear()
 	if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
-		multiplayer.multiplayer_peer.close()
+		var mp: ENetMultiplayerPeer = multiplayer.multiplayer_peer
+		if not hosting and mp.host:
+			mp.host.flush()   # letzten Stand wirklich abschicken, bevor die Verbindung zu ist
+			var srv := mp.get_peer(1)
+			if srv:
+				srv.peer_disconnect_later()   # trennt erst, wenn alles Ausstehende angekommen ist
+				mp.host.flush()
+		mp.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	active = false
 	hosting = false
