@@ -5,6 +5,7 @@ extends Node3D
 ## - Tagsüber flattern Schmetterlinge über die Wiesen, ab und zu zieht ein Vogelschwarm vorbei.
 ## - In Seen springt ab und zu ein Fisch, in Höhlen und Dungeons schwebt Staub im Fackellicht.
 ## - Nachts funkeln Sterne am Himmel, dazu ein blasser Mond (bei Regen verdeckt).
+## - Bei Regen sammeln sich Pfützen auf ebenem Boden, danach trocknen sie langsam.
 ## - In klaren Nächten zieht ab und zu eine Sternschnuppe über den Himmel.
 ## - Hört es tagsüber auf zu regnen, steht eine Weile ein Regenbogen gegenüber der Sonne.
 ## Laufstaub und Landewolken macht der Spieler selbst (player.gd), Wasser hat einen eigenen Shader.
@@ -37,6 +38,11 @@ var meteor: MeshInstance3D
 var meteor_mat: StandardMaterial3D
 var _meteor_t := 25.0
 var _meteor := {}        # {"from": Vector3 (Richtung), "dir": Vector3, "t": float}
+var puddles: MultiMeshInstance3D
+var puddle_mat: StandardMaterial3D
+var wet := 0.0            # 0 trocken .. 1 nass (folgt dem Regen, trocknet langsamer)
+var _puddle_at := Vector3(INF, 0, INF)
+const PUDDLE_MAX := 48
 var rainbow: MeshInstance3D
 var rainbow_mat: ShaderMaterial
 var rainbow_t := 0.0     # Sekunden, die der Regenbogen noch steht
@@ -86,6 +92,7 @@ func _process(delta: float) -> void:
 	_update_sky(cam)
 	_update_rainbow(cam, delta)
 	_update_meteor(cam, delta)
+	_update_puddles(cam, delta)
 	_update_butterflies(cam, delta)
 	_update_birds(cam, delta)
 	_update_fish(cam, delta)
@@ -718,3 +725,94 @@ func _update_meteor(cam: Camera3D, delta: float) -> void:
 	meteor.global_transform = Transform3D(b, p - x * length * 0.5)
 	meteor.visible = true
 	meteor_mat.albedo_color = Color(1, 1, 1, sin(u * PI) * _sky_k)
+
+
+func _make_puddles() -> void:
+	var qm := QuadMesh.new()
+	qm.size = Vector2.ONE
+	qm.orientation = PlaneMesh.FACE_Y
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = qm
+	mm.instance_count = PUDDLE_MAX
+	mm.visible_instance_count = 0
+	puddles = MultiMeshInstance3D.new()
+	puddles.multimesh = mm
+	puddle_mat = StandardMaterial3D.new()
+	puddle_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	puddle_mat.albedo_color = Color(0.22, 0.27, 0.32, 0.0)
+	puddle_mat.metallic = 0.7
+	puddle_mat.roughness = 0.06
+	puddle_mat.specular = 0.9
+	var tex := GradientTexture2D.new()   # weicher, runder Rand
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(0.5, 0.0)
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.62, 1.0])
+	g.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.85), Color(1, 1, 1, 0)])
+	tex.gradient = g
+	tex.width = 64
+	tex.height = 64
+	puddle_mat.albedo_texture = tex
+	puddles.material_override = puddle_mat
+	puddles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(puddles)
+
+
+## Pfützen auf ebenen, freien Flächen rund um die Kamera; ihre Stärke folgt der Nässe.
+func _update_puddles(cam: Camera3D, delta: float) -> void:
+	if puddles == null:
+		_make_puddles()
+	var wk: float = float(world.get("weather_k") if world.get("weather_k") != null else 0.0)
+	wet = move_toward(wet, wk, delta * (0.05 if wk > wet else 0.006))   # trocknet in ~3 Minuten
+	var at := cam.global_position
+	puddles.visible = wet > 0.02 and _outside(at)
+	if not puddles.visible:
+		return
+	if Vector2(at.x - _puddle_at.x, at.z - _puddle_at.z).length() > 14.0:
+		_puddle_at = at
+		_place_puddles(at)
+	puddle_mat.albedo_color = Color(0.22, 0.27, 0.32, 0.75 * smoothstep(0.0, 0.6, wet))
+
+
+func _place_puddles(at: Vector3) -> void:
+	if not world.has_method("h_at"):
+		return
+	var mm := puddles.multimesh
+	var structs = world.get("structures")
+	var cx := floori(at.x)
+	var cz := floori(at.z)
+	var n := 0
+	# feste Stellen je Feld (Hash), damit Pfützen beim Zurückkommen wieder am selben Ort liegen
+	var cells := []
+	for dx in range(-28, 29):
+		for dz in range(-28, 29):
+			var hsh := absi(hash(Vector2i(cx + dx, cz + dz))) % 1000
+			if hsh < 30:
+				cells.append(Vector3i(cx + dx, hsh, cz + dz))
+	cells.sort_custom(func(a, b): return Vector2(a.x - cx, a.z - cz).length_squared() < Vector2(b.x - cx, b.z - cz).length_squared())
+	for c in cells:
+		if n >= PUDDLE_MAX:
+			break
+		var x: int = c.x
+		var z: int = c.z
+		var hsh: int = c.y
+		var h: int = world.h_at(x, z)
+		var flat := true
+		for o in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, -1)]:
+			if world.h_at(x + o.x, z + o.y) != h:
+				flat = false
+				break
+		if not flat or world.water_level(x + 0.5, z + 0.5) > -1000.0:
+			continue
+		if structs is Dictionary and (structs.has(Vector3i(x, h, z)) or structs.has(Vector3i(x, h - 1, z))):
+			continue
+		if world.has_method("in_dungeon") and not world.in_dungeon(Vector3(x + 0.5, h, z + 0.5)).is_empty():
+			continue
+		var sz := 0.8 + (hsh % 7) * 0.22
+		var rot := float(hsh) * 0.37
+		var b := Basis(Vector3.UP, rot).scaled(Vector3(sz, 1.0, sz * 0.7))
+		mm.set_instance_transform(n, Transform3D(b, Vector3(x + 0.5, h + 0.015, z + 0.5)))
+		n += 1
+	mm.visible_instance_count = n
