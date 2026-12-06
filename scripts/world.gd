@@ -2087,6 +2087,18 @@ var last_dig_grass := false   # letzter Spatenstich nahm Gras mit
 
 
 ## Gras und Blumen auf dieser Zelle verschwinden (beim Abgraben).
+## Grasbüschel an dieser Stelle (oder direkt daneben) abmähen. true = es war Gras da.
+func cut_grass(p: Vector3) -> bool:
+	var c := Vector2i(floori(p.x), floori(p.z))
+	if _remove_grass(c):
+		return true
+	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var n: Vector2i = c + d
+		if Vector2(p.x - n.x - 0.5, p.z - n.y - 0.5).length() < 0.9 and _remove_grass(n):
+			return true
+	return false
+
+
 func _remove_grass(c: Vector2i) -> bool:
 	if not grass_at.has(c):
 		return false

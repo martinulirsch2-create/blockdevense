@@ -129,14 +129,15 @@ func _make_axe() -> void:
 	_on_hotbar_changed()
 
 
-func _tool_root() -> Node3D:
+## grip: Modell aus Blender, in dem Hand und Werkzeug zusammen stecken (grip_axe usw.).
+func _tool_root(grip := "", tint := Color.WHITE) -> Node3D:
 	var n := Node3D.new()
 	n.position = Vector3(0.42, -0.38, -0.6)
 	n.rotation = Vector3(0.2, 0.3, 0.15)
 	n.scale = Vector3.ONE * 0.8
 	n.visible = false
 	cam.add_child(n)
-	_add_arm(n, Vector3(0, 0.1, 0), Vector3(0.6, -0.85, -0.05))
+	_add_arm(n, Vector3(0, 0.1, 0), Vector3(0.6, -0.85, -0.05), grip, tint)
 	return n
 
 
@@ -153,9 +154,10 @@ func _mat(col: Color) -> StandardMaterial3D:
 ## Der Arm hängt am Werkzeug und schwingt mit.
 const HAND_ROLL := 0.0
 const HAND_SIZE := 0.8
+const GRIP_SIZE := 0.8   # Hand mit Werkzeug aus Blender (so groß wie die alte Hand)
 
 
-func _add_arm(parent: Node3D, grip_local: Vector3, shoulder: Vector3) -> void:
+func _add_arm(parent: Node3D, grip_local: Vector3, shoulder: Vector3, grip := "", tint := Color.WHITE) -> void:
 	var arm := Node3D.new()
 	var dir := parent.transform * grip_local - shoulder
 	var length := dir.length()
@@ -171,12 +173,19 @@ func _add_arm(parent: Node3D, grip_local: Vector3, shoulder: Vector3) -> void:
 	sleeve.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	arm.add_child(sleeve)
 	# Hand-Modell: Handfläche im Ursprung, Unterarm zeigt zur Schulter (+Z)
-	var h: Node3D = load("res://assets/models/items/hand_r.glb").instantiate()
+	var h: Node3D = load("res://assets/models/items/%s.glb" % ("grip_" + grip if grip != "" else "hand_r")).instantiate()
 	h.position = Vector3(0, 0, -length)
 	h.rotation.z = HAND_ROLL
-	h.scale = Vector3.ONE * HAND_SIZE
+	h.scale = Vector3.ONE * (GRIP_SIZE if grip != "" else HAND_SIZE)
 	for mi in h.find_children("*", "MeshInstance3D", true, false):
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if tint != Color.WHITE and mi.name == "Tool":   # Stein-/Holzwerkzeug etwas anders getönt
+			for s in mi.mesh.get_surface_count():
+				var mat = mi.mesh.surface_get_material(s)
+				if mat is BaseMaterial3D:
+					mat = mat.duplicate()
+					mat.albedo_color = mat.albedo_color * tint
+					mi.set_surface_override_material(s, mat)
 	arm.add_child(h)
 	parent.add_child(arm)
 
@@ -217,9 +226,7 @@ func _animate_legs(delta: float) -> void:
 
 
 func _axe_model(head: Color) -> Node3D:
-	var n := _tool_root()
-	n.add_child(AnimUtil.item_model("axe", Vector3(0.06, 0.12, 0), 0.0, -PI / 2, 0.62, _tint(head), false))
-	return n
+	return _tool_root("axe", _tint(head))
 
 
 func _hoe_model() -> Node3D:
@@ -248,15 +255,11 @@ func _shovel_model() -> Node3D:
 
 
 func _pick_model(head: Color) -> Node3D:
-	var n := _tool_root()
-	n.add_child(AnimUtil.item_model("pickaxe", Vector3(-0.38, 0.07, 0), 0.76, -PI / 2, 0.6, _tint(head), false))
-	return n
+	return _tool_root("pickaxe", _tint(head))
 
 
 func _sword_model(blade: Color, _guard: Color) -> Node3D:
-	var n := _tool_root()
-	n.add_child(AnimUtil.item_model("sword", Vector3(-0.44, 0.08, 0), 1.075, -0.7, 0.68, _tint(blade), false))
-	return n
+	return _tool_root("sword", _tint(blade))
 
 
 ## Eisen bleibt wie im Modell, Stein/Holz etwas dunkler bzw. bräunlicher.
@@ -407,6 +410,7 @@ func _attack() -> void:
 		var pt := create_tween()
 		pt.tween_property(hand, "position:z", -0.85, 0.08)
 		pt.tween_property(hand, "position:z", -0.6, 0.18)
+		_try_grass()
 		return
 	if tool_node == null or attack_cd > 0 or stamina < SWING_COST:
 		return
@@ -429,7 +433,10 @@ func _attack() -> void:
 	var n: Node = ray.get_collider()
 	while n and not (n.has_method("take_damage") or n.has_method("chop")):
 		n = n.get_parent()
-	if n == null or n.is_in_group("inhabitants") or n.is_in_group("workers") or n.is_in_group("structures"):
+	if n == null:
+		_try_grass()
+		return
+	if n.is_in_group("inhabitants") or n.is_in_group("workers") or n.is_in_group("structures"):
 		return
 	if n.has_method("chop"):
 		if not item.ends_with("sword"):   # mit Schwertern fällt man keine Bäume
@@ -444,6 +451,20 @@ func _attack() -> void:
 		n.take_damage(DAMAGE.get(item, 5.0) * (1.0 + Game.skill_frac("combat")))
 		Game.add_xp("combat", 1.0)
 		shake = maxf(shake, 0.08)
+
+
+## Grasbüschel am anvisierten Boden abmähen (mit jedem Werkzeug, auch mit der Hand).
+## Selten steckt ein Samen darin.
+func _try_grass() -> void:
+	var p := _ground_point()
+	if p == Vector3.INF or not world.cut_grass(p):
+		return
+	Sfx.play("step_grass", p, -4.0)
+	preload("res://scripts/fx.gd").burst(world, p + Vector3.UP * 0.2, Color(0.35, 0.58, 0.22), 8, 1.8, 0.05)
+	if randf() < 0.07:
+		var sid: String = ["seed_wheat", "seed_potato", "seed_carrot"].pick_random()
+		Game.add_item(sid, 1)
+		Game.notify("+1 %s" % Game.item_name(sid))
 
 
 ## Boden vor dem Spieler (frei, eben, nah)? Gibt den Punkt zurück oder INF.
