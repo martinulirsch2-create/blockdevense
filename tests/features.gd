@@ -134,7 +134,7 @@ func _ready() -> void:
 	# Burggeschütze: Anzahl je Burg, ein Geschütz schießt auf den Spieler und lässt sich zerstören
 	var per := {}
 	for g in main.castle_guns:
-		var st: String = main.caves[g.castle].get("style", "")
+		var st: String = "camp" if g.castle < 0 else main.caves[g.castle].get("style", "")
 		per[st] = per.get(st, 0) + 1
 	print("TEST castle guns per style=", per)
 	var tg = main.CastleGunScript.new()

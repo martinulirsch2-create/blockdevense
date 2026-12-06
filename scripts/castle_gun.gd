@@ -18,7 +18,8 @@ const KINDS := {
 
 var kind := "ballista"
 var idx := -1          # Nummer in world.castle_guns (Mehrspieler, Spielstand)
-var castle := -1       # zu welcher Burg es gehört
+var castle := -1       # zu welcher Burg es gehört (-1: steht in einem Feindlager)
+var display_name := ""  # eigener Name (Lagergeschütz), sonst der aus KINDS
 var hp := 300.0
 var max_hp := 300.0
 var head: Node3D
@@ -152,7 +153,11 @@ func _fire(dir: Vector3) -> void:
 
 
 func get_prompt() -> String:
-	return "%s  ♥ %d/%d" % [k.name, ceili(hp), int(max_hp)] if hp > 0 else ""
+	return "%s  ♥ %d/%d" % [gun_name(), ceili(hp), int(max_hp)] if hp > 0 else ""
+
+
+func gun_name() -> String:
+	return display_name if display_name != "" else k.name
 
 
 func take_damage(amount: float, _from := Vector3.INF) -> void:
@@ -174,5 +179,5 @@ func destroyed(reward: bool) -> void:
 	FxLib.burst(self, global_position + Vector3.UP * 0.6, Color(0.4, 0.32, 0.22), 30, 5.0, 0.1)
 	if reward:
 		get_parent().drop_items(global_position + Vector3.UP * 0.8, {"gold": 25, "iron": 2})
-		Game.notify("%s zerstört!" % k.name)
+		Game.notify("%s zerstört!" % gun_name())
 	queue_free()

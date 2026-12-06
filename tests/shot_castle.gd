@@ -36,7 +36,7 @@ func _ready() -> void:
 	# Nahbild: Geschütze auf den Türmen der Königsburg
 	var shown := 0
 	for g in main.castle_guns:
-		if is_instance_valid(g) and main.caves[g.castle].get("style", "") == "royal" and g.kind in ["cannon", "catapult"] and shown < 2:
+		if is_instance_valid(g) and g.castle >= 0 and main.caves[g.castle].get("style", "") == "royal" and g.kind in ["cannon", "catapult"] and shown < 2:
 			var c: Dictionary = main.caves[g.castle]
 			var out: Vector3 = (g.global_position - Vector3(c.center.x, g.global_position.y, c.center.y)).normalized()
 			cam.global_position = g.global_position + out * 7.0 + Vector3.UP * 3.0 + out.cross(Vector3.UP) * 3.0

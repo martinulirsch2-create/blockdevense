@@ -42,6 +42,12 @@ func _ready() -> void:
 		cam.global_position = rc + Vector3(9, 5, 9)
 		cam.look_at(rc + Vector3.UP)
 		await _shot(dir, "pretty_ruin_%d" % i)
+	# Feindlager mit Geschützpodest
+	var cp: Dictionary = main.camps[0]
+	var cpc := Vector3(cp.center.x, cp.h, cp.center.y)
+	cam.global_position = cpc + Vector3(16, 9, 14)
+	cam.look_at(cpc)
+	await _shot(dir, "pretty_camp")
 	# Burgmauer nah
 	var c: Dictionary = main.caves[0]
 	var cc := Vector3(c.center.x, c.h, c.center.y)

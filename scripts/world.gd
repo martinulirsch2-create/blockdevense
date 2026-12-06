@@ -3545,6 +3545,41 @@ func _make_camps() -> void:
 			tw.rotation.y = atan2(float(-gd.x), float(-gd.y))   # offene Seite zur Lagermitte
 			add_child(tw)
 			_guard_at("orc_archer", Vector3(tq.x + 0.5, h + 2.35, tq.y + 0.5), true)
+		# Geschützpodeste an den Seitenwänden: ein Armbrustgeschütz schießt über die Palisade
+		# (große Lager zwei). Kommen hinter die Burggeschütze in castle_guns, Nummern bleiben gleich.
+		var gun_spots := [cc + side * (R - 1)]
+		if camp.guards.size() >= 8:
+			gun_spots.append(cc - side * (R - 1))
+		for gq: Vector2i in gun_spots:
+			var pod := StaticBody3D.new()
+			pod.position = Vector3(gq.x + 0.5, h, gq.y + 0.5)
+			var plank := Color(0.4, 0.28, 0.15)
+			for lx in [-0.5, 0.5]:
+				for lz in [-0.5, 0.5]:
+					pod.add_child(_part_box(Vector3(0.16, 1.9, 0.16), plank.darkened(0.25), Vector3(lx, 0.95, lz)))
+			pod.add_child(_part_box(Vector3(1.3, 0.14, 1.3), plank, Vector3(0, 1.93, 0)))
+			pod.add_child(_part_box(Vector3(1.1, 0.08, 0.08), plank.darkened(0.15), Vector3(0, 0.9, 0.5)))
+			pod.add_child(_part_box(Vector3(1.1, 0.08, 0.08), plank.darkened(0.15), Vector3(0, 0.9, -0.5)))
+			var pcs := CollisionShape3D.new()
+			var pbox := BoxShape3D.new()
+			pbox.size = Vector3(1.3, 2.0, 1.3)
+			pcs.shape = pbox
+			pcs.position.y = 1.0
+			pod.add_child(pcs)
+			add_child(pod)
+			var gun := StaticBody3D.new()
+			gun.set_script(CastleGunScript)
+			gun.kind = "ballista"
+			gun.castle = -1
+			gun.display_name = "Lager-Armbrustgeschütz"
+			gun.idx = castle_guns.size()
+			gun.position = Vector3(gq.x + 0.5, h + 2.0, gq.y + 0.5)
+			var out := Vector3(gq.x - cc.x, 0, gq.y - cc.y)
+			gun.rotation.y = atan2(-out.x, -out.z)
+			add_child(gun)
+			gun.setup(make_visual("ballista"))
+			far_cull(gun, 140.0)
+			castle_guns.append(gun)
 		# Zelte: Jagdlager 3, Kriegslager 5 im Kreis, Räuberlager 4 dunkle
 		var n_tents: int = [3, 5, 4][variant]
 		if variant == 2:
