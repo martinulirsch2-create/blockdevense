@@ -43,7 +43,7 @@ func _mat(c: Color) -> StandardMaterial3D:
 
 
 func _process(delta: float) -> void:
-	age += delta * Game.PLANT_SPEED
+	age += delta * Game.PLANT_SPEED * Game.rule("grow")
 	scale = Vector3.ONE * lerpf(0.7, 1.8, clampf(age / GROW, 0.0, 1.0))
 	if age >= GROW:
 		set_process(false)
@@ -52,7 +52,7 @@ func _process(delta: float) -> void:
 
 
 func get_prompt() -> String:
-	return "Setzling – wird in %d s ein Baum" % int((GROW - age) / Game.PLANT_SPEED)
+	return "Setzling – wird in %d s ein Baum" % int((GROW - age) / (Game.PLANT_SPEED * Game.rule("grow")))
 
 
 func interact(_p: Node) -> void:

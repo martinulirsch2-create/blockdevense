@@ -141,9 +141,14 @@ func _ready() -> void:
 	p.look_at(Vector3(cc) + Vector3(0.5, 0.6, 0.5))
 	p.cam.rotation.x = -0.2
 	print("TEST cannon rot_y=", cannon.rotation.y, " head_x=", cannon.head.rotation.x, " fire_no_ammo=", cannon.fire(Vector3.FORWARD))
-	Game.add_item("stone_ball", 2)
+	# Munition liegt in der angedockten Munitionskiste, nicht im Rucksack
+	var bc := cc + Vector3i(1, 0, 0)   # direkt daneben, gleiche Höhe
+	main.place_structure("ammo_box", bc, 0)
+	await get_tree().process_frame
+	if cannon.ammo_box != null:
+		cannon.ammo_box.inv.add("stone_ball", 2)
 	cannon.cd = 0
-	print("TEST cannon fire_with_ammo=", cannon.fire(Vector3(1, 0.1, 0.4).normalized()), " balls_left=", Game.count("stone_ball"))
+	print("TEST cannon box=", cannon.ammo_box != null, " fire_with_ammo=", cannon.fire(Vector3(1, 0.1, 0.4).normalized()), " balls_left=", cannon.ammo_count())
 	await _shot("cannon_turned")
 	print("SHOT done")
 	get_tree().quit()

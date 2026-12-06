@@ -120,9 +120,9 @@ func setup(k: String, the_player: Node3D) -> void:
 	kind = k
 	player = the_player
 	var s: Dictionary = STATS[k]
-	hp = s.hp
+	hp = s.hp * Game.rule("hp")   # Spielregeln: Gegnerleben und -schaden
 	speed = s.speed * SLOW * randf_range(0.9, 1.1)
-	damage = s.damage
+	damage = s.damage * Game.rule("dmg")
 	if k == "wolf" and randf() < 0.4:   # Wolfsrudel kündigt sich an
 		Sfx.get_tree().create_timer(randf_range(0.5, 4.0)).timeout.connect(func(): if is_instance_valid(self) and hp > 0: Sfx.play("howl", global_position + Vector3.UP, 0.0, 0.1, 2.0))
 	if s.get("ram", false):
@@ -914,7 +914,7 @@ func take_damage(amount: float, trap := false) -> void:
 		collision_layer = 0
 		if Net.active and net_id != 0:
 			Net.send("edie", [net_id])
-		var b: float = BOUNTY.get(kind, 0.5) * (1.0 + Game.ring_bonus("gold"))
+		var b: float = BOUNTY.get(kind, 0.5) * (1.0 + Game.ring_bonus("gold")) * Game.rule("gold")
 		var coins := floori(b) + (1 if randf() < b - floorf(b) else 0)
 		if coins > 0:
 			get_parent().drop_items(global_position + Vector3.UP * 0.8, {"gold": coins})

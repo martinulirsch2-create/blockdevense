@@ -976,6 +976,7 @@ func _step_sounds(delta: float, sprinting: bool) -> void:
 	if fall_v < -7.0:
 		Sfx.play("land", global_position, -6.0)
 		step_t = 0.0
+		Fx.puff(self, global_position + Vector3.UP * 0.05, _dust_color(_ground_kind()), 14, 2.2, 0.12)   # Landewolke
 	# Fallschaden: erst ab etwa 6 Blöcken Fallhöhe, danach langsam mehr (Wasser fängt auf, Leitern auch)
 	if fall_v < -FALL_SAFE_V and not (world and global_position.y < world.water_level(global_position.x, global_position.z) + 0.2):
 		var dmg := (-fall_v - FALL_SAFE_V) * 2.5
@@ -989,7 +990,16 @@ func _step_sounds(delta: float, sprinting: bool) -> void:
 	step_t -= delta
 	if step_t <= 0.0:
 		step_t = 0.3 if sprinting else 0.45
-		Sfx.play("step_" + _ground_kind(), global_position, -18.0 if not sprinting else -15.0, 0.1, 0.0)
+		var gk := _ground_kind()
+		Sfx.play("step_" + gk, global_position, -18.0 if not sprinting else -15.0, 0.1, 0.0)
+		# Staub bzw. Spritzer bei jedem Schritt (beim Rennen mehr)
+		Fx.puff(self, global_position + Vector3.UP * 0.04 - global_transform.basis.z * 0.2, _dust_color(gk), 9 if sprinting else 6, 1.3 if sprinting else 0.8, 0.13)
+
+
+## Farbe der Bodenpartikel je Untergrund.
+func _dust_color(kind: String) -> Color:
+	return {"grass": Color(0.55, 0.52, 0.34), "dirt": Color(0.5, 0.38, 0.25), "stone": Color(0.55, 0.55, 0.56),
+		"wood": Color(0.6, 0.47, 0.3), "water": Color(0.75, 0.88, 1.0)}.get(kind, Color(0.5, 0.42, 0.3))
 
 
 ## Worauf der Spieler gerade steht: grass, dirt, stone, wood oder water.

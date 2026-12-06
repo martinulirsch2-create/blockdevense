@@ -154,8 +154,8 @@ const C_BARK := Color(0.3, 0.2, 0.11)
 const C_LEAF := Color(0.18, 0.4, 0.14)
 # Texturatlas: Kacheln nebeneinander, je TILE_PX Pixel. 0 = weiß (nur Vertexfarbe).
 enum Tex { PLAIN, GRASS_TOP, GRASS_SIDE, DIRT, STONE, LEAVES, BARK, IRON_ORE, CAVE_STONE, GRAVEL, COPPER_ORE,
-	DEAD_GRASS_TOP, DEAD_GRASS_SIDE, BARREN_TOP, BARREN_SIDE, TAR_SOIL, PLANKS }
-const TILES := 17
+	DEAD_GRASS_TOP, DEAD_GRASS_SIDE, BARREN_TOP, BARREN_SIDE, TAR_SOIL, PLANKS, MOSSY_STONE, CRACKED_BRICK, COBBLE }
+const TILES := 20
 const TILE_PX := 16
 var block_mat: StandardMaterial3D
 # Wolken: blockige Haufen hoch oben, ziehen langsam vorbei
@@ -317,7 +317,7 @@ const SPIRAL_TURNS := 1.8 # Umdrehungen
 const TUBE_R := 1.5       # Röhre: 3 Blöcke Durchmesser
 const MINE_HALF := 2      # Höhlenende: Halbmesser der runden Ausbuchtung am Gangende
 var lakes: Array = []
-var water_mat: StandardMaterial3D
+var water_mat: ShaderMaterial
 var structures: Dictionary = {}   # Vector3i -> Bauwerk
 # Wellen
 var wave := 0
@@ -348,6 +348,10 @@ func _ready() -> void:
 	_plan_ruins()
 	_plan_pitch()
 	_make_environment()
+	var amb := Node3D.new()   # fallende Blätter, Glühwürmchen (nur Optik)
+	amb.name = "AmbientFx"
+	amb.set_script(preload("res://scripts/ambient_fx.gd"))
+	add_child(amb)
 	_make_clouds()
 	_make_heights()
 	if not save.is_empty():   # abgegrabene Erde wieder abtragen, bevor das Gelände gebaut wird
@@ -412,6 +416,13 @@ func _make_environment() -> void:
 	sun.light_color = Color(1, 0.95, 0.85)
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 60
+	# ruhige Schatten: 4 Stufen, etwas Abstand zur Fläche (kein Flimmern auf Blöcken), weiche Kanten
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_blend_splits = true
+	sun.shadow_bias = 0.06
+	sun.shadow_normal_bias = 1.6
+	sun.shadow_blur = 1.4
+	RenderingServer.directional_shadow_atlas_set_size(4096, true)
 	add_child(sun)
 	moon = DirectionalLight3D.new()
 	moon.light_color = Color(0.55, 0.65, 1.0)
@@ -427,7 +438,11 @@ func _update_daylight() -> void:
 	var elev := sin((hour - 6.0) / 12.0 * PI)      # >0 tagsüber, Höhepunkt 12 Uhr
 	var day := smoothstep(-0.12, 0.25, elev)         # 0 Nacht ... 1 Tag (weiche Dämmerung)
 	var dusk := clampf(1.0 - absf(elev) * 4.0, 0.0, 1.0)   # rötlich bei Sonnenauf/-untergang
-	sun.rotation = Vector3(-maxf(elev, 0.02) * PI / 2.2, (hour - 12.0) / 12.0 * PI * 0.9 - 0.5, 0)
+	# Die Sonne rückt nur in kleinen Sprüngen weiter: dreht sie sich jedes Bild ein Stückchen,
+	# wird der Schatten ständig neu gerastert und die Kanten flimmern. Flach steht sie nie (Streifen).
+	var sun_rot := Vector3(-maxf(elev, 0.2) * PI / 2.2, (hour - 12.0) / 12.0 * PI * 0.9 - 0.5, 0)
+	if sun.rotation.distance_to(sun_rot) > 0.012:
+		sun.rotation = sun_rot
 	sun.light_energy = 1.1 * day
 	sun.visible = day > 0.01
 	sun.light_color = Color(1, 0.95, 0.85).lerp(Color(1, 0.55, 0.3), dusk)
@@ -443,6 +458,9 @@ func _update_daylight() -> void:
 	env.ambient_light_energy = lerpf(0.12, 0.45, day) * (1.0 - 0.7 * cave_dim)
 	env.ambient_light_sky_contribution = 1.0 - 0.85 * cave_dim
 	env.fog_light_color = Color(0.04, 0.05, 0.1).lerp(Color(0.7, 0.75, 0.8), day)
+	if water_mat:   # Wasser spiegelt den Himmel und wird nachts dunkel
+		water_mat.set_shader_parameter("sky_color", sky_mat.sky_horizon_color.lerp(sky_mat.sky_top_color, 0.4))
+		water_mat.set_shader_parameter("night", 1.0 - day)
 	# Wetter: Regen und Sturm verdunkeln und vergrauen den Himmel
 	var wk := weather_k
 	var gloom := wk * lerpf(0.5, 0.8, weather_storm_k)
@@ -842,7 +860,7 @@ func apply_snap(foes: Array, ws: Array) -> void:
 func save_data() -> Dictionary:
 	if game_over or player == null:
 		return {}
-	var d := {"version": 1, "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "weather": weather,
+	var d := {"version": 1, "rules": Game.rules.duplicate(), "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "weather": weather,
 		"dig_log": dig_log, "dug": dug, "fog": fog, "game": Game.save_state(),
 		"player": {"pos": player.global_position, "rot": player.rotation.y, "hp": player.hp},
 		"merchant": has_node("Haendler"), "castles_won": castles_won, "trade_sold": trade_sold, "kills": kill_count, "camp_level": camp_level,
@@ -941,6 +959,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 	if Game.research.has("scouting"):
 		_reveal_map()
 	day_count = d.get("day", 1)
+	Game.rules = Game.default_rules()
+	Game.rules.merge(d.get("rules", {}), true)   # Spielregeln der Welt (Mitspieler bekommen die des Hosts)
 	wave = d.get("wave", 0)
 	Game.waves_done = maxi(Game.waves_done, wave)
 	weather = d.get("weather", "clear")
@@ -1042,7 +1062,7 @@ func _load_rest_inner(d: Dictionary) -> void:
 
 func _advance_time(delta: float) -> void:
 	var before := hour
-	hour += delta * ((24.0 - 8.0) / FIRST_DAY if day_count == 1 else 24.0 / DAY_LENGTH)
+	hour += delta * Game.rule("tempo") * ((24.0 - 8.0) / FIRST_DAY if day_count == 1 else 24.0 / DAY_LENGTH)
 	if hour >= 24.0:
 		hour -= 24.0
 		if not game_over and Game.has_axe and not Net.is_client():
@@ -2195,6 +2215,20 @@ func _block_material() -> StandardMaterial3D:
 	return block_mat
 
 
+## Fester Pseudo-Zufall je Blockposition (verbraucht keine Zufallszahlen der Weltgenerierung).
+func _hash01(x: int, y: int, z: int) -> float:
+	return fposmod(sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453, 1.0)
+
+
+## Ziegelmuster: Reihen von 4 Pixeln, versetzte Stoßfugen, dunkle Fugen.
+func _brick_px(n: float, px: int, py: int, base: Color) -> Color:
+	var row := py / 4
+	var joint := py % 4 == 3 or (px + (4 if row % 2 == 1 else 0)) % 8 == 7
+	if joint:
+		return Color(0.22, 0.21, 0.2).lightened(n * 0.05)
+	return base.darkened(n * 0.2 + float(row % 3) * 0.04)
+
+
 ## Vom Spieler gesetzter Block mit Textur: Holzblock = Bretter, Erdblock = Erde (bewachsen: Gras oben, Grasrand an den Seiten).
 func block_cube(id: String, grassy: bool) -> MeshInstance3D:
 	var side := Tex.PLANKS if id == "wood_block" else (Tex.GRASS_SIDE if grassy else Tex.DIRT)
@@ -2290,6 +2324,29 @@ func _make_atlas() -> ImageTexture:
 							c = _dirt_px(n, px, py)
 					Tex.DIRT:
 						c = _dirt_px(n, px, py)
+					Tex.MOSSY_STONE:
+						# Steinquader mit Moos, das von unten und aus den Fugen wächst
+						c = _brick_px(n, px, py, C_STONE.lightened(0.05))
+						var moss := (15 - py) / 15.0 * 0.55 + 0.35 * sin(px * 0.9 + py * 0.4) + (0.4 if (py % 5 == 4 or (px + (py / 5) * 4) % 8 == 0) else 0.0)
+						if moss + n * 0.35 > 0.75:
+							c = Color(0.3, 0.46, 0.2).darkened(n * 0.3).lightened(0.1 if n > 0.85 else 0.0)
+					Tex.CRACKED_BRICK:
+						# alte Ziegel mit Rissen und abgeplatzten Ecken
+						c = _brick_px(n, px, py, Color(0.58, 0.55, 0.5))
+						var crack := absi(px - (4 + py / 2)) == 0 and py > 1 and py < 12 or absi(px - (13 - py / 3)) == 0 and py > 6
+						if crack:
+							c = Color(0.16, 0.15, 0.14)
+						elif (px + py) % 11 == 0 and n > 0.6:
+							c = c.darkened(0.25)
+					Tex.COBBLE:
+						# Kopfsteinpflaster: runde Steine in dunklem Mörtel
+						var cx := (px + (py / 4 % 2) * 2) % 4 - 1.5
+						var cy := py % 4 - 1.5
+						var d := Vector2(cx, cy).length()
+						var stone := C_STONE.lightened(0.08).darkened(n * 0.25 + float((px / 4 + py / 4) % 3) * 0.06)
+						c = stone if d < 1.75 else Color(0.25, 0.24, 0.22).darkened(n * 0.2)
+						if d < 0.8 and n > 0.7:
+							c = c.lightened(0.15)
 					Tex.STONE:
 						c = C_STONE.lightened(0.12).darkened(n * 0.22)
 						# Fugen / Risse
@@ -2445,12 +2502,8 @@ func _near_site(x: float, z: float) -> bool:
 
 # ---------------------------------------------------------------- Seen
 func _make_lakes() -> void:
-	water_mat = StandardMaterial3D.new()
-	water_mat.albedo_color = Color(0.18, 0.42, 0.68, 0.72)
-	water_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	water_mat.roughness = 0.08
-	water_mat.metallic = 0.3
-	water_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	water_mat = ShaderMaterial.new()   # Wellen, Lichtreflexe, Uferschaum (shaders/water.gdshader)
+	water_mat.shader = preload("res://shaders/water.gdshader")
 	for l in lakes:
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -2459,7 +2512,8 @@ func _make_lakes() -> void:
 		for z in range(floori(l.center.y) - rr, floori(l.center.y) + rr + 1):
 			for x in range(floori(l.center.x) - rr, floori(l.center.x) + rr + 1):
 				if Vector2(x + 0.5 - l.center.x, z + 0.5 - l.center.y).length() < l.r:
-					_quad(st, Vector3(x, y, z), Vector3(x + 1, y, z), Vector3(x + 1, y, z + 1), Vector3(x, y, z + 1), Vector3.UP, Color.WHITE)
+					var edge := clampf((Vector2(x + 0.5 - l.center.x, z + 0.5 - l.center.y).length() - (l.r - 1.6)) / 1.6, 0.0, 1.0)
+					_quad(st, Vector3(x, y, z), Vector3(x + 1, y, z), Vector3(x + 1, y, z + 1), Vector3(x, y, z + 1), Vector3.UP, Color(edge, edge, edge))   # rot = Ufernähe (Schaum)
 		var mi := MeshInstance3D.new()
 		mi.mesh = st.commit()
 		mi.material_override = water_mat
@@ -2984,13 +3038,16 @@ func _make_ruins() -> void:
 				if abs(i) == 4:
 					wh = rng.randi_range(3, 4)   # Ecktürme
 				for y in wh:
-					var c := C_MOSS if rng.randf() < 0.3 else C_RUIN
-					_ruin_block(st, body, Vector3(x, h + y, z), _shade(c, x, y, z))
+					# alte Mauer: unten oft bemoost, sonst rissige Ziegel oder Bruchstein
+					var roll := rng.randf()   # genau ein Zufallswert je Block, wie vorher (Welt bleibt gleich)
+					var mossy := roll < (0.55 if y == 0 else 0.25)
+					var tex := Tex.MOSSY_STONE if mossy else (Tex.CRACKED_BRICK if _hash01(x, y, z) < 0.6 else Tex.CAVE_STONE)
+					_ruin_block(st, body, Vector3(x, h + y, z), _grey(x, y, z, 0.05), tex)
 		# Bodenplatten im Hof
 		for i in 14:
 			var x := cx + rng.randi_range(-3, 3)
 			var z := cz + rng.randi_range(-3, 3)
-			_cube(st, Vector3(x, h - 0.85, z), _shade(C_RUIN, x, 0, z))
+			_cube(st, Vector3(x, h - 0.85, z), _grey(x, 0, z, 0.1), 1.0, Tex.COBBLE)   # Pflastersteine im Hof
 		var mi := MeshInstance3D.new()
 		mi.mesh = st.commit()
 		mi.material_override = mat
@@ -3294,7 +3351,16 @@ func _make_caves() -> void:
 		var blocks := {}
 		for b: Vector3i in local:
 			var w: Vector2i = to_world.call(b.x, b.z)
-			blocks[Vector3i(w.x, h + b.y, w.y)] = [_grey(w.x, b.y, w.y, st.dark + local[b]), st.tex]
+			# Burgmauern: unten Moos, hier und da rissige Ziegel, sonst der Stein der Burg
+			var bt: int = st.tex
+			var roll := _hash01(w.x, b.y, w.y)
+			if b.y <= 1 and roll < 0.45:
+				bt = Tex.MOSSY_STONE
+			elif roll < 0.1:
+				bt = Tex.CRACKED_BRICK
+			elif b.y == 0 and roll < 0.2:
+				bt = Tex.COBBLE
+			blocks[Vector3i(w.x, h + b.y, w.y)] = [_grey(w.x, b.y, w.y, st.dark + local[b]), bt]
 		_build_blocks(blocks, "Burg%d" % (ci + 1))
 		if royal:   # Banner der Königsburg auf dem Bergfried und den Ecktürmen
 			for bp in [Vector3(0, KT + 1, kcz), Vector3(-R, st.corner[1] + 1, -R), Vector3(R, st.corner[1] + 1, -R)]:
@@ -3658,8 +3724,8 @@ func _glow_mat(col: Color) -> StandardMaterial3D:
 	return m
 
 
-func _ruin_block(st: SurfaceTool, body: StaticBody3D, p: Vector3, col: Color) -> void:
-	_cube(st, p, col)
+func _ruin_block(st: SurfaceTool, body: StaticBody3D, p: Vector3, col: Color, tex := Tex.PLAIN) -> void:
+	_cube(st, p, col, 1.0, tex)
 	var cs := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = Vector3.ONE
@@ -5469,7 +5535,10 @@ func _update_waves(delta: float) -> void:
 	if not is_night:   # tagsüber ist Ruhe (außer bei Wellen)
 		Game.set_wave_text("")
 		return
-	trickle_timer -= delta * 1.5
+	if Game.rule("roam") <= 0.0:   # Spielregel: keine Streuner
+		Game.set_wave_text("")
+		return
+	trickle_timer -= delta * 1.5 * Game.rule("roam")
 	if trickle_timer <= 0:
 		trickle_timer = rng.randf_range(TRICKLE_MIN, TRICKLE_MAX)
 		if trickle_alive < TRICKLE_CAP:
@@ -5510,8 +5579,15 @@ const REINFORCE_DELAY := 50.0
 func _wave_kinds(n: int) -> Array:
 	var kinds := _wave_kinds_base(n)
 	var foot := kinds.filter(func(k): return k not in ["chief", "ram", "ladder"])
-	for i in roundi(foot.size() * 0.4):
-		kinds.append(foot[i % foot.size()])
+	# Spielregel Gegneranzahl: das Fußvolk wächst oder schrumpft (Häuptling, Rammböcke, Leiterträger bleiben)
+	var want := roundi(foot.size() * 1.4 * Game.rule("count"))
+	var extra := want - foot.size()
+	if extra >= 0:
+		for i in extra:
+			kinds.append(foot[i % foot.size()])
+	else:
+		for i in -extra:
+			kinds.erase(foot[foot.size() - 1 - (i % foot.size())])
 	return kinds
 
 
@@ -5696,7 +5772,7 @@ Die %s kommt um Mitternacht aus dem %s." % [wave_name(wave + 1), dn])
 func _on_wave_enemy_killed(_e: Node) -> void:
 	wave_alive -= 1
 	if wave_alive <= 0 and not game_over:
-		var gold := 40 + wave * 2   # Wellenlohn: zusammen mit den Abschüssen etwa 50–120 Gold je Nacht
+		var gold := roundi((40 + wave * 2) * Game.rule("gold"))   # Wellenlohn: zusammen mit den Abschüssen etwa 50–120 Gold je Nacht
 		if not Net.is_client():   # nur einmal auszahlen (vom Host) – in die gemeinsame Kasse, egal wie viele mitspielen
 			Game.add_money(gold)
 		Game.waves_done = maxi(Game.waves_done, wave)

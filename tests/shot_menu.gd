@@ -10,10 +10,32 @@ func _ready() -> void:
 	menu._multiplayer()
 	await get_tree().create_timer(0.3).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/menu_mp.png")
+	menu._multiplayer()
+	# Neues Spiel: Schwierigkeit und Spielregeln
+	menu._open_setup(false)
+	await get_tree().create_timer(0.3).timeout
+	var normal_pressed := false
+	for b in menu.diff_buttons:
+		if b.button_pressed:
+			normal_pressed = b.text == "Normal"
+	menu._pick_difficulty(Game.DIFFICULTIES[3][1])   # Albtraum
+	menu._step_rule("tempo", 1)
+	menu._step_rule("grow", -1)
+	await get_tree().create_timer(0.3).timeout
+	get_viewport().get_texture().get_image().save_png(dir + "/menu_setup.png")
+	print("TEST setup normal_first=", normal_pressed, " rules=", menu.setup_rules, " name=", Game.difficulty_name(menu.setup_rules), " tempo_text=", menu.setup_rows.tempo.text)
+	Game.rules = menu.setup_rules.duplicate()
 	menu.queue_free()
 	var main: Node3D = load("res://main.tscn").instantiate()
 	add_child(main)
 	await get_tree().create_timer(1.0).timeout
+	# Regeln wirken: Gegnerleben/-schaden, Wellengröße, Tempo; und sie stecken im Spielstand
+	var orc = main._spawn_enemy("orc", main.player.global_position + Vector3(30, 2, 0))
+	var base_n: int = main._wave_kinds_base(3).size()
+	print("TEST rules orc_hp=", orc.hp, " (", orc.STATS.orc.hp, ") dmg=", orc.damage, " (", orc.STATS.orc.damage, ") wave3=", main._wave_kinds(3).size(), " base=", base_n,
+		" saved=", main.save_data().rules == Game.rules)
+	orc.free()
+	Game.rules = Game.default_rules()
 	main.pause_menu.open()
 	var paused_ok := get_tree().paused
 	main.pause_menu._show_slots(true)

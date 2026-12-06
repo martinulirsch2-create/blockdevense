@@ -39,7 +39,10 @@ func interact(_player: Node) -> void:
 	if is_open():
 		return
 	Game.opened_chests.append(key())
-	Net.world().drop_items(global_position + Vector3.UP * 0.8, loot)   # die Beute springt heraus
+	var got := loot.duplicate()
+	if got.has("gold"):   # Spielregel Belohnungen
+		got.gold = roundi(got.gold * Game.rule("gold"))
+	Net.world().drop_items(global_position + Vector3.UP * 0.8, got)   # die Beute springt heraus
 	var found := []
 	for bp in blueprint.split(",", false):   # auch mehrere Baupläne, durch Komma getrennt
 		if Game.unlock_blueprint(bp.strip_edges()):

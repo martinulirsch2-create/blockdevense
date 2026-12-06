@@ -1,0 +1,152 @@
+extends Node3D
+## Stimmung in der Welt (nur Optik, jeder Spieler sieht seine eigene):
+## - Blätter lösen sich aus den Baumkronen in der Nähe, trudeln zu Boden und bleiben kurz liegen.
+## - Nachts tanzen Glühwürmchen über Wiesen und Ufern.
+## Laufstaub und Landewolken macht der Spieler selbst (player.gd), Wasser hat einen eigenen Shader.
+
+const LEAF_MAX := 70
+const LEAF_RANGE := 28.0
+const LEAF_EVERY := 0.09
+
+var world: Node
+var leaves: Array = []          # [mesh, vel, spin, phase, rest]
+var _leaf_mats: Array = []
+var _leaf_mesh: QuadMesh
+var _near_trees: Array = []
+var _scan_t := 0.0
+var _leaf_t := 0.0
+var fireflies: CPUParticles3D
+
+
+func _ready() -> void:
+	world = get_parent()
+	_leaf_mesh = QuadMesh.new()
+	_leaf_mesh.size = Vector2(0.24, 0.17)
+	for c in [Color(0.33, 0.55, 0.2), Color(0.45, 0.62, 0.22), Color(0.62, 0.6, 0.2), Color(0.72, 0.45, 0.16), Color(0.26, 0.45, 0.18)]:
+		var m := StandardMaterial3D.new()
+		m.albedo_color = c
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.roughness = 0.9
+		_leaf_mats.append(m)
+	_make_fireflies()
+
+
+func _cam() -> Camera3D:
+	return get_viewport().get_camera_3d()
+
+
+func _process(delta: float) -> void:
+	var cam := _cam()
+	if cam == null:
+		return
+	var at := cam.global_position
+	_scan_t -= delta
+	if _scan_t <= 0.0:
+		_scan_t = 1.5
+		_near_trees.clear()
+		for t in get_tree().get_nodes_in_group("harvest_wood"):
+			if t.hp > 0 and t.global_position.distance_squared_to(at) < LEAF_RANGE * LEAF_RANGE:
+				_near_trees.append(t)
+	var wind: float = 0.4 + 1.6 * float(world.get("weather_k") if world.get("weather_k") != null else 0.0)
+	_leaf_t -= delta
+	if _leaf_t <= 0.0 and not _near_trees.is_empty():
+		_leaf_t = LEAF_EVERY / clampf(_near_trees.size() / 12.0, 0.25, 1.5)
+		if leaves.size() < LEAF_MAX:
+			_spawn_leaf(_near_trees.pick_random())
+	_move_leaves(delta, wind)
+	# Glühwürmchen: nachts, draußen, um die Kamera herum
+	var hour: float = world.get("hour") if world.get("hour") != null else 12.0
+	var night := hour >= 20.5 or hour < 4.5
+	var outside: bool = world.has_method("in_mine") and world.in_mine(at).is_empty()
+	fireflies.emitting = night and outside and float(world.get("weather_k") if world.get("weather_k") != null else 0.0) < 0.5
+	if fireflies.emitting:
+		var gy: float = world.h_at(floori(at.x), floori(at.z)) if world.has_method("h_at") else at.y - 1.6
+		fireflies.global_position = Vector3(at.x, gy + 1.3, at.z)
+
+
+func _spawn_leaf(tree: Node3D) -> void:
+	if not is_instance_valid(tree):
+		return
+	var th: float = tree.get_meta("crown_h", -1.0)
+	if th < 0.0:   # Kronenhöhe = Höhe der Hitbox (Stamm)
+		th = 4.0
+		for c in tree.get_children():
+			if c is CollisionShape3D and c.shape is BoxShape3D:
+				th = c.shape.size.y
+		tree.set_meta("crown_h", th)
+	var mi := MeshInstance3D.new()
+	mi.mesh = _leaf_mesh
+	mi.material_override = _leaf_mats.pick_random()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	var a := randf() * TAU
+	var r := randf_range(0.8, 3.2)   # unter dem Rand der Krone, damit man sie fallen sieht
+	mi.global_position = tree.global_position + Vector3(cos(a) * r, th - randf_range(0.1, 0.9), sin(a) * r)
+	mi.rotation = Vector3(randf() * TAU, randf() * TAU, randf() * TAU)
+	leaves.append({"mi": mi, "vel": Vector3(randf_range(-0.2, 0.2), -randf_range(0.5, 0.9), randf_range(-0.2, 0.2)),
+		"spin": Vector3(randf_range(-2, 2), randf_range(-3, 3), randf_range(-2, 2)), "ph": randf() * TAU, "rest": -1.0})
+
+
+func _move_leaves(delta: float, wind: float) -> void:
+	var t := Time.get_ticks_msec() / 1000.0
+	for i in range(leaves.size() - 1, -1, -1):
+		var l: Dictionary = leaves[i]
+		var mi: MeshInstance3D = l.mi
+		if l.rest >= 0.0:   # liegt am Boden und verblasst
+			l.rest += delta
+			mi.scale = Vector3.ONE * clampf(1.0 - (l.rest - 4.0) / 1.5, 0.0, 1.0)
+			if l.rest > 5.5:
+				mi.queue_free()
+				leaves.remove_at(i)
+			continue
+		var p := mi.global_position
+		# Trudeln: seitliches Pendeln, Wind schiebt mit
+		var sway := Vector3(sin(t * 2.3 + l.ph), 0, cos(t * 1.9 + l.ph)) * 0.6
+		p += (l.vel + sway + Vector3(wind * 0.35, 0, wind * 0.15)) * delta
+		mi.rotation += l.spin * delta
+		var gy: float = world.h_at(floori(p.x), floori(p.z)) if world.has_method("h_at") else -INF
+		if p.y <= gy + 0.03:
+			p.y = gy + 0.03
+			mi.rotation = Vector3(-PI / 2, randf() * TAU, 0)   # flach am Boden
+			l.rest = 0.0
+		mi.global_position = p
+
+
+func _make_fireflies() -> void:
+	fireflies = CPUParticles3D.new()
+	fireflies.amount = 70
+	fireflies.lifetime = 5.0
+	fireflies.preprocess = 3.0
+	fireflies.local_coords = false
+	fireflies.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	fireflies.emission_box_extents = Vector3(16, 1.0, 16)
+	fireflies.direction = Vector3.UP
+	fireflies.spread = 180.0
+	fireflies.initial_velocity_min = 0.1
+	fireflies.initial_velocity_max = 0.4
+	fireflies.gravity = Vector3.ZERO
+	fireflies.angular_velocity_min = 0.0
+	fireflies.scale_amount_min = 0.6
+	fireflies.scale_amount_max = 1.2
+	var curve := Curve.new()   # sanftes Auf- und Abglimmen
+	curve.add_point(Vector2(0, 0))
+	curve.add_point(Vector2(0.2, 1))
+	curve.add_point(Vector2(0.5, 0.4))
+	curve.add_point(Vector2(0.75, 1))
+	curve.add_point(Vector2(1, 0))
+	fireflies.scale_amount_curve = curve
+	var sm := SphereMesh.new()
+	sm.radius = 0.06
+	sm.height = 0.12
+	sm.radial_segments = 6
+	sm.rings = 3
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(0.85, 1.0, 0.35)
+	m.emission_enabled = true
+	m.emission = Color(0.8, 1.0, 0.3)
+	m.emission_energy_multiplier = 4.0
+	sm.material = m
+	fireflies.mesh = sm
+	fireflies.emitting = false
+	add_child(fireflies)

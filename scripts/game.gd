@@ -313,6 +313,59 @@ func research_cost_text(cost: Dictionary) -> String:
 	return ", ".join(PackedStringArray(bits))
 
 
+# ------------------------------------------------------------ Spielregeln (beim Erstellen eines Spiels gewählt)
+## Jede Regel: Anzeigename, Erklärung und wählbare Stufen [Name, Faktor]. Gespeichert mit der Welt,
+## Mitspieler bekommen sie vom Host mit der Welt.
+const RULE_DEFS := [
+	{"key": "tempo", "name": "Spieltempo", "desc": "Wie schnell Tage und Nächte vergehen",
+		"opts": [["Gemächlich", 0.6], ["Normal", 1.0], ["Flott", 1.4], ["Rasant", 2.0]]},
+	{"key": "count", "name": "Gegneranzahl", "desc": "Wie viele Gegner jede Welle bringt",
+		"opts": [["Wenige", 0.6], ["Weniger", 0.8], ["Normal", 1.0], ["Mehr", 1.25], ["Horden", 1.6], ["Heerscharen", 2.0]]},
+	{"key": "hp", "name": "Gegnerleben", "desc": "Wie viel die Gegner aushalten",
+		"opts": [["Zerbrechlich", 0.6], ["Weich", 0.8], ["Normal", 1.0], ["Zäh", 1.3], ["Gepanzert", 1.6], ["Unbeugsam", 2.0]]},
+	{"key": "dmg", "name": "Gegnerschaden", "desc": "Wie hart die Gegner zuschlagen",
+		"opts": [["Sanft", 0.5], ["Mild", 0.75], ["Normal", 1.0], ["Hart", 1.3], ["Brutal", 1.6], ["Tödlich", 2.0]]},
+	{"key": "roam", "name": "Streuner", "desc": "Gegner, die nachts zwischen den Wellen auftauchen",
+		"opts": [["Keine", 0.0], ["Wenige", 0.5], ["Normal", 1.0], ["Viele", 1.6]]},
+	{"key": "gold", "name": "Belohnungen", "desc": "Gold für Abschüsse, Wellen und Raubzüge",
+		"opts": [["Karg", 0.6], ["Knapp", 0.8], ["Normal", 1.0], ["Reich", 1.3], ["Üppig", 1.7]]},
+	{"key": "grow", "name": "Pflanzenwachstum", "desc": "Wie schnell Feldfrüchte und Setzlinge reifen",
+		"opts": [["Sehr langsam", 0.5], ["Normal", 1.0], ["Schneller", 2.0], ["Schnell", 4.0]]},
+]
+## Schwierigkeitsstufen setzen mehrere Regeln auf einmal (Spieltempo und Pflanzen bleiben, wie sie sind).
+const DIFFICULTIES := [
+	["Leicht", {"count": 0.8, "hp": 0.8, "dmg": 0.75, "roam": 0.5, "gold": 1.3}],
+	["Normal", {"count": 1.0, "hp": 1.0, "dmg": 1.0, "roam": 1.0, "gold": 1.0}],
+	["Schwer", {"count": 1.25, "hp": 1.3, "dmg": 1.3, "roam": 1.6, "gold": 0.8}],
+	["Albtraum", {"count": 1.6, "hp": 1.6, "dmg": 1.6, "roam": 1.6, "gold": 0.6}],
+]
+var rules := default_rules()
+
+
+static func default_rules() -> Dictionary:
+	var r := {}
+	for d in RULE_DEFS:
+		r[d.key] = 1.0
+	return r
+
+
+## Faktor einer Regel (1.0 = Normal).
+func rule(key: String) -> float:
+	return float(rules.get(key, 1.0))
+
+
+## Name der Schwierigkeit, wenn die Regeln genau einer Stufe entsprechen, sonst "Eigene".
+func difficulty_name(r: Dictionary = rules) -> String:
+	for d in DIFFICULTIES:
+		var same := true
+		for k in d[1]:
+			if not is_equal_approx(float(r.get(k, 1.0)), d[1][k]):
+				same = false
+		if same:
+			return d[0]
+	return "Eigene"
+
+
 const PLANT_SPEED := 0.2   # alle Pflanzen (Feldfrüchte, Setzlinge) wachsen nur 0.2-mal so schnell
 var growth_mult := 1.0   # Wetter: bei Regen wachsen Pflanzen schneller
 var hunger := 100.0   # 100 = satt, 0 = verhungert (kostet Leben)
