@@ -68,7 +68,8 @@ func _ready() -> void:
 	clock.position = Vector2(16, 40)
 
 	quest = _label("", 18)
-	_place(quest, Control.PRESET_TOP_RIGHT, -376, 12, -16, 400)
+	_place(quest, Control.PRESET_TOP_RIGHT, -376, 54, -16, 440)
+	_make_speed_buttons()
 	quest.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	compass = Control.new()
@@ -133,6 +134,33 @@ func _label(text: String, size: int, parent: Node = self) -> Label:
 	if parent:
 		parent.add_child(l)
 	return l
+
+
+## Spielgeschwindigkeit: vier Knöpfe oben rechts (klickbar, sobald die Maus frei ist, z. B. mit Tab).
+const SPEEDS := [0.5, 1.0, 1.5, 2.0]
+
+
+func _make_speed_buttons() -> void:
+	Engine.time_scale = 1.0
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	_place(row, Control.PRESET_TOP_RIGHT, -232, 10, -16, 44)
+	row.alignment = BoxContainer.ALIGNMENT_END
+	var group := ButtonGroup.new()
+	for sp in SPEEDS:
+		var b := Button.new()
+		b.text = ("%sx" % str(sp)).replace(".0x", "x").replace(".", ",")
+		b.toggle_mode = true
+		b.button_group = group
+		b.button_pressed = sp == 1.0
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(50, 32)
+		b.add_theme_font_size_override("font_size", 15)
+		b.tooltip_text = "Spielgeschwindigkeit"
+		var v: float = sp
+		b.pressed.connect(func(): Engine.time_scale = v)
+		row.add_child(b)
+	add_child(row)
 
 
 func _place(c: Control, preset: Control.LayoutPreset, l: float, t: float, r: float, b: float) -> void:
