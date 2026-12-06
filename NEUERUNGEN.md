@@ -25,3 +25,4 @@ Die Kennung steht in der Liste vorne (z. B. `8c7d162`). Danach Godot neu starten
 | ad5da16 | **Statistik** im Pausemenü unter „Erfolge“: Tag, gefällte Bäume, abgebaute Steine, Gebautes, abgewehrte Wellen, besiegte Gegner. | Esc → Erfolge |
 | fed0390 | **Morgennebel**: an etwa jedem zweiten Tag (ab Tag 2) liegt früh Dunst über dem Land, am dichtesten gegen 6 Uhr, bis 8:30 Uhr verflogen. Im Mehrspieler bei allen gleich. | frühmorgens |
 | bba7da8 | **Winken**: kommt man nah an einem Arbeiter vorbei, winkt er mit der linken Hand (manchmal mit „Hallo!“, „Grüß dich!“ …), jeder höchstens alle 1½–2½ Minuten. | im Lager |
+| 70d1ced | **Lagerfeuer lebendiger**: zusätzlich weiche, leuchtende Flammen, aufstiebende Funken (besonders nachts schön) und tagsüber eine dünne Rauchsäule. | am Lagerfeuer |
