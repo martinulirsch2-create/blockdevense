@@ -363,7 +363,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			_demolish()
 		elif line_active:
 			_cancel_line()
-		else:
+		elif not ghost_id in world.PLOTS:   # Lagergebäude stehen fest
 			build_rot = (build_rot + 1) % 4   # Rechtsklick dreht das Bauwerk
 
 
@@ -593,7 +593,7 @@ func _place() -> void:
 		Game.notify("Fehlt: " + Game.cost_text(cost))
 		return
 	Game.remove_items(cost)
-	world.place_structure(ghost_id, ghost_cell, build_rot)
+	world.place_structure(ghost_id, ghost_cell, 0 if ghost_id in world.PLOTS else build_rot)
 	Sfx.play("place", ghost.global_position, -4.0)
 
 
@@ -705,6 +705,7 @@ func _update_ghost() -> void:
 		if Vector2(p.x - world.structure_center(ghost_id, pc).x, p.z - world.structure_center(ghost_id, pc).z).length() < 3.5:
 			ghost_cell = pc
 		ghost.position = world.structure_center(ghost_id, ghost_cell)
+		ghost.rotation.y = 0.0
 	elif ghost_id == "ammo_box" or ghost_id == "pitch_bucket":
 		ghost_cell = world.snap_down(ghost_cell)
 		ghost.position = Vector3(ghost_cell) + Vector3(0.5, 0, 0.5)

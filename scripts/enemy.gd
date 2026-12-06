@@ -203,8 +203,21 @@ func _apply_cloak() -> void:
 	label.visible = cloak_alpha > 0.5
 
 
+## Burgherr einer Burg: größer, viel mehr Leben, Lebensbalken oben am Bildschirm.
+func make_castle_boss() -> void:
+	if kind != "chief":
+		hp *= 3.0
+		damage *= 1.5
+		set_meta("max_hp", hp)
+		if model:
+			model.scale *= 1.35
+	set_meta("boss_name", "Burgherr: " + STATS[kind].name)
+	add_to_group("bosses")
+	_update_label()
+
+
 func _update_label() -> void:
-	label.text = "%s%s ♥ %d" % [STATS[kind].name, " (Wut!)" if enraged else "", maxi(0, ceili(hp))]
+	label.text = "%s%s ♥ %d" % [("Burgherr " if has_meta("castle") else "") + STATS[kind].name, " (Wut!)" if enraged else "", maxi(0, ceili(hp))]
 	if enraged:
 		label.modulate = Color(1, 0.35, 0.25)
 

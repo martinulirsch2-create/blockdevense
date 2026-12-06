@@ -2270,13 +2270,17 @@ func _draw_boss_bar() -> void:
 	if bosses.is_empty():
 		return
 	var b = bosses[0]
+	if pl:   # mehrere Bosse: der nächste
+		for o in bosses:
+			if o.global_position.distance_to(pl.global_position) < b.global_position.distance_to(pl.global_position):
+				b = o
 	var frac := clampf(b.hp / float(b.get_meta("max_hp", b.hp)), 0.0, 1.0)
 	var w := boss_bar.size.x
 	boss_bar.draw_rect(Rect2(0, 14, w, 18), Color(0.08, 0.04, 0.03, 0.85))
 	boss_bar.draw_rect(Rect2(2, 16, (w - 4) * frac, 14), Color(0.75, 0.1, 0.08))
 	boss_bar.draw_rect(Rect2(0, 14, w, 18), Color(0.7, 0.55, 0.3), false, 2.0)
 	var font := ThemeDB.fallback_font
-	var txt := "Ork-Häuptling"
+	var txt: String = b.get_meta("boss_name", "Ork-Häuptling")
 	var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
 	boss_bar.draw_string_outline(font, Vector2((w - tw) / 2, 11), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 4, Color(0, 0, 0, 0.9))
 	boss_bar.draw_string(font, Vector2((w - tw) / 2, 11), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 0.8, 0.55))

@@ -657,8 +657,8 @@ func _plan_ruins() -> void:
 		mines.append(m)
 	# Seen
 	for i in 7:
-		var spot := _free_spot(50.0, 50.0, 24.0) if i == 0 else _free_spot(85.0, 185.0, 24.0)
-		lakes.append({"center": spot, "r": rng.randf_range(5.5, 10.0), "name": "Teich %d" % (i + 1)})
+		var spot := _free_spot(50.0, 50.0, 30.0) if i == 0 else _free_spot(85.0, 225.0, 40.0)
+		lakes.append({"center": spot, "r": rng.randf_range(9.0, 16.0) if i > 0 else 9.0, "name": "See %d" % (i + 1)})
 
 
 ## Zufälliger Punkt im Ring rmin..rmax, mit Abstand zu Ruinen, Höhlen und Seen.
@@ -700,8 +700,19 @@ func water_level(x: float, z: float) -> float:
 	return -INF
 
 
-func _noise_h(noise: FastNoiseLite, x: float, z: float) -> float:
-	return 4.0 + noise.get_noise_2d(x, z) * 6.0
+var mount_noise: FastNoiseLite
+var ripple_noise: FastNoiseLite
+
+
+## Bodenhöhe: sanfte, weite Wellen + kleine Unruhe; Berge nur in großen Bergregionen (nicht am Lager).
+func _noise_h(noise: FastNoiseLite, x: float, z: float, mountains := true) -> float:
+	var h := 4.0 + noise.get_noise_2d(x, z) * 2.6 + ripple_noise.get_noise_2d(x, z) * 0.9
+	if mountains:
+		var m := mount_noise.get_noise_2d(x, z)
+		var away := clampf((Vector2(x, z).length() - 45.0) / 40.0, 0.0, 1.0)
+		if m > 0.14:
+			h += pow((m - 0.14) / 0.86, 1.2) * 42.0 * away
+	return h
 
 
 ## Mischen mit dem Welt-Zufall, damit ein geladener Spielstand dieselbe Welt bekommt.
@@ -716,14 +727,22 @@ func _shuffle(arr: Array) -> void:
 func _make_heights() -> void:
 	var noise := FastNoiseLite.new()
 	noise.seed = rng.randi()
-	noise.frequency = rng.randf_range(0.025, 0.045)
+	noise.frequency = rng.randf_range(0.008, 0.012)   # weite Wellen
 	noise.fractal_octaves = 3
+	mount_noise = FastNoiseLite.new()
+	mount_noise.seed = noise.seed + 101
+	mount_noise.frequency = 0.0055
+	mount_noise.fractal_octaves = 4
+	ripple_noise = FastNoiseLite.new()
+	ripple_noise.seed = noise.seed + 202
+	ripple_noise.frequency = 0.09
+	ripple_noise.fractal_octaves = 1
 	for r in ruins + caves + camps:
 		r.h = roundi(_noise_h(noise, r.center.x, r.center.y))
 	for m in mines:
 		m.h0 = maxi(CAMP_H, roundi(_noise_h(noise, m.start.x, m.start.y)))
 	for l in lakes:
-		l.h = maxi(3, roundi(_noise_h(noise, l.center.x, l.center.y)))
+		l.h = maxi(3, roundi(_noise_h(noise, l.center.x, l.center.y, false)))
 	heights.resize(SIZE * SIZE)
 	for z in range(-HALF, HALF):
 		for x in range(-HALF, HALF):
@@ -757,8 +776,8 @@ func _make_heights() -> void:
 					h = l.h - (2 if ld < l.r * 0.55 else 1)
 				elif ld < l.r + 3:
 					h = l.h
-				elif ld < l.r + 8:
-					h = lerpf(l.h, h, (ld - l.r - 3) / 5.0)
+				elif ld < l.r + 14:
+					h = lerpf(l.h, h, (ld - l.r - 3) / 11.0)
 			for m in mines:
 				h = _mine_height(m, x, z, h)
 			var edge := maxf(absf(x + 0.5), absf(z + 0.5))
@@ -1989,7 +2008,7 @@ func _make_trees_and_rocks() -> void:
 	var mat := _block_material()
 	veg_noise = FastNoiseLite.new()
 	veg_noise.seed = rng.randi()
-	veg_noise.frequency = 0.016
+	veg_noise.frequency = 0.008
 	var taken := {}   # Stammpositionen, damit sich Baumkronen im Wald nicht durchdringen
 	var placed := 0
 	var tries := 0
@@ -2520,6 +2539,7 @@ func _make_caves() -> void:
 			var g = _guard_at(hall[n], wpos.call(-2 + n * 4.0 / maxf(1, hall.size() - 1), 0.3, -6.0))
 			if n == hall.size() - 1:
 				g.set_meta("castle", ci)   # Burgherr: fällt er, ist die Burg erobert
+				g.make_castle_boss()
 
 
 ## Feindlager: runde Holzpalisade mit Tor zum Lager hin, Zelte, Lagerfeuer,
@@ -3176,7 +3196,9 @@ const PLOTS := {
 	"workbench": {"cell": Vector2i(4, -5), "size": 1, "label": "Werkbank"},
 	"food_storage": {"cell": Vector2i(5, 0), "size": 1, "label": "Lebensmittel"},
 	"oven": {"cell": Vector2i(5, -2), "size": 1, "label": "Ofen"},
+	"well": {"cell": Vector2i(-1, -7), "size": 1, "label": "Brunnen"},
 }
+var plot_labels: Array = []
 var plot_markers := {}
 
 
@@ -3230,6 +3252,7 @@ func _make_plots() -> void:
 		l.rotation.x = -PI / 2
 		l.position = Vector3(n / 2.0, 0.02, n / 2.0)
 		root.add_child(l)
+		plot_labels.append(l)
 		plot_markers[id] = root
 		root.visible = false
 
@@ -4142,6 +4165,11 @@ func _update_plot_markers() -> void:
 
 func _process(delta: float) -> void:
 	t += delta
+	if player:   # Schrift am Boden immer so drehen, dass man sie vom Spieler aus lesen kann
+		for l in plot_labels:
+			if l.is_visible_in_tree():
+				var v: Vector3 = l.global_position - player.global_position
+				l.rotation = Vector3(-PI / 2, atan2(-v.x, -v.z), 0)
 	_plot_tick -= delta
 	if _plot_tick <= 0.0:
 		_plot_tick = 0.5
