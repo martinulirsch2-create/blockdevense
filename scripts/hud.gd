@@ -2701,6 +2701,7 @@ func _draw_bread_basket(p: Vector2, val: float) -> void:
 	needs.draw_line(Vector2(p.x - 33, p.y - 14), Vector2(p.x + 33, p.y - 14), weave.lightened(0.25), 3.0)
 	# Henkel
 	needs.draw_arc(Vector2(p.x, top + 4), 30, PI * 1.08, PI * 1.92, 20, weave.darkened(0.2), 3.0)
+	_need_number(Vector2(p.x, p.y - 2), val)
 
 
 ## Glasflasche mit Korken (Boden bei p), Wasserstand = Durst, die Oberfläche schwappt.
@@ -2734,6 +2735,17 @@ func _draw_water_bottle(p: Vector2, val: float) -> void:
 	needs.draw_rect(Rect2(bc + Vector2(-7, -br - 20), Vector2(14, 9)), Color(0.6, 0.42, 0.24))
 	needs.draw_rect(Rect2(bc + Vector2(-7, -br - 20), Vector2(14, 2)), Color(0.75, 0.56, 0.34))
 	needs.draw_line(bc + Vector2(-7, -br - 11), bc + Vector2(7, -br - 11), Color(0.4, 0.3, 0.2), 2.0)   # Schnur
+	_need_number(bc + Vector2(0, 6), val)
+
+
+## Genaue Prozentzahl, hell mit dunklem Rand (auf Korb und Flasche gut lesbar).
+func _need_number(bottom_center: Vector2, val: float) -> void:
+	var font := UiStyle.body_font()
+	var txt := "%d %%" % ceili(val)
+	var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+	var at := bottom_center + Vector2(-w / 2, 0)
+	needs.draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0.1, 0.05, 0.02, 0.95))
+	needs.draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 0.92, 0.72) if val >= 25.0 else Color(1, 0.55, 0.45))
 
 
 func _make_orb() -> void:
