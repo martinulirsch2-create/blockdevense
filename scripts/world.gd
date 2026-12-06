@@ -3,7 +3,7 @@ extends Node3D
 ## Ruinen mit Truhen und Wächtern, Lagerfeuer mit Bewohnern, Licht/Himmel,
 ## Spieler, HUD, Bausystem und Gegnerwellen.
 
-const SIZE := 432           # Weltgröße in Blöcken (SIZE x SIZE)
+const SIZE := 528           # Weltgröße in Blöcken (SIZE x SIZE)
 const CHUNK := 48           # Gelände wird in CHUNK x CHUNK Stücken gebaut
 const FAR := 140.0          # Bäume und Felsen weiter weg werden nicht gezeichnet
 const HALF := SIZE / 2
@@ -27,6 +27,9 @@ const ChestScript := preload("res://scripts/chest.gd")
 const SpikeTrapScript := preload("res://scripts/spike_trap.gd")
 const CropScript := preload("res://scripts/crop.gd")
 const MerchantScript := preload("res://scripts/merchant.gd")
+const TraderScript := preload("res://scripts/trader.gd")
+var castles_won: Array = []   # [{"i": Burg, "pos": Platz des Händlers}]
+var trade_sold := {}          # Ware -> wie viel schon an Rohstoffhändler verkauft (Inflation)
 const WorkerScript := preload("res://scripts/worker.gd")
 const CROPS := ["wheat", "potato", "carrot"]
 
@@ -240,6 +243,7 @@ func _ready() -> void:
 	_make_lakes()
 	_make_trees_and_rocks()
 	_make_meadows()
+	_make_border()
 	_make_pickups()
 	for i in ANIMAL_COUNT:
 		_spawn_animal()
@@ -439,7 +443,7 @@ func save_game(auto := false) -> bool:
 	var d := {"version": 1, "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "weather": weather,
 		"dig_log": dig_log, "dug": dug, "fog": fog, "game": Game.save_state(),
 		"player": {"pos": player.global_position, "rot": player.rotation.y, "hp": player.hp},
-		"merchant": has_node("Haendler")}
+		"merchant": has_node("Haendler"), "castles_won": castles_won, "trade_sold": trade_sold}
 	d.mines = mines.map(func(m): return m.discovered)
 	d.pitch_found = pitch_spots.map(func(ps): return ps.found)
 	var npcs := {}
@@ -506,6 +510,9 @@ func _load_rest(d: Dictionary) -> void:
 		pitch_spots[i].found = pf[i]
 	if d.get("merchant", false):
 		_spawn_merchant(true)
+	trade_sold = d.get("trade_sold", {})
+	for cw in d.get("castles_won", []):
+		_win_castle(cw.i, cw.pos)
 	var npcs: Dictionary = d.get("npcs", {})
 	for n in get_tree().get_nodes_in_group("inhabitants"):
 		if npcs.has(n.npc_name):
@@ -1986,7 +1993,7 @@ func _make_trees_and_rocks() -> void:
 	var taken := {}   # Stammpositionen, damit sich Baumkronen im Wald nicht durchdringen
 	var placed := 0
 	var tries := 0
-	while placed < 1500 and tries < 60000:
+	while placed < 2200 and tries < 90000:
 		tries += 1
 		var x := rng.randi_range(-HALF + 6, HALF - 7)
 		var z := rng.randi_range(-HALF + 6, HALF - 7)
@@ -2027,6 +2034,21 @@ func _make_trees_and_rocks() -> void:
 
 
 ## Wiesen: hohes Gras und bunte Blumen (nur Deko, MultiMesh = billig zu zeichnen).
+## Weltrand: unsichtbare, hohe Wände – niemand fällt aus der Welt.
+func _make_border() -> void:
+	var body := StaticBody3D.new()
+	body.name = "Weltrand"
+	add_child(body)
+	for i in 4:
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(SIZE + 8.0, 400.0, 4.0) if i < 2 else Vector3(4.0, 400.0, SIZE + 8.0)
+		cs.shape = box
+		var o := HALF - 6.0   # etwas innerhalb, auf dem Hügelrand
+		cs.position = [Vector3(0, 100, -o - 2.0), Vector3(0, 100, o + 2.0), Vector3(-o - 2.0, 100, 0), Vector3(o + 2.0, 100, 0)][i]
+		body.add_child(cs)
+
+
 func _make_meadows() -> void:
 	var tufts: Array[Transform3D] = []
 	var tuft_cols: Array[Color] = []
@@ -2034,7 +2056,7 @@ func _make_meadows() -> void:
 	var flower_cols: Array[Color] = []
 	var petals := [Color(0.95, 0.9, 0.3), Color(0.95, 0.95, 0.95), Color(0.85, 0.3, 0.35), Color(0.65, 0.45, 0.9), Color(0.4, 0.6, 1.0)]
 	var tries := 0
-	while tufts.size() < 7000 and tries < 60000:
+	while tufts.size() < 10400 and tries < 90000:
 		tries += 1
 		var px := rng.randf_range(-HALF + 3, HALF - 3)
 		var pz := rng.randf_range(-HALF + 3, HALF - 3)
@@ -2368,11 +2390,12 @@ func _torch_light(pos: Vector3, col := Color(1, 0.65, 0.3), rng_m := 8.0) -> voi
 	add_child(light)
 
 
-func _guard_at(kind: String, pos: Vector3, sentry := false) -> void:
+func _guard_at(kind: String, pos: Vector3, sentry := false) -> Node:
 	var e = _spawn_enemy(kind, pos)
 	e.guard = true
 	e.home = pos
 	e.sentry = sentry
+	return e
 
 
 func _make_caves() -> void:
@@ -2494,7 +2517,9 @@ func _make_caves() -> void:
 		# Halle des Bergfrieds
 		var hall: Array = CASTLE_HALL[tier]
 		for n in hall.size():
-			_guard_at(hall[n], wpos.call(-2 + n * 4.0 / maxf(1, hall.size() - 1), 0.3, -6.0))
+			var g = _guard_at(hall[n], wpos.call(-2 + n * 4.0 / maxf(1, hall.size() - 1), 0.3, -6.0))
+			if n == hall.size() - 1:
+				g.set_meta("castle", ci)   # Burgherr: fällt er, ist die Burg erobert
 
 
 ## Feindlager: runde Holzpalisade mit Tor zum Lager hin, Zelte, Lagerfeuer,
@@ -2889,6 +2914,36 @@ func _make_safe_zone_marker() -> void:
 
 
 ## Der seltsame Händler taucht am Lager auf (nach dem letzten Auftrag des alten Mannes).
+## Burgherr besiegt: alle Gegner dieser Burg verschwinden, ein Rohstoffhändler zieht ein.
+func castle_won(pos: Vector3) -> void:
+	var best := -1
+	for i in caves.size():
+		if Vector2(caves[i].center).distance_to(Vector2(pos.x, pos.z)) < 40.0 and (best < 0 or Vector2(caves[i].center).distance_to(Vector2(pos.x, pos.z)) < Vector2(caves[best].center).distance_to(Vector2(pos.x, pos.z))):
+			best = i
+	if best < 0:
+		return
+	_win_castle(best, pos)
+	Game.announce("Ein Rohstoffhändler zieht in die Burg")
+
+
+func _win_castle(ci: int, pos: Vector3) -> void:
+	for cw in castles_won:
+		if cw.i == ci and has_node("Rohstoffhaendler%d" % ci):
+			return
+	if not castles_won.any(func(cw): return cw.i == ci):
+		castles_won.append({"i": ci, "pos": pos})
+	var c: Vector2 = Vector2(caves[ci].center)
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.hp > 0 and Vector2(e.global_position.x, e.global_position.z).distance_to(c) < 26.0:
+			e.queue_free()
+	var t := StaticBody3D.new()
+	t.name = "Rohstoffhaendler%d" % ci
+	t.set_script(TraderScript)
+	t.position = pos
+	t.rotation.y = atan2(c.x - pos.x, c.y - pos.z)
+	add_child(t)
+
+
 func _spawn_merchant(quiet := false) -> void:
 	if has_node("Haendler"):
 		return

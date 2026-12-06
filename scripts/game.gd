@@ -135,9 +135,9 @@ const TOOLS := ["axe", "pickaxe", "bow", "sword", "iron_axe", "iron_pickaxe", "i
 
 ## Alle Baupläne. Sichtbar im Baumenü erst, wenn freigeschaltet.
 const BLUEPRINTS := {
-	"wood_block": {"name": "Holzblock", "cat": "Blöcke", "cost": {"wood": 2}, "hp": 80.0, "color": Color(0.55, 0.38, 0.2)},
-	"dirt_block": {"name": "Erdblock", "cat": "Blöcke", "cost": {"dirt": 2}, "hp": 45.0, "color": Color(0.45, 0.32, 0.2)},
-	"stone_block": {"name": "Steinblock", "cat": "Blöcke", "cost": {"stone": 2}, "hp": 220.0, "color": Color(0.5, 0.5, 0.52)},
+	"wood_block": {"name": "Holzblock", "cat": "Blöcke", "cost": {"wood": 2}, "hp": 15.0, "color": Color(0.55, 0.38, 0.2)},
+	"dirt_block": {"name": "Erdblock", "cat": "Blöcke", "cost": {"dirt": 2}, "hp": 8.0, "color": Color(0.45, 0.32, 0.2)},
+	"stone_block": {"name": "Steinblock", "cat": "Blöcke", "cost": {"stone": 2}, "hp": 25.0, "color": Color(0.5, 0.5, 0.52)},
 	"palisade": {"name": "Holzpalisade", "cat": "Verteidigung", "cost": {"wood": 4}, "hp": 150.0, "color": Color(0.45, 0.3, 0.15)},
 	"spikes": {"name": "Spitzpfahl (schräg gerammt, Kiesel halten ihn)", "cat": "Verteidigung", "cost": {"stick": 1, "pebble": 3}, "hp": 60.0, "color": Color(0.5, 0.35, 0.18)},
 	"stone_wall": {"name": "Steinmauer", "cat": "Verteidigung", "cost": {"stone": 6}, "hp": 650.0, "color": Color(0.52, 0.52, 0.54)},

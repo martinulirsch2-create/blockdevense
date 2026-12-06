@@ -636,6 +636,8 @@ func take_damage(amount: float, trap := false) -> void:
 			Game.add_item("chief_helmet", 1)
 			Game.unlock_blueprint("cannon")
 			Game.announce("Neue Blaupause: Kanone")
+		if has_meta("castle") and get_parent().has_method("castle_won"):   # Burgherr: Burg ist erobert
+			get_parent().castle_won.call_deferred(global_position)
 			FxLib.burst(get_parent(), global_position + Vector3.UP * 2.0, Color(1, 0.8, 0.3), 50, 5.0, 0.09)
 			Sfx.ui("levelup", 0.0)
 		if kind == "skeleton":

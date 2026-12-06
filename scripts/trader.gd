@@ -1,0 +1,84 @@
+extends StaticBody3D
+## Rohstoffhändler: erscheint in einer Burg, wenn ihr Burgherr besiegt ist. Kauft Rohstoffe für Gold.
+## Je mehr man ihm von einer Ware verkauft, desto weniger zahlt er dafür (Inflation).
+
+const AnimUtil := preload("res://scripts/anim_util.gd")
+## Grundpreis in Gold pro Stück
+const BASE := {"wood": 0.6, "stone": 0.6, "dirt": 0.3, "stick": 0.3, "pebble": 0.3, "iron": 6.0, "copper_ore": 3.0,
+	"copper_bar": 8.0, "wheat": 1.0, "potato": 1.0, "carrot": 1.0, "fish": 1.5, "meat": 1.5, "hide": 3.0,
+	"pitch": 5.0, "sapling": 0.5, "arrow": 0.5, "stone_ball": 0.8}
+const DROP := 0.99      # jedes verkaufte Stück senkt den Preis dieser Ware um 1 %
+const FLOOR := 0.15     # tiefer als 15 % des Grundpreises geht es nicht
+
+var hud: Node
+
+
+func _ready() -> void:
+	var wood := Color(0.45, 0.3, 0.15)
+	add_child(_box(Vector3(1.8, 0.9, 0.6), wood, Vector3(0, 0.45, 0.5)))   # Tresen
+	for i in 3:   # Kisten mit Waren
+		add_child(_box(Vector3(0.45, 0.4, 0.45), wood.darkened(0.1 * i), Vector3(-1.4 + i * 0.05, 0.2 + i * 0.4, -0.3)))
+	var figure: Node3D = load("res://assets/models/old_man.glb").instantiate()
+	figure.position = Vector3(0, 0, -0.2)
+	add_child(figure)
+	AnimUtil.setup(figure)
+	var label := Label3D.new()
+	label.text = "Rohstoffhändler"
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.font_size = 48
+	label.pixel_size = 0.004
+	label.outline_size = 10
+	label.modulate = Color(0.7, 1.0, 0.6)
+	label.position.y = 2.4
+	add_child(label)
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(1.9, 1.8, 1.4)
+	cs.shape = box
+	cs.position = Vector3(0, 0.9, 0.2)
+	add_child(cs)
+
+
+## Aktueller Preis pro Stück (sinkt mit jedem Verkauf dieser Ware).
+func price(id: String) -> float:
+	var sold: int = get_parent().trade_sold.get(id, 0)
+	return BASE.get(id, 0.0) * maxf(FLOOR, pow(DROP, sold))
+
+
+## n Stück verkaufen; gibt das erhaltene Gold zurück.
+func sell(id: String, n: int) -> int:
+	n = mini(n, Game.count(id))
+	if n <= 0 or not BASE.has(id):
+		return 0
+	var sum := 0.0
+	var sold: Dictionary = get_parent().trade_sold
+	for i in n:
+		sum += price(id)
+		sold[id] = sold.get(id, 0) + 1
+	Game.remove_items({id: n})
+	var gold := maxi(1, floori(sum))
+	Game.add_money(gold)
+	Sfx.ui("coin", -4.0)
+	return gold
+
+
+func get_prompt() -> String:
+	return "[E] Rohstoffe verkaufen"
+
+
+func interact(p: Node) -> void:
+	hud = p.hud
+	p.hud.open_trade(self)
+
+
+func _box(size: Vector3, c: Color, pos: Vector3) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = 1.0
+	bm.material = m
+	mi.mesh = bm
+	mi.position = pos
+	return mi

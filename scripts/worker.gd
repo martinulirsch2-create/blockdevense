@@ -294,7 +294,20 @@ func take_damage(amount: float) -> void:
 
 
 func get_prompt() -> String:
+	if job == "warrior":
+		return "[E] %s (Krieger) · [F] %s" % [worker_name, "folgen" if hold else "hier bleiben"]
 	return "[E] %s (%s): Inventar & Beruf" % [worker_name, JOB_NAMES[job]]
+
+
+## Krieger: Stellung halten (bewegt sich nur bei Gegnern in der Nähe) oder dem Spieler folgen.
+var hold := false
+var hold_pos := Vector3.ZERO
+
+
+func toggle_hold() -> void:
+	hold = not hold
+	hold_pos = global_position
+	_update_label()
 
 
 func interact(p: Node) -> void:
@@ -311,7 +324,7 @@ func activity() -> String:
 	if fighting:
 		return "kämpft!"
 	if job == "warrior" and errand.is_empty():
-		return "folgt dir"
+		return "hält Stellung" if hold else "folgt dir"
 	if not errand.is_empty():
 		if errand.get("kind") == "eat":
 			return "geht essen"
@@ -997,6 +1010,10 @@ func _warrior(delta: float) -> void:
 			continue
 		var d := global_position.distance_to(e.global_position)
 		var dp: float = pl.global_position.distance_to(e.global_position) if pl else INF
+		if hold:   # Stellung: nur Gegner nahe am Posten
+			dp = INF
+			if e.global_position.distance_to(hold_pos) > WARRIOR_AGGRO:
+				continue
 		if (d < WARRIOR_AGGRO or dp < WARRIOR_AGGRO * 0.8) and d < fd:
 			fd = d
 			foe = e
@@ -1008,6 +1025,10 @@ func _warrior(delta: float) -> void:
 		rotation.y = lerp_angle(rotation.y, atan2(foe.global_position.x - global_position.x, foe.global_position.z - global_position.z), 10 * delta)
 		return
 	fighting = false
+	if hold:   # zurück auf den Posten und stehen bleiben
+		if _flat(hold_pos) > 0.6:
+			_go(hold_pos, 0.4, delta, 3.0)
+		return
 	if pl == null:
 		return
 	var d := _flat(pl.global_position)

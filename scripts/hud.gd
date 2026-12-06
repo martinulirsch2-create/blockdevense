@@ -505,6 +505,8 @@ func close_menus() -> void:
 	build_panel.hide()
 	if shop_panel:
 		shop_panel.hide()
+	if trade_panel:
+		trade_panel.hide()
 	if store_panel:
 		store_panel.hide()
 	if workers_panel:
@@ -1404,6 +1406,71 @@ func _build_store() -> void:
 			Game.notify("Das Lager ist voll." + (" Ausbauen geht unten." if s.id == "storage" else ""))
 		_build_store()))
 	_label("Klick: ganzen Stapel verschieben · Rechtsklick: 1 Stück · Shift+Klick: alle einlagern · E / Esc: schließen", 13, store_box).modulate.a = 0.6
+
+
+# ------------------------------------------------------------ Rohstoffhändler (Burg)
+var trade_panel: PanelContainer
+var trade_list: VBoxContainer
+var trade_npc: Node
+
+
+func open_trade(t: Node) -> void:
+	close_menus()
+	trade_npc = t
+	if trade_panel == null:
+		trade_panel = _panel(620, 600)
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 8)
+		trade_panel.add_child(v)
+		var title := _label("Rohstoffhändler", 24, v)
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		title.add_theme_color_override("font_color", Color(0.7, 1.0, 0.6))
+		var sc := ScrollContainer.new()
+		sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		v.add_child(sc)
+		trade_list = VBoxContainer.new()
+		trade_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		trade_list.add_theme_constant_override("separation", 6)
+		sc.add_child(trade_list)
+	_refresh_trade()
+	trade_panel.show()
+	Game.set_ui_open(true)
+
+
+func _refresh_trade() -> void:
+	for c in trade_list.get_children():
+		trade_list.remove_child(c)
+		c.queue_free()
+	_label("Gold: %d" % Game.money, 17, trade_list)
+	var any := false
+	for id in trade_npc.BASE:
+		var n := Game.count(id)
+		if n <= 0:
+			continue
+		any = true
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var l := _label("%s (%d) · %.1f Gold" % [Game.item_name(id), n, trade_npc.price(id)], 16, row)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var amts := [1]
+		if n >= 10:
+			amts.append(10)
+		if n > 1 and n != 10:
+			amts.append(n)
+		for amt in amts:
+			var b := Button.new()
+			b.text = "Alle" if amt == n and amt > 1 else str(amt)
+			b.focus_mode = Control.FOCUS_NONE
+			b.custom_minimum_size = Vector2(56, 30)
+			var k: String = id
+			var a: int = amt
+			b.pressed.connect(func():
+				trade_npc.sell(k, a)
+				_refresh_trade())
+			row.add_child(b)
+		trade_list.add_child(row)
+	if not any:
+		_label("Nichts zu verkaufen", 16, trade_list).modulate.a = 0.6
 
 
 # ------------------------------------------------------------ Händler

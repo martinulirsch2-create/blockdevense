@@ -314,6 +314,11 @@ func _unhandled_input(e: InputEvent) -> void:
 		hud.toggle_map()
 		return
 	if e.is_action_pressed("build_menu"):
+		var t = _target()
+		if t and t.is_in_group("workers") and t.job == "warrior" and not Game.ui_open:
+			t.toggle_hold()   # Krieger anschauen + F: hier bleiben / folgen
+			Game.notify("%s: %s" % [t.worker_name, "bleibt hier" if t.hold else "folgt dir"])
+			return
 		hud.toggle_build_menu()
 		return
 	if Game.ui_open:
