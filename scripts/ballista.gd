@@ -14,6 +14,8 @@ const WEAPONS := {
 		"radius": 0.1, "color": Color(0.35, 0.25, 0.15), "seat_h": 0.0, "seat_back": 1.1, "yaw_only": false, "name": "Armbrustgeschütz"},
 	"crossbow_tower": {"range": 32.0, "spread": 3.0, "cd": 0.75, "damage": 28.0, "speed": 55.0, "gravity": 0.0, "splash": 0.0,
 		"radius": 0.07, "color": Color(0.35, 0.25, 0.15), "seat_h": 2.28, "seat_back": 0.55, "yaw_only": false, "name": "Armbrustturm"},
+	"wall_crossbow": {"range": 30.0, "spread": 3.0, "cd": 0.85, "damage": 30.0, "speed": 55.0, "gravity": 0.0, "splash": 0.0,
+		"radius": 0.07, "color": Color(0.35, 0.25, 0.15), "seat_h": 0.02, "seat_back": 0.45, "yaw_only": false, "name": "Armbruststation"},
 	"archer_tower": {"range": 28.0, "spread": 3.5, "cd": 1.2, "damage": 22.0, "speed": 45.0, "gravity": 0.0, "splash": 0.0,
 		"radius": 0.06, "color": Color(0.35, 0.25, 0.15), "seat_h": 2.28, "seat_back": 0.25, "yaw_only": false, "name": "Bogenturm"},
 	"catapult": {"range": 38.0, "spread": 4.0, "cd": 4.5, "damage": 70.0, "speed": 28.0, "gravity": 20.0, "splash": 3.5,
@@ -22,7 +24,7 @@ const WEAPONS := {
 		"radius": 0.18, "color": Color(0.12, 0.12, 0.13), "seat_h": 0.0, "seat_back": 1.3, "yaw_only": false, "name": "Kanone"},
 }
 
-const AMMO := {"ballista": "arrow", "crossbow_tower": "arrow", "archer_tower": "arrow", "catapult": "stone_ball", "cannon": "stone_ball"}
+const AMMO := {"ballista": "arrow", "crossbow_tower": "arrow", "wall_crossbow": "arrow", "archer_tower": "arrow", "catapult": "stone_ball", "cannon": "stone_ball"}
 
 var operator: Node = null
 var ammo_warned := -100000   # ms, Drosselung der "keine Munition"-Meldung

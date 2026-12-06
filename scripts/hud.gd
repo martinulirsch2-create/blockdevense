@@ -1745,7 +1745,7 @@ func _draw_icon(c: Control, id: String) -> void:
 			c.draw_circle(Vector2(20, 36), 9, Color(0.4, 0.27, 0.13))
 			c.draw_circle(Vector2(20, 36), 3, Color(0.2, 0.2, 0.22))
 			c.draw_rect(Rect2(6, 40, 20, 5), Color(0.35, 0.24, 0.12))
-		"ballista":
+		"ballista", "wall_crossbow":
 			c.draw_line(Vector2(8, 40), Vector2(40, 40), Color(0.35, 0.25, 0.12), 4)
 			c.draw_line(Vector2(24, 40), Vector2(24, 24), Color(0.45, 0.3, 0.15), 4)
 			c.draw_line(Vector2(6, 22), Vector2(42, 22), Color(0.5, 0.35, 0.18), 5)

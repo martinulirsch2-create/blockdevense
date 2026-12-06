@@ -26,7 +26,7 @@ const STATS := {
 	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.75, "radius": 0.33, "scale": 1.0, "scene": "res://assets/models/rat.glb", "name": "Riesenratte", "reach": 1.3},
 }
 const CAST_RANGE := 12.0       # Kultisten zaubern aus dieser Entfernung
-const GIVE_UP := 45.0          # so weit weg verlieren ausgelöste Wächter den Spieler
+const GIVE_UP := 60.0          # so weit weg verlieren ausgelöste Wächter den Spieler
 const SKELETON_PARTS := [      # Knochen, in die ein Skelett zerfällt: [Knochen, Endknochen, Dicke]
 	["head", "", 0.1], ["spine01", "neck01", 0.11], ["spine04", "spine02", 0.03], ["spine05", "", 0.08],
 	["upperarm01.L", "lowerarm01.L", 0.025], ["upperarm01.R", "lowerarm01.R", 0.025],
@@ -50,7 +50,7 @@ var player: Node3D
 var guard := false
 var sentry := false   # Schütze auf Turm/Mauer: bleibt auf seinem Posten
 var home := Vector3.ZERO
-var aggro_range := 14.0
+var aggro_range := 20.0
 const WANDER_RADIUS := 6.5   # Ruine ist 9x9: Wächter bleiben drin oder knapp davor
 var alerted := false         # Wächter wurde ausgelöst und jagt den Spieler
 var wander_goal := Vector3.ZERO
@@ -249,9 +249,9 @@ func _check_rage() -> void:
 func _pick_target() -> Node3D:
 	var pd := player.global_position.distance_to(global_position) if player else INF
 	if guard:
-		if not alerted and pd < aggro_range:
-			alerted = true
-		elif alerted and pd > GIVE_UP:
+		if not alerted and pd < aggro_range and (not has_meta("mine") or absf(player.global_position.y - global_position.y) < 4.0):
+			alerted = true   # Höhlenwächter merken nichts von jemandem, der oben drüber läuft
+		elif alerted and pd > GIVE_UP and provoked <= 0.0:
 			alerted = false   # Spieler entkommen: zurück zur Ruine
 		return player if alerted else null
 	# Rammbock: geht gezielt auf Tore und Mauern los
@@ -626,10 +626,15 @@ func take_damage(amount: float, trap := false) -> void:
 		FxLib.flash(model)
 		FxLib.burst(self, chest, STATS[kind].get("blood", Color(0.45, 0.03, 0.02)), 16 if hp > 0 else 40, 3.5 if hp > 0 else 5.0)
 		_damage_number(amount, chest)
-	if guard and not trap:
-		alerted = true   # angegriffen: verfolgt den Spieler
+	if guard and not trap and not alerted:
+		alerted = true   # angeschossen/angegriffen: verfolgt den Spieler, Kameraden in der Nähe auch
+		provoked = 15.0
+		for o in get_tree().get_nodes_in_group("enemies"):
+			if o != self and o.guard and not o.alerted and o.global_position.distance_to(global_position) < 12.0:
+				o.alerted = true
+				o.provoked = 10.0
 	if player and amount >= 1.0 and not trap:
-		provoked = 6.0
+		provoked = maxf(provoked, 6.0)
 		var push := (global_position - player.global_position)
 		push.y = 0
 		var force := 3.0 + minf(amount, 30.0) * 0.15
@@ -649,6 +654,8 @@ func take_damage(amount: float, trap := false) -> void:
 			Game.add_item("chief_helmet", 1)
 			Game.unlock_blueprint("cannon")
 			Game.announce("Neue Blaupause: Kanone")
+		if has_meta("mine") and get_parent().has_method("mine_guard_down"):
+			get_parent().mine_guard_down.call_deferred(get_meta("mine"))
 		if has_meta("castle") and get_parent().has_method("castle_won"):   # Burgherr: Burg ist erobert
 			get_parent().castle_won.call_deferred(global_position)
 			FxLib.burst(get_parent(), global_position + Vector3.UP * 2.0, Color(1, 0.8, 0.3), 50, 5.0, 0.09)

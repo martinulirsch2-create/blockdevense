@@ -197,10 +197,10 @@ var last_reveal := Vector3(INF, 0, INF)
 const MINE_COUNT := 4
 const MINE_ORES := ["stone", "stone", "copper", "iron"]   # was unten in der Halle abgebaut wird
 const MINE_NAMES := {"stone": "Steinhöhle", "copper": "Kupferhöhle", "iron": "Eisenhöhle"}
-const MINE_DEPTH := 20.0  # so tief windet sich die Höhlenspirale hinab
-const SPIRAL_R0 := 16.0   # Radius der Spirale am Eingang
-const SPIRAL_R1 := 8.0    # Radius am Ende (vor der Halle)
-const SPIRAL_TURNS := 1.2 # Umdrehungen
+const MINE_DEPTH := 32.0  # so tief windet sich die Höhlenspirale hinab
+const SPIRAL_R0 := 12.0   # Radius der Spirale am Eingang
+const SPIRAL_R1 := 7.0    # Radius am Ende (vor der Halle)
+const SPIRAL_TURNS := 1.8 # Umdrehungen
 const TUBE_R := 1.5       # Röhre: 3 Blöcke Durchmesser
 const MINE_HALF := 3      # halbe Hallenbreite
 var lakes: Array = []
@@ -445,6 +445,7 @@ func save_game(auto := false) -> bool:
 		"player": {"pos": player.global_position, "rot": player.rotation.y, "hp": player.hp},
 		"merchant": has_node("Haendler"), "castles_won": castles_won, "trade_sold": trade_sold}
 	d.mines = mines.map(func(m): return m.discovered)
+	d.mines_cleared = mines.map(func(m): return m.get("cleared", false))
 	d.pitch_found = pitch_spots.map(func(ps): return ps.found)
 	var npcs := {}
 	for n in get_tree().get_nodes_in_group("inhabitants"):
@@ -505,6 +506,12 @@ func _load_rest(d: Dictionary) -> void:
 	var md: Array = d.get("mines", [])
 	for i in mini(md.size(), mines.size()):
 		mines[i].discovered = md[i]
+	var mc: Array = d.get("mines_cleared", [])
+	for i in mini(mc.size(), mines.size()):
+		mines[i].cleared = mc[i]
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.has_meta("mine") and mines[e.get_meta("mine")].get("cleared", false):
+			e.queue_free()
 	var pf: Array = d.get("pitch_found", [])
 	for i in mini(pf.size(), pitch_spots.size()):
 		pitch_spots[i].found = pf[i]
@@ -711,7 +718,7 @@ func _noise_h(noise: FastNoiseLite, x: float, z: float, mountains := true) -> fl
 		var m := mount_noise.get_noise_2d(x, z)
 		var away := clampf((Vector2(x, z).length() - 45.0) / 40.0, 0.0, 1.0)
 		if m > 0.14:
-			h += pow((m - 0.14) / 0.86, 1.2) * 42.0 * away
+			h += pow(minf((m - 0.14) / 0.46, 1.2), 1.4) * 80.0 * away
 	return h
 
 
@@ -2503,10 +2510,14 @@ func _make_caves() -> void:
 				for r in side:
 					lp = Vector2(-lp.y, lp.x)
 				var pos: Vector3 = wpos.call(lp.x, 0.0, lp.y)
+				var out := Vector2(0, 1)   # Außenrichtung dieser Mauerseite
+				for r in side:
+					out = Vector2(-out.y, out.x)
+				var od: Vector3 = wpos.call(out.x * 20.0, 0.0, out.y * 20.0) - wpos.call(0.0, 0.0, 0.0)
 				var trap := Node3D.new()
 				trap.set_script(SpikeTrapScript)
 				trap.position = pos
-				trap.rotation.y = side * -PI / 2 + k * -PI / 2
+				trap.rotation.y = atan2(-od.x, -od.z)   # Spitze (-z) zeigt vom Burghof weg
 				trap.add_child(make_visual("spikes"))
 				add_child(trap)
 		# Licht: Feuerschalen am Tor, Fackeln im Hof, Halle
@@ -2681,22 +2692,15 @@ func _make_mine(mine: Dictionary, index: int) -> void:
 	mi.mesh = st.commit()
 	mi.material_override = mat
 	body.add_child(mi)
-	# Grubenlampen: im Gang jede vierte Stufe, in der Halle in den Ecken
-	var lamp_at: Array = []
-	for i in range(5, mine.path.size() - 1, 9):
-		lamp_at.append(mine.path[i])
+	# Dunkel (keine Lampen). In der Halle bewachen Gegner das Erz – sie kommen nur einmal.
 	var hc: Vector2i = mine.path[-1]
-	for cx in [-MINE_HALF + 1, MINE_HALF - 1]:
-		for cz in [-MINE_HALF + 1, MINE_HALF - 1]:
-			lamp_at.append(hc + Vector2i(cx, cz))
-	for q in lamp_at:
-		var light := OmniLight3D.new()
-		light.light_color = Color(1, 0.7, 0.35)
-		light.light_energy = 1.3
-		light.omni_range = 7.0
-		light.position = _cell_point(mine, q) + Vector3.UP * 2.0
-		add_child(light)
-		add_child(_mesh_box(Vector3(0.18, 0.22, 0.18), _glow_mat(Color(1, 0.7, 0.3)), light.position + Vector3.UP * 0.2))
+	var crew: Array = {"stone": ["skeleton", "rat", "rat"], "copper": ["skeleton", "spider", "spider", "rat"],
+		"iron": ["troll", "skeleton", "skeleton", "spider"]}.get(mine.get("ore", "stone"), ["skeleton", "rat"])
+	for gi in crew.size():
+		var goff := Vector2i([-1, 1, 1, -1][gi % 4], [-1, -1, 1, 1][gi % 4])
+		var g = _guard_at(crew[gi], _cell_point(mine, hc + goff) + Vector3.UP * 0.3)
+		g.set_meta("mine", index)
+		g.aggro_range = 11.0
 	# Steinquelle: jeder zweite Block am Hallenrand (außer am Zugang)
 	var entry: Vector2i = mine.path[-2]
 	var k := 0
@@ -2934,6 +2938,14 @@ func _make_safe_zone_marker() -> void:
 
 
 ## Der seltsame Händler taucht am Lager auf (nach dem letzten Auftrag des alten Mannes).
+## Ein Höhlenwächter ist gefallen: Sind alle tot, bleibt die Höhle leer.
+func mine_guard_down(i: int) -> void:
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.hp > 0 and e.get_meta("mine", -1) == i:
+			return
+	mines[i].cleared = true
+
+
 ## Burgherr besiegt: alle Gegner dieser Burg verschwinden, ein Rohstoffhändler zieht ein.
 func castle_won(pos: Vector3) -> void:
 	var best := -1
@@ -3184,6 +3196,10 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
 		return false   # Munitionskisten nur direkt an einem Geschütz
 	if id == "pitch_bucket" and nose_next_to(cell) == null:
 		return false   # Pecheimer nur direkt an einer Pechnase
+	if id == "wall_crossbow":   # nur oben auf eine Steinmauer / Wehrmauer
+		var wall = structures.get(cell + Vector3i.DOWN)
+		if wall == null or not is_instance_valid(wall) or not wall.id in ["stone_wall", "rampart"]:
+			return false
 	return true
 
 
@@ -3726,6 +3742,23 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			khead.add_child(ring)
 			khead.add_child(_part_box(Vector3(0.22, 0.22, 0.25), iron, Vector3(0, 0, 0.5)))
 			root.add_child(khead)
+		"wall_crossbow":
+			# kleine Armbrust auf einem Dreibein, steht oben auf der Mauer
+			root.add_child(_part_box(Vector3(0.55, 0.08, 0.55), col.darkened(0.3), Vector3(0, 0.04, 0)))
+			root.add_child(_part_cyl(0.06, 0.09, 0.55, col.darkened(0.15), Vector3(0, 0.34, 0)))
+			var whead := Node3D.new()
+			whead.name = "Head"
+			whead.position = Vector3(0, 0.68, 0)
+			whead.add_child(_part_box(Vector3(0.1, 0.1, 0.95), col, Vector3.ZERO))
+			for sx in [-1, 1]:
+				var warm := _part_box(Vector3(0.5, 0.05, 0.07), Color(0.35, 0.25, 0.12), Vector3(sx * 0.24, 0.02, -0.38))
+				warm.rotation.y = sx * 0.35
+				whead.add_child(warm)
+			whead.add_child(_part_box(Vector3(0.85, 0.02, 0.02), Color(0.9, 0.88, 0.8), Vector3(0, 0.03, -0.22)))
+			var wbolt := _part_box(Vector3(0.04, 0.04, 0.6), Color(0.55, 0.55, 0.58), Vector3(0, 0.08, -0.15))
+			wbolt.name = "Bolt"
+			whead.add_child(wbolt)
+			root.add_child(whead)
 		"pitch_nose":
 			# Holzgestell mit Eisenkessel, Ausguss nach vorn (+z), darunter glimmende Kohlen
 			for x in [-0.35, 0.35]:
@@ -3843,6 +3876,9 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 			s.collision_layer = 2   # man geht hindurch; klettern übernimmt der Spieler selbst
 		"pitch_nose":
 			box.size = Vector3(0.9, 0.8, 0.9)
+		"wall_crossbow":
+			box.size = Vector3(0.35, 0.7, 0.35)
+			s.collision_layer = 2   # Schütze steht direkt dahinter
 		"spikes", "torch", "pit_trap":
 			box.size = Vector3(0.9, 0.8, 0.9)
 			s.collision_layer = 2   # nicht im Weg, aber abreißbar
