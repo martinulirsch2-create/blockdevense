@@ -81,6 +81,7 @@ func join(ip: String) -> void:
 
 
 func leave() -> void:
+	send_pstate()   # Mitspieler: letzter Stand an den Host (geht meist noch durch)
 	for r in remotes.values():
 		if is_instance_valid(r):
 			r.queue_free()
@@ -192,6 +193,7 @@ func _process(delta: float) -> void:
 		return
 	_send_state(delta)
 	if not hosting:
+		_send_pstate(delta)
 		return
 	_send_snaps(delta)
 	_sync_t -= delta
@@ -271,6 +273,62 @@ func give_to(peer: int, id: String, n: int) -> void:
 func give(id: String, n: int) -> void:
 	Game.add_item(id, n)
 	Game.notify("+%d %s" % [n, Game.item_name(id)])
+
+
+# ---------------------------------------------------------------- Aufhelfen
+## Ein Mitspieler hilft uns auf, während wir niedergeschlagen sind.
+@rpc("any_peer", "reliable")
+func revive() -> void:
+	var w := _world()
+	if w and w.player:
+		w.player.revive(names.get(multiplayer.get_remote_sender_id(), "Ein Mitspieler"))
+
+
+# ---------------------------------------------------------------- Spielstände der Mitspieler
+## Der Host bewahrt Rucksack, Leiste, Fähigkeiten und Platz jedes Mitspielers (nach Name) auf
+## und speichert sie mit der Welt. Kommt der Mitspieler wieder, bekommt er alles zurück.
+var guest_saves := {}
+var _pstate_t := 20.0
+const PSTATE_RATE := 15.0
+
+
+func _send_pstate(delta: float) -> void:
+	_pstate_t -= delta
+	if _pstate_t > 0.0 or hosting or not active or Game.load_pending:
+		return
+	_pstate_t = PSTATE_RATE
+	send_pstate()
+
+
+func send_pstate() -> void:
+	var w := _world()
+	if w == null or w.player == null or hosting or not active or multiplayer.get_peers().is_empty():
+		return
+	var p: Node3D = w.player
+	pstate.rpc_id(1, my_name, {"game": Game.save_state(),
+		"player": {"pos": p.global_position, "rot": p.rotation.y, "hp": maxf(p.hp, 30.0)}})
+
+
+@rpc("any_peer", "reliable")
+func pstate(who: String, data: Dictionary) -> void:
+	if hosting and who != "":
+		guest_saves[who] = data
+
+
+# ---------------------------------------------------------------- Chat
+func chat_send(text: String) -> void:
+	text = text.strip_edges().left(200)
+	if text == "":
+		return
+	Game.chat.emit("%s: %s" % [my_name, text])
+	if active and not multiplayer.get_peers().is_empty():
+		chat.rpc(my_name, text)
+
+
+@rpc("any_peer", "reliable")
+func chat(who: String, text: String) -> void:
+	Game.chat.emit("%s: %s" % [who, text.left(200)])
+	Sfx.ui("click", -10.0)
 
 
 # ---------------------------------------------------------------- Spielerfiguren

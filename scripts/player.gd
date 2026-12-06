@@ -305,6 +305,12 @@ func _on_hotbar_changed() -> void:
 
 
 func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_T and Net.active and not Game.ui_open:
+		hud.open_chat()
+		get_viewport().set_input_as_handled()
+		return
+	if downed > 0.0:
+		return
 	if e.is_action_pressed("inventory"):
 		hud.toggle_inventory()
 		return
@@ -833,7 +839,13 @@ func _eat(item: String) -> void:
 	Game.notify("+%d Leben" % int(heal))
 
 
+var downed := 0.0   # Mehrspieler: > 0 = liegt niedergeschlagen am Boden (Sekunden bis zum Lager)
+const DOWNED_TIME := 30.0
+
+
 func take_damage(amount: float, from := Vector3.INF) -> void:
+	if downed > 0.0:
+		return
 	amount *= 1.0 - Game.player_armor()   # angelegte Rüstung schützt
 	hp -= amount
 	if from != Vector3.INF:
@@ -846,11 +858,38 @@ func take_damage(amount: float, from := Vector3.INF) -> void:
 	Sfx.play("hurt", global_position, -3.0, 0.08, 0.25)
 	Game.player_hit.emit(amount)
 	if hp <= 0:
-		hp = 100
-		global_position = SPAWN
-		velocity = Vector3.ZERO
-		Game.announce("Du wurdest niedergeschlagen!")
+		if Net.active and not Net.remotes.is_empty():   # Mitspieler können aufhelfen
+			hp = 0.0
+			downed = DOWNED_TIME
+			velocity = Vector3.ZERO
+			if manning:
+				unman()
+			cam.rotation.z = 0.5
+			Game.announce("Du bist niedergeschlagen!\nEin Mitspieler kann dir aufhelfen (E), sonst wachst du in %d s am Lager auf." % int(DOWNED_TIME))
+		else:
+			_respawn()
+			Game.announce("Du wurdest niedergeschlagen!")
 	Game.set_player_hp(hp)
+
+
+func _respawn() -> void:
+	downed = 0.0
+	cam.rotation.z = 0.0
+	hp = 100
+	global_position = SPAWN
+	velocity = Vector3.ZERO
+	Game.set_player_hp(hp)
+
+
+## Mehrspieler: ein Mitspieler hilft uns auf.
+func revive(by: String) -> void:
+	if downed <= 0.0:
+		return
+	downed = 0.0
+	cam.rotation.z = 0.0
+	hp = 40.0
+	Game.set_player_hp(hp)
+	Game.announce("%s hat dir aufgeholfen!" % by)
 
 
 ## Geschütz bemannen: Spieler steht fest dahinter und zielt mit der Maus.
@@ -941,6 +980,20 @@ func cooldown_frac() -> float:
 
 
 func _physics_process(delta: float) -> void:
+	if downed > 0.0:   # liegt am Boden: nur fallen, warten
+		var before := ceili(downed)
+		downed -= delta
+		if downed <= 0.0:
+			_respawn()
+			Game.announce("Du bist am Lager wieder aufgewacht.")
+		elif ceili(downed) != before and ceili(downed) % 10 == 0:
+			Game.notify("Noch %d s, bis du am Lager aufwachst …" % ceili(downed))
+		velocity.x = 0.0
+		velocity.z = 0.0
+		if not is_on_floor():
+			velocity.y -= gravity * delta
+		move_and_slide()
+		return
 	attack_cd -= delta
 	_update_bow(delta)
 	_hold_mine()

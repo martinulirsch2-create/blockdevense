@@ -30,6 +30,10 @@ func _ready() -> void:
 	while Net.remotes.is_empty() and t < 80.0:
 		await get_tree().create_timer(0.5).timeout
 		t += 0.5
+	var heard := []
+	Game.chat.connect(func(t): heard.append(t))
+	for n in get_tree().get_nodes_in_group("inhabitants"):   # Bewohner überleben den Test (sonst Spielende)
+		n.hp = 1.0e6
 	# Schritt 4: Arbeiter und Gegner denken beim Host
 	var wk = main.spawn_worker("Testo", {})
 	wk.set_job("stone", true)
@@ -65,11 +69,32 @@ func _ready() -> void:
 		tw += 0.5
 		for e in get_tree().get_nodes_in_group("enemies"):
 			if e.hp < e.STATS[e.kind].hp - 0.1:
-				hurt.append("%s %d/%d" % [e.kind, e.hp, e.STATS[e.kind].hp])
+				hurt.append("%s#%d %d/%d" % [e.kind, e.net_id, e.hp, e.STATS[e.kind].hp])
 	await get_tree().create_timer(6.0).timeout
 	print("TEST host step5: worker_tool=", wk.gear.tool, " bag_seeds=", wk.bag.count("seed_wheat"), " money=", Game.money, " torch_bp=", "torch" in Game.blueprints)
 	print("TEST host step4: hurt_enemies=", hurt, " worker_job=", wk.job, " orc_alive=", is_instance_valid(orc))
-	await get_tree().create_timer(2.0).timeout
+	# Schritt 6: Gast niederschlagen, aufhelfen, Chat, sein Spielstand
+	if r and r.hitbox:
+		await get_tree().create_timer(2.0).timeout
+		r.hitbox.take_damage(500.0)
+		var td := 0.0
+		while r.hp > 0 and td < 5.0:
+			await get_tree().create_timer(0.25).timeout
+			td += 0.25
+		var prompt: String = r.revive_spot.get_prompt()
+		print("TEST host guest_down hp=", r.hp, " prompt='", prompt, "' label='", r.label.text.replace("
+", " / "), "'")
+		get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOT_DIR") + "/mp_host_down.png")
+		r.revive_spot.interact(p)
+		td = 0.0
+		while is_instance_valid(r) and r.hp <= 0 and td < 5.0:
+			await get_tree().create_timer(0.25).timeout
+			td += 0.25
+		Net.chat_send("Hallo Gast")
+		print("TEST host step6: guest_hp_after=", r.hp if is_instance_valid(r) else -1.0, " heard=", heard, " guest_saves=", Net.guest_saves.keys(),
+			" seeds_saved=", Net.guest_saves.get("Gast", {}).get("game", {}).get("inventory", {}).get("seed_wheat", -1),
+			" in_save=", main.save_data().get("guests", {}).has("Gast"), " game_over=", main.game_over)
+	await get_tree().create_timer(7.0).timeout   # Gast liest noch den Chat
 	print("TEST host peers=", multiplayer.get_peers())
 	get_tree().quit()
 

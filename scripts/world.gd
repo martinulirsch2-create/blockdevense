@@ -651,10 +651,10 @@ func net_register(n: Node) -> void:
 
 ## Alle Spieler, auf die Gegner losgehen können (eigener Spieler + Mitspieler beim Host).
 func players() -> Array:
-	var out: Array = [player] if player else []
+	var out: Array = [player] if player and player.hp > 0 else []
 	if Net.hosting:
 		for r in Net.remotes.values():
-			if is_instance_valid(r) and r.hitbox:
+			if is_instance_valid(r) and r.hitbox and r.hp > 0:
 				out.append(r.hitbox)
 	return out
 
@@ -706,7 +706,8 @@ func save_data() -> Dictionary:
 	var d := {"version": 1, "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "weather": weather,
 		"dig_log": dig_log, "dug": dug, "fog": fog, "game": Game.save_state(),
 		"player": {"pos": player.global_position, "rot": player.rotation.y, "hp": player.hp},
-		"merchant": has_node("Haendler"), "castles_won": castles_won, "trade_sold": trade_sold}
+		"merchant": has_node("Haendler"), "castles_won": castles_won, "trade_sold": trade_sold,
+		"guests": Net.guest_saves.duplicate(true)}
 	d.mines = mines.map(func(m): return m.discovered)
 	d.mines_cleared = mines.map(func(m): return m.get("cleared", false))
 	d.pitch_found = pitch_spots.map(func(ps): return ps.found)
@@ -758,20 +759,29 @@ func _load_rest(d: Dictionary) -> void:
 
 func _load_rest_inner(d: Dictionary) -> void:
 	Game.load_state(d.get("game", {}))
+	if not Net.is_client():
+		Net.guest_saves = d.get("guests", {}).duplicate(true)
 	if Net.is_client():   # Rucksack, Leiste, Fähigkeiten sind pro Spieler: Mitspieler fangen leer an
 		var axe := Game.has_axe
 		var bps := Game.blueprints.duplicate()
 		var gold := Game.money
 		var quests := Game.quests.duplicate(true)
 		var waves := Game.waves_done
+		var mine = d.get("guests", {}).get(Net.my_name)   # schon einmal mitgespielt: eigener Stand zurück
 		Game.reset()
+		if mine is Dictionary and mine.has("game"):
+			Game.load_state(mine.game)
+			for b in bps:
+				if b not in Game.blueprints:
+					Game.blueprints.append(b)
+			d.player = mine.get("player", {})
+		else:
+			if axe:
+				Game.give_axe()
+			d.erase("player")
 		Game.money = gold
-		Game.blueprints.assign(bps)
 		Game.quests = quests
 		Game.waves_done = waves
-		if axe:
-			Game.give_axe()
-		d.erase("player")
 		Game.inventory_changed.emit()
 		Game.quest_changed.emit()
 	hour = d.get("hour", 8.0)

@@ -146,6 +146,7 @@ func _fill_mp_box() -> void:
 	if Net.hosting and addrs.is_empty():
 		addrs = ["127.0.0.1"]
 	mp_box.add_child(UI.label("Mehrspieler – Adresse (klicken zum Kopieren):", 17, Color(0.95, 0.8, 0.6)))
+	mp_box.add_child(UI.label("Chat: Taste T", 15, Color(0.8, 0.8, 0.75)))
 	for a in addrs:
 		var b := UI.button(str(a), func():
 			DisplayServer.clipboard_set(str(a))

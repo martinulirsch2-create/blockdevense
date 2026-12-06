@@ -70,12 +70,27 @@ func _check() -> void:
 			for e in foes:
 				if e.kind == "orc":
 					e.take_damage(15.0)
+					print("TEST join hit orc #", e.net_id, " at ", e.global_position.round())
 					break
 			await get_tree().create_timer(3.0).timeout
 			if wps:
 				wps[0].bag_take("seed_wheat", 1)
 				await get_tree().create_timer(3.0).timeout
 				print("TEST join step5: seeds_back=", Game.count("seed_wheat"), " worker_tool=", wps[0].gear.tool, " bag=", wps[0].bag.count("seed_wheat"), " money=", Game.money)
+			# Schritt 6: Chat, Spielstand an den Host, niedergeschlagen werden und Hilfe bekommen
+			var heard := []
+			Game.chat.connect(func(t): heard.append(t))
+			Net.chat_send("Hallo Host")
+			Net.send_pstate()
+			var saw_down := false
+			var tt := 0.0
+			while tt < 30.0 and not (saw_down and p.downed <= 0.0):
+				await get_tree().create_timer(0.25).timeout
+				tt += 0.25
+				if p.downed > 0.0:
+					saw_down = true
+			await get_tree().create_timer(4.0).timeout   # Chat des Hosts abwarten
+			print("TEST join step6: was_down=", saw_down, " downed_now=", p.downed, " hp=", p.hp, " heard=", heard)
 			get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOT_DIR") + "/mp_join.png")
 			get_tree().quit()
 			return

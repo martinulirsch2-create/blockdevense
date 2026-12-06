@@ -11,6 +11,7 @@ signal quest_changed
 signal status_changed
 signal alerted(text: String)      # Warnung oben (NPC wird angegriffen)
 signal player_hit(amount: float)  # Spieler getroffen -> roter Blitz
+signal chat(text: String)          # Mehrspieler: Chatzeile "Name: Text"
 
 const ITEM_NAMES := {
 	"stick": "Stöcke",
@@ -295,6 +296,7 @@ func _ready() -> void:
 
 
 func reset() -> void:
+	Net.guest_saves.clear()
 	inventory.clear()
 	wear.clear()
 	money = 0

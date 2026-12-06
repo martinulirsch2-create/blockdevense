@@ -53,6 +53,7 @@ var clock: Label
 
 func _ready() -> void:
 	_make_hurt_overlay()
+	_make_chat()
 	var cross := _label("+", 28)
 	_place(cross, Control.PRESET_CENTER, -20, -20, 20, 20)
 	cross.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1263,6 +1264,61 @@ func _slot(id: String, n: int, caption: String, on_click: Callable) -> Panel:
 		if ev is InputEventMouseButton and ev.pressed and ev.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 			on_click.call(ev.button_index))
 	return t
+
+
+# ------------------------------------------------------------ Chat (Mehrspieler, Taste T)
+var chat_log: VBoxContainer
+var chat_edit: LineEdit
+
+
+func _make_chat() -> void:
+	chat_log = VBoxContainer.new()
+	chat_log.alignment = BoxContainer.ALIGNMENT_END
+	chat_log.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(chat_log, Control.PRESET_BOTTOM_LEFT, 18, -430, 560, -250)
+	add_child(chat_log)
+	chat_edit = LineEdit.new()
+	chat_edit.placeholder_text = "Nachricht an alle … (Enter senden, Esc abbrechen)"
+	chat_edit.max_length = 200
+	chat_edit.visible = false
+	chat_edit.add_theme_font_size_override("font_size", 17)
+	_place(chat_edit, Control.PRESET_BOTTOM_LEFT, 18, -244, 560, -212)
+	add_child(chat_edit)
+	chat_edit.text_submitted.connect(func(t):
+		Net.chat_send(t)
+		close_chat())
+	chat_edit.gui_input.connect(func(ev):
+		if ev is InputEventKey and ev.pressed and ev.physical_keycode == KEY_ESCAPE:
+			chat_edit.accept_event()
+			close_chat())
+	Game.chat.connect(_chat_line)
+
+
+func open_chat() -> void:
+	chat_edit.text = ""
+	chat_edit.visible = true
+	chat_edit.grab_focus()
+	Game.ui_open = true
+
+
+func close_chat() -> void:
+	chat_edit.release_focus()
+	chat_edit.visible = false
+	Game.ui_open = false
+
+
+func _chat_line(t: String) -> void:
+	var l := _label(t, 17, chat_log)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	l.add_theme_constant_override("outline_size", 6)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	while chat_log.get_child_count() > 8:
+		chat_log.get_child(0).free()
+	var tw := l.create_tween()
+	tw.tween_interval(20.0)
+	tw.tween_property(l, "modulate:a", 0.0, 2.0)
+	tw.tween_callback(l.queue_free)
 
 
 ## Nur Texte auffrischen (Zeilen bleiben, damit Klicks nicht verloren gehen).

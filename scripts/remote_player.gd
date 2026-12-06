@@ -29,6 +29,8 @@ var swing_n := -1
 var speed := 0.0
 var _seen := false
 var hitbox: StaticBody3D   # nur beim Host: hier treffen ihn Gegner, Pfeile und Feuerbälle
+var revive_spot: StaticBody3D   # liegt er am Boden, hilft man ihm hier auf
+var down := false
 
 
 func setup(id: int) -> void:
@@ -79,6 +81,10 @@ func setup(id: int) -> void:
 	label.position.y = 2.35
 	add_child(label)
 	_update_label()
+	revive_spot = StaticBody3D.new()
+	revive_spot.set_script(preload("res://scripts/revive_spot.gd"))
+	revive_spot.rp = self
+	add_child(revive_spot)
 	if Net.hosting:
 		hitbox = StaticBody3D.new()
 		hitbox.set_script(preload("res://scripts/remote_hitbox.gd"))
@@ -88,6 +94,9 @@ func setup(id: int) -> void:
 
 func _update_label() -> void:
 	var n: String = Net.names.get(peer_id, "Mitspieler")
+	if hp <= 0:
+		label.text = "%s\nniedergeschlagen – [E] aufhelfen" % n
+		return
 	label.text = n if hp >= 99.5 else "%s\n♥ %d" % [n, maxi(0, ceili(hp))]
 
 
@@ -108,6 +117,17 @@ func apply(pos: Vector3, rot: float, held: String, swings: int, life: float) -> 
 		_swing()
 	if not is_equal_approx(life, hp):
 		hp = life
+	if hitbox:
+		hitbox.hp = hp
+	if down != (hp <= 0):
+		down = hp <= 0
+		model.rotation.x = -PI / 2 if down else 0.0
+		model.position.y = 0.25 if down else 0.0
+		revive_spot.set_down(down)
+		if hitbox:
+			hitbox.collision_layer = 0 if down else 1
+		if down:
+			Game.notify("%s ist niedergeschlagen – hilf ihm auf (E)!" % Net.names.get(peer_id, "Mitspieler"))
 	_update_label()
 
 
@@ -140,4 +160,5 @@ func _process(delta: float) -> void:
 	rotation.y = lerp_angle(rotation.y, target_rot, minf(1.0, delta * 12.0))
 	var flat := Vector2(global_position.x - before.x, global_position.z - before.z).length() / maxf(delta, 0.001)
 	speed = lerpf(speed, flat, minf(1.0, delta * 8.0))
-	AnimUtil.loop(anim, "walk" if speed > 0.4 else "idle", clampf(speed / 3.2, 0.6, 2.0) if speed > 0.4 else 1.0)
+	if not down:
+		AnimUtil.loop(anim, "walk" if speed > 0.4 else "idle", clampf(speed / 3.2, 0.6, 2.0) if speed > 0.4 else 1.0)
