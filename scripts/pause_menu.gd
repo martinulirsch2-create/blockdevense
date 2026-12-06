@@ -250,6 +250,13 @@ func _show_achievements() -> void:
 	slots_mode = 0
 	for c in slots_box.get_children():
 		c.queue_free()
+	# kurze Statistik dieses Spiels
+	var w := Net.world()
+	var st: Dictionary = Game.stats
+	var line := "Tag %d  ·  %d Bäume  ·  %d Steine  ·  %d gebaut  ·  %d Wellen abgewehrt  ·  %d Gegner besiegt" % [
+		int(w.get("day_count")) if w else 1, st.get("trees", 0), st.get("stones", 0), st.get("built", 0),
+		Game.waves_done, int(w.get("kill_count")) if w and w.get("kill_count") != null else 0]
+	ach_box.add_child(UI.label(line, 15, Color(0.85, 0.9, 1.0)))
 	ach_box.add_child(UI.label("%d von %d geschafft" % [Game.achievements.size(), Game.ACHIEVEMENTS.size()], 18, Color(1, 0.85, 0.5)))
 	var grid := GridContainer.new()
 	grid.columns = 2
