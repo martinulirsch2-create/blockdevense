@@ -60,7 +60,7 @@ func _ready() -> void:
 	while (a.sleeping == 0 or c.sleeping == 0) and t < 50.0:
 		await _wait(0.5)
 		t += 0.5
-	print("TEST night: worker_a=", a.sleeping, " worker_c=", c.sleeping, " warrior=", b.sleeping, " a_visible=", a.visible, " took=", t)
+	print("TEST night: a_doing=", a.activity(), " errand=", a.errand, " threat=", a.threat_t, " wake_t=", a._wake_t - a.clock, " worker_a=", a.sleeping, " worker_c=", c.sleeping, " warrior=", b.sleeping, " a_visible=", a.visible, " took=", t)
 	var p = main.player
 	p.global_position = Vector3(-1.5, main.h_at(-1, 8) + 0.3, 8.5)
 	p.rotation.y = atan2(-(hut.global_position.x - p.global_position.x), -(hut.global_position.z - p.global_position.z))

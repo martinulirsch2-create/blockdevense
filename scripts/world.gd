@@ -565,6 +565,22 @@ func net_apply(kind: String, a: Array) -> void:
 				var r = Net.remotes.get(a[2])
 				e.provoker = r.hitbox if r and is_instance_valid(r) and r.hitbox else null
 				e.take_damage(a[1])
+		"bp":
+			Game.unlock_blueprint(a[0])
+		"wgear":   # Mitspieler legt einem Arbeiter etwas an / nimmt es ab [id, Platz, Gegenstand, Peer]
+			var w = net_nodes.get(a[0])
+			if Net.hosting and w and is_instance_valid(w) and not w.puppet:
+				w.net_gear(a[1], a[2], a[3])
+		"wbag":   # ... legt etwas in die Tasche [id, Gegenstand, Anzahl, Peer]
+			var w = net_nodes.get(a[0])
+			if Net.hosting and w and is_instance_valid(w) and not w.puppet:
+				w.net_bag_put(a[1], a[2], a[3])
+			elif Net.hosting:
+				Net.give_to(a[3], a[1], a[2])   # Arbeiter weg: zurück an den Mitspieler
+		"wtake":   # ... nimmt etwas aus der Tasche [id, Gegenstand, Anzahl, Peer]
+			var w = net_nodes.get(a[0])
+			if Net.hosting and w and is_instance_valid(w) and not w.puppet:
+				w.net_bag_take(a[1], a[2], a[3])
 		"wcmd":   # Befehl an einen Arbeiter (nur der Host führt aus)
 			var w = net_nodes.get(a[0])
 			if Net.hosting and w and is_instance_valid(w) and not w.puppet and w.has_method(a[1]):

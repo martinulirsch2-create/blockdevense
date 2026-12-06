@@ -233,7 +233,7 @@ func _ready() -> void:
 	var bolts := [0]
 	get_tree().node_added.connect(func(n): if n is Area3D and "source" in n and n.source != null: bolts[0] += 1)
 	await get_tree().create_timer(10.0).timeout
-	print("TEST worker job=", w.job, " sleeping=", w.sleeping, " manning=", w.manning != null, " bolts=", bolts[0], " foe_hp=", foe.hp if is_instance_valid(foe) else -1)
+	print("TEST worker job=", w.job, " doing=", w.activity(), " sleeping=", w.sleeping, " manning=", w.manning != null, " bolts=", bolts[0], " foe_hp=", foe.hp if is_instance_valid(foe) else -1)
 	# Arbeiter können sterben und werden angegriffen
 	var wal := []
 	Game.alerted.connect(func(t): wal.append(t))

@@ -245,6 +245,34 @@ func hurt(amount: float, from: Vector3) -> void:
 		w.player.take_damage(amount, from)
 
 
+# ---------------------------------------------------------------- Gemeinsames Gold, Gegenstände
+## Gold gehört allen: jede Änderung geht an die anderen (der Host leitet weiter).
+func share_gold(amount: int) -> void:
+	if active and amount != 0 and not multiplayer.get_peers().is_empty():
+		gold.rpc(amount)
+
+
+@rpc("any_peer", "reliable")
+func gold(amount: int) -> void:
+	Game.add_money(amount, false)
+
+
+## Host: einem Mitspieler einen Gegenstand in den Rucksack legen (z. B. von einem Arbeiter zurück).
+func give_to(peer: int, id: String, n: int) -> void:
+	if n <= 0 or id == "":
+		return
+	if peer == multiplayer.get_unique_id() or not active:
+		Game.add_item(id, n)
+	else:
+		give.rpc_id(peer, id, n)
+
+
+@rpc("authority", "reliable")
+func give(id: String, n: int) -> void:
+	Game.add_item(id, n)
+	Game.notify("+%d %s" % [n, Game.item_name(id)])
+
+
 # ---------------------------------------------------------------- Spielerfiguren
 func _send_state(delta: float) -> void:
 	_state_t -= delta

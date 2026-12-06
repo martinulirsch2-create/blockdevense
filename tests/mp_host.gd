@@ -66,6 +66,8 @@ func _ready() -> void:
 		for e in get_tree().get_nodes_in_group("enemies"):
 			if e.hp < e.STATS[e.kind].hp - 0.1:
 				hurt.append("%s %d/%d" % [e.kind, e.hp, e.STATS[e.kind].hp])
+	await get_tree().create_timer(6.0).timeout
+	print("TEST host step5: worker_tool=", wk.gear.tool, " bag_seeds=", wk.bag.count("seed_wheat"), " money=", Game.money, " torch_bp=", "torch" in Game.blueprints)
 	print("TEST host step4: hurt_enemies=", hurt, " worker_job=", wk.job, " orc_alive=", is_instance_valid(orc))
 	await get_tree().create_timer(2.0).timeout
 	print("TEST host peers=", multiplayer.get_peers())

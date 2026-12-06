@@ -515,8 +515,10 @@ func durability(id: String) -> float:
 	return 1.0 - float(wear.get(id, 0)) / DURABILITY[id]
 
 
-func add_money(amount: int) -> void:
+func add_money(amount: int, share := true) -> void:
 	money += amount
+	if share:
+		Net.share_gold(amount)   # Mehrspieler: Gold gehört allen
 	inventory_changed.emit()
 	if amount > 0:
 		Sfx.ui("coin", -6.0)
@@ -643,6 +645,7 @@ const BLUEPRINT_EXTRAS := {
 func unlock_blueprint(id: String) -> bool:
 	if id != "" and id not in blueprints:
 		blueprints.append(id)
+		Net.send("bp", [id])   # Mehrspieler: Baupläne gehören allen
 		for extra in BLUEPRINT_EXTRAS.get(id, []):   # z. B. Werkbank bringt die Grundrezepte gleich mit
 			if extra not in blueprints:
 				blueprints.append(extra)

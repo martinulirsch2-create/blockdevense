@@ -1185,18 +1185,14 @@ func _build_worker_detail(w: Node) -> void:
 		var idx: int = i
 		bg.add_child(_slot(s.get("id", ""), s.get("n", 0), "", func(btn):
 			var cur: Dictionary = w.bag.slots[idx]
-			if cur.is_empty() or w.puppet:
+			if cur.is_empty():
 				return
 			var n: int = 1 if btn == MOUSE_BUTTON_RIGHT else cur.n
-			w.bag.take(cur.id, n)
-			Game.add_item(cur.id, n)
+			w.bag_take(cur.id, n)
 			_build_worker_view()))
 	# Vorrat des Spielers
 	_label("Dein Vorrat", 16, workers_list)
 	workers_list.add_child(_player_grid(func(id, btn):
-		if w.puppet:
-			w._puppet_no()
-			return
 		if Game.is_gear(id):
 			if not w.can_equip(id):
 				Game.notify("%s passt nicht zum Beruf %s." % [Game.item_name(id), w.JOB_NAMES[w.job]])
@@ -1204,8 +1200,7 @@ func _build_worker_detail(w: Node) -> void:
 				Game.notify("%s legt %s an" % [w.worker_name, Game.item_name(id)])
 		else:
 			var n: int = 1 if btn == MOUSE_BUTTON_RIGHT else mini(Game.count(id), 64)
-			var left: int = w.bag.add(id, n)
-			Game.remove_items({id: n - left})
+			var left: int = w.bag_put(id, n)
 			if left == n:
 				Game.notify("Die Tasche ist voll.")
 		_build_worker_view()))

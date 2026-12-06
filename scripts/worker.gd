@@ -85,6 +85,7 @@ var _p_rot := 0.0
 var _p_speed := 0.0
 var _p_gear := ""
 var _p_carry := ""
+var _p_bag := ""
 const HUNGER_RATE := 100.0 / 1200.0   # in 20 Minuten hungrig
 const THIRST_RATE := 100.0 / 900.0    # in 15 Minuten durstig
 const DEFENDER_JOBS := ["ballista", "warrior"]   # schlafen tagsüber, wachen nachts
@@ -1039,12 +1040,15 @@ func can_equip(id: String) -> bool:
 
 
 func equip(id: String) -> bool:
-	if puppet:
-		_puppet_no()
-		return false
 	var slot := Game.gear_slot(id)
 	if slot == "" or Game.count(id) <= 0 or not can_equip(id):
 		return false
+	if puppet:   # Mitspieler: Gegenstand aus dem eigenen Rucksack, der Host legt ihn an
+		Game.remove_items({id: 1})
+		Net.send("wgear", [net_id, slot, id, multiplayer.get_unique_id()])
+		gear[slot] = id
+		_refresh_gear()
+		return true
 	Game.remove_items({id: 1})
 	if gear[slot] != "":
 		Game.add_item(gear[slot], 1)
@@ -1056,10 +1060,12 @@ func equip(id: String) -> bool:
 
 ## Platz leeren: Gegenstand zurück in den Vorrat.
 func unequip(slot: String) -> void:
-	if puppet:
-		_puppet_no()
-		return
 	if gear[slot] == "":
+		return
+	if puppet:   # der Host schickt den Gegenstand in unseren Rucksack
+		Net.send("wgear", [net_id, slot, "", multiplayer.get_unique_id()])
+		gear[slot] = ""
+		_refresh_gear()
 		return
 	Game.add_item(gear[slot], 1)
 	gear[slot] = ""
@@ -1069,9 +1075,6 @@ func unequip(slot: String) -> void:
 
 ## Ausrüstungsplatz durchschalten: nächster passender Gegenstand aus dem Vorrat (oder leer).
 func cycle_gear(slot: String) -> String:
-	if puppet:
-		_puppet_no()
-		return gear[slot]
 	var options: Array = [""] + Game.GEAR[slot]
 	var i := options.find(gear[slot])
 	for k in range(1, options.size() + 1):
@@ -1463,15 +1466,46 @@ func _forward(method: String, args: Array) -> bool:
 	return true
 
 
-func _puppet_no() -> void:
-	Game.notify("Ausrüstung und Tasche der Arbeiter tauscht im Mehrspieler vorerst nur der Host.")
+## Tasche befüllen (aus dem eigenen Rucksack). Gibt zurück, was nicht hineinpasst.
+func bag_put(id: String, n: int) -> int:
+	var left: int = bag.add(id, n)
+	Game.remove_items({id: n - left})
+	if puppet and n - left > 0:
+		Net.send("wbag", [net_id, id, n - left, multiplayer.get_unique_id()])
+	return left
+
+
+## Aus der Tasche in den eigenen Rucksack.
+func bag_take(id: String, n: int) -> void:
+	if puppet:   # der Host nimmt es heraus und schickt es uns
+		bag.take(id, n)
+		Net.send("wtake", [net_id, id, n, multiplayer.get_unique_id()])
+		return
+	Game.add_item(id, bag.take(id, n))
+
+
+## Host: ein Mitspieler tauscht Ausrüstung (das Alte geht an ihn zurück).
+func net_gear(slot: String, id: String, peer: int) -> void:
+	var old: String = gear.get(slot, "")
+	gear[slot] = id
+	_refresh_gear()
+	_drop_target()
+	Net.give_to(peer, old, 1)
+
+
+func net_bag_put(id: String, n: int, peer: int) -> void:
+	Net.give_to(peer, id, bag.add(id, n))
+
+
+func net_bag_take(id: String, n: int, peer: int) -> void:
+	Net.give_to(peer, id, bag.take(id, n))
 
 
 ## Zustand für Mitspieler.
 func snap() -> Array:
 	return [net_id, worker_name, global_position, rotation.y, job, hp, gear, carry, pose.swing if pose else 0.0,
 		pose.bend if pose else 0.0, hat_hue, hold, area, stats, sleeping, mood, thirst, hunger, water_q,
-		home.cells[0] if _has_home() and not home.cells.is_empty() else null]
+		home.cells[0] if _has_home() and not home.cells.is_empty() else null, bag.slots]
 
 
 func puppet_apply(s: Array) -> void:
@@ -1509,6 +1543,10 @@ func puppet_apply(s: Array) -> void:
 				var m := StandardMaterial3D.new()
 				m.albedo_color = Color.from_hsv(hat_hue, 0.6, 0.7)
 				c.material_override = m
+	if s.size() > 20 and str(s[20]) != _p_bag:
+		_p_bag = str(s[20])
+		bag.slots = s[20].duplicate(true)
+		bag.changed.emit()
 	if s.size() > 18:
 		mood = s[15]
 		thirst = s[16]

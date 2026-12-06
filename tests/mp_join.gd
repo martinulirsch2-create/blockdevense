@@ -62,11 +62,20 @@ func _check() -> void:
 				" worker=", wps[0].worker_name + "/" + wps[0].job if wps else "-", " net_nodes=", w.net_nodes.size())
 			if wps:
 				wps[0].set_job("wood")   # geht an den Host
+				# Schritt 5: Ausrüstung und Tasche aus dem eigenen Rucksack, Gold und Baupläne für alle
+				Game.add_item("seed_wheat", 3)
+				print("TEST join give: equip_axe=", wps[0].equip("axe"), " seeds_left=", wps[0].bag_put("seed_wheat", 3), " axe_now=", Game.count("axe"))
+			Game.add_money(5)
+			Game.unlock_blueprint("torch")
 			for e in foes:
 				if e.kind == "orc":
 					e.take_damage(15.0)
 					break
 			await get_tree().create_timer(3.0).timeout
+			if wps:
+				wps[0].bag_take("seed_wheat", 1)
+				await get_tree().create_timer(3.0).timeout
+				print("TEST join step5: seeds_back=", Game.count("seed_wheat"), " worker_tool=", wps[0].gear.tool, " bag=", wps[0].bag.count("seed_wheat"), " money=", Game.money)
 			get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOT_DIR") + "/mp_join.png")
 			get_tree().quit()
 			return
