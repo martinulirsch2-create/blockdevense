@@ -819,6 +819,7 @@ func _eat(item: String) -> void:
 		return
 	if hp >= 100 and Game.hunger >= 98.0:
 		attack_cd = 0.4
+		Game.notify("Du bist satt – %s bleibt im Rucksack." % Game.item_name(item))
 		return
 	attack_cd = 0.6
 	var heal: float = Game.EDIBLE[item]
