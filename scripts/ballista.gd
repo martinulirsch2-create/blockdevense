@@ -306,6 +306,7 @@ func _recoil() -> void:
 			if arm:
 				var tw := create_tween()
 				tw.tween_property(arm, "rotation:x", -1.6, 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+				tw.tween_callback(func(): Sfx.play("catapult_creak", global_position + Vector3.UP, -5.0, 0.06, 0.0))
 				tw.tween_property(arm, "rotation:x", 0.0, 1.8)
 		"cannon":
 			var muzzle := head.global_position - head.global_transform.basis.z * 1.0
