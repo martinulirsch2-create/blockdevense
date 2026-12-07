@@ -661,6 +661,7 @@ func load_state(d: Dictionary) -> void:
 	opened_chests = d.get("chests", []).duplicate()
 	achievements = d.get("achievements", []).duplicate()
 	blueprints.assign(d.get("blueprints", []))
+	blueprints.erase("pit_trap")   # Fallgrube gibt es nicht mehr
 	for bp in blueprints.duplicate():   # ältere Spielstände: fehlende Extras nachreichen
 		_add_extras(bp)
 	hotbar.assign(d.get("hotbar", []))
@@ -850,7 +851,6 @@ const BLUEPRINT_EXTRAS := {
 	"workbench": ["sticks", "pebbles", "shovel", "dirt_block", "hoe", "fur_vest", "fur_boots", "water_barrel", "bucket"],
 	"armor": ["iron_helmet", "iron_legs", "iron_boots"],
 	"palisade": ["gate", "archer_tower"],
-	"spikes": ["pit_trap"],
 	"pitch_nose": ["pitch_bucket"],
 	"stone_block": ["stone_wall", "rampart", "ladder"],
 	"ballista": ["arrows", "ammo_depot", "ammo_box", "wall_crossbow"],
@@ -862,7 +862,7 @@ const BLUEPRINT_EXTRAS := {
 
 
 func unlock_blueprint(id: String) -> bool:
-	if id != "" and id not in blueprints:
+	if id != "" and id != "pit_trap" and id not in blueprints:
 		blueprints.append(id)
 		Net.send("bp", [id])   # Mehrspieler: Baupläne gehören allen
 		_add_extras(id)

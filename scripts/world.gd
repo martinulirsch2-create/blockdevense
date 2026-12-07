@@ -1074,6 +1074,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 			if n.has_method("_update_label"):
 				n._update_label()
 	for e in d.get("structures", []):
+		if e.id == "pit_trap":   # Fallgrube gibt es nicht mehr
+			continue
 		place_structure(e.id, e.cell, e.rot)
 		var s = structures.get(e.cell)
 		if s == null:
