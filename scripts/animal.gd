@@ -1,11 +1,14 @@
 extends CharacterBody3D
-## Jagdbares Tier (Reh oder Hase): grast herum, flieht vor dem Spieler,
-## gibt erlegt Fleisch (und Rehe Felle).
+## Jagdbares Tier (Reh, Hase, Schaf, Huhn): grast herum, flieht vor dem Spieler,
+## gibt erlegt Fleisch (Rehe und Schafe auch Felle).
 
 const KINDS := {
 	"deer": {"hp": 30.0, "walk": 1.4, "run": 6.5, "shy": 9.0, "name": "Reh", "loot": {"meat": 3, "hide": 1}},
 	"rabbit": {"hp": 8.0, "walk": 1.2, "run": 7.0, "shy": 5.0, "name": "Hase", "loot": {"meat": 1}},
+	"sheep": {"hp": 24.0, "walk": 1.0, "run": 4.6, "shy": 6.0, "name": "Schaf", "loot": {"meat": 2, "hide": 1}},
+	"chicken": {"hp": 5.0, "walk": 0.8, "run": 4.2, "shy": 4.0, "name": "Huhn", "loot": {"meat": 1}},
 }
+const GRAZERS := ["deer", "sheep", "chicken"]   # stehen beim Warten oft grasend/pickend da
 
 var kind := "deer"
 var hp := 30.0
@@ -25,7 +28,10 @@ const AnimUtil := preload("res://scripts/anim_util.gd")
 const RABBIT_SCALE := 1.6
 const NECK_TURN := deg_to_rad(-30.0)    # Reh: Hals zurückdrehen
 const HEAD_TURN := deg_to_rad(-20.0)   # Reh: Kopf zusätzlich zurückdrehen
-const MODELS := {"deer": "res://assets/models/deer.glb", "rabbit": "res://assets/models/hare.glb"}
+const MODELS := {"deer": "res://assets/models/deer.glb", "rabbit": "res://assets/models/hare.glb",
+	"sheep": "res://assets/models/sheep.glb", "chicken": "res://assets/models/chicken.glb"}
+const BOXES := {"deer": Vector3(0.45, 1.4, 1.0), "rabbit": Vector3(0.22, 0.4, 0.45) * RABBIT_SCALE,
+	"sheep": Vector3(0.5, 0.9, 1.0), "chicken": Vector3(0.25, 0.4, 0.4)}
 
 
 func setup(k: String) -> void:
@@ -48,9 +54,9 @@ func _ready() -> void:
 		fix.set_script(preload("res://scripts/head_fix.gd"))
 		fix.turns = {"neck": NECK_TURN, "head": HEAD_TURN}
 		sk.add_child(fix)
-	else:
+	elif kind == "rabbit":
 		body.scale = Vector3.ONE * RABBIT_SCALE
-	box.size = Vector3(0.45, 1.4, 1.0) if kind == "deer" else Vector3(0.22, 0.4, 0.45) * RABBIT_SCALE
+	box.size = BOXES[kind]
 	cs.shape = box
 	cs.position.y = box.size.y / 2
 	add_child(cs)
@@ -87,7 +93,7 @@ func _physics_process(delta: float) -> void:
 		wait -= delta
 		if wait <= 0.0 and Vector2(goal.x - global_position.x, goal.z - global_position.z).length() < 0.5:
 			wait = randf_range(2.0, 6.0)
-			grazing = kind == "deer" and randf() < 0.6   # Rehe grasen beim Warten oft
+			grazing = kind in GRAZERS and randf() < 0.6   # Rehe/Schafe grasen, Hühner picken
 			var a := randf() * TAU
 			goal = global_position + Vector3(cos(a), 0, sin(a)) * randf_range(3.0, 8.0)
 		if wait <= 0.0:
@@ -149,10 +155,10 @@ func _animate() -> void:
 			AnimUtil.loop(anim, "hop", clampf(v / 4.0, 0.7, 1.9))
 		else:
 			AnimUtil.loop(anim, "idle")
-	elif v > 3.0:
-		AnimUtil.loop(anim, "run", v / 6.5)
+	elif v > KINDS[kind].walk * 2.0:
+		AnimUtil.loop(anim, "run", v / KINDS[kind].run)
 	elif v > 0.2:
-		AnimUtil.loop(anim, "walk", v / 1.4)
+		AnimUtil.loop(anim, "walk", v / KINDS[kind].walk)
 	else:
 		AnimUtil.loop(anim, "graze" if grazing else "idle")
 

@@ -4012,7 +4012,8 @@ func _spawn_animal() -> void:
 			continue
 		var an := CharacterBody3D.new()
 		an.set_script(AnimalScript)
-		an.setup("deer" if rng.randf() < 0.45 else "rabbit")
+		var roll := rng.randf()
+		an.setup("deer" if roll < 0.35 else ("rabbit" if roll < 0.62 else ("sheep" if roll < 0.84 else "chicken")))
 		an.position = Vector3(x + 0.5, h_at(x, z) + 0.3, z + 0.5)
 		an.rotation.y = rng.randf() * TAU
 		add_child(an)
