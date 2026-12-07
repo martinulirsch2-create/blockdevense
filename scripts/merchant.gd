@@ -16,6 +16,7 @@ const STAT_NAMES := {"accuracy": "Genauigkeit", "speed": "Geschwindigkeit", "woo
 const WOOD := Color(0.45, 0.3, 0.15)
 const OFFER_COUNT := 6
 const RESTOCK_TIME := 180.0   # alle 3 Minuten neue Arbeiter
+const COUNTER_Y := 0.88   # Höhe der Tischplatte (im Stand)
 
 var offers: Array = []
 var lantern: OmniLight3D
@@ -28,13 +29,6 @@ var hud: Node   # HUD des Spielers, der zuletzt den Laden geöffnet hat
 func _ready() -> void:
 	# Stand: Modell mit Theke vorn, Regalen, Bretterwänden und gestreiftem Dach (Schild "Arbeiter zu verkaufen")
 	add_child(load("res://assets/models/market_stall.glb").instantiate())
-	# Säcke und Fass neben dem Stand
-	add_child(_sphere(0.28, Color(0.72, 0.62, 0.42), Vector3(1.7, 0.28, 0.4)))
-	add_child(_sphere(0.22, Color(0.68, 0.58, 0.38), Vector3(1.75, 0.22, -0.2)))
-	var barrel := _cyl(0.28, 0.28, 0.7, WOOD, Vector3(-1.75, 0.35, 0.3))
-	add_child(barrel)
-	for y in [0.12, 0.58]:
-		add_child(_cyl(0.29, 0.29, 0.05, Color(0.3, 0.3, 0.32), Vector3(-1.75, y, 0.3)))
 	# Laterne am Pfosten
 	add_child(_box(Vector3(0.14, 0.2, 0.14), Color(1.0, 0.75, 0.35), Vector3(1.1, 1.75, 0.75)))
 	lantern = OmniLight3D.new()
@@ -44,12 +38,13 @@ func _ready() -> void:
 	lantern.position = Vector3(1.1, 1.75, 0.75)
 	add_child(lantern)
 	# Der Händler: sitzt mit Hut, Umhang und Tasche auf einem hohen Hocker hinter der Theke
-	add_child(_cyl(0.2, 0.22, 0.75, WOOD.darkened(0.15), Vector3(0, 0.375, -0.3)))   # Hocker
+	add_child(_cyl(0.2, 0.22, 0.75, WOOD.darkened(0.15), Vector3(0, 0.375, -0.6)))   # Hocker
 	var figure := Node3D.new()
-	figure.position = Vector3(0, 0.28, -0.12)
+	figure.position = Vector3(0, 0.28, -0.42)   # hinter der Tischplatte, nicht darin
 	add_child(figure)
 	var model: Node3D = load("res://assets/models/black_market.glb").instantiate()
 	figure.add_child(model)
+	_cut_below(model, COUNTER_Y)   # was im Tresen steckt (Schoß, Beine), wegschneiden
 	AnimUtil.setup(model)
 	var label := Label3D.new()
 	label.text = "Sklavenhändler
@@ -213,3 +208,30 @@ func _sphere(r: float, c: Color, pos: Vector3) -> MeshInstance3D:
 	sm.rings = 5
 	mi.mesh = sm
 	return _apply(mi, c, pos)
+
+
+## Entfernt alle Dreiecke eines Modells, die ganz unter der Höhe y (im Stand) liegen.
+## Die Netze werden in Ruhehaltung gemessen; die Haut (Skin) bleibt, der Rest bewegt sich weiter.
+func _cut_below(model: Node3D, y: float) -> void:
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var am := mi.mesh as ArrayMesh
+		if am == null:
+			continue
+		var xf: Transform3D = global_transform.affine_inverse() * mi.global_transform
+		var out := ArrayMesh.new()
+		for si in am.get_surface_count():
+			var arr := am.surface_get_arrays(si)
+			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(vs.size()))
+			var keep := PackedInt32Array()
+			for t in range(0, idx.size(), 3):
+				var top := -INF
+				for k in 3:
+					top = maxf(top, (xf * vs[idx[t + k]]).y)
+				if top >= y:
+					keep.append_array([idx[t], idx[t + 1], idx[t + 2]])
+			arr[Mesh.ARRAY_INDEX] = keep
+			var flags := am.surface_get_format(si) & ~Mesh.ARRAY_FORMAT_INDEX & (Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS | Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE)
+			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, flags)
+			out.surface_set_material(si, am.surface_get_material(si))
+		mi.mesh = out
