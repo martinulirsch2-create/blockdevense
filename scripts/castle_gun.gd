@@ -91,6 +91,10 @@ func _can_see(p: Node3D) -> bool:
 func _muzzle() -> Vector3:
 	if head == null:
 		return global_position + Vector3.UP * 1.0
+	if kind == "catapult":
+		var r: Vector3 = preload("res://scripts/ballista.gd").catapult_release(head)
+		if r != Vector3.INF:
+			return r
 	return head.global_position + Vector3.UP * 0.3 - head.global_transform.basis.z * 0.8
 
 

@@ -218,7 +218,21 @@ func _nearest_enemy() -> Node3D:
 	return seen
 
 
+## Katapult: wo die Schale am Wurfarm steht, wenn sie den Stein loslässt (Arm fast oben).
+## Der Arm liegt nach hinten (+z), die Schale sitzt am Ende; beim Schuss klappt er um -1,6 nach vorn hoch.
+static func catapult_release(head: Node3D) -> Vector3:
+	var arm: Node3D = head.get_node_or_null("Arm") if head else null
+	if arm == null:
+		return Vector3.INF
+	var t := Transform3D(Basis(Vector3.RIGHT, -1.45).scaled(arm.basis.get_scale()), arm.position)
+	return (arm.get_parent() as Node3D).global_transform * t * Vector3(0, 0.15, 1.5)
+
+
 func _muzzle() -> Vector3:
+	if id == "catapult":
+		var r := catapult_release(head)
+		if r != Vector3.INF:
+			return r
 	# Bogenturm: der Pfeil fliegt vom Bogen des Schützen los
 	if id == "archer_tower" and operator and is_instance_valid(operator) and operator.has_method("bow_tip"):
 		return operator.bow_tip()
@@ -277,6 +291,17 @@ func fire(dir: Vector3) -> bool:
 	if side.length() > 0.1:
 		dir = dir.rotated(side, randf_range(-sp, sp) * 0.6)
 	_aim(dir)
+	_recoil()
+	if id == "catapult":   # der Stein fliegt erst los, wenn der Arm oben ist
+		get_tree().create_timer(0.1).timeout.connect(func():
+			if is_instance_valid(self):
+				_launch(dir))
+	else:
+		_launch(dir)
+	return true
+
+
+func _launch(dir: Vector3) -> void:
 	var from := _muzzle()
 	var p := Area3D.new()
 	p.set_script(preload("res://scripts/projectile.gd"))
@@ -291,8 +316,6 @@ func fire(dir: Vector3) -> bool:
 	get_tree().current_scene.add_child(p)
 	var heavy: bool = w.splash > 0.0
 	p.setup(from, from + dir * 60.0, w.speed, w.damage, w.color, w.radius, false, heavy)
-	_recoil()
-	return true
 
 
 func _recoil() -> void:

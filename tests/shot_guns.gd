@@ -33,7 +33,13 @@ func _ready() -> void:
 	get_viewport().get_texture().get_image().save_png(dir + "/guns_aim.png")
 	for g in guns:
 		g._recoil()
-	await get_tree().create_timer(0.15).timeout
+	await get_tree().create_timer(0.1).timeout
+	for g in guns:   # Katapult: Abwurfpunkt muss bei der Schale oben am Arm liegen
+		if g.id == "catapult":
+			var arm: Node3D = g.head.get_node("Arm")
+			var bucket: Vector3 = arm.global_transform * Vector3(0, 0.15, 1.5)
+			print("TEST catapult rot=%.2f release_h=%.2f bucket_h=%.2f dist=%.2f" % [arm.rotation.x, g._muzzle().y - g.global_position.y, bucket.y - g.global_position.y, g._muzzle().distance_to(bucket)])
+	await get_tree().create_timer(0.05).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/guns_fire.png")
 	p.global_position = Vector3(20, main.h_at(20, 11) + 0.5, 11.5)
 	p.look_at(Vector3(12, p.global_position.y - 0.8, 14.5))
