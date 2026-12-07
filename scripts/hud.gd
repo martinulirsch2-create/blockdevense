@@ -2477,7 +2477,7 @@ func _build_tile(id: String, bp: Dictionary, info: RichTextLabel) -> Button:
 	if bp.get("oven", false):
 		lines.append("[color=#f2cc73]Nur am Ofen[/color]")
 		plain.append("Nur am Ofen")
-	lines.append("[color=#bbbbbb]Klick: %s[/color]" % ("herstellen" if is_item else "in die Hotbar ziehen, dann bauen"))
+	lines.append("[color=#bbbbbb]Klick: %s[/color]" % ("herstellen" if is_item else "in die Hotbar legen, dann bauen"))
 	b.tooltip_text = "
 ".join(PackedStringArray(plain))
 	var rich := "
@@ -2507,8 +2507,17 @@ func _build_tile(id: String, bp: Dictionary, info: RichTextLabel) -> Button:
 	else:
 		# Baupläne kommen nicht von selbst in die Hotbar: man zieht sie auf einen Platz unten
 		b.set_drag_forwarding(func(_p): return _drag_data(b, id, -1), Callable(), Callable())
+		# Klick: kommt sichtbar in die Hotbar (schon dort: nur auswählen), damit man nie etwas
+		# „ausgerüstet“ hat, das unten nicht zu sehen ist
 		b.pressed.connect(func():
-			build_hint.text = "%s: auf einen Platz der Hotbar ziehen, dann damit bauen." % bp.name
+			var idx := Game.hotbar.find(id)
+			if idx == -1:
+				idx = Game.selected if Game.hotbar[Game.selected] == "" else Game.hotbar.find("")
+				if idx == -1:
+					idx = Game.selected
+				Game.set_hotbar_slot(idx, id)
+			Game.select_slot(idx)
+			build_hint.text = "%s liegt auf Platz %d der Hotbar. Menü schließen, dann damit bauen." % [bp.name, idx + 1]
 			build_hint.modulate.a = 1.0)
 	return b
 
