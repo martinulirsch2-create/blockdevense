@@ -26,55 +26,15 @@ var hud: Node   # HUD des Spielers, der zuletzt den Laden geöffnet hat
 
 ## Vorne (+Z) ist die Kundenseite mit der Theke, der Händler steht dahinter.
 func _ready() -> void:
-	# Stand: vier Pfosten, Theke, Rückwand-Regal, gestreiftes Stoffdach
-	for px in [-1.1, 1.1]:
-		for pz in [-0.6, 0.6]:
-			add_child(_box(Vector3(0.12, 2.3 if pz < 0 else 2.0, 0.12), WOOD.darkened(0.2), Vector3(px, 1.15 if pz < 0 else 1.0, pz)))
-	add_child(_box(Vector3(2.4, 0.12, 0.6), WOOD, Vector3(0, 0.95, 0.55)))            # Thekenplatte
-	add_child(_box(Vector3(2.3, 0.85, 0.08), WOOD.darkened(0.3), Vector3(0, 0.45, 0.82)))   # Thekenfront
-	add_child(_box(Vector3(2.3, 0.08, 0.35), WOOD, Vector3(0, 1.45, -0.55)))           # Regalbrett hinten
-	for i in 8:   # Stoffdach in Rot und Beige, leicht geneigt
-		var stripe := _box(Vector3(0.3, 0.05, 1.6), Color(0.7, 0.12, 0.1) if i % 2 == 0 else Color(0.92, 0.85, 0.68), Vector3(-1.05 + i * 0.3, 2.2, 0.05))
-		stripe.rotation.x = -0.18
-		add_child(stripe)
-	for i in 8:   # Zackensaum vorne
-		var flap := _box(Vector3(0.28, 0.18, 0.03), Color(0.7, 0.12, 0.1) if i % 2 == 0 else Color(0.92, 0.85, 0.68), Vector3(-1.05 + i * 0.3, 1.97, 0.86))
-		add_child(flap)
-	# Bretterwände links, rechts und hinten: von dort sieht man den Händler nicht
-	for i in 9:   # Rückwand aus senkrechten Brettern
-		add_child(_box(Vector3(0.25, 2.25, 0.06), WOOD.darkened(0.1 + 0.08 * (i % 3)), Vector3(-1.0 + i * 0.25, 1.12, -0.7)))
-	for sx in [-1.17, 1.17]:
-		for i in 7:   # Seitenwände bis zur Theke
-			add_child(_box(Vector3(0.06, 2.05, 0.23), WOOD.darkened(0.05 + 0.08 * (i % 3)), Vector3(sx, 1.03, -0.57 + i * 0.23)))
-		add_child(_box(Vector3(0.08, 0.1, 1.6), WOOD.darkened(0.35), Vector3(sx, 1.6, 0.1)))   # Querlatte
-	# Schild über der Theke: was hier verkauft wird
-	var sign_board := _box(Vector3(1.7, 0.36, 0.05), Color(0.78, 0.66, 0.45), Vector3(0, 2.32, 0.88))
-	add_child(sign_board)
-	var sign_text := Label3D.new()
-	sign_text.text = "ARBEITER ZU VERKAUFEN"
-	sign_text.font_size = 40
-	sign_text.pixel_size = 0.0035
-	sign_text.modulate = Color(0.25, 0.12, 0.05)
-	sign_text.outline_size = 0
-	sign_text.position = Vector3(0, 2.32, 0.91)
-	add_child(sign_text)
-	# Waren auf der Theke und im Regal
-	add_child(_box(Vector3(0.3, 0.22, 0.25), Color(0.75, 0.6, 0.3), Vector3(-0.75, 1.12, 0.5)))   # Kiste
-	for i in 3:   # Äpfel
-		add_child(_sphere(0.06, Color(0.75, 0.15, 0.1), Vector3(-0.85 + i * 0.1, 1.26, 0.5)))
-	add_child(_cyl(0.07, 0.09, 0.26, Color(0.3, 0.45, 0.6), Vector3(0.3, 1.14, 0.55)))    # Krug
-	add_child(_cyl(0.05, 0.06, 0.18, Color(0.5, 0.2, 0.45), Vector3(0.5, 1.1, 0.48)))     # Fläschchen
-	add_child(_box(Vector3(0.28, 0.04, 0.2), Color(0.85, 0.8, 0.65), Vector3(0.85, 1.03, 0.55)))   # Pergament
-	add_child(_box(Vector3(0.04, 0.06, 0.2), Color(0.55, 0.15, 0.12), Vector3(0.85, 1.07, 0.55)))  # Siegelband
-	for i in 4:
-		add_child(_box(Vector3(0.2, 0.22, 0.2), [Color(0.6, 0.4, 0.2), Color(0.4, 0.4, 0.45), Color(0.3, 0.5, 0.3), Color(0.7, 0.6, 0.4)][i], Vector3(-0.8 + i * 0.5, 1.6, -0.55)))
+	# Stand: Modell mit Theke vorn, Regalen, Bretterwänden und gestreiftem Dach (Schild "Arbeiter zu verkaufen")
+	add_child(load("res://assets/models/market_stall.glb").instantiate())
 	# Säcke und Fass neben dem Stand
-	add_child(_sphere(0.28, Color(0.72, 0.62, 0.42), Vector3(1.45, 0.28, 0.4)))
-	add_child(_sphere(0.22, Color(0.68, 0.58, 0.38), Vector3(1.5, 0.22, -0.2)))
-	var barrel := _cyl(0.28, 0.28, 0.7, WOOD, Vector3(-1.5, 0.35, 0.3))
+	add_child(_sphere(0.28, Color(0.72, 0.62, 0.42), Vector3(1.7, 0.28, 0.4)))
+	add_child(_sphere(0.22, Color(0.68, 0.58, 0.38), Vector3(1.75, 0.22, -0.2)))
+	var barrel := _cyl(0.28, 0.28, 0.7, WOOD, Vector3(-1.75, 0.35, 0.3))
 	add_child(barrel)
 	for y in [0.12, 0.58]:
-		add_child(_cyl(0.29, 0.29, 0.05, Color(0.3, 0.3, 0.32), Vector3(-1.5, y, 0.3)))
+		add_child(_cyl(0.29, 0.29, 0.05, Color(0.3, 0.3, 0.32), Vector3(-1.75, y, 0.3)))
 	# Laterne am Pfosten
 	add_child(_box(Vector3(0.14, 0.2, 0.14), Color(1.0, 0.75, 0.35), Vector3(1.1, 1.75, 0.75)))
 	lantern = OmniLight3D.new()
