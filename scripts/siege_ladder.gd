@@ -49,25 +49,25 @@ func setup(w: Node, c: Vector2i, d: Vector2i, ground: int, wall_top: int, land_c
 	_update_label()
 
 
-## Leiter aus zwei Holmen und Sprossen (Holmen bei z = -0.4, wie die Bau-Leiter).
+## Leiter aus Stücken der Wachturmleiter (assets/models/ladder.glb), übereinander gesetzt und
+## leicht gestreckt, bis sie genau h hoch ist. Holme bei z = -0.4, wie die Bau-Leiter.
+const LADDER_PIECE := preload("res://assets/models/ladder.glb")
+static var _piece_len := 0.0
+
+
 static func make_ladder(root: Node3D, h: float) -> void:
-	var wood := StandardMaterial3D.new()
-	wood.albedo_color = Color(0.36, 0.24, 0.12)
-	wood.roughness = 0.95
-	for sx in [-0.34, 0.34]:
-		root.add_child(_box(Vector3(0.09, h, 0.09), wood, Vector3(sx, h / 2.0, -0.4)))
-	for i in int(h * 3.2):
-		root.add_child(_box(Vector3(0.7, 0.06, 0.07), wood, Vector3(0, 0.25 + i * 0.31, -0.4)))
-
-
-static func _box(size: Vector3, mat: Material, pos: Vector3) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = size
-	bm.material = mat
-	mi.mesh = bm
-	mi.position = pos
-	return mi
+	if _piece_len <= 0.0:
+		var probe: Node3D = LADDER_PIECE.instantiate()
+		for mi in probe.find_children("*", "MeshInstance3D", true, false):
+			_piece_len = maxf(_piece_len, mi.mesh.get_aabb().end.y)
+		probe.free()
+	var n := maxi(1, roundi(h / _piece_len))
+	var k := h / (n * _piece_len)   # Streckung, damit die Stücke genau bis oben reichen
+	for i in n:
+		var piece: Node3D = LADDER_PIECE.instantiate()
+		piece.position = Vector3(0, i * _piece_len * k, -0.4)
+		piece.scale = Vector3(1.0, k, 1.0)
+		root.add_child(piece)
 
 
 ## Unten an der Leiter (hier beginnt der Aufstieg).

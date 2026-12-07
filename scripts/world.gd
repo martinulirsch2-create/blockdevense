@@ -5843,11 +5843,13 @@ func _rampart_merlons(root: Node3D, open: Array, col: Color) -> void:
 				root.add_child(cs)
 
 
-func _ladder_parts(root: Node3D, h: int, col: Color) -> void:
-	for sx in [-0.36, 0.36]:
-		root.add_child(_part_box(Vector3(0.08, h + 0.3, 0.08), col.darkened(0.15), Vector3(sx, (h + 0.3) / 2.0, -0.4)))
-	for i in int(h * 3.5):
-		root.add_child(_part_box(Vector3(0.72, 0.06, 0.06), col, Vector3(0, 0.2 + i * 0.28, -0.4)))
+## Bau-Leiter: Stücke der Wachturmleiter (wie die Ork-Leitern), eigenes Material je Teil zum Einfärben (Vorschau, Schaden).
+func _ladder_parts(root: Node3D, h: int, _col: Color) -> void:
+	SiegeLadderScript.make_ladder(root, h + 0.3)
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		var m = mi.mesh.surface_get_material(0)
+		mi.material_override = m.duplicate() if m else StandardMaterial3D.new()
+		mi.set_meta("base", Color.WHITE)
 
 
 # ---------------------------------------------------------------- Gegner & Wellen
