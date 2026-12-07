@@ -77,3 +77,4 @@ Die Kennung steht in der Liste vorne (z. B. `8c7d162`). Danach Godot neu starten
 | 9b51241 | **Wachturm**: neues Holzturm-Modell. Seine Leiter kann man hochklettern (davor stellen, vorwärts oder Springen drücken) und oben auf die Plattform steigen; die Brüstung hält einen oben. Die Glocke hängt an einem kleinen Galgen. | Bauen |
 | a155194 | **Leitern**: die Bau-Leiter und die Ork-Leitern sehen jetzt aus wie die Wachturmleiter. | Bauen, Gegner |
 | 48211d8 | **Armbrust**: Armbruststation (auf Mauern) und Armbrustturm haben das neue Armbrust-Modell. | Bauen |
+| 9b75164 | **Holzhütte, Ofen, Werkbank**: neue Modelle statt der Klötzchen (Tür und Ofenloch zeigen nach vorn). | Bauen |
