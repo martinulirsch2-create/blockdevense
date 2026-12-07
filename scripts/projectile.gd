@@ -15,6 +15,8 @@ var splash := 0.0          # > 0: Flächenschaden in diesem Radius
 var spin: Node3D = null
 var burn := 0.0            # > 0: Brandpfeil, setzt das Ziel in Brand (Schaden pro Sekunde)
 var visual := false        # Mehrspieler: nur zum Ansehen (der Schütze rechnet den Schaden)
+var start := Vector3.ZERO
+var clear_dist := 0.0      # Geschosse der Gegner fliegen auf den ersten Metern durch Zinnen und eigene Blöcke
 
 
 ## glow = false: Pfeil (länglich, ohne Licht), sonst leuchtende Kugel.
@@ -23,6 +25,9 @@ func setup(from: Vector3, to: Vector3, speed: float, dmg: float, col: Color, rad
 	if not visual and Net.active:   # die anderen Spieler sehen das Geschoss auch
 		_announce.call_deferred(from, col, radius, glow, heavy)
 	position = from
+	start = from
+	if not hit_enemies and source != null and (source.is_in_group("foe_guns") or source.is_in_group("enemies")):
+		clear_dist = 3.0
 	velocity = (to - from).normalized() * speed
 	damage = dmg
 	color = col
@@ -114,6 +119,9 @@ func _announce(from: Vector3, col: Color, radius: float, glow: bool, heavy: bool
 
 func _on_body(b: Node) -> void:
 	if b == source:
+		return
+	# kurz nach dem Abschuss nur Spieler und Bewohner treffen, nicht die Mauer, hinter der der Schütze steht
+	if clear_dist > 0.0 and global_position.distance_to(start) < clear_dist 			and not (b.is_in_group("player") or b.is_in_group("inhabitants") or b.is_in_group("workers")):
 		return
 	if visual:
 		FxLib.burst(self, global_position, color, 10, 3.0, 0.06)
