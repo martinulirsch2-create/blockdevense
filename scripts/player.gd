@@ -455,7 +455,10 @@ func _attack() -> void:
 		return
 	if n.has_method("chop"):
 		if not item.ends_with("sword"):   # mit Schwertern fällt man keine Bäume
-			Sfx.play("chop" if n.item == "wood" else "mine", ray.get_collision_point(), -9.0 if n.item == "wood" else -3.0)
+			if n.fits(item):
+				Sfx.play("chop" if n.item == "wood" else "mine", ray.get_collision_point(), -9.0 if n.item == "wood" else -3.0)
+			else:   # falsches Werkzeug: nur ein dumpfes Klopfen, kein Abbau-Geräusch
+				Sfx.play("hit_wood" if n.item == "wood" else "step_stone", ray.get_collision_point(), -6.0)
 			var sk: String = "wood" if n.item == "wood" else "mining"
 			# Leveln durch Tun: anfangs sehr langsam, mit Übung kräftiger und ergiebiger
 			var strength := 0.3 + 1.7 * Game.skill_frac(sk)

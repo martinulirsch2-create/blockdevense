@@ -17,6 +17,11 @@ func _ready() -> void:
 	add_to_group("harvest_" + item)
 
 
+## Passt das Werkzeug? Bäume nur mit der Axt, Stein und Erz nur mit der Spitzhacke.
+func fits(tool: String) -> bool:
+	return tool in ["axe", "iron_axe"] if item == "wood" else tool.ends_with("pickaxe")
+
+
 ## tool: Werkzeug-ID. Eisenwerkzeuge zählen doppelt. quiet: keine Meldungen
 ## (für Arbeiter). bag: Ertrag landet dort statt im Lager (Arbeiter tragen ihn erst hin).
 ## Gibt false zurück, wenn das Werkzeug nicht passt.
