@@ -1055,7 +1055,7 @@ func _part(size: Vector3, col: Color, pos: Vector3) -> MeshInstance3D:
 ## Werkzeug aus assets/models/items an die Hand (Stiel entlang +Y, Kopf nach vorn).
 func _item_tool(item: String, grip: Vector3, tilt: float, size: float) -> Node3D:
 	var n := Node3D.new()
-	n.add_child(AnimUtil.item_model(item, grip, tilt, PI / 2, size))
+	n.add_child(AnimUtil.item_model(item, grip, tilt, -PI / 2 if item == "axe" else PI / 2, size))   # Axt: Schneide nach vorn
 	tool_holder.add_child(n)
 	return n
 

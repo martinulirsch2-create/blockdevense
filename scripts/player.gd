@@ -160,6 +160,7 @@ func _mat(col: Color) -> StandardMaterial3D:
 const HAND_ROLL := 0.0
 const HAND_SIZE := 0.8
 const GRIP_SIZE := 0.8   # Hand mit Werkzeug aus Blender (so groß wie die alte Hand)
+const GRIP_SLIDE := {"pickaxe": 0.14}   # Anteil der Stiellänge, um den das Werkzeug nach oben rückt
 
 
 func _add_arm(parent: Node3D, grip_local: Vector3, shoulder: Vector3, grip := "", look := "") -> void:
@@ -186,6 +187,14 @@ func _add_arm(parent: Node3D, grip_local: Vector3, shoulder: Vector3, grip := ""
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if look != "":   # Kopf/Klinge aus Stein, Holz oder Eisen (wie das Symbol)
 		preload("res://scripts/tool_look.gd").apply(h, grip, look)
+	if GRIP_SLIDE.has(grip):   # Werkzeug im Griffmodell entlang des Stiels verschieben (Hand weiter unten am Stiel)
+		var tool := h.find_child("Tool", true, false) as Node3D
+		if tool and tool is MeshInstance3D:
+			var ab: AABB = (tool as MeshInstance3D).get_aabb()
+			var ax := 0 if ab.size.x >= ab.size.y and ab.size.x >= ab.size.z else (1 if ab.size.y >= ab.size.z else 2)
+			var dir_l := Vector3.ZERO
+			dir_l[ax] = 1.0
+			tool.position += (tool.basis * dir_l).normalized() * ab.size[ax] * tool.scale[ax] * GRIP_SLIDE[grip]
 	arm.add_child(h)
 	parent.add_child(arm)
 

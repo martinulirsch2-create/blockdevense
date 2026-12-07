@@ -136,7 +136,7 @@ func _show_item() -> void:
 		c.queue_free()
 	if TOOLS.has(item):
 		var t: Array = TOOLS[item]
-		hand.add_child(AnimUtil.item_model(t[0], t[1], t[2], PI / 2, t[3], t[4]))
+		hand.add_child(AnimUtil.item_model(t[0], t[1], t[2], -PI / 2 if t[0] == "axe" else PI / 2, t[3], t[4]))   # Axt: Schneide nach vorn
 	elif item == "bow":
 		var b := AnimUtil.item_model("bow", Vector3(0, 0.3, 0), 0.0, 0.0, 0.7)
 		b.rotation.x = PI / 2
