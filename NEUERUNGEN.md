@@ -78,3 +78,5 @@ Die Kennung steht in der Liste vorne (z. B. `8c7d162`). Danach Godot neu starten
 | a155194 | **Leitern**: die Bau-Leiter und die Ork-Leitern sehen jetzt aus wie die Wachturmleiter. | Bauen, Gegner |
 | 48211d8 | **Armbrust**: Armbruststation (auf Mauern) und Armbrustturm haben das neue Armbrust-Modell. | Bauen |
 | 9b75164 | **Holzhütte, Ofen, Werkbank**: neue Modelle statt der Klötzchen (Tür und Ofenloch zeigen nach vorn). | Bauen |
+| c2528a3 | **HUD wie im Bild**: Pergament oben links (Gold, Tag, Lager), Kompassleiste mit Sanduhr zum Lager, Trank (Hunger) und Wasserflasche (Durst) auf dem Regal mit echtem Füllstand, Lebenskugel mit Runenring (Ring wird dunkel, wenn die Ausdauer sinkt), Hotbar-Felder aus Eisen. Alles aus dem Bild des Spielers ausgeschnitten. | überall |
+| 9bbab0e | **Ladebildschirm**: die Schriftrolle mit Karte erscheint beim Starten, Laden und Beitreten, auf den ganzen Bildschirm gestreckt; der goldene Balken füllt sich, danach blendet sie aus. | Start, Laden |
