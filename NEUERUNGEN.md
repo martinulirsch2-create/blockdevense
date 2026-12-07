@@ -70,3 +70,10 @@ Die Kennung steht in der Liste vorne (z. B. `8c7d162`). Danach Godot neu starten
 | f6198bb | **Katapult**: der Stein fliegt oben aus der Schale ab, wenn der Arm hochschnellt (auch bei den Burg-Katapulten). | Bauen, Burgen |
 | e3efce0 | **Kanonenrauch**: beim Schuss quillt eine Rauchwolke vorne aus dem Rohr und steigt auf, danach kräuseln kleine Wölkchen nach. | Bauen, Burgen |
 | 2391eeb | **Baumenü**: F drücken, Bauplan anklicken, Menü schließt sich und du baust sofort (Hotbar bleibt frei; 1–9 oder Mausrad legt ihn wieder weg). Weiterhin möglich: Bauplan in die Hotbar ziehen, Menü schließen, Ziffer drücken, bauen. | Bauen |
+| 616c95f | **Schaf**: läuft wieder gerade, die Beine werden nicht mehr breit gezogen (Modell vor dem Riggen gerade gedreht); Kopf schaut nach vorn. | Tiere |
+| 4b2ca86 | **Händlerstand**: der Händler sitzt hinter dem Tresen statt darin; Fass und Säcke neben dem Stand sind weg. | Händler |
+| 03f030b | **Gegner flüssiger**: alle Gegner-Modelle haben nur noch 6.000–10.000 statt bis zu 40.000 Dreiecke, damit es in der Nähe vieler Gegner nicht mehr ruckelt. Aussehen und Bewegungen bleiben gleich. | Gegner |
+| bfba2dc | **Lagerfeuer und alter Mann**: neues Lagerfeuer (Steinkreis mit Holzstapel) und neuer alter Mann, der auf einem Baumstumpf am Feuer sitzt. | Lager |
+| 9b51241 | **Wachturm**: neues Holzturm-Modell. Seine Leiter kann man hochklettern (davor stellen, vorwärts oder Springen drücken) und oben auf die Plattform steigen; die Brüstung hält einen oben. Die Glocke hängt an einem kleinen Galgen. | Bauen |
+| a155194 | **Leitern**: die Bau-Leiter und die Ork-Leitern sehen jetzt aus wie die Wachturmleiter. | Bauen, Gegner |
+| 48211d8 | **Armbrust**: Armbruststation (auf Mauern) und Armbrustturm haben das neue Armbrust-Modell. | Bauen |
