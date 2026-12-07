@@ -8,6 +8,9 @@ const UI_NEEDS := preload("res://assets/ui/needs.png")
 const UI_ORB := preload("res://assets/ui/orb.png")
 const UI_SLOT := preload("res://assets/ui/slot.png")
 const UI_SLOT_SEL := preload("res://assets/ui/slot_selected.png")
+const UI_BREAD := preload("res://assets/ui/bread.png")
+const UI_BASKET_IN := preload("res://assets/ui/basket_inner.png")
+const UI_S := 0.69   # Maßstab: Bildpixel der Vorlage (1681 breit) -> Bildschirm
 const INK := Color(0.2, 0.12, 0.06)   # Tinte auf dem Pergament
 const BRASS := Color(0.84, 0.66, 0.36)
 ## HUD: Fadenkreuz, Hotbar, Status, Aufträge, Interaktionshinweis,
@@ -85,19 +88,23 @@ func _ready() -> void:
 	var parch := TextureRect.new()
 	parch.texture = UI_PARCHMENT
 	parch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parch.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	parch.stretch_mode = TextureRect.STRETCH_SCALE
+	parch.position = Vector2(10, 4)
+	parch.size = Vector2(UI_PARCHMENT.get_size()) * UI_S
 	add_child(parch)
-	gold = _ink_label(19)
-	gold.position = Vector2(14, 2)
-	clock = _ink_label(16)
-	clock.position = Vector2(14, 27)
-	clock.add_theme_constant_override("line_spacing", 6)
+	gold = _ink_label(18)
+	gold.position = Vector2(28, 16)
+	clock = _ink_label(18)
+	clock.position = Vector2(28, 42)
+	clock.add_theme_constant_override("line_spacing", 18)
 
 	quest = _label("", 18)
 	_place(quest, Control.PRESET_TOP_RIGHT, -376, 12, -16, 400)
 	quest.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	compass = Control.new()
-	_place(compass, Control.PRESET_CENTER_TOP, -COMPASS_W / 2, 2, COMPASS_W / 2, 64)
+	_place(compass, Control.PRESET_CENTER_TOP, -COMPASS_W / 2, 8, COMPASS_W / 2, 80)
 	compass.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	compass.draw.connect(_draw_compass)
 	add_child(compass)
@@ -230,12 +237,12 @@ func _make_dialog() -> void:
 func _make_hotbar() -> void:
 	var box := HBoxContainer.new()
 	hotbar_box = box
-	box.add_theme_constant_override("separation", 4)
+	box.add_theme_constant_override("separation", 6)
 	add_child(box)
 	_place_hotbar_bottom()
 	for i in Game.HOTBAR_SIZE:
 		var slot := PanelContainer.new()
-		slot.custom_minimum_size = Vector2(72, 72)
+		slot.custom_minimum_size = Vector2(80, 80)
 		var idx: int = i
 		# Symbol statt Text: Nummer oben links, Anzahl unten rechts, Name als Tooltip
 		var inner := Control.new()
@@ -252,11 +259,11 @@ func _make_hotbar() -> void:
 		inner.add_child(icon)
 		var num := Label.new()
 		num.text = str(i + 1)
-		num.add_theme_font_size_override("font_size", 12)
-		num.add_theme_color_override("font_color", Color(0.92, 0.84, 0.66, 0.9))
+		num.add_theme_font_size_override("font_size", 14)
+		num.add_theme_color_override("font_color", Color(0.95, 0.9, 0.8))
 		num.add_theme_constant_override("outline_size", 3)
 		num.add_theme_color_override("font_outline_color", Color(0.08, 0.05, 0.03))
-		num.position = Vector2(-3, -6)
+		num.position = Vector2(-1, -6)
 		num.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		inner.add_child(num)
 		var cnt := Label.new()
@@ -282,8 +289,8 @@ func _make_hotbar() -> void:
 
 ## Hotbar am unteren Bildschirmrand.
 func _place_hotbar_bottom() -> void:
-	var w := Game.HOTBAR_SIZE * 76 - 4
-	_place(hotbar_box, Control.PRESET_CENTER_BOTTOM, -w / 2, -86, w / 2, -14)
+	var w := Game.HOTBAR_SIZE * 86 - 6
+	_place(hotbar_box, Control.PRESET_CENTER_BOTTOM, -w / 2, -112, w / 2, -32)
 
 
 ## Offenes Inventar: die Hotbar rutscht unten ins Inventarfenster (nichts liegt übereinander);
@@ -2615,7 +2622,7 @@ func _slot_style(sel: bool) -> StyleBoxTexture:
 		for t in [UI_SLOT, UI_SLOT_SEL]:
 			var sb := StyleBoxTexture.new()
 			sb.texture = t
-			sb.set_content_margin_all(8)
+			sb.set_content_margin_all(10)
 			_slot_boxes.append(sb)
 	return _slot_boxes[1 if sel else 0]
 
@@ -2693,53 +2700,56 @@ func _make_hurt_overlay() -> void:
 var needs: Control
 
 
-## Regal über der Lebenskugel: links der rote Trank (Hunger), rechts die Wasserflasche (Durst).
-## Der Füllstand wird über das Bild gemalt; wird es knapp, glüht es rot dahinter.
+## Regal über der Lebenskugel: links der Brotkorb (Hunger, die Brote sinken in den Korb),
+## rechts die Wasserflasche (Durst, sie leert sich). Wird es knapp, glüht es rot dahinter.
 func _make_needs() -> void:
 	needs = Control.new()
-	_place(needs, Control.PRESET_BOTTOM_LEFT, 10, -241, 166, -156)
+	_place(needs, Control.PRESET_BOTTOM_LEFT, 10, -301, 193, -185)
 	needs.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	needs.draw.connect(_draw_needs)
 	add_child(needs)
 
 
 func _draw_needs() -> void:
-	var potion := Vector2(47, 43)
-	var flask := Vector2(112, 48)
-	for pair in [[Game.hunger, potion], [Game.thirst, flask]]:
+	# gezeichnet wird in Pixeln des Bildes (needs.png), verkleinert auf UI_S
+	needs.draw_set_transform(Vector2.ZERO, 0.0, Vector2(UI_S, UI_S))
+	var basket := Vector2(88, 66)
+	var flask := Vector2(196, 97)
+	for pair in [[Game.hunger, basket, 62.0], [Game.thirst, flask, 52.0]]:
 		if pair[0] < 25.0:
 			var gl := 0.25 + 0.2 * sin(time * 6.0)
-			needs.draw_circle(pair[1], 30, Color(0.9, 0.15, 0.08, gl * 0.5))
-			needs.draw_circle(pair[1], 22, Color(1, 0.25, 0.1, gl * 0.6))
+			needs.draw_circle(pair[1], pair[2], Color(0.9, 0.15, 0.08, gl * 0.5))
+			needs.draw_circle(pair[1], pair[2] * 0.7, Color(1, 0.25, 0.1, gl * 0.6))
+	# Brote: liegen hinter dem Korbrand und sinken hinein, je hungriger man ist
+	var f := clampf(Game.hunger / 100.0, 0.0, 1.0)
+	var sink := (1.0 - f) * 66.0
+	needs.draw_texture(UI_BASKET_IN, Vector2.ZERO)
+	var h := 84.0 - sink   # unter y 100 ist der Korb zu Ende
+	if h > 0.5:
+		needs.draw_texture_rect_region(UI_BREAD, Rect2(0, 16 + sink, 264, h), Rect2(0, 16, 264, h))
 	needs.draw_texture(UI_NEEDS, Vector2.ZERO)
-	_need_glass(potion, 16.5, 52.0, Game.hunger, Color(0.62, 0.06, 0.05))
-	_need_glass(flask, 17.0, 99.0, Game.thirst, Color(0.18, 0.4, 0.85))
-	_need_number(Vector2(46, 66), Game.hunger)
-	_need_number(Vector2(112, 52), Game.thirst)
+	_need_glass(flask, 40.0, Game.thirst)
+	needs.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	_need_number(Vector2(75, 129) * UI_S, Game.hunger)
+	_need_number(Vector2(196, 104) * UI_S, Game.thirst)
 
 
-## Füllstand in einem runden Glas: oben dunkles leeres Glas, unten die Flüssigkeit (schwappt leicht).
-func _need_glass(c: Vector2, r: float, clip_y: float, val: float, liquid: Color) -> void:
+## Wasserflasche: über dem Wasserspiegel wird das Glas dunkel und leer (der Spiegel schwappt leicht).
+func _need_glass(c: Vector2, r: float, val: float) -> void:
+	if val >= 99.5:
+		return
 	var circle := PackedVector2Array()
-	for k in 32:
-		circle.append(c + Vector2.from_angle(TAU * k / 32.0) * r)
-	var bottom := minf(clip_y, c.y + r)
-	var level := lerpf(bottom, c.y - r, clampf(val / 100.0, 0.0, 1.0))
-	var wave := sin(time * 2.6) * 0.8
+	for k in 40:
+		circle.append(c + Vector2.from_angle(TAU * k / 40.0) * r)
+	var level := lerpf(c.y + r, c.y - r, clampf(val / 100.0, 0.0, 1.0))
+	var wave := sin(time * 2.6) * 1.2
 	var l := c.x - r - 2.0
 	var rr := c.x + r + 2.0
 	var above := PackedVector2Array([Vector2(l, c.y - r - 2), Vector2(rr, c.y - r - 2), Vector2(rr, level + wave), Vector2(l, level - wave)])
-	var below := PackedVector2Array([Vector2(l, level - wave), Vector2(rr, level + wave), Vector2(rr, bottom), Vector2(l, bottom)])
-	var col := liquid
-	if val < 25.0:
-		col = col.lerp(Color(1, 0.3, 0.2), 0.3 + 0.3 * sin(time * 7.0))
 	for poly in Geometry2D.intersect_polygons(circle, above):
 		if _area(poly) > 1.0:   # winzige Reste lassen sich nicht zeichnen
-			needs.draw_colored_polygon(poly, Color(0.1, 0.08, 0.08, 0.82))
-	for poly in Geometry2D.intersect_polygons(circle, below):
-		if _area(poly) > 1.0:
-			needs.draw_colored_polygon(poly, Color(col, 0.85))
-	needs.draw_arc(c, r * 0.68, PI * 1.1, PI * 1.45, 10, Color(1, 1, 1, 0.35), 2.5)   # Glanz
+			needs.draw_colored_polygon(poly, Color(0.06, 0.09, 0.14, 0.86))
+	needs.draw_arc(c, r * 0.7, PI * 1.1, PI * 1.45, 12, Color(1, 1, 1, 0.3), 4.0)   # Glanz
 
 
 func _area(poly: PackedVector2Array) -> float:
@@ -2753,24 +2763,24 @@ func _area(poly: PackedVector2Array) -> float:
 func _need_number(bottom_center: Vector2, val: float) -> void:
 	var font := UiStyle.body_font()
 	var txt := "%d %%" % ceili(val)
-	var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+	var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
 	var at := bottom_center + Vector2(-w / 2, 0)
-	needs.draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 4, Color(0.1, 0.05, 0.02, 0.95))
-	needs.draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 0.92, 0.76) if val >= 25.0 else Color(1, 0.55, 0.45))
+	needs.draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 4, Color(0.1, 0.05, 0.02, 0.95))
+	needs.draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1, 0.92, 0.76) if val >= 25.0 else Color(1, 0.55, 0.45))
 
 
 func _make_orb() -> void:
 	_make_needs()
 	orb = Control.new()
-	_place(orb, Control.PRESET_BOTTOM_LEFT, 10, -158, 160, -11)
+	_place(orb, Control.PRESET_BOTTOM_LEFT, 10, -196, 187, -19)
 	orb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	orb.draw.connect(_draw_orb)
 	add_child(orb)
 
 
 # ------------------------------------------------------------ Kompass
-const COMPASS_W := 574        # Breite des Kompass-Bilds
-const COMPASS_HALF := 247.0   # halbe Breite des Bereichs mit Buchstaben
+const COMPASS_W := 629        # Breite des Kompass-Bilds (912 Bildpixel * UI_S)
+const COMPASS_HALF := 272.0   # halbe Breite des Bereichs mit Buchstaben
 const COMPASS_SPAN := 170.0   # sichtbarer Bereich in Grad (±85°)
 var compass: Control
 
@@ -2787,8 +2797,8 @@ func _draw_compass() -> void:
 	var c := compass
 	var w := float(COMPASS_W)
 	var mid := w / 2.0
-	var y := 22.0
-	c.draw_texture(UI_COMPASS, Vector2.ZERO)
+	var y := 25.0   # Mitte des dunklen Bands
+	c.draw_texture_rect(UI_COMPASS, Rect2(0, 0, w, 58), false)
 	var fwd: Vector3 = -p.global_transform.basis.z
 	var heading := _bearing(fwd)
 	var px_per_deg := COMPASS_HALF * 2.0 / COMPASS_SPAN
@@ -2804,24 +2814,24 @@ func _draw_compass() -> void:
 		if names.has(deg):
 			var big: bool = deg % 90 == 0
 			var txt: String = names[deg]
-			var fs := 18 if big else 12
+			var fs := 20 if big else 14
 			var col := Color(0.88, 0.36, 0.26) if deg == 0 else Color(0.88, 0.78, 0.58)
 			col.a = fade
 			var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 			c.draw_string_outline(font, Vector2(x - tw / 2.0, y + fs * 0.35), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 3, Color(0, 0, 0, fade * 0.7))
 			c.draw_string(font, Vector2(x - tw / 2.0, y + fs * 0.35), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 		else:
-			c.draw_line(Vector2(x, 10), Vector2(x, 16), Color(0.85, 0.76, 0.58, 0.5 * fade), 1.5)
+			c.draw_line(Vector2(x, 14), Vector2(x, 21), Color(0.85, 0.8, 0.7, 0.55 * fade), 1.5)
 	# Lagerfeuer-Symbol: am Rand festhalten, wenn es hinter einem liegt
 	var to_camp: Vector3 = Vector3(0, 0, 0) - p.global_position
 	to_camp.y = 0
 	if to_camp.length() > 1.5:
 		var rel := clampf(wrapf(_bearing(to_camp) - heading, -180.0, 180.0), -COMPASS_SPAN / 2.0 + 4.0, COMPASS_SPAN / 2.0 - 4.0)
 		var x := mid + rel * px_per_deg
-		_hourglass(c, Vector2(x, 47))
+		_hourglass(c, Vector2(x, 62))
 		var dist := "%d m" % roundi(to_camp.length())
-		c.draw_string_outline(font, Vector2(x + 9, 53), dist, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.8))
-		c.draw_string(font, Vector2(x + 9, 53), dist, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.95, 0.86, 0.66))
+		c.draw_string_outline(font, Vector2(x + 9, 68), dist, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.8))
+		c.draw_string(font, Vector2(x + 9, 68), dist, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.95, 0.86, 0.66))
 	# Entdeckte, noch nicht bezwungene Dungeons: kleine Raute mit Entfernung (nur wenn sie im Blickfeld liegen)
 	var wd = get_parent()
 	if wd and "dungeons" in wd:
@@ -2839,26 +2849,26 @@ func _draw_compass() -> void:
 				continue
 			var xd := mid + rel_d * px_per_deg
 			var dcol := Color(0.8, 0.45, 1.0) if dg.kind == "temple" else Color(1.0, 0.62, 0.25)
-			var dc := Vector2(xd, 22)
+			var dc := Vector2(xd, y)
 			c.draw_colored_polygon(PackedVector2Array([dc + Vector2(0, -8), dc + Vector2(6, 0), dc + Vector2(0, 8), dc + Vector2(-6, 0)]), dcol)
 			c.draw_polyline(PackedVector2Array([dc + Vector2(0, -8), dc + Vector2(6, 0), dc + Vector2(0, 8), dc + Vector2(-6, 0), dc + Vector2(0, -8)]), Color(0.1, 0.06, 0.04), 1.5)
 			var dtxt := "%s %d m" % [dg.name, roundi(to_d.length())]
 			var dtw := font.get_string_size(dtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
-			c.draw_string_outline(font, Vector2(xd - dtw / 2.0, 52), dtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color(0, 0, 0, 0.8))
-			c.draw_string(font, Vector2(xd - dtw / 2.0, 52), dtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, dcol.lightened(0.3))
+			c.draw_string_outline(font, Vector2(xd - dtw / 2.0, 70), dtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color(0, 0, 0, 0.8))
+			c.draw_string(font, Vector2(xd - dtw / 2.0, 70), dtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, dcol.lightened(0.3))
 	# Wachturm-Warnung: rote Glocke in Richtung der nächsten Welle
 	if Game.wave_dir != Vector3.INF:
 		var to_w: Vector3 = Game.wave_dir - p.global_position
 		var rel_w := clampf(wrapf(_bearing(to_w) - heading, -180.0, 180.0), -COMPASS_SPAN / 2.0 + 4.0, COMPASS_SPAN / 2.0 - 4.0)
 		var xw := mid + rel_w * px_per_deg
 		var pulse := 0.6 + 0.4 * sin(time * 6.0)
-		var b := Vector2(xw, 22)
+		var b := Vector2(xw, y)
 		c.draw_colored_polygon(PackedVector2Array([b + Vector2(-7, 6), b + Vector2(-5, -4), b + Vector2(0, -8), b + Vector2(5, -4), b + Vector2(7, 6)]), Color(0.95, 0.2, 0.15, pulse))
 		c.draw_circle(b + Vector2(0, 8), 2.5, Color(0.95, 0.2, 0.15, pulse))
-		c.draw_string_outline(font, Vector2(xw - 20, 50), "Welle!", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.8))
-		c.draw_string(font, Vector2(xw - 20, 50), "Welle!", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 0.4, 0.3))
+		c.draw_string_outline(font, Vector2(xw - 20, 70), "Welle!", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.8))
+		c.draw_string(font, Vector2(xw - 20, 70), "Welle!", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 0.4, 0.3))
 	# Mittelmarke: kleines Messing-Dreieck oben
-	var tri := PackedVector2Array([Vector2(mid - 6, 0), Vector2(mid + 6, 0), Vector2(mid, 9)])
+	var tri := PackedVector2Array([Vector2(mid - 7, 0), Vector2(mid + 7, 0), Vector2(mid, 10)])
 	c.draw_colored_polygon(tri, BRASS)
 	tri.append(tri[0])
 	c.draw_polyline(tri, BRASS.darkened(0.6), 1.0)
@@ -2913,39 +2923,43 @@ func _on_player_hit(amount: float) -> void:
 
 ## Rote Lebenskugel, darum ein Ring für die Ausdauer.
 func _draw_orb() -> void:
-	var c := Vector2(74, 70)   # Mitte der Kugel im Bild
-	var r := 46.0              # rotes Glas
+	# gezeichnet wird in Pixeln des Bildes (orb.png), verkleinert auf UI_S
+	orb.draw_set_transform(Vector2.ZERO, 0.0, Vector2(UI_S, UI_S))
+	var c := Vector2(127.5, 128)   # Mitte der Kugel im Bild
+	var r := 76.0                  # rotes Glas
 	var hp := clampf(Game.player_hp / 100.0, 0.0, 1.0)
 	var st := clampf(Game.player_stamina / Game.STAMINA_MAX, 0.0, 1.0)
 	orb.draw_texture(UI_ORB, Vector2.ZERO)
-	# Ausdauer: der Runenring wird für den verbrauchten Teil dunkel
+	# Ausdauer: der blaue Runenring wird für den verbrauchten Teil dunkel
 	if st < 0.999:
 		var a0 := -PI / 2 + TAU * st
-		var dim := 0.82 if st > 0.25 else 0.6 + 0.2 * sin(time * 7.0)
-		orb.draw_arc(c, 61.5, a0, 3 * PI / 2, 72, Color(0.05, 0.03, 0.02, dim), 13)
+		var dim := 0.8 if st > 0.25 else 0.65 + 0.2 * sin(time * 7.0)
+		orb.draw_arc(c, 104.0, a0, 3 * PI / 2, 96, Color(0.04, 0.04, 0.06, dim), 24)
 	# Leben: über dem Blutspiegel ist das Glas dunkel
 	if hp < 0.999:
 		var circle := PackedVector2Array()
-		for k in 48:
-			circle.append(c + Vector2.from_angle(TAU * k / 48.0) * r)
+		for k in 64:
+			circle.append(c + Vector2.from_angle(TAU * k / 64.0) * r)
 		var level := c.y + r - 2.0 * r * hp
 		var top := PackedVector2Array()
 		top.append(Vector2(c.x - r - 2, c.y - r - 2))
 		top.append(Vector2(c.x + r + 2, c.y - r - 2))
-		for i in 13:   # wellige Oberfläche, von rechts nach links
-			var x := lerpf(r + 2, -r - 2, i / 12.0)
-			top.append(Vector2(c.x + x, level + sin(time * 3.0 + x * 0.12) * 1.2))
+		for i in 17:   # wellige Oberfläche, von rechts nach links
+			var x := lerpf(r + 2, -r - 2, i / 16.0)
+			top.append(Vector2(c.x + x, level + sin(time * 3.0 + x * 0.08) * 1.8))
 		for poly in Geometry2D.intersect_polygons(circle, top):
 			if _area(poly) > 1.0:
 				orb.draw_colored_polygon(poly, Color(0.07, 0.02, 0.02, 0.9))
 	if Game.player_hp < 30:
 		orb.draw_circle(c, r, Color(1, 0.2, 0.12, 0.12 + 0.12 * sin(time * 8.0)))
+	orb.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	# Zahl in der Mitte
 	var font := UiStyle.body_font()
 	var txt := str(ceili(Game.player_hp))
-	var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x
-	orb.draw_string_outline(font, c + Vector2(-w / 2, 10), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, 5, Color(0.2, 0.02, 0.02, 0.8))
-	orb.draw_string(font, c + Vector2(-w / 2, 10), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(0.98, 0.92, 0.82))
+	var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x
+	var at := c * UI_S + Vector2(-w / 2, 11)
+	orb.draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 32, 5, Color(0.2, 0.02, 0.02, 0.8))
+	orb.draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 32, Color(0.98, 0.94, 0.88))
 
 
 var cd_ring: Control
