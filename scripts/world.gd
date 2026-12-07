@@ -436,7 +436,7 @@ func _make_environment() -> void:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_blend_splits = true
 	sun.shadow_bias = 0.06
-	sun.shadow_normal_bias = 1.6
+	sun.shadow_normal_bias = 2.5   # weniger: Streifen auf Blättern bei tiefer Sonne
 	sun.shadow_blur = 1.4
 	RenderingServer.directional_shadow_atlas_set_size(4096, true)
 	add_child(sun)
@@ -454,11 +454,8 @@ func _update_daylight() -> void:
 	var elev := sin((hour - 6.0) / 12.0 * PI)      # >0 tagsüber, Höhepunkt 12 Uhr
 	var day := smoothstep(-0.12, 0.25, elev)         # 0 Nacht ... 1 Tag (weiche Dämmerung)
 	var dusk := clampf(1.0 - absf(elev) * 4.0, 0.0, 1.0)   # rötlich bei Sonnenauf/-untergang
-	# Die Sonne rückt nur in kleinen Sprüngen weiter: dreht sie sich jedes Bild ein Stückchen,
-	# wird der Schatten ständig neu gerastert und die Kanten flimmern. Flach steht sie nie (Streifen).
-	var sun_rot := Vector3(-maxf(elev, 0.2) * PI / 2.2, (hour - 12.0) / 12.0 * PI * 0.9 - 0.5, 0)
-	if sun.rotation.distance_to(sun_rot) > 0.012:
-		sun.rotation = sun_rot
+	# Die Sonne wandert jedes Bild ein kleines Stück weiter (flüssige Schatten). Flach steht sie nie (Streifen).
+	sun.rotation = Vector3(-maxf(elev, 0.2) * PI / 2.2, (hour - 12.0) / 12.0 * PI * 0.9 - 0.5, 0)
 	sun.light_energy = 1.1 * day
 	sun.visible = day > 0.01
 	sun.light_color = Color(1, 0.95, 0.85).lerp(Color(1, 0.55, 0.3), dusk)
