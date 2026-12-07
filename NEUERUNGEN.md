@@ -46,3 +46,16 @@ Die Kennung steht in der Liste vorne (z. B. `8c7d162`). Danach Godot neu starten
 | ba27fa6 | **Schafe und Hühner**: Schafe grasen (Beute: 2 Fleisch + 1 Fell), Hühner picken (1 Fleisch); beide fliehen vor dem Spieler. Deine Originaldateien bleiben unverändert und sind nicht im Commit. | Wiesen |
 | 3b8984d | **Lagerfeuer-Fehler behoben**: kurz nach dem Laden stand eine schwarze Scheibe über dem Feuer (noch nicht gestartete Rauchteilchen). Jetzt startet der Rauch schon aufgestiegen. | am Lagerfeuer |
 | 166fd31 | **Bessere Blockgrafik (PBR + Parallax)**: jede Blocktextur hat Höhe, Rauheit und Metall. Fugen und Risse liegen sichtbar tiefer, Erzbrocken stehen glänzend hervor, Licht und Himmel spiegeln sich je nach Pixel. Blockraster und Bauen bleiben gleich, die Bildrate auch (Test: ~35 FPS vorher wie nachher). Stärke einstellbar oben in shaders/block.gdshader (`depth`, `bump`). | alle Blöcke, am besten aus der Nähe |
+
+## Dritte Runde (Ritter, Bugs, neue Modelle)
+
+| Kennung | Was ist neu | Wo im Spiel |
+|---|---|---|
+| 1723f28 | **Pausemenü scrollbar**: nach Escape mit dem Mausrad zu allen Optionen, auch bei kleinem Fenster. | Escape |
+| 70f02ec | **Fallgrube entfernt**: kein Bauplan mehr; alte Spielstände laden ohne sie. | Baumenü |
+| 2fe1013 | **Bauplan in die Hotbar**: ein Klick auf einen Bauplan legt ihn sichtbar auf einen Hotbar-Platz und wählt ihn aus (nie mehr unsichtbar ausgerüstet). | Baumenü (F) |
+| 6a79212 | **Gegner schießen nicht mehr in ihre eigenen Zinnen**: Geschosse von Burggeschützen und Schützen fliegen die ersten 3 m durch eigene Blöcke. | gegnerische Burgen |
+| 9a194b6 | **Schwarzer Ritter ist ein Gegner-Boss** (1100 Leben, Lebensbalken oben): Burgherr der mittleren Burg und Anführer jeder 10. Welle („Ritterwelle“). Neu geriggt: die Beine laufen jetzt abwechselnd. Auch im Testmenü zum Herbeirufen. | Burgen, Welle 10, 20 … |
+| 7eefb92 | **Neue Figuren**: deine Krieger-Figur für alle Krieger, die neue Spielerfigur für Mitspieler (mit Farbmütze), der Junge sitzt im Schneidersitz am Lagerfeuer. | Arbeiter, Mehrspieler, Lager |
+| be0153f | **Kanone und Katapult aus deinen Modellen**: das Kanonenrohr kippt beim Zielen und ruckt beim Schuss zurück, der Wurfarm des Katapults schwingt beim Wurf hoch. Gilt auch für die Geschütze der feindlichen Burgen. Werkzeug: tools/props_rig.py | Bauen, Burgen |
+| d088e33 | **Neuer Marktstand** beim Sklavenhändler (dein Modell mit Schild „Arbeiter zu verkaufen“). | Händler am Lager |
