@@ -947,7 +947,7 @@ func save_data() -> Dictionary:
 		if not s.is_in_group("structures") or s.hp <= 0 or s.cells.is_empty():
 			continue
 		var e := {"id": s.id, "cell": s.cells[0], "hp": s.hp, "level": s.level}
-		e.rot = s.get_meta("axis", 0) + (2 if s.get_meta("inner", 1) < 0 else 0) if s.id == "palisade" else posmod(roundi(s.rotation.y / (PI / 2)), 4)
+		e.rot = s.get_meta("axis", 0) + (2 if s.get_meta("axis", 0) >= 2 else 0) + (2 if s.get_meta("inner", 1) < 0 else 0) if s.id == "palisade" else posmod(roundi(s.rotation.y / (PI / 2)), 4)
 		if s.inv:
 			e.slots = s.inv.slots.duplicate(true)
 		if s.has_meta("water"):
@@ -5365,8 +5365,9 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 			s.rotation.y = PI / 2
 	if id == "palisade":
 		# Palisaden werden in Weltrichtung aus "Armen" gebaut (gerade, Ecke, T)
-		s.set_meta("axis", 1 if is_equal_approx(absf(sin(s.rotation.y)), 1.0) else 0)
-		s.set_meta("inner", -1 if rot >= 2 else 1)   # Drehung 2/3: Querlatten (Innenseite) auf der anderen Seite
+		# Achse 0/1 gerade (x/z), 2/3 schräg (+x+z / +x-z); Drehung 4–7 = schräg
+		s.set_meta("axis", 2 + rot % 2 if rot >= 4 else (1 if is_equal_approx(absf(sin(s.rotation.y)), 1.0) else 0))
+		s.set_meta("inner", -1 if (rot >= 6 or (rot >= 2 and rot < 4)) else 1)   # Drehung 2/3: Querlatten (Innenseite) auf der anderen Seite
 		s.rotation.y = 0
 	if id in ["spikes", "pit_trap"]:
 		var area := Area3D.new()
@@ -5591,6 +5592,7 @@ func _collect_parts(n: Node, xf: Transform3D, out: Array) -> void:
 
 # ---------------------------------------------------------------- Palisaden-Ecken
 const PAL_DIRS: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
+const PAL_DIAG: Array[Vector3i] = [Vector3i(1, 0, 1), Vector3i(-1, 0, -1), Vector3i(1, 0, -1), Vector3i(-1, 0, 1)]
 
 
 ## Palisade, deren Reihe in Richtung d verläuft (also auf die Nachbarzelle zeigt)?
@@ -5598,12 +5600,17 @@ func _pal_along(cell: Vector3i, d: Vector3i) -> bool:
 	var n = structures.get(cell)
 	if n == null or not is_instance_valid(n) or n.id != "palisade" or n.cells[0] != cell:
 		return false
-	var axis: int = n.get_meta("axis", 0)
-	return (axis == 0 and d.x != 0) or (axis == 1 and d.z != 0)
+	return d in _pal_axis(n.get_meta("axis", 0))
+
+
+## Die zwei Richtungen, in die eine Palisade mit dieser Achse verläuft.
+func _pal_axis(axis: int) -> Array:
+	var v: Vector3i = [Vector3i(1, 0, 0), Vector3i(0, 0, 1), Vector3i(1, 0, 1), Vector3i(1, 0, -1)][axis]
+	return [v, -v]
 
 
 func _refresh_palisades(cell: Vector3i) -> void:
-	for d in [Vector3i.ZERO] + PAL_DIRS:
+	for d in [Vector3i.ZERO] + PAL_DIRS + PAL_DIAG:
 		var n = structures.get(cell + d)
 		if n and is_instance_valid(n) and n.id == "palisade" and n.cells[0] == cell + d:
 			_rebuild_palisade(n)
@@ -5613,16 +5620,17 @@ func _refresh_palisades(cell: Vector3i) -> void:
 ## quer stehende Palisade an diese stößt.
 func _rebuild_palisade(s: Node) -> void:
 	var c: Vector3i = s.cells[0]
-	var ax := Vector3i(1, 0, 0) if s.get_meta("axis", 0) == 0 else Vector3i(0, 0, 1)
-	var perp := Vector3i(0, 0, 1) if ax.x != 0 else Vector3i(1, 0, 0)
+	var axis: int = s.get_meta("axis", 0)
+	var own_dirs := _pal_axis(axis)
+	var ax: Vector3i = own_dirs[0]
 	var own := []
-	for d in [ax, -ax]:
-		if _pal_along(c + d, d):
-			own.append(d)
 	var side := []
-	for d in [perp, -perp]:
+	for d in PAL_DIRS + PAL_DIAG:
 		if _pal_along(c + d, d):
-			side.append(d)
+			if d in own_dirs:
+				own.append(d)
+			else:
+				side.append(d)
 	var arms := []
 	if side.is_empty():
 		arms = [ax, -ax]   # gerade
@@ -5641,33 +5649,49 @@ func _rebuild_palisade(s: Node) -> void:
 	var k := clampf(s.hp / s.max_hp, 0.35, 1.0)
 	var posts := [Vector3.ZERO]
 	for d in arms:
-		posts.append(Vector3(d) * 0.33)
+		if d.x != 0 and d.z != 0:
+			posts.append(Vector3(d) * 0.25)   # schräg: bis in die Zellecke, wo der Nachbar anschließt
+			posts.append(Vector3(d) * 0.5)
+		else:
+			posts.append(Vector3(d) * 0.33)
 	for p in posts:
 		s.add_child(_part_cyl(0.16, 0.16, 1.75, col, p + Vector3(0, 0.875, 0)))
 		s.add_child(_part_cyl(0.0, 0.16, 0.3, col.lightened(0.15), p + Vector3(0, 1.9, 0)))
 	# Querlatten auf der Innenseite (bei Ecken zur Ecke hin, sonst die gewählte Seite)
-	var inner := Vector3(perp) * float(s.get_meta("inner", 1))
+	var perp := Vector3(-ax.z, 0, ax.x).normalized() if axis >= 2 else Vector3(absi(ax.z), 0, absi(ax.x))
+	var inner := perp * float(s.get_meta("inner", 1))
 	if not side.is_empty():
-		inner = Vector3(side[0])
+		inner = Vector3(side[0]).normalized()
 	for d in arms:
 		var dv := Vector3(d)
+		var dn := dv.normalized()
 		var off := inner * 0.17
-		if d.x * inner.x + d.z * inner.z != 0:   # Arm zeigt selbst nach innen: Latte daneben
-			off = Vector3(arms[0] if arms[0] != d else arms[1]) * 0.17
-		var size := Vector3(absf(dv.x) * 0.5 + 0.12 * absf(dv.z), 0.12, absf(dv.z) * 0.5 + 0.12 * absf(dv.x))
+		if absf(dn.dot(inner)) > 0.5:   # Arm zeigt selbst nach innen: Latte daneben
+			off = Vector3(arms[0] if arms[0] != d else arms[1]).normalized() * 0.17
+		var ln := dv.length() * 0.5
 		for y in [1.2, 0.5]:
-			s.add_child(_part_box(size, col.darkened(0.3), dv * 0.25 + off + Vector3(0, y, 0)))
+			var rail := _part_box(Vector3(ln, 0.12, 0.12), col.darkened(0.3), dv * 0.25 + off + Vector3(0, y, 0))
+			rail.rotation.y = atan2(-dn.z, dn.x)
+			s.add_child(rail)
 	for ch in s.get_children():
 		if ch is MeshInstance3D and ch.material_override is StandardMaterial3D:
 			var base: Color = ch.get_meta("base", ch.material_override.albedo_color)
 			ch.material_override.albedo_color = Color(base.r * k, base.g * k, base.b * k)
-	# Hitbox: Mitte plus ein Kasten je Arm
-	for d in [Vector3i.ZERO] + arms:
+	# Hitbox: Mitte plus ein Kasten je Arm (schräge Arme gedreht bis in die Zellecke)
+	var cs0 := CollisionShape3D.new()
+	var box0 := BoxShape3D.new()
+	box0.size = Vector3(0.5, 2, 0.5)
+	cs0.shape = box0
+	cs0.position = Vector3(0, 1, 0)
+	s.add_child(cs0)
+	for d in arms:
+		var dv := Vector3(d)
 		var cs := CollisionShape3D.new()
 		var box := BoxShape3D.new()
-		box.size = Vector3(0.5, 2, 0.5)
+		box.size = Vector3(dv.length() * 0.5, 2, 0.5)
 		cs.shape = box
-		cs.position = Vector3(d) * 0.25 + Vector3(0, 1, 0)
+		cs.position = dv * 0.25 + Vector3(0, 1, 0)
+		cs.rotation.y = atan2(-dv.z, dv.x)
 		s.add_child(cs)
 	merge_parts(s)
 

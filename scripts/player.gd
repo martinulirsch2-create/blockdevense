@@ -687,24 +687,51 @@ func _place() -> void:
 	Sfx.play("place", ghost.global_position, -4.0)
 
 
-## Zellen der Mauerreihe vom Anfang bis zur Zielzelle (gerade entlang x oder z, folgt dem Gelände).
+## Richtung der gezogenen Reihe, auf 8 Richtungen gerastet (gerade oder schräg).
+func _line_dir() -> Vector3i:
+	var dx := ghost_cell.x - line_start.x
+	var dz := ghost_cell.z - line_start.z
+	var ax := absi(dx)
+	var az := absi(dz)
+	if mini(ax, az) * 5 >= maxi(ax, az) * 2 and mini(ax, az) > 0:   # über ~22°: schräg
+		return Vector3i(signi(dx), 0, signi(dz))
+	return Vector3i(signi(dx), 0, 0) if ax >= az else Vector3i(0, 0, signi(dz))
+
+
+## Zellen der Mauerreihe vom Anfang bis zur Zielzelle (gerade oder schräg, folgt dem Gelände).
+## Schräge Palisaden stehen Zelle an Zelle diagonal; schräge Stein-/Wehrmauern als
+## geschlossene Treppe, damit Mauer und Wehrgang durchgehend bleiben.
 func _line_cells() -> Array:
 	var a := line_start
-	var b := ghost_cell
+	var d := _line_dir()
 	var off: int = a.y - world.h_at(a.x, a.z)
+	var steps: Array[Vector2i] = []
+	if d.x != 0 and d.z != 0:
+		var n := (absi(ghost_cell.x - a.x) + absi(ghost_cell.z - a.z)) / 2
+		for i in n + 1:
+			steps.append(Vector2i(i * d.x, i * d.z))
+			if ghost_id != "palisade" and i < n:
+				steps.append(Vector2i((i + 1) * d.x, i * d.z))
+	else:
+		var n := absi(ghost_cell.x - a.x) if d.x != 0 else absi(ghost_cell.z - a.z)
+		for i in n + 1:
+			steps.append(Vector2i(i * d.x, i * d.z))
 	var cells := []
-	var along_x := absi(b.x - a.x) >= absi(b.z - a.z)
-	var n := mini(absi(b.x - a.x) if along_x else absi(b.z - a.z), LINE_MAX - 1)
-	var step := signi(b.x - a.x) if along_x else signi(b.z - a.z)
-	for i in n + 1:
-		var x := a.x + (i * step if along_x else 0)
-		var z := a.z + (0 if along_x else i * step)
+	for st in steps.slice(0, LINE_MAX):
+		var x: int = a.x + st.x
+		var z: int = a.z + st.y
 		cells.append(Vector3i(x, int(world.h_at(x, z)) + off, z))
 	return cells
 
 
+## Drehung je Zelle: 0/1 gerade (x/z), Palisaden schräg 4/5 (+x+z / +x-z); +2 = Innenseite gewechselt.
 func _line_rot() -> int:
-	return (0 if absi(ghost_cell.x - line_start.x) >= absi(ghost_cell.z - line_start.z) else 1) + (2 if line_flip else 0)
+	var d := _line_dir()
+	if d.x != 0 and d.z != 0:
+		if ghost_id == "palisade":
+			return 4 + (0 if d.x == d.z else 1) + (2 if line_flip else 0)
+		return 0
+	return (0 if d.x != 0 else 1) + (2 if line_flip else 0)
 
 
 func _place_line() -> void:
@@ -758,7 +785,9 @@ func _update_line_ghosts() -> void:
 			continue
 		var c: Vector3i = cells[i]
 		g.position = Vector3(c) + Vector3(0.5, 0, 0.5)
-		g.rotation.y = _line_rot() * PI / 2
+		var r := _line_rot()
+		g.rotation.y = r * PI / 2 if r < 4 else (-PI / 4 if r % 2 == 0 else PI / 4)
+		g.scale.x = 1.0 if r < 4 else 1.414
 		var ok: bool = world.can_place(ghost_id, c, global_position)
 		if ok:
 			for k in cost:
