@@ -28,6 +28,7 @@ const AnimUtil := preload("res://scripts/anim_util.gd")
 const RABBIT_SCALE := 1.6
 const NECK_TURN := deg_to_rad(-30.0)    # Reh: Hals zurückdrehen
 const HEAD_TURN := deg_to_rad(-20.0)   # Reh: Kopf zusätzlich zurückdrehen
+const SHEEP_HEAD_TURN := deg_to_rad(45.0)   # Schaf: Kopf schaut im Modell zur Seite
 const MODELS := {"deer": "res://assets/models/deer.glb", "rabbit": "res://assets/models/hare.glb",
 	"sheep": "res://assets/models/sheep.glb", "chicken": "res://assets/models/chicken.glb"}
 const BOXES := {"deer": Vector3(0.45, 1.4, 1.0), "rabbit": Vector3(0.22, 0.4, 0.45) * RABBIT_SCALE,
@@ -48,11 +49,11 @@ func _ready() -> void:
 	body = load(MODELS[kind]).instantiate()   # Modell schaut nach +Z, wie die Gegner
 	add_child(body)
 	anim = AnimUtil.setup(body, "" if kind == "rabbit" else "animal")   # neu berechnete Gangarten
-	if kind == "deer":   # Kopf und Hals sind im Modell zur Seite gedreht: geradestellen
+	if kind in ["deer", "sheep"]:   # Kopf (und Hals) sind im Modell zur Seite gedreht: geradestellen
 		var sk: Skeleton3D = body.find_children("*", "Skeleton3D", true, false)[0]
 		var fix := SkeletonModifier3D.new()
 		fix.set_script(preload("res://scripts/head_fix.gd"))
-		fix.turns = {"neck": NECK_TURN, "head": HEAD_TURN}
+		fix.turns = {"neck": NECK_TURN, "head": HEAD_TURN} if kind == "deer" else {"head": SHEEP_HEAD_TURN}
 		sk.add_child(fix)
 	elif kind == "rabbit":
 		body.scale = Vector3.ONE * RABBIT_SCALE

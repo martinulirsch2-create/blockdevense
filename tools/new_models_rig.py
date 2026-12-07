@@ -65,10 +65,11 @@ NPCS = {   # nur Hüfte, Brust, Kopf: Händler stehen oder sitzen an ihrem Stand
                      cx=300, pelvis=(300, 430), chest=(300, 300), neck=(300, 185), top=(300, 28)),
 }
 ANIMALS = {
-    "sheep": dict(src="schaf.glb", out="sheep.glb", s=1.05, verts=5000,
-                  spec=dict(rump=(515, 265), mid=(400, 255), withers=(240, 225), neck=(175, 150), snout=(40, 185),
-                            fl=((305, 380), (308, 470), (298, 562)), hl=((500, 380), (505, 470), (505, 562))),
-                  belly=395, neckpx=180),
+    # rot: das Rohmodell steht in der Draufsicht 37,6° schräg -> erst geradedrehen (sonst läuft es schief)
+    "sheep": dict(src="schaf.glb", out="sheep.glb", s=1.05, verts=5000, rot=math.radians(-37.6),
+                  spec=dict(rump=(540, 262), mid=(400, 258), withers=(240, 228), neck=(155, 172), snout=(45, 175),
+                            fl=((282, 372), (278, 465), (270, 560)), hl=((520, 372), (515, 468), (505, 560))),
+                  belly=392, neckpx=165),
     "chicken": dict(src="huhn.glb", out="chicken.glb", s=0.5, verts=12000, rot=-math.pi / 2),
 }
 
@@ -210,7 +211,7 @@ def build_sheep():
     c = ANIMALS["sheep"]
     clear("sheep")
     src = import_src(c["src"], "sheep", False)
-    rig, ob = build_quad(src.name, "sheep", c["s"], c["verts"], quad_spec(c["spec"]), c["belly"], c["neckpx"])
+    rig, ob = build_quad(src.name, "sheep", c["s"], c["verts"], quad_spec(c["spec"]), c["belly"], c["neckpx"], c["rot"])
     animal_extras(rig, 18, 25, "neck")
     return rig, ob
 
