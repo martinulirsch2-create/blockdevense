@@ -81,3 +81,7 @@ Die Kennung steht in der Liste vorne (z. B. `8c7d162`). Danach Godot neu starten
 | c2528a3 | **HUD wie im Bild**: Pergament oben links (Gold, Tag, Lager), Kompassleiste mit Sanduhr zum Lager, Trank (Hunger) und Wasserflasche (Durst) auf dem Regal mit echtem Füllstand, Lebenskugel mit Runenring (Ring wird dunkel, wenn die Ausdauer sinkt), Hotbar-Felder aus Eisen. Alles aus dem Bild des Spielers ausgeschnitten. | überall |
 | 9bbab0e | **Ladebildschirm**: die Schriftrolle mit Karte erscheint beim Starten, Laden und Beitreten, auf den ganzen Bildschirm gestreckt; der goldene Balken füllt sich, danach blendet sie aus. | Start, Laden |
 | 7037222 | **HUD aus dem sauberen Bild**: neues Pergament, Kompassleiste, Brotkorb (die Brote sinken in den Korb, wenn der Hunger steigt), blaue Wasserflasche (leert sich mit dem Durst), Lebenskugel mit blauem Runenring für die Ausdauer und größere Hotbar-Felder. | überall |
+| 3843ba5 | **Krieger**: schlafen nicht mehr (auch tagsüber wach) und halten ein ausgerüstetes Schwert jetzt in der rechten Hand (dasselbe Schwert-Modell wie der Spieler); beim Hieb schwingt es. | Arbeiter |
+| 389816c | **HUD kleiner**: Lebens-/Ausdauerkugel und der Zettel oben links sind etwa ein Viertel kleiner. | überall |
+| c53e3b2 | **Lagerfeuer realistischer**: echte Flammenzungen statt eckiger Pixel-Flammen; Funken und Rauch sind weich statt pixelig. | Lager |
+| c28046d | **Kanonenschuss**: keine Pixel-Funken mehr, nur noch (weicher) Rauch. | Verteidigung |
