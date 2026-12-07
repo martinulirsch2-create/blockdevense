@@ -1225,11 +1225,11 @@ func _plan_ruins() -> void:
 		"loot": {"gold": 300, "iron": 30, "copper_bar": 12}, "supply": {"wood": 50, "stone": 50, "arrow": 40, "cooked_meat": 10, "fire_arrow": 20}})
 	# Feindlager: je weiter draußen, desto mehr und stärkere Gegner
 	var camp_plan := [
-		{"ring": Vector2(60.0, 90.0), "blueprint": "archer_tower", "loot": {"wood": 20, "arrow": 15, "gold": 25, "cooked_meat": 4},
+		{"ring": Vector2(60.0, 90.0), "blueprint": "watchtower", "loot": {"wood": 20, "arrow": 15, "gold": 25, "cooked_meat": 4},
 			"guards": ["orc", "orc", "orc", "orc_archer", "wolf", "wolf", "rat", "rat"]},
-		{"ring": Vector2(85.0, 125.0), "blueprint": "iron_axe", "loot": {"iron": 6, "wood": 20, "gold": 35, "ring_stamina": 1},
+		{"ring": Vector2(85.0, 125.0), "blueprint": "ballista", "loot": {"iron": 6, "wood": 20, "gold": 35, "ring_stamina": 1},
 			"guards": ["orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "cultist"]},
-		{"ring": Vector2(115.0, 155.0), "blueprint": "iron_pickaxe", "loot": {"iron": 8, "stone": 20, "gold": 45},
+		{"ring": Vector2(115.0, 155.0), "blueprint": "iron_sword", "loot": {"iron": 8, "stone": 20, "gold": 45},
 			"guards": ["orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "dwarf", "cultist", "troll"]},
 		{"ring": Vector2(140.0, 175.0), "blueprint": "fire_arrows", "loot": {"pitch": 4, "fire_arrow": 10, "iron": 8, "gold": 60, "ring_swift": 1},
 			"guards": ["orc", "orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "orc_archer", "wolf", "wolf", "wolf", "cultist", "troll", "troll"]},
@@ -5862,8 +5862,8 @@ func _update_waves(delta: float) -> void:
 ## Die ersten fünf Wellen sind fest geplant (steigen spürbar an), die fünfte ist der
 ## Häuptling mit großem Heer. Danach wächst die Welle nach Formel weiter.
 const WAVE_PLAN := [
-	{"orc": 5, "rat": 2, "orc_archer": 1},
-	{"orc": 5, "rat": 2, "wolf": 4, "skeleton": 2, "orc_archer": 2, "cultist": 1, "ladder": 1},
+	{"orc": 4, "rat": 2},
+	{"orc": 5, "rat": 2, "wolf": 3, "skeleton": 2, "orc_archer": 2, "cultist": 1, "ladder": 1},
 	{"orc": 6, "dwarf": 2, "skeleton": 3, "spider": 2, "orc_archer": 2, "cultist": 2, "wolf": 3, "ram": 1, "ladder": 2},
 	{"orc": 7, "dwarf": 3, "skeleton": 3, "spider": 2, "orc_archer": 3, "cultist": 2, "wolf": 4, "wraith": 2, "troll": 1, "ram": 1, "ladder": 2},
 	{"orc": 10, "dwarf": 4, "skeleton": 4, "spider": 3, "orc_archer": 4, "cultist": 3, "wolf": 6, "wraith": 2, "troll": 2, "ram": 2, "ladder": 3, "chief": 1},
@@ -5878,7 +5878,8 @@ func _wave_kinds(n: int) -> Array:
 	var kinds := _wave_kinds_base(n)
 	var foot := kinds.filter(func(k): return k not in ["chief", "ram", "ladder"])
 	# Spielregel Gegneranzahl: das Fußvolk wächst oder schrumpft (Häuptling, Rammböcke, Leiterträger bleiben)
-	var want := roundi(foot.size() * 1.4 * Game.rule("count"))
+	var grow := 1.0 if n <= 1 else (1.2 if n == 2 else 1.4)   # die ersten Wellen sind gnädiger
+	var want := roundi(foot.size() * grow * Game.rule("count"))
 	var extra := want - foot.size()
 	if extra >= 0:
 		for i in extra:
@@ -5928,8 +5929,12 @@ func _wave_kinds_base(n: int) -> Array:
 	return kinds
 
 
-## Wellengegner sind zäher als normal: +25 % Leben, ab Welle 4 je Welle noch +10 %.
+## Wellengegner sind zäher als normal: Welle 1 normal, Welle 2 +10 %, dann +25 %, ab Welle 4 je Welle noch +10 %.
 func wave_hp_mult(n: int) -> float:
+	if n <= 1:
+		return 1.0
+	if n == 2:
+		return 1.1
 	return 1.25 + 0.1 * maxi(0, n - 3)
 
 

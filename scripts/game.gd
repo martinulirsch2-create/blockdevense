@@ -661,6 +661,8 @@ func load_state(d: Dictionary) -> void:
 	opened_chests = d.get("chests", []).duplicate()
 	achievements = d.get("achievements", []).duplicate()
 	blueprints.assign(d.get("blueprints", []))
+	for bp in blueprints.duplicate():   # ältere Spielstände: fehlende Extras nachreichen
+		_add_extras(bp)
 	hotbar.assign(d.get("hotbar", []))
 	hotbar.resize(HOTBAR_SIZE)
 	for i in HOTBAR_SIZE:
@@ -847,7 +849,7 @@ func slot_name(id: String) -> String:
 const BLUEPRINT_EXTRAS := {
 	"workbench": ["sticks", "pebbles", "shovel", "dirt_block", "hoe", "fur_vest", "fur_boots", "water_barrel", "bucket"],
 	"armor": ["iron_helmet", "iron_legs", "iron_boots"],
-	"palisade": ["gate", "archer_tower", "watchtower"],
+	"palisade": ["gate", "archer_tower"],
 	"spikes": ["pit_trap"],
 	"pitch_nose": ["pitch_bucket"],
 	"stone_block": ["stone_wall", "rampart", "ladder"],
@@ -863,12 +865,18 @@ func unlock_blueprint(id: String) -> bool:
 	if id != "" and id not in blueprints:
 		blueprints.append(id)
 		Net.send("bp", [id])   # Mehrspieler: Baupläne gehören allen
-		for extra in BLUEPRINT_EXTRAS.get(id, []):   # z. B. Werkbank bringt die Grundrezepte gleich mit
-			if extra not in blueprints:
-				blueprints.append(extra)
+		_add_extras(id)
 		inventory_changed.emit()
 		return true
 	return false
+
+
+## Mitgelieferte Baupläne, auch die der Extras (Palisade → Bogenturm → Pfeile, Munitionskiste).
+func _add_extras(id: String) -> void:
+	for extra in BLUEPRINT_EXTRAS.get(id, []):   # z. B. Werkbank bringt die Grundrezepte gleich mit
+		if extra not in blueprints:
+			blueprints.append(extra)
+			_add_extras(extra)
 
 
 ## Name des Bauplans samt der Pläne, die man dazubekommt ("Holzpalisade + Holztor").
