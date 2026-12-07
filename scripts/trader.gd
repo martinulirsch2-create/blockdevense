@@ -18,7 +18,7 @@ func _ready() -> void:
 	add_child(_box(Vector3(1.8, 0.9, 0.6), wood, Vector3(0, 0.45, 0.5)))   # Tresen
 	for i in 3:   # Kisten mit Waren
 		add_child(_box(Vector3(0.45, 0.4, 0.45), wood.darkened(0.1 * i), Vector3(-1.4 + i * 0.05, 0.2 + i * 0.4, -0.3)))
-	var figure: Node3D = load("res://assets/models/old_man.glb").instantiate()
+	var figure: Node3D = load("res://assets/models/trader.glb").instantiate()
 	figure.position = Vector3(0, 0, -0.2)
 	add_child(figure)
 	AnimUtil.setup(figure)

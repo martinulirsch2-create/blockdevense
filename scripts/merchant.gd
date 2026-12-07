@@ -83,34 +83,14 @@ func _ready() -> void:
 	lantern.omni_range = 5.0
 	lantern.position = Vector3(1.1, 1.75, 0.75)
 	add_child(lantern)
-	# Der Händler: Figur mit breitkrempigem Hut, Umhang und Geldbeutel
+	# Der Händler: sitzt mit Hut, Umhang und Tasche auf einem hohen Hocker hinter der Theke
+	add_child(_cyl(0.2, 0.22, 0.75, WOOD.darkened(0.15), Vector3(0, 0.375, -0.3)))   # Hocker
 	var figure := Node3D.new()
-	figure.position = Vector3(0, 0, -0.1)
+	figure.position = Vector3(0, 0.28, -0.12)
 	add_child(figure)
-	var model: Node3D = load("res://assets/models/old_man.glb").instantiate()
-	model.scale = Vector3.ONE * 1.05
+	var model: Node3D = load("res://assets/models/black_market.glb").instantiate()
 	figure.add_child(model)
 	AnimUtil.setup(model)
-	# Hut am Kopfknochen, damit er der Animation folgt
-	var hat := Color(0.25, 0.12, 0.3)
-	var hat_root: Node3D = figure
-	var skel: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0] if not model.find_children("*", "Skeleton3D", true, false).is_empty() else null
-	var hat_off := Vector3(0, 1.8, 0)
-	if skel and skel.find_bone("head") >= 0:
-		var ba := BoneAttachment3D.new()
-		ba.bone_name = "head"
-		skel.add_child(ba)
-		hat_root = ba
-		hat_off = Vector3(0, 0.2, 0.01)
-	var brim := _cyl(0.42, 0.42, 0.04, hat, hat_off)
-	hat_root.add_child(brim)
-	hat_root.add_child(_cyl(0.17, 0.2, 0.22, hat, hat_off + Vector3(0, 0.12, 0)))
-	hat_root.add_child(_cyl(0.205, 0.205, 0.05, Color(0.8, 0.65, 0.2), hat_off + Vector3(0, 0.04, 0)))
-	var feather := _box(Vector3(0.03, 0.32, 0.06), Color(0.2, 0.55, 0.35), hat_off + Vector3(0.17, 0.2, 0.05))
-	feather.rotation.z = -0.5
-	hat_root.add_child(feather)
-	figure.add_child(_box(Vector3(0.5, 0.8, 0.05), Color(0.5, 0.1, 0.12), Vector3(0, 0.95, -0.22)))   # Umhang
-	figure.add_child(_sphere(0.08, Color(0.8, 0.65, 0.2), Vector3(0.22, 0.9, 0.12)))                 # Geldbeutel
 	var label := Label3D.new()
 	label.text = "Sklavenhändler
 Knechte · Mägde · Baupläne"
