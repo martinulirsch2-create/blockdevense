@@ -159,6 +159,7 @@ enum Tex { PLAIN, GRASS_TOP, GRASS_SIDE, DIRT, STONE, LEAVES, BARK, IRON_ORE, CA
 const TILES := 20
 const TILE_PX := 16
 var block_mat: ShaderMaterial
+var tree_mat: ShaderMaterial   # wie block_mat, aber die Krone schwankt im Wind
 # Wolken: blockige Haufen hoch oben, ziehen langsam vorbei
 const CLOUD_H := 46.0
 const CLOUD_CELL := 4.0
@@ -2749,7 +2750,10 @@ func spawn_tree(x: int, z: int) -> StaticBody3D:
 				if lx == 0 and lz == 0 and ly < th:
 					continue
 				_cube(st, Vector3(lx - 0.5, ly, lz - 0.5), _grey(x + lx, ly, z + lz), 1.0, Tex.LEAVES)
-	return _make_harvestable(st, _block_material(), Vector3(x + 0.5, h, z + 0.5), Vector3(1, th, 1), "wood", 8, 3)   # 8 Schläge, insgesamt 6 Holz
+	if tree_mat == null:
+		tree_mat = _block_material().duplicate()
+		tree_mat.set_shader_parameter("sway", 1.0)
+	return _make_harvestable(st, tree_mat, Vector3(x + 0.5, h, z + 0.5), Vector3(1, th, 1), "wood", 8, 3)   # 8 Schläge, insgesamt 6 Holz
 
 
 # ---------------------------------------------------------------- Äcker & Setzlinge

@@ -13,6 +13,18 @@ uniform float depth = 0.035;       // wie tief die dunkelsten Stellen gehen (in 
 uniform float bump = 1.0;          // Stärke der Normalen aus der Höhe
 uniform float pom_far = 16.0;      // ab hier (Meter) kein Parallax mehr, nur noch Normalen
 uniform float texel = 16.0;        // Pixel je Kachel
+uniform float sway = 0.0;          // Bäume: Krone schwankt im Wind (0 = steht still)
+
+// Gleiche Lage -> gleiche Verschiebung: benachbarte Würfel bleiben lückenlos zusammen.
+void vertex() {
+	if (sway > 0.0) {
+		vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+		float k = sway * smoothstep(2.0, 6.5, VERTEX.y);
+		float t = TIME * 1.3 + MODEL_MATRIX[3].x * 0.37 + MODEL_MATRIX[3].z * 0.23;
+		VERTEX.x += k * (0.07 * sin(t) + 0.025 * sin(t * 2.7 + wp.y * 1.3 + wp.z));
+		VERTEX.z += k * (0.05 * sin(t * 0.8 + 1.7) + 0.02 * sin(t * 3.1 + wp.x));
+	}
+}
 
 vec2 to_atlas(vec2 luv, float tile) {
 	vec2 c = clamp(luv, vec2(0.001), vec2(0.999));
