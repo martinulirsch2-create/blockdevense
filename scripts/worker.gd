@@ -1273,16 +1273,18 @@ func _fight(delta: float) -> void:
 			_train("fight", 1.0)
 			Sfx.play("hit", e.global_position + Vector3.UP, -6.0)
 			FxLib.burst(e, e.global_position + Vector3.UP * 1.0, Color(0.9, 0.9, 0.85), 5, 1.5, 0.04)
-			if gear_vis and gear_vis.get_node_or_null("Sword"):
-				var sw: Node3D = gear_vis.get_node("Sword")
+			if tool_holder and tool_holder.get_node_or_null("Sword"):   # Hieb: Schwert schwingt nach vorn
+				var sw: Node3D = tool_holder.get_node("Sword")
 				var tw := create_tween()
-				tw.tween_property(sw, "rotation:x", -1.2, 0.1)
-				tw.tween_property(sw, "rotation:x", 0.3, 0.3)
+				tw.tween_property(sw, "rotation:z", -1.3, 0.1)
+				tw.tween_property(sw, "rotation:z", 0.0, 0.3)
 			return
 
 
 ## Sichtbare Ausrüstung: Helm, Brustpanzer, Beinschienen, Stiefel (an den Knochen) und Schwert.
 var _armor_parts: Array = []
+const SWORD_GRIP := Vector3(-0.44, 0.08, 0)   # Griffstelle im Schwertmodell
+const SWORD_TILT := 0.76                       # wie die Spitzhacke: Klinge schräg nach oben vorn
 
 
 func _bone_part(bone: String, size: Vector3, col: Color, pos: Vector3) -> void:
@@ -1327,14 +1329,17 @@ func _refresh_gear() -> void:
 		var c: Color = metal.call(gear.feet).darkened(0.25)
 		for side in ["L", "R"]:
 			_bone_part("foot." + side, Vector3(0.12, 0.16, 0.13), c, Vector3(0, 0.03, 0))
-	if gear.weapon != "":
+	# Schwert in der rechten Hand (dasselbe Modell wie beim Spieler)
+	if tool_holder:
+		var old := tool_holder.get_node_or_null("Sword")
+		if old:
+			old.free()
+	if gear.weapon != "" and tool_holder:
 		var sw := Node3D.new()
 		sw.name = "Sword"
-		sw.position = Vector3(-0.22, 0.85, 0.05)
-		sw.rotation.x = 0.3
 		var tint := Color.WHITE if gear.weapon == "iron_sword" else Color(0.84, 0.62, 0.35)
-		sw.add_child(AnimUtil.item_model("sword", Vector3(-0.44, 0.08, 0), 1.075 + PI, PI / 2, 0.6, tint))
-		gear_vis.add_child(sw)
+		sw.add_child(AnimUtil.item_model("sword", SWORD_GRIP, SWORD_TILT, PI / 2, 0.6, tint))
+		tool_holder.add_child(sw)
 
 
 ## Schütze am Geschütz: zum Ziel drehen; am Bogenturm Bogen spannen und loslassen,
@@ -1636,9 +1641,11 @@ func _find_home() -> void:
 		best.hut_refresh()
 
 
-## Schlafenszeit? Arbeiter schlafen nachts, Verteidiger (Schützen, Krieger) tagsüber.
+## Schlafenszeit? Arbeiter schlafen nachts, Schützen tagsüber; Krieger schlafen nie.
 func _sleep_time() -> bool:
 	var w := get_parent()
+	if job == "warrior":
+		return false
 	if w == null or not "hour" in w or threat_t > 0.0 or _wake_t > clock:
 		return false
 	var h: float = w.hour
