@@ -2930,7 +2930,8 @@ func _draw_orb() -> void:
 	var sr := r + 13.0
 	orb.draw_arc(c, sr, 0, TAU, 72, Color(0.2, 0.12, 0.07, 0.92), 13)
 	if st > 0.001:
-		var brass := Color(0.82, 0.62, 0.24) if st > 0.25 else Color(0.85, 0.35, 0.12).lerp(Color(1, 0.5, 0.2), 0.5 + 0.5 * sin(time * 7.0))
+		# voll: frisches Grün, halb: Messing, fast leer: blinkendes Orange
+		var brass := Color(0.82, 0.62, 0.24).lerp(Color(0.35, 0.78, 0.25), smoothstep(0.55, 0.85, st)) if st > 0.25 				else Color(0.85, 0.35, 0.12).lerp(Color(1, 0.5, 0.2), 0.5 + 0.5 * sin(time * 7.0))
 		var a_end := -PI / 2 + TAU * st
 		orb.draw_arc(c, sr, -PI / 2, a_end, 72, brass.darkened(0.25), 9)
 		orb.draw_arc(c, sr + 2.5, -PI / 2, a_end, 72, brass.lightened(0.3), 2)
