@@ -786,6 +786,7 @@ func put_in_hotbar(id: String) -> void:
 				idx = selected if hotbar[selected] != "axe" else HOTBAR_SIZE - 1
 		hotbar[idx] = id
 	selected = idx
+	held_bp = ""
 	hotbar_changed.emit()
 
 
@@ -850,12 +851,23 @@ func clear_hotbar_slot(i: int) -> void:
 
 
 func select_slot(i: int) -> void:
+	held_bp = ""   # Hotbar gewählt: der Bauplan aus dem Baumenü wird wieder weggelegt
 	selected = clampi(i, 0, HOTBAR_SIZE - 1)
 	hotbar_changed.emit()
 
 
+## Bauplan direkt aus dem Baumenü in die Hand nehmen, ohne einen Hotbarplatz zu belegen.
+## Bleibt in der Hand (mehrmals bauen), bis man 1–9 drückt oder am Mausrad dreht.
+var held_bp := ""
+
+
+func hold_blueprint(id: String) -> void:
+	held_bp = id
+	hotbar_changed.emit()
+
+
 func selected_item() -> String:
-	return hotbar[selected]
+	return held_bp if held_bp != "" else hotbar[selected]
 
 
 func slot_name(id: String) -> String:

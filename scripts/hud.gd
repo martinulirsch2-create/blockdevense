@@ -2477,7 +2477,7 @@ func _build_tile(id: String, bp: Dictionary, info: RichTextLabel) -> Button:
 	if bp.get("oven", false):
 		lines.append("[color=#f2cc73]Nur am Ofen[/color]")
 		plain.append("Nur am Ofen")
-	lines.append("[color=#bbbbbb]Klick: %s[/color]" % ("herstellen" if is_item else "in die Hotbar legen, dann bauen"))
+	lines.append("[color=#bbbbbb]%s[/color]" % ("Klick: herstellen" if is_item else "Klick: gleich bauen · in die Hotbar ziehen: für später"))
 	b.tooltip_text = "
 ".join(PackedStringArray(plain))
 	var rich := "
@@ -2507,18 +2507,15 @@ func _build_tile(id: String, bp: Dictionary, info: RichTextLabel) -> Button:
 	else:
 		# Baupläne kommen nicht von selbst in die Hotbar: man zieht sie auf einen Platz unten
 		b.set_drag_forwarding(func(_p): return _drag_data(b, id, -1), Callable(), Callable())
-		# Klick: kommt sichtbar in die Hotbar (schon dort: nur auswählen), damit man nie etwas
-		# „ausgerüstet“ hat, das unten nicht zu sehen ist
+		# Klick: Menü zu, Bauplan in der Hand, sofort bauen (liegt er schon in der Hotbar: diesen Platz wählen)
 		b.pressed.connect(func():
 			var idx := Game.hotbar.find(id)
-			if idx == -1:
-				idx = Game.selected if Game.hotbar[Game.selected] == "" else Game.hotbar.find("")
-				if idx == -1:
-					idx = Game.selected
-				Game.set_hotbar_slot(idx, id)
-			Game.select_slot(idx)
-			build_hint.text = "%s liegt auf Platz %d der Hotbar. Menü schließen, dann damit bauen." % [bp.name, idx + 1]
-			build_hint.modulate.a = 1.0)
+			if idx != -1:
+				Game.select_slot(idx)
+			else:
+				Game.hold_blueprint(id)
+			close_menus()
+			Game.notify("%s: Linksklick bauen, Rechtsklick drehen, 1–9 zurück zur Hotbar" % bp.name))
 	return b
 
 
@@ -2593,7 +2590,7 @@ func _refresh() -> void:
 	for i in hotbar_slots.size():
 		var slot := hotbar_slots[i]
 		var id: String = Game.hotbar[i]
-		var sel := i == Game.selected
+		var sel := i == Game.selected and Game.held_bp == ""
 		slot.add_theme_stylebox_override("panel", _style(Color(0.12, 0.1, 0.08, 0.8), Color(1, 0.85, 0.4) if sel else Color(0.3, 0.25, 0.18)))
 		var inner: Control = slot.get_child(0)
 		var cnt: Label = inner.get_node("Count")
