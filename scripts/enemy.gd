@@ -99,6 +99,8 @@ var _retreated := false
 var stuck_t := 0.0
 var unstick := Vector3.ZERO   # kurzer Schritt zur Seite, wenn er festhängt
 var unstick_t := 0.0
+var strafe := 0.0      # Bogenschütze: seitlich gehen beim Schießen (+1 = nach links, -1 = nach rechts, 0 = nicht)
+var strafe_t := 0.0
 ## Ork-Häuptling: Feuerbälle aus dem Stab
 var fire_cd := 4.0
 ## Leiterträger: trägt die Leiter mit ausgestreckten Armen über dem Kopf, bis eine Mauer kommt.
@@ -136,7 +138,7 @@ func setup(k: String, the_player: Node3D) -> void:
 		model = load(s.scene).instantiate()
 		model.scale = Vector3.ONE * s.scale
 		add_child(model)
-		anim = AnimUtil.setup(model)
+		anim = AnimUtil.setup(model, "archer" if k == "orc_archer" else "melee")   # neu berechnete Bewegungen
 	if kind == "orc":
 		_give_club(model)
 	if kind == "king":
@@ -613,6 +615,15 @@ func _physics_process(delta: float) -> void:
 	else:
 		velocity.x = 0
 		velocity.z = 0
+		if kind == "orc_archer" and target and not sentry and not carried:
+			# schwerer zu treffen: beim Schießen seitlich hin und her gehen
+			strafe_t -= delta
+			if (strafe_t <= 0.0 or (strafe != 0.0 and is_on_wall())) and not _shooting():
+				strafe = -strafe if strafe != 0.0 else (1.0 if randf() < 0.5 else -1.0)
+				strafe_t = randf_range(1.2, 2.6)
+			var side := global_transform.basis.x * strafe * speed * 0.55
+			velocity.x = side.x
+			velocity.z = side.z
 		if target and attack_cd <= 0 and (not sentry or td < STATS[kind].get("range", CAST_RANGE) + 4.0):
 			if carried:   # kein Mauerstück auf dem Weg: Leiter fallen lassen und mit der Keule kämpfen
 				_drop_ladder(true)
@@ -667,9 +678,14 @@ func _physics_process(delta: float) -> void:
 			blocker = c
 	if moving and blocker == null and is_on_wall() and is_on_floor() and _can_jump_over():
 		velocity.y = 8.0
+	var strafing := kind == "orc_archer" and Vector2(velocity.x, velocity.z).length() > 0.3 and not moving
+	if not strafing:
+		strafe = 0.0
 	if moving:
 		_loop("walk", walk_speed / 2.6)
 		_armor_step(delta)
+	elif strafing:
+		_loop("strafe_l" if strafe > 0.0 else "strafe_r")
 	else:
 		_loop("idle")
 	if global_position.y < -70:   # aus der Welt gefallen: zählt als besiegt (sonst endet die Welle nie)
@@ -713,9 +729,12 @@ func _new_wander_goal() -> void:
 
 ## Kultist: lila Kugel auf das Ziel schießen.
 func _cast(target: Node3D) -> void:
-	AnimUtil.once(anim, "cast" if anim and anim.has_animation("cast") else "attack")   # Kultist reckt den Stab
+	var a := "cast" if anim and anim.has_animation("cast") else "attack"   # Kultist reckt den Stab
+	if strafe != 0.0 and anim and anim.has_animation("shoot_l"):   # Bogenschütze schießt im Seitwärtsgehen
+		a = "shoot_l" if strafe > 0.0 else "shoot_r"
+	AnimUtil.once(anim, a)
 	act_n += 1
-	act_anim = "cast" if anim and anim.has_animation("cast") else "attack"
+	act_anim = a
 	if kind == "orc_archer":
 		_shoot_arrow(target)
 		return
@@ -840,6 +859,10 @@ const VOICE := {"ladder": "grunt", "orc": "grunt", "orc_archer": "grunt", "dwarf
 
 
 ## Stimme beim Angriff (nicht jedes Mal, damit es nicht nervt).
+func _shooting() -> bool:
+	return anim != null and anim.is_playing() and anim.current_animation in AnimUtil.ACTIONS
+
+
 func _voice(chance := 0.5) -> void:
 	if VOICE.has(kind) and randf() < chance:
 		Sfx.play(VOICE[kind], global_position + Vector3.UP, -4.0, 0.12, 0.6)
@@ -854,7 +877,7 @@ func _attack(target: Node) -> void:
 	act_anim = "attack"
 	_voice()
 	Sfx.play("swing", global_position + Vector3.UP, -10.0, 0.15)
-	await get_tree().create_timer(0.3).timeout   # Treffer, wenn die Waffe unten ist
+	await get_tree().create_timer(0.47).timeout   # Treffer, wenn die Waffe unten ist (nach dem Ausholen)
 	if hp > 0 and is_instance_valid(target) and target.is_inside_tree() and is_inside_tree() and target.has_method("take_damage"):
 		if target.global_position.distance_to(global_position) < 3.6:   # auch Schützen auf Geschützen
 			Sfx.play("hit_wood" if target.is_in_group("structures") else "hit", target.global_position + Vector3.UP, -6.0, 0.1, 0.15)
@@ -1053,10 +1076,14 @@ func _puppet(delta: float) -> void:
 	rotation.y = lerp_angle(rotation.y, _p_rot, minf(1.0, delta * 10.0))
 	var sp := Vector2(global_position.x - before.x, global_position.z - before.z).length() / maxf(delta, 0.001)
 	_p_speed = lerpf(_p_speed, sp, minf(1.0, delta * 6.0))
-	if anim and not (anim.current_animation in ["attack", "cast"] and anim.is_playing()):
+	if anim and not (anim.current_animation in AnimUtil.ACTIONS and anim.is_playing()):
 		if _p_speed > 0.4:
 			_armor_step(get_physics_process_delta_time())
-		_loop("walk" if _p_speed > 0.4 else "idle", clampf(_p_speed / maxf(speed, 0.5), 0.6, 1.6) if _p_speed > 0.4 else 1.0)
+		var side := global_transform.basis.x.dot(global_position - before)   # seitwärts (Bogenschütze)
+		if _p_speed > 0.4 and anim.has_animation("strafe_l") and absf(side) > 0.6 * (global_position - before).length():
+			_loop("strafe_l" if side > 0.0 else "strafe_r")
+		else:
+			_loop("walk" if _p_speed > 0.4 else "idle", clampf(_p_speed / maxf(speed, 0.5), 0.6, 1.6) if _p_speed > 0.4 else 1.0)
 	# lange keine Nachricht und weit weg: Abbild weg (kommt wieder, wenn man näher kommt)
 	if _p_seen > 4.0 and player and global_position.distance_to(player.global_position) > 110.0:
 		queue_free()
@@ -1120,7 +1147,7 @@ func _make_ram(s: Dictionary) -> void:
 		o.scale = Vector3.ONE * s.scale
 		o.position = Vector3(0, 0, RAM_Z[i])
 		model.add_child(o)
-		var ap := AnimUtil.setup(o)
+		var ap := AnimUtil.setup(o, "melee")
 		if i == 0:
 			anim = ap
 		else:

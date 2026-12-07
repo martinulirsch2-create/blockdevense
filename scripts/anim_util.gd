@@ -1,13 +1,19 @@
 extends RefCounted
 ## Hilfsfunktionen für die Animationen der Figuren-Modelle (aus Blender).
 
-const LOOPING := ["idle", "walk", "run", "graze", "hop"]
+const LOOPING := ["idle", "walk", "run", "graze", "hop", "strafe_l", "strafe_r"]
+const ACTIONS := ["attack", "cast", "shoot_l", "shoot_r"]   # laufen zu Ende, bevor Gehen/Stehen übernimmt
+const Motion := preload("res://scripts/motion.gd")
 
 
-static func setup(model: Node) -> AnimationPlayer:
+## motion: "" = Animationen aus dem Modell; sonst neu berechnete Bewegungen
+## (scripts/motion.gd): "melee", "archer", "worker" oder "animal".
+static func setup(model: Node, motion := "") -> AnimationPlayer:
 	var ap := _find(model)
 	if ap == null:
 		return null
+	if motion != "":
+		Motion.apply(ap, motion)
 	for n in ap.get_animation_list():
 		var a := ap.get_animation(n)
 		a.loop_mode = Animation.LOOP_LINEAR if n in LOOPING else Animation.LOOP_NONE
@@ -31,7 +37,7 @@ static func _find(n: Node) -> AnimationPlayer:
 static func loop(ap: AnimationPlayer, anim: String, speed := 1.0) -> void:
 	if ap == null or not ap.has_animation(anim):
 		return
-	if ap.current_animation in ["attack", "cast"] and ap.is_playing():
+	if ap.current_animation in ACTIONS and ap.is_playing():
 		return
 	if ap.current_animation != anim:
 		ap.play(anim, 0.2)

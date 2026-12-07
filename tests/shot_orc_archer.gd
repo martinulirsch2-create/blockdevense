@@ -58,7 +58,14 @@ func _ready() -> void:
 	e.provoked = 999.0   # auf den Spieler schießen statt auf die Bewohner
 	var arrows := [0]
 	get_tree().node_added.connect(func(n): if n is Area3D and "source" in n and n.source == e: arrows[0] += 1)
-	await get_tree().create_timer(9.0).timeout
+	var seen := {}
+	var start_pos: Vector3 = e.global_position
+	var side_max := 0.0
+	for i in 36:   # 9 s: welche Animationen, wie weit seitlich
+		await get_tree().create_timer(0.25).timeout
+		seen[e.anim.current_animation] = true
+		side_max = maxf(side_max, absf((e.global_position - start_pos).dot(e.global_transform.basis.x)))
+	print("TEST strafe anims=", seen.keys(), " side_max=", snappedf(side_max, 0.1))
 	print("TEST shots=", arrows[0], " player_hp=", p.hp, " dist=", e.global_position.distance_to(p.global_position), " anim=", e.anim.current_animation)
 	p.global_position = Vector3(cx + 6.0, gy + 2.0, cz + 10.0)
 	p.look_at(e.global_position + Vector3.UP)

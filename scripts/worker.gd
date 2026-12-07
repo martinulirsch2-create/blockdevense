@@ -931,7 +931,7 @@ func _build_model() -> void:
 	model = load("res://assets/models/%s.glb" % key).instantiate()
 	model.scale = Vector3.ONE * (1.1 if key == "boy" else 1.0)
 	add_child(model)
-	anim = AnimUtil.setup(model)
+	anim = AnimUtil.setup(model, "worker")
 	_make_tools()
 	if sleeping == 2:
 		model.rotation.x = -PI / 2

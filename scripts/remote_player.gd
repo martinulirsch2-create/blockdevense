@@ -38,7 +38,7 @@ func setup(id: int) -> void:
 	name = "Mitspieler_%d" % id
 	model = load("res://assets/models/player.glb").instantiate()
 	add_child(model)
-	anim = AnimUtil.setup(model)
+	anim = AnimUtil.setup(model, "worker")
 	var sk: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
 	pose = WorkPose.new()
 	sk.add_child(pose)
@@ -180,4 +180,7 @@ func _process(delta: float) -> void:
 	var flat := Vector2(global_position.x - before.x, global_position.z - before.z).length() / maxf(delta, 0.001)
 	speed = lerpf(speed, flat, minf(1.0, delta * 8.0))
 	if not down:
-		AnimUtil.loop(anim, "walk" if speed > 0.4 else "idle", clampf(speed / 3.2, 0.6, 2.0) if speed > 0.4 else 1.0)
+		if speed > 5.5:   # sprintet
+			AnimUtil.loop(anim, "run", clampf(speed / 7.0, 0.8, 1.6))
+		else:
+			AnimUtil.loop(anim, "walk" if speed > 0.4 else "idle", clampf(speed / 3.2, 0.6, 2.0) if speed > 0.4 else 1.0)

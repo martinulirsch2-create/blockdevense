@@ -47,7 +47,7 @@ func _ready() -> void:
 	var box := BoxShape3D.new()
 	body = load(MODELS[kind]).instantiate()   # Modell schaut nach +Z, wie die Gegner
 	add_child(body)
-	anim = AnimUtil.setup(body)
+	anim = AnimUtil.setup(body, "" if kind == "rabbit" else "animal")   # neu berechnete Gangarten
 	if kind == "deer":   # Kopf und Hals sind im Modell zur Seite gedreht: geradestellen
 		var sk: Skeleton3D = body.find_children("*", "Skeleton3D", true, false)[0]
 		var fix := SkeletonModifier3D.new()
