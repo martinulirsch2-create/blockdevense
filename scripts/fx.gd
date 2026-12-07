@@ -192,6 +192,54 @@ static func _dust(at: Node, pos: Vector3, col: Color, amount: int, size: float) 
 	_emit(at, p, pos)
 
 
+## Mündungsrauch (Kanone): eine dicke graue Wolke schießt aus dem Rohr, bremst ab, wird größer und
+## steigt auf; danach kräuselt noch kurz ein dünner Faden aus der Mündung.
+static func muzzle_smoke(at: Node, pos: Vector3, fwd: Vector3) -> void:
+	var q := QuadMesh.new()
+	q.size = Vector2.ONE * 0.55
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = preload("res://scripts/torch_flame.gd").soft_dot()
+	m.vertex_color_use_as_albedo = true
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	q.material = m
+	# (keine Größenkurve: die ließ beim Lagerfeuerrauch dunkle Flecken entstehen)
+	var cloud := CPUParticles3D.new()
+	cloud.amount = 22
+	cloud.lifetime = 2.6
+	cloud.direction = (fwd.normalized() + Vector3.UP * 0.15).normalized()
+	cloud.spread = 18.0
+	cloud.initial_velocity_min = 2.0
+	cloud.initial_velocity_max = 4.5
+	cloud.damping_min = 2.5
+	cloud.damping_max = 3.5
+	cloud.gravity = Vector3(0.15, 0.7, 0)
+	cloud.scale_amount_min = 1.2
+	cloud.scale_amount_max = 2.4
+	cloud.color_ramp = _ramp([Color(0.62, 0.6, 0.57, 0.75), Color(0.55, 0.54, 0.52, 0.45), Color(0.5, 0.5, 0.5, 0.0)])
+	cloud.mesh = q
+	_emit(at, cloud, pos)
+	# danach kräuselt noch ein paar Mal ein dünnes Wölkchen aus der Mündung
+	for i in 3:
+		at.get_tree().create_timer(0.35 + i * 0.4).timeout.connect(func():
+			if not is_instance_valid(at):
+				return
+			var w := CPUParticles3D.new()
+			w.amount = 4
+			w.lifetime = 2.0
+			w.direction = Vector3.UP
+			w.spread = 12.0
+			w.initial_velocity_min = 0.35
+			w.initial_velocity_max = 0.6
+			w.gravity = Vector3(0.12, 0.3, 0.05)
+			w.scale_amount_min = 0.4
+			w.scale_amount_max = 0.8
+			w.color_ramp = _ramp([Color(0.6, 0.6, 0.6, 0.45), Color(0.56, 0.56, 0.56, 0.0)])
+			w.mesh = q
+			_emit(at, w, pos))
+
+
 ## Funken: winzige, helle Striche, die schnell wegspritzen und verglühen.
 static func _sparks(at: Node, pos: Vector3, amount: int) -> void:
 	if amount <= 0:

@@ -147,7 +147,7 @@ func _fire(dir: Vector3) -> void:
 	if kind == "cannon" and head:
 		var m := head.global_position - head.global_transform.basis.z * 1.0
 		FxLib.burst(self, m, Color(1, 0.75, 0.3), 14, 4.0, 0.1)
-		FxLib.burst(self, m, Color(0.5, 0.5, 0.5), 10, 1.5, 0.14)
+		FxLib.muzzle_smoke(self, m, -head.global_transform.basis.z)
 	elif kind == "catapult" and head:
 		var arm := head.get_node_or_null("Arm")
 		if arm:

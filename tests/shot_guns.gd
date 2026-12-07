@@ -41,6 +41,8 @@ func _ready() -> void:
 			print("TEST catapult rot=%.2f release_h=%.2f bucket_h=%.2f dist=%.2f" % [arm.rotation.x, g._muzzle().y - g.global_position.y, bucket.y - g.global_position.y, g._muzzle().distance_to(bucket)])
 	await get_tree().create_timer(0.05).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/guns_fire.png")
+	await get_tree().create_timer(0.7).timeout
+	get_viewport().get_texture().get_image().save_png(dir + "/guns_smoke.png")
 	p.global_position = Vector3(20, main.h_at(20, 11) + 0.5, 11.5)
 	p.look_at(Vector3(12, p.global_position.y - 0.8, 14.5))
 	p.rotation.x = 0

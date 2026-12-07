@@ -334,7 +334,7 @@ func _recoil() -> void:
 		"cannon":
 			var muzzle := head.global_position - head.global_transform.basis.z * 1.0
 			fx.burst(self, muzzle, Color(1, 0.75, 0.3), 18, 4.0, 0.1)
-			fx.burst(self, muzzle, Color(0.5, 0.5, 0.5), 14, 1.5, 0.14)
+			fx.muzzle_smoke(self, muzzle, -head.global_transform.basis.z)
 			var tw := create_tween()
 			tw.tween_property(head, "position:z", head.position.z + 0.25, 0.05)
 			tw.tween_property(head, "position:z", head.position.z, 0.5)
