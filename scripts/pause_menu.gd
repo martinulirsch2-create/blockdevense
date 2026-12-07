@@ -20,9 +20,15 @@ func _ready() -> void:
 	root.color = Color(0, 0, 0, 0.55)
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(root)
+	# Scrollbar, falls alles nicht ins Fenster passt (Mausrad oder Leiste rechts)
+	var scroll := ScrollContainer.new()
+	scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root.add_child(scroll)
 	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.add_child(center)
+	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.add_child(center)
 	var panel := PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", UI.box(Color(0.1, 0.08, 0.06, 0.94), Color(0.45, 0.35, 0.2)))
 	center.add_child(panel)
