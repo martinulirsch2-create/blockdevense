@@ -16,28 +16,10 @@ var sprout: Node3D
 func _ready() -> void:
 	add_to_group("crops")
 	plant = Node3D.new()
+	plant.add_child(_shared(item))
 	add_child(plant)
-	match item:
-		"wheat":
-			for i in 7:
-				var a := i * 2.4
-				var r := 0.12 + (i % 3) * 0.08
-				var p := Vector3(cos(a) * r, 0, sin(a) * r)
-				plant.add_child(_box(Vector3(0.03, 0.7, 0.03), Color(0.75, 0.68, 0.3), p + Vector3(0, 0.35, 0)))
-				plant.add_child(_box(Vector3(0.07, 0.16, 0.07), Color(0.9, 0.78, 0.35), p + Vector3(0, 0.76, 0)))
-		"potato":
-			for i in 5:
-				var a := i * 1.3
-				plant.add_child(_box(Vector3(0.22, 0.18, 0.22), Color(0.22, 0.45, 0.16), Vector3(cos(a) * 0.15, 0.12 + (i % 2) * 0.1, sin(a) * 0.15)))
-			plant.add_child(_box(Vector3(0.12, 0.08, 0.1), Color(0.6, 0.45, 0.25), Vector3(0.2, 0.03, 0.1)))
-		_:
-			plant.add_child(_box(Vector3(0.09, 0.12, 0.09), Color(0.95, 0.5, 0.1), Vector3(0, 0.05, 0)))
-			for i in 4:
-				var leaf := _box(Vector3(0.04, 0.35, 0.04), Color(0.25, 0.6, 0.2), Vector3(0, 0.27, 0))
-				leaf.rotation = Vector3(0.35, i * PI / 2, 0)
-				plant.add_child(leaf)
 	sprout = Node3D.new()
-	sprout.add_child(_box(Vector3(0.05, 0.12, 0.05), Color(0.35, 0.6, 0.25), Vector3(0, 0.06, 0)))
+	sprout.add_child(_shared("sprout"))
 	sprout.visible = false
 	add_child(sprout)
 	var cs := CollisionShape3D.new()
@@ -55,15 +37,57 @@ func _ready() -> void:
 		grow_left = GROW
 
 
-func _box(size: Vector3, col: Color, pos: Vector3) -> MeshInstance3D:
+## Leistung: jede Pflanzensorte ist EIN Mesh (Farben als Vertexfarben), das alle Pflanzen teilen.
+static var _meshes := {}
+static var _mat: StandardMaterial3D
+
+
+static func _shared(kind: String) -> MeshInstance3D:
+	if not _meshes.has(kind):
+		var parts := []   # [Größe, Farbe, Transform]
+		match kind:
+			"sprout":
+				parts.append([Vector3(0.05, 0.12, 0.05), Color(0.35, 0.6, 0.25), Transform3D(Basis(), Vector3(0, 0.06, 0))])
+			"wheat":
+				for i in 7:
+					var a := i * 2.4
+					var r := 0.12 + (i % 3) * 0.08
+					var p := Vector3(cos(a) * r, 0, sin(a) * r)
+					parts.append([Vector3(0.03, 0.7, 0.03), Color(0.75, 0.68, 0.3), Transform3D(Basis(), p + Vector3(0, 0.35, 0))])
+					parts.append([Vector3(0.07, 0.16, 0.07), Color(0.9, 0.78, 0.35), Transform3D(Basis(), p + Vector3(0, 0.76, 0))])
+			"potato":
+				for i in 5:
+					var a := i * 1.3
+					parts.append([Vector3(0.22, 0.18, 0.22), Color(0.22, 0.45, 0.16), Transform3D(Basis(), Vector3(cos(a) * 0.15, 0.12 + (i % 2) * 0.1, sin(a) * 0.15))])
+				parts.append([Vector3(0.12, 0.08, 0.1), Color(0.6, 0.45, 0.25), Transform3D(Basis(), Vector3(0.2, 0.03, 0.1))])
+			_:
+				parts.append([Vector3(0.09, 0.12, 0.09), Color(0.95, 0.5, 0.1), Transform3D(Basis(), Vector3(0, 0.05, 0))])
+				for i in 4:
+					parts.append([Vector3(0.04, 0.35, 0.04), Color(0.25, 0.6, 0.2), Transform3D(Basis.from_euler(Vector3(0.35, i * PI / 2, 0)), Vector3(0, 0.27, 0))])
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for pt in parts:
+			var bm := BoxMesh.new()
+			bm.size = pt[0]
+			var arr := bm.get_mesh_arrays()
+			var xf: Transform3D = pt[2]
+			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+			var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+			for i in ix:
+				st.set_color(pt[1])
+				st.set_normal((xf.basis * ns[i]).normalized())
+				st.add_vertex(xf * vs[i])
+		_meshes[kind] = st.commit()
+	if _mat == null:
+		_mat = StandardMaterial3D.new()
+		_mat.vertex_color_use_as_albedo = true
+		_mat.vertex_color_is_srgb = true
 	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = size
-	var m := StandardMaterial3D.new()
-	m.albedo_color = col
-	bm.material = m
-	mi.mesh = bm
-	mi.position = pos
+	mi.mesh = _meshes[kind]
+	mi.material_override = _mat
+	mi.visibility_range_end = 80.0
+	mi.visibility_range_end_margin = 4.0
 	return mi
 
 

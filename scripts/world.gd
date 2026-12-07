@@ -2675,6 +2675,7 @@ func _make_lakes() -> void:
 			crop.position = Vector3(cx + 0.5, h_at(cx, cz), cz + 0.5)
 			crop.rotation.y = rng.randf() * TAU
 			add_child(crop)
+			far_cull(crop, 70.0)
 
 
 func _near_ruin(x: float, z: float, r: float) -> bool:
@@ -3701,6 +3702,7 @@ func _make_camps() -> void:
 			cs.shape = box
 			cs.position = base + Vector3.UP
 			logs.add_child(cs)
+		merge_parts(logs)
 		# Bogentürme (wie der baubare) mit Ork-Schützen, die oben stehen bleiben
 		var side := Vector2i(-gd.y, gd.x)
 		var towers := [cc + gd * (R - 1) + side * 3, cc + gd * (R - 1) - side * 3]
@@ -3718,6 +3720,7 @@ func _make_camps() -> void:
 			tw.add_child(tcs)
 			tw.rotation.y = atan2(float(-gd.x), float(-gd.y))   # offene Seite zur Lagermitte
 			add_child(tw)
+			merge_parts(tw)
 			_guard_at("orc_archer", Vector3(tq.x + 0.5, h + 2.35, tq.y + 0.5), true)
 		# Geschützpodeste an den Seitenwänden: ein Armbrustgeschütz schießt über die Palisade
 		# (große Lager zwei). Kommen hinter die Burggeschütze in castle_guns, Nummern bleiben gleich.
@@ -3741,6 +3744,7 @@ func _make_camps() -> void:
 			pcs.position.y = 1.0
 			pod.add_child(pcs)
 			add_child(pod)
+			merge_parts(pod)
 			var gun := StaticBody3D.new()
 			gun.set_script(CastleGunScript)
 			gun.kind = "ballista"
@@ -4002,6 +4006,7 @@ func _spawn_animal() -> void:
 		an.position = Vector3(x + 0.5, h_at(x, z) + 0.3, z + 0.5)
 		an.rotation.y = rng.randf() * TAU
 		add_child(an)
+		far_cull(an, 90.0)
 		return
 
 
@@ -4047,6 +4052,8 @@ func _spawn_pickup(id: String, mesh: Mesh, lying: bool, rmin: float, rmax: float
 	mi.mesh = mesh
 	if lying:
 		mi.rotation = Vector3(PI / 2, 0, 0)
+	mi.visibility_range_end = 45.0   # Leistung: kleine Dinge nur aus der Nähe zeichnen
+	mi.visibility_range_end_margin = 3.0
 	body.add_child(mi)
 	var cs := CollisionShape3D.new()
 	var sph := SphereShape3D.new()
@@ -5500,9 +5507,86 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		s.set_meta("dir", ladder_info(cell).dir)
 	if id == "palisade":
 		_refresh_palisades(cell)
+	else:
+		merge_parts(s)
 	_refresh_ramparts(cell)
 	nav_cache.clear()
 	enemy_nav.clear()
+
+
+## Feste Einzelteile eines Bauwerks (namenlose Kästen/Zylinder) zu einem Mesh verschmelzen:
+## ein Zeichenaufruf statt vieler. Benannte Teile (Tür, Kopf, Glocke, Flamme …) bleiben einzeln.
+func merge_parts(s: Node3D) -> void:
+	var parts := []
+	_collect_parts(s, Transform3D.IDENTITY, parts)
+	if parts.size() < 2:
+		return
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var cols := PackedColorArray()
+	var idx := PackedInt32Array()
+	for p in parts:
+		var mi: MeshInstance3D = p[0]
+		var xf: Transform3D = p[1]
+		var arr: Array = mi.mesh.surface_get_arrays(0)
+		var start := verts.size()
+		var col: Color = mi.get_meta("base")
+		var nb := xf.basis.inverse().transposed()
+		var pv: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var pn: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+		var pu = arr[Mesh.ARRAY_TEX_UV]
+		for v in pv:
+			verts.append(xf * v)
+		for n in pn:
+			norms.append((nb * n).normalized())
+		for i in pv.size():
+			uvs.append(pu[i] if pu != null and i < pu.size() else Vector2.ZERO)
+			cols.append(col)
+		var pi = arr[Mesh.ARRAY_INDEX]
+		if pi == null or pi.is_empty():
+			for i in pv.size():
+				idx.append(start + i)
+		else:
+			for i in pi:
+				idx.append(start + i)
+	var a := []
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = verts
+	a[Mesh.ARRAY_NORMAL] = norms
+	a[Mesh.ARRAY_TEX_UV] = uvs
+	a[Mesh.ARRAY_COLOR] = cols
+	a[Mesh.ARRAY_INDEX] = idx
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true
+	m.roughness = 0.95
+	var k := clampf(s.hp / s.max_hp, 0.35, 1.0) if "hp" in s and s.max_hp > 0 else 1.0
+	m.albedo_color = Color(k, k, k)
+	var mi := MeshInstance3D.new()
+	mi.mesh = am
+	mi.material_override = m
+	mi.set_meta("base", Color.WHITE)
+	mi.set_meta("merged", true)
+	for p in parts:
+		p[0].get_parent().remove_child(p[0])
+		p[0].queue_free()
+	s.add_child(mi)
+
+
+func _collect_parts(n: Node, xf: Transform3D, out: Array) -> void:
+	for c in n.get_children():
+		if not str(c.name).begins_with("@") or c.get_script() != null:
+			continue   # benannte Teile werden noch gebraucht (Tür, Geschützkopf …)
+		if c is MeshInstance3D:
+			var mi: MeshInstance3D = c
+			var m = mi.material_override
+			if mi.has_meta("base") and not mi.has_meta("merged") and mi.visible and mi.get_child_count() == 0 					and mi.mesh != null and mi.mesh.get_surface_count() == 1 and m is StandardMaterial3D 					and m.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and not m.emission_enabled 					and m.albedo_texture == null and not m.vertex_color_use_as_albedo 					and (xf * mi.transform).basis.determinant() > 0.0:
+				out.append([mi, xf * mi.transform])
+		elif c.get_class() == "Node3D":
+			_collect_parts(c, xf * c.transform, out)
 
 
 # ---------------------------------------------------------------- Palisaden-Ecken
@@ -5585,6 +5669,7 @@ func _rebuild_palisade(s: Node) -> void:
 		cs.shape = box
 		cs.position = Vector3(d) * 0.25 + Vector3(0, 1, 0)
 		s.add_child(cs)
+	merge_parts(s)
 
 
 ## Steht eine Werkbank in Reichweite?

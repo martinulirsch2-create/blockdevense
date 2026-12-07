@@ -18,6 +18,8 @@ var flee_from := Vector3.ZERO
 var body: Node3D
 var anim: AnimationPlayer
 var grazing := false
+var _far_t := randf()   # Leistung: weit weg von allen Spielern ruht das Tier
+var _asleep := false
 
 const AnimUtil := preload("res://scripts/anim_util.gd")
 const RABBIT_SCALE := 1.6
@@ -56,6 +58,18 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_far_t -= delta
+	if _far_t <= 0.0:
+		_far_t = 0.7
+		var sleep := _far_from_players(75.0)
+		if sleep != _asleep and anim:
+			if sleep:
+				anim.pause()
+			else:
+				anim.play()
+		_asleep = sleep
+	if _asleep:
+		return
 	if not is_on_floor():
 		velocity.y -= gravity * delta
 	var k: Dictionary = KINDS[kind]
@@ -165,3 +179,13 @@ func take_damage(amount: float, _from := Vector3.INF) -> void:
 	tw.tween_interval(3.0)
 	tw.tween_property(self, "scale", Vector3.ONE * 0.01, 0.4)
 	tw.tween_callback(queue_free)
+
+
+## Kein Spieler im Umkreis? (Im Mehrspieler zählen alle Mitspieler.)
+func _far_from_players(dist: float) -> bool:
+	var w := get_parent()
+	var ps: Array = w.players() if w and w.has_method("players") else get_tree().get_nodes_in_group("player")
+	for p in ps:
+		if is_instance_valid(p) and p.global_position.distance_squared_to(global_position) < dist * dist:
+			return false
+	return true
