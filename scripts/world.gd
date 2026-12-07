@@ -5175,57 +5175,9 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			tbolt.name = "Bolt"
 			thead.add_child(tbolt)
 			root.add_child(thead)
-		"catapult":
-			# Fahrgestell mit Rädern, drehbarer Aufbau mit Wurfarm
-			var dark := col.darkened(0.35)
-			for sx in [-1, 1]:
-				for sz in [-1, 1]:
-					var wheel := _part_cyl(0.28, 0.28, 0.1, dark, Vector3(sx * 0.62, 0.28, sz * 0.55))
-					wheel.rotation.z = PI / 2
-					root.add_child(wheel)
-			var chead := Node3D.new()
-			chead.name = "Head"
-			chead.position = Vector3(0, 0.3, 0)
-			for sx in [-1, 1]:
-				chead.add_child(_part_box(Vector3(0.12, 0.14, 1.6), col, Vector3(sx * 0.45, 0.1, 0)))
-				var post := _part_box(Vector3(0.12, 1.0, 0.12), col, Vector3(sx * 0.45, 0.6, -0.2))
-				post.rotation.x = -0.25
-				chead.add_child(post)
-			chead.add_child(_part_box(Vector3(1.02, 0.12, 0.12), col, Vector3(0, 0.1, 0.7)))
-			chead.add_child(_part_box(Vector3(1.02, 0.12, 0.12), col, Vector3(0, 0.1, -0.7)))
-			chead.add_child(_part_box(Vector3(1.0, 0.14, 0.14), dark, Vector3(0, 1.05, -0.32)))   # Querbalken als Anschlag
-			chead.add_child(_part_box(Vector3(0.4, 0.4, 0.4), Color(0.45, 0.45, 0.47), Vector3(0, 0.35, -0.55)))   # Gegengewicht
-			var arm := Node3D.new()
-			arm.name = "Arm"
-			arm.position = Vector3(0, 0.35, 0.05)
-			arm.rotation.x = 0.0
-			var beam := _part_box(Vector3(0.1, 0.1, 1.5), col.lightened(0.1), Vector3(0, 0.05, 0.6))
-			arm.add_child(beam)
-			arm.add_child(_part_box(Vector3(0.36, 0.1, 0.36), dark, Vector3(0, 0.1, 1.3)))      # Wurfschale
-			arm.add_child(_part_cyl(0.16, 0.16, 0.2, Color(0.5, 0.48, 0.45), Vector3(0, 0.25, 1.3)))   # Stein
-			chead.add_child(arm)
-			root.add_child(chead)
-		"cannon":
-			# Lafette mit zwei Rädern, eisernes Rohr
-			var iron := Color(0.16, 0.16, 0.18)
-			root.add_child(_part_box(Vector3(0.55, 0.3, 1.1), col, Vector3(0, 0.35, 0.1)))
-			root.add_child(_part_box(Vector3(0.3, 0.15, 0.8), col.darkened(0.3), Vector3(0, 0.12, 0.65)))
-			for sx in [-1, 1]:
-				var cw := _part_cyl(0.38, 0.38, 0.1, col.darkened(0.35), Vector3(sx * 0.36, 0.38, -0.05))
-				cw.rotation.z = PI / 2
-				root.add_child(cw)
-				root.add_child(_part_cyl(0.06, 0.06, 0.14, iron, Vector3(sx * 0.42, 0.38, -0.05)))
-			var khead := Node3D.new()
-			khead.name = "Head"
-			khead.position = Vector3(0, 0.72, -0.05)
-			var barrel := _part_cyl(0.13, 0.19, 1.5, iron, Vector3(0, 0, -0.3))
-			barrel.rotation.x = -PI / 2
-			khead.add_child(barrel)
-			var ring := _part_cyl(0.17, 0.17, 0.1, iron.lightened(0.15), Vector3(0, 0, -1.0))
-			ring.rotation.x = PI / 2
-			khead.add_child(ring)
-			khead.add_child(_part_box(Vector3(0.22, 0.22, 0.25), iron, Vector3(0, 0, 0.5)))
-			root.add_child(khead)
+		"catapult", "cannon":
+			# Modell mit beweglichen Teilen: Kanone kippt das Rohr ("Head"), Katapult dreht "Head" und schwingt "Head/Arm"
+			_model_parts(root, "res://assets/models/%s.glb" % id)
 		"wall_crossbow":
 			# kleine Armbrust auf einem Dreibein, steht oben auf der Mauer
 			root.add_child(_part_box(Vector3(0.55, 0.08, 0.55), col.darkened(0.3), Vector3(0, 0.04, 0)))
@@ -5300,6 +5252,22 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			m.no_depth_test = true
 			c.material_override = m
 	return root
+
+
+## Teile eines Modells (GLB) direkt unter root hängen; eigene Materialkopien, damit Schaden sie abdunkeln kann.
+func _model_parts(root: Node3D, path: String) -> void:
+	var scene: Node3D = load(path).instantiate()
+	var top: Node = scene.find_child("Head", true, false).get_parent()
+	for n in scene.find_children("*", "", true, false):
+		n.owner = null
+	for c in top.get_children():
+		top.remove_child(c)
+		root.add_child(c)
+	scene.free()
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		var m = mi.mesh.surface_get_material(0)
+		mi.material_override = m.duplicate() if m else StandardMaterial3D.new()
+		mi.set_meta("base", Color.WHITE)
 
 
 func tint_ghost(ghost: Node3D, ok: bool) -> void:
