@@ -1,5 +1,5 @@
 # Kanone, Katapult, Marktstand, Lagerfeuer, Wachturm (+ Leiter daraus) und Armbrust (Tripo-Modelle) für das Spiel aufbereiten.
-# Aufruf: blender --background --factory-startup --python tools/props_rig.py -- <cannon|catapult|stall|campfire|watchtower|crossbow|all> [render-Ordner]
+# Aufruf: blender --background --factory-startup --python tools/props_rig.py -- <cannon|catapult|stall|campfire|watchtower|ladder|crossbow|hut|oven|workbench|all> [render-Ordner]
 # Kanone: Lafette starr, Rohr unter dem Knoten "Head" (kippt beim Zielen, Mündung nach -Z in Godot).
 # Katapult: alles unter "Head" (dreht sich), Wurfarm unter "Head/Arm" (schwingt um seine Achse).
 import bpy, bmesh, math, sys
@@ -395,7 +395,20 @@ def build_crossbow():
     return [root, head, ob, headm], "crossbow.glb"
 
 
-BUILD = {"cannon": build_cannon, "catapult": build_catapult, "stall": build_stall, "campfire": build_campfire,
+def build_simple(src, s, verts, out, name):
+    """Gebäude ohne bewegliche Teile: Vorderseite (Rohmodell -Y) wird Godot +Z, s Meter je Einheit Höhe."""
+    ob = load(src, True)
+    fit(ob, s, s)
+    ob.name = name
+    decimate(ob, verts)
+    shrink_textures([ob], 1024)
+    return [ob], out
+
+
+BUILD = {"hut": lambda: build_simple("Holzhütte.glb", 3.0, 9000, "hut.glb", "Hut"),   # 2x2 Felder, Tür vorn
+         "oven": lambda: build_simple("Ofen.glb", 1.45, 8000, "oven.glb", "Oven"),   # Ofenloch vorn
+         "workbench": lambda: build_simple("Werkbank.glb", 1.0, 5000, "workbench.glb", "Workbench"),
+         "cannon": build_cannon, "catapult": build_catapult, "stall": build_stall, "campfire": build_campfire,
          "watchtower": build_watchtower, "ladder": build_ladder, "crossbow": build_crossbow}
 keys = list(BUILD) if ARGS[0] == "all" else ARGS[0].split(",")
 folder = ARGS[1] if len(ARGS) > 1 else None

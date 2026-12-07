@@ -28,12 +28,16 @@ func _ready() -> void:
 	var w2 := Vector3i(bx - 6, main.h_at(bx - 6, bz), bz)
 	main.place_structure("stone_wall", w2, 0)
 	main.place_structure("wall_crossbow", w2 + Vector3i(0, 2, 0), 0)
+	# Hütte, Ofen, Werkbank dahinter
+	for b in [["hut", -4], ["oven", 0], ["workbench", 2]]:
+		var hc := Vector3i(bx + b[1], main.h_at(bx + b[1], bz - 4), bz - 4)
+		main.place_structure(b[0], hc, 0)
 	var cam := Camera3D.new()
 	add_child(cam)
 	cam.current = true
 	cam.fov = 55
 	var mid := Vector3(bx - 1, gy + 1.8, bz + 0.5)
-	for shot in [["front", Vector3(0, 2.5, 11)], ["side", Vector3(9, 3, 6)], ["back", Vector3(-3, 3, -10)]]:
+	for shot in [["front", Vector3(0, 2.5, 11)], ["side", Vector3(9, 3, 6)], ["back", Vector3(-3, 3, -10)], ["houses", Vector3(0, 2.0, 3.5)]]:
 		cam.global_position = mid + shot[1]
 		cam.look_at(mid)
 		await get_tree().create_timer(0.6).timeout

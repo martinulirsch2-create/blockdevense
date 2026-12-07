@@ -5022,14 +5022,9 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			rf.rotation.x = 0.15
 			root.add_child(rf)
 		"oven":
-			# gemauerter Ofen mit Feueröffnung und Schornstein
-			var st := Color(0.4, 0.37, 0.35)
-			root.add_child(_part_box(Vector3(0.96, 0.55, 0.96), st.darkened(0.1), Vector3(0, 0.275, 0)))
-			root.add_child(_part_box(Vector3(0.84, 0.4, 0.84), st, Vector3(0, 0.75, 0)))
-			root.add_child(_part_box(Vector3(0.6, 0.18, 0.6), st.lightened(0.05), Vector3(0, 1.04, 0)))
-			root.add_child(_part_box(Vector3(0.2, 0.35, 0.2), st.darkened(0.25), Vector3(0.2, 1.3, -0.2)))
-			root.add_child(_part_box(Vector3(0.44, 0.3, 0.04), Color(0.08, 0.05, 0.04), Vector3(0, 0.4, 0.47)))
-			var glow := _part_box(Vector3(0.36, 0.1, 0.03), Color(0.9, 0.4, 0.1), Vector3(0, 0.3, 0.48))
+			# gemauerter Ofen (Modell), Feueröffnung vorn (+Z); "Glow" leuchtet, wenn der Koch arbeitet
+			_model_parts(root, "res://assets/models/oven.glb")
+			var glow := _part_box(Vector3(0.3, 0.08, 0.03), Color(0.9, 0.4, 0.1), Vector3(0, 0.27, 0.42))
 			glow.name = "Glow"
 			root.add_child(glow)
 		"pitch_bucket":
@@ -5085,14 +5080,7 @@ func make_visual(id: String, ghost := false) -> Node3D:
 				pb.visibility_range_end = 22.0                                   # und nur aus der Nähe sichtbar
 				root.add_child(pb)
 		"workbench":
-			root.add_child(_part_box(Vector3(1.0, 0.12, 0.7), col, Vector3(0, 0.82, 0)))
-			for lx in [-0.42, 0.42]:
-				for lz in [-0.27, 0.27]:
-					root.add_child(_part_box(Vector3(0.1, 0.78, 0.1), col.darkened(0.3), Vector3(lx, 0.39, lz)))
-			root.add_child(_part_box(Vector3(0.9, 0.06, 0.06), col.darkened(0.3), Vector3(0, 0.3, 0)))
-			root.add_child(_part_box(Vector3(0.3, 0.05, 0.12), Color(0.55, 0.55, 0.55), Vector3(0.2, 0.91, 0.1)))   # Säge
-			root.add_child(_part_box(Vector3(0.06, 0.06, 0.25), Color(0.35, 0.22, 0.1), Vector3(-0.25, 0.91, -0.1)))   # Hammerstiel
-			root.add_child(_part_box(Vector3(0.12, 0.08, 0.08), Color(0.4, 0.4, 0.42), Vector3(-0.25, 0.93, -0.22)))   # Hammerkopf
+			_model_parts(root, "res://assets/models/workbench.glb")
 		"ballista":
 			# Dreibein-Sockel und drehbarer Kopf mit großer Armbrust
 			root.add_child(_part_box(Vector3(0.9, 0.15, 0.9), col.darkened(0.3), Vector3(0, 0.075, 0)))
@@ -5201,30 +5189,8 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			fl.position = Vector3(0, 1.3, 0)
 			root.add_child(fl)
 		"hut":
-			# Holzhütte (2x2 Felder, für einen Arbeiter): Bretterwände, Satteldach, Tür vorne (+z), Fensterchen
-			var hut_n := Node3D.new()
-			hut_n.scale = Vector3(2, 2, 2)
-			root.add_child(hut_n)
-			hut_n.add_child(_part_box(Vector3(0.96, 0.08, 0.96), col.darkened(0.35), Vector3(0, 0.04, 0)))
-			for i in 4:
-				hut_n.add_child(_part_box(Vector3(0.92, 0.28, 0.9), col.darkened(0.08 * (i % 2)), Vector3(0, 0.22 + i * 0.28, 0)))
-			for cx in [-0.45, 0.45]:
-				for cz in [-0.44, 0.44]:
-					hut_n.add_child(_part_box(Vector3(0.1, 1.2, 0.1), col.darkened(0.4), Vector3(cx, 0.6, cz)))
-			var roof_col := Color(0.42, 0.24, 0.14)
-			for sx in [-1.0, 1.0]:
-				var r := _part_box(Vector3(0.72, 0.07, 1.12), roof_col.darkened(0.08 if sx > 0 else 0.0), Vector3(sx * 0.27, 1.42, 0))
-				r.rotation.z = -sx * 0.68
-				hut_n.add_child(r)
-			for gz in [-0.44, 0.44]:   # Giebel
-				var g := _part_box(Vector3(0.62, 0.62, 0.06), col.darkened(0.15), Vector3(0, 1.2, gz))
-				g.rotation.z = PI / 4
-				g.scale = Vector3(1, 1, 1)
-				hut_n.add_child(g)
-			hut_n.add_child(_part_box(Vector3(0.36, 0.72, 0.04), col.darkened(0.55), Vector3(0, 0.44, 0.47)))   # Tür
-			hut_n.add_child(_part_box(Vector3(0.05, 0.05, 0.03), Color(0.75, 0.65, 0.3), Vector3(0.12, 0.44, 0.5)))
-			hut_n.add_child(_part_box(Vector3(0.04, 0.24, 0.24), Color(0.95, 0.8, 0.45), Vector3(0.47, 0.75, 0)))   # Fenster
-			hut_n.add_child(_part_box(Vector3(0.12, 0.5, 0.12), Color(0.45, 0.45, 0.47), Vector3(0.25, 1.55, -0.25)))   # Schornstein
+			# Holzhütte (Modell, 2x2 Felder, für einen Arbeiter): Tür vorn (+Z)
+			_model_parts(root, "res://assets/models/hut.glb")
 	if ghost:
 		for c in root.find_children("*", "MeshInstance3D", true, false):
 			var m := StandardMaterial3D.new()
