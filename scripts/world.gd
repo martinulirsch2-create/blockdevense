@@ -4626,13 +4626,25 @@ func snap_ladder(cell: Vector3i) -> Vector3i:
 
 
 ## Steht der Punkt an einer Leiter? Gibt die Leiter zurück (oder null).
+## Auch die Leiter am Wachturm zählt: sie steht im Feld vor seiner Leiterseite (+Z des Turms).
 func ladder_at(p: Vector3) -> Node:
 	var c := Vector3i(floori(p.x), floori(p.y + 0.2), floori(p.z))
 	for k in [0, -1]:
 		var n = structures.get(c + Vector3i.UP * k)
 		if n != null and is_instance_valid(n) and n.id == "ladder":
 			return n
+	for d in PAL_DIRS:   # Richtung vom Turm zum Punkt
+		for k in 5:
+			var t = structures.get(c - d + Vector3i.DOWN * k)
+			if t == null or not is_instance_valid(t):
+				continue
+			if t.id == "watchtower" and Vector3(d).dot(t.global_basis.z) > 0.7 and p.y < t.global_position.y + TOWER_DECK + 0.3:
+				return t
+			break
 	return null
+
+
+const TOWER_DECK := 3.0   # Höhe der Wachturm-Plattform über dem Boden
 
 
 ## Liegt die Zelle in der Schutzzone am Lager (Bewohner, Händler, neue Arbeiter)?
@@ -4991,18 +5003,11 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			surf.name = "Water"
 			root.add_child(surf)
 		"watchtower":
-			# hoher Holzturm mit Plattform, Dach und Glocke
-			for px in [-0.4, 0.4]:
-				for pz in [-0.4, 0.4]:
-					root.add_child(_part_box(Vector3(0.12, 3.2, 0.12), col.darkened(0.3), Vector3(px, 1.6, pz)))
-			for y in [0.9, 1.9]:
-				var x1 := _part_box(Vector3(1.0, 0.07, 0.07), col, Vector3(0, y, 0.4))
-				x1.rotation.z = 0.6
-				root.add_child(x1)
-			root.add_child(_part_box(Vector3(1.1, 0.1, 1.1), col, Vector3(0, 2.4, 0)))
-			var rf3 := _part_cyl(0.0, 0.85, 0.7, Color(0.55, 0.25, 0.15), Vector3(0, 3.55, 0))
-			root.add_child(rf3)
-			var bell := _part_cyl(0.08, 0.2, 0.28, Color(0.8, 0.62, 0.2), Vector3(0, 2.95, 0))
+			# Holzturm (Modell) mit Leiter vorn (+Z), Plattform auf 3 m; Glocke an einem Galgen in der hinteren Ecke
+			_model_parts(root, "res://assets/models/watchtower.glb")
+			root.add_child(_part_box(Vector3(0.08, 1.6, 0.08), col.darkened(0.3), Vector3(-0.45, 3.8, -0.5)))
+			root.add_child(_part_box(Vector3(0.45, 0.07, 0.07), col.darkened(0.3), Vector3(-0.27, 4.6, -0.5)))
+			var bell := _part_cyl(0.07, 0.17, 0.24, Color(0.6, 0.43, 0.17), Vector3(-0.1, 4.44, -0.5))
 			bell.name = "Bell"
 			root.add_child(bell)
 		"food_storage":
@@ -5260,14 +5265,21 @@ func make_visual(id: String, ghost := false) -> Node3D:
 ## Teile eines Modells (GLB) direkt unter root hängen; eigene Materialkopien, damit Schaden sie abdunkeln kann.
 func _model_parts(root: Node3D, path: String) -> void:
 	var scene: Node3D = load(path).instantiate()
-	var top: Node = scene.find_child("Head", true, false).get_parent()
+	var hd := scene.find_child("Head", true, false)
+	var top: Node = hd.get_parent() if hd else scene   # Modelle ohne bewegliche Teile: alles übernehmen
 	for n in scene.find_children("*", "", true, false):
 		n.owner = null
-	for c in top.get_children():
+	var moved := top.get_children()
+	for c in moved:
 		top.remove_child(c)
 		root.add_child(c)
 	scene.free()
-	for mi in root.find_children("*", "MeshInstance3D", true, false):
+	var meshes: Array = []
+	for c in moved:   # nur die eben übernommenen Teile (Kästen daneben behalten ihre Farbe)
+		if c is MeshInstance3D:
+			meshes.append(c)
+		meshes.append_array(c.find_children("*", "MeshInstance3D", true, false))
+	for mi in meshes:
 		var m = mi.mesh.surface_get_material(0)
 		mi.material_override = m.duplicate() if m else StandardMaterial3D.new()
 		mi.set_meta("base", Color.WHITE)
@@ -5383,6 +5395,14 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 	cs.shape = box
 	cs.position.y = box.size.y / 2
 	s.add_child(cs)
+	if id == "watchtower":   # Brüstung oben: links, rechts, hinten zu; vorn (Leiterseite, +Z) offen
+		for wall in [[Vector3(0.08, 1.0, 1.3), Vector3(-0.6, 3.5, 0)], [Vector3(0.08, 1.0, 1.3), Vector3(0.6, 3.5, 0)], [Vector3(1.3, 1.0, 0.08), Vector3(0, 3.5, -0.62)]]:
+			var wcs := CollisionShape3D.new()
+			var wb := BoxShape3D.new()
+			wb.size = wall[0]
+			wcs.shape = wb
+			wcs.position = wall[1]
+			s.add_child(wcs)
 	if rot >= 0:
 		s.rotation.y = rot * PI / 2
 	elif id in ["palisade", "gate"]:
