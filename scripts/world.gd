@@ -5169,40 +5169,13 @@ func make_visual(id: String, ghost := false) -> Node3D:
 				rail.rotation.y = i * PI / 2
 				if i != 2:   # hinten offen: dort steht der Schütze
 					root.add_child(rail)
-			root.add_child(_part_box(Vector3(0.12, 0.5, 0.12), col.darkened(0.3), Vector3(0, 2.53, -0.15)))
-			var thead := Node3D.new()
-			thead.name = "Head"
-			thead.position = Vector3(0, 2.86, -0.15)
-			thead.add_child(_part_box(Vector3(0.1, 0.1, 0.95), col, Vector3.ZERO))
-			for sx in [-1, 1]:
-				var tarm := _part_box(Vector3(0.5, 0.05, 0.07), Color(0.35, 0.25, 0.12), Vector3(sx * 0.24, 0.02, -0.38))
-				tarm.rotation.y = sx * 0.35
-				thead.add_child(tarm)
-			thead.add_child(_part_box(Vector3(0.85, 0.02, 0.02), Color(0.9, 0.88, 0.8), Vector3(0, 0.03, -0.22)))
-			var tbolt := _part_box(Vector3(0.04, 0.04, 0.6), Color(0.55, 0.55, 0.58), Vector3(0, 0.08, -0.15))
-			tbolt.name = "Bolt"
-			thead.add_child(tbolt)
-			root.add_child(thead)
+			_crossbow_parts(root, Vector3(0, 2.28, -0.1))   # Armbrust (Modell) auf der Plattform
 		"catapult", "cannon":
 			# Modell mit beweglichen Teilen: Kanone kippt das Rohr ("Head"), Katapult dreht "Head" und schwingt "Head/Arm"
 			_model_parts(root, "res://assets/models/%s.glb" % id)
 		"wall_crossbow":
-			# kleine Armbrust auf einem Dreibein, steht oben auf der Mauer
-			root.add_child(_part_box(Vector3(0.55, 0.08, 0.55), col.darkened(0.3), Vector3(0, 0.04, 0)))
-			root.add_child(_part_cyl(0.06, 0.09, 0.55, col.darkened(0.15), Vector3(0, 0.34, 0)))
-			var whead := Node3D.new()
-			whead.name = "Head"
-			whead.position = Vector3(0, 0.68, 0)
-			whead.add_child(_part_box(Vector3(0.1, 0.1, 0.95), col, Vector3.ZERO))
-			for sx in [-1, 1]:
-				var warm := _part_box(Vector3(0.5, 0.05, 0.07), Color(0.35, 0.25, 0.12), Vector3(sx * 0.24, 0.02, -0.38))
-				warm.rotation.y = sx * 0.35
-				whead.add_child(warm)
-			whead.add_child(_part_box(Vector3(0.85, 0.02, 0.02), Color(0.9, 0.88, 0.8), Vector3(0, 0.03, -0.22)))
-			var wbolt := _part_box(Vector3(0.04, 0.04, 0.6), Color(0.55, 0.55, 0.58), Vector3(0, 0.08, -0.15))
-			wbolt.name = "Bolt"
-			whead.add_child(wbolt)
-			root.add_child(whead)
+			# Armbrust (Modell) auf ihrem Fuß, steht oben auf der Mauer
+			_crossbow_parts(root, Vector3.ZERO)
 		"pitch_nose":
 			# Holzgestell mit Eisenkessel, Ausguss nach vorn (+z), darunter glimmende Kohlen
 			for x in [-0.35, 0.35]:
@@ -5283,6 +5256,19 @@ func _model_parts(root: Node3D, path: String) -> void:
 		var m = mi.mesh.surface_get_material(0)
 		mi.material_override = m.duplicate() if m else StandardMaterial3D.new()
 		mi.set_meta("base", Color.WHITE)
+
+
+## Armbrust aus assets/models/crossbow.glb: Fuß starr, "Head" dreht und kippt beim Zielen;
+## dazu der Bolzen ("Bolt") in der Führung oben auf dem Schaft.
+func _crossbow_parts(root: Node3D, at: Vector3) -> void:
+	var before := root.get_children()
+	_model_parts(root, "res://assets/models/crossbow.glb")
+	for c in root.get_children():
+		if c not in before:
+			c.position += at
+	var bolt := _part_box(Vector3(0.04, 0.04, 0.6), Color(0.55, 0.55, 0.58), Vector3(0, 0.14, -0.2))
+	bolt.name = "Bolt"
+	root.get_node("Head").add_child(bolt)
 
 
 func tint_ghost(ghost: Node3D, ok: bool) -> void:
