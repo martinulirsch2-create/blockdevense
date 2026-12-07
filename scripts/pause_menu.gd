@@ -13,6 +13,17 @@ const ENEMY_NAMES := {"orc": "Ork", "orc_archer": "Ork-Bogenschütze", "dwarf": 
 	"troll": "Troll", "wolf": "Wolf", "spider": "Spinne", "wraith": "Geist", "rat": "Ratte", "ram": "Rammbock", "ladder": "Leiterträger", "chief": "Häuptling (Boss)", "dark_knight": "Schwarzer Ritter (Boss)"}
 
 
+var death_button: Button
+
+
+func _death_text(b: Button) -> void:
+	b.disabled = Net.active and not Net.hosting
+	var names := ["Inventar behalten", "Inventar fallen lassen", "Inventar verlieren"]
+	b.text = "Beim Tod: %s" % names[clampi(roundi(Game.rule("death")), 0, 2)]
+	if b.disabled:
+		b.tooltip_text = "Nur der Host kann die Regel ändern."
+
+
 func _ready() -> void:
 	layer = 50
 	process_mode = Node.PROCESS_MODE_ALWAYS   # muss auch bei pausiertem Spiel reagieren
@@ -86,6 +97,17 @@ func _ready() -> void:
 		vol.add_child(sl2)
 	col.add_child(vol)
 	col.add_child(UI.button("Vollbild an/aus (F11)", Game.toggle_fullscreen))
+	# Spielregel "Beim Tod" auch im laufenden Spiel ändern (im Mehrspieler nur der Host, gilt dann für alle)
+	var death_b := UI.button("", func(): pass)
+	death_b.pressed.connect(func():
+		Game.rules["death"] = fmod(Game.rule("death") + 1.0, 3.0)
+		_death_text(death_b)
+		var w = get_parent()   # die Welt
+		if w and w.has_method("net_send"):
+			w.net_send("rules", [Game.rules.duplicate()]))
+	death_button = death_b
+	_death_text(death_b)
+	col.add_child(death_b)
 	var cheat := UI.button("Alles freischalten + 10000 Gold + 100 von allem", _unlock_all)
 	cheat.add_theme_font_size_override("font_size", 18)
 	col.add_child(cheat)
@@ -157,6 +179,7 @@ func is_open() -> bool:
 
 func open() -> void:
 	root.visible = true
+	_death_text(death_button)
 	_fill_mp_box()
 	get_tree().paused = not Net.active   # im Mehrspieler läuft die Welt weiter
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE

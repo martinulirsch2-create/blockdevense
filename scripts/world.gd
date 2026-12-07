@@ -678,6 +678,8 @@ func net_apply(kind: String, a: Array) -> void:
 	match kind:
 		"report":
 			Game.notify(a[0])
+		"rules":   # Host hat eine Spielregel geändert
+			Game.rules.merge(a[0], true)
 		"dgdoor":
 			if a[0] >= 0 and a[0] < dungeon_doors.size():
 				dungeon_doors[a[0]].open_door(true)

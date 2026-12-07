@@ -942,6 +942,13 @@ func take_damage(amount: float, from := Vector3.INF) -> void:
 
 
 func _respawn() -> void:
+	var lost := Game.lose_inventory()   # Spielregel "Beim Tod"
+	if not lost.is_empty():
+		if Game.rule("death") < 1.5:
+			world.drop_items(global_position + Vector3.UP * 0.8, lost)
+			Game.notify("Dein Inventar liegt, wo du gefallen bist (5 Minuten lang).")
+		else:
+			Game.notify("Dein Inventar ist verloren.")
 	downed = 0.0
 	if not game_ended:
 		stop_spectating()

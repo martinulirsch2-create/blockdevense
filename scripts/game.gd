@@ -337,6 +337,8 @@ const RULE_DEFS := [
 		"opts": [["Karg", 0.6], ["Knapp", 0.8], ["Normal", 1.0], ["Reich", 1.3], ["Üppig", 1.7]]},
 	{"key": "grow", "name": "Pflanzenwachstum", "desc": "Wie schnell Feldfrüchte und Setzlinge reifen",
 		"opts": [["Sehr langsam", 0.5], ["Normal", 1.0], ["Schneller", 2.0], ["Schnell", 4.0]]},
+	{"key": "death", "name": "Beim Tod", "desc": "Was mit deinem Inventar passiert, wenn du stirbst (angelegte Rüstung und Ringe bleiben)",
+		"opts": [["Inventar behalten", 0.0], ["Inventar fallen lassen", 1.0], ["Inventar verlieren", 2.0]]},
 ]
 ## Schwierigkeitsstufen setzen mehrere Regeln auf einmal (Spieltempo und Pflanzen bleiben, wie sie sind).
 const DIFFICULTIES := [
@@ -517,6 +519,27 @@ func add_item(id: String, amount: int = 1) -> void:
 	inventory_changed.emit()
 	if amount > 0:
 		Sfx.ui("pickup", -14.0)
+
+
+## Tod: Inventar je nach Spielregel "Beim Tod" behalten, an der Stelle fallen lassen (5 Minuten
+## einsammelbar) oder ganz verlieren. Gibt zurück, was weg ist; Baupläne in der Hotbar bleiben.
+func lose_inventory() -> Dictionary:
+	var mode := rule("death")
+	if mode < 0.5:
+		return {}
+	var lost := {}
+	for id in inventory:
+		if inventory[id] > 0:
+			lost[id] = inventory[id]
+	inventory.clear()
+	wear.clear()
+	for i in hotbar.size():
+		if lost.has(hotbar[i]):
+			hotbar[i] = ""
+	hotbar_changed.emit()
+	inventory_changed.emit()
+	select_slot(selected)
+	return lost
 
 
 ## Inventar ordnen: Werkzeuge, Ausrüstung, Rohstoffe, Essen, Saatgut, Rest – je nach Name.
