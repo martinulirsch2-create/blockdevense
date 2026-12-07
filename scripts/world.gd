@@ -3435,6 +3435,9 @@ func _make_caves() -> void:
 		var KH: int = st.keep[0]
 		var KT: int = st.keep[1]
 		var INNER: int = st.inner
+		# Ecken der Ringmauer schräg abgeschnitten (achteckige Burg); Ecktürme sitzen mitten auf der Schräge
+		var CH: int = maxi(6, R / 2)
+		var TC: int = (R + CH - 1) / 2
 		var kcz: int = -KH if royal else -(KH + 1)   # Mitte des Bergfrieds (hinten im Hof)
 		# Drehung so wählen, dass das Tor (+z lokal) zum Lager zeigt
 		var k := 0
@@ -3463,21 +3466,24 @@ func _make_caves() -> void:
 					if maxi(absi(dx), absi(dz)) == r and posmod(dx + dz, 2) == 0:
 						put.call(tx + dx, top, tz + dz, 0.05)   # Zinnen
 		# Ringmauer mit Wehrgang und Zinnen; Tor vorn (3 breit, 3 hoch)
-		var ring := func(rr: int, thick: int, wh: int) -> void:
+		var ring := func(rr: int, thick: int, wh: int, cut: int) -> void:
 			for lx in range(-rr, rr + 1):
 				for lz in range(-rr, rr + 1):
-					var m := maxi(absi(lx), absi(lz))
-					if m <= rr - thick:
+					var sq := maxi(absi(lx), absi(lz))
+					var dg := absi(lx) + absi(lz) - cut if cut > 0 else 0
+					var m := maxi(sq, dg)
+					if m <= rr - thick or m > rr:
 						continue
 					var gate: bool = lz > rr - thick and absi(lx) <= 1
 					for y in wh:
 						if not (gate and y <= 2):
 							put.call(lx, y, lz)
-					if m == rr and posmod(lx + lz, 2) == 0:
+					# Zinnen an der Außenkante; auf der Schräge jede zweite Treppenstufe
+					if m == rr and posmod(lx if dg == rr and sq < rr else lx + lz, 2) == 0:
 						put.call(lx, wh, lz)
-		ring.call(R, TH, WH)
+		ring.call(R, TH, WH, CH)
 		if INNER > 0:   # Königsburg: zweiter, höherer Mauerring um den Bergfried
-			ring.call(INNER, 2, WH + 2)
+			ring.call(INNER, 2, WH + 2, 0)
 			for sx in [-1, 1]:
 				for sz in [-1, 1]:
 					tower.call(sx * INNER, sz * INNER, 2, WH + 6)
@@ -3486,7 +3492,7 @@ func _make_caves() -> void:
 		# Ecktürme, Torhaus, Mauertürme
 		for sx in [-1, 1]:
 			for sz in [-1, 1]:
-				tower.call(sx * R, sz * R, st.corner[0], st.corner[1])
+				tower.call(sx * TC, sz * TC, st.corner[0], st.corner[1])
 		if st.gatehouse:
 			tower.call(-3, R, 1, WH + 2)
 			tower.call(3, R, 1, WH + 2)
@@ -3538,7 +3544,7 @@ func _make_caves() -> void:
 			blocks[Vector3i(w.x, h + b.y, w.y)] = [_grey(w.x, b.y, w.y, st.dark + local[b]), bt]
 		_build_blocks(blocks, "Burg%d" % (ci + 1))
 		if royal:   # Banner der Königsburg auf dem Bergfried und den Ecktürmen
-			for bp in [Vector3(0, KT + 1, kcz), Vector3(-R, st.corner[1] + 1, -R), Vector3(R, st.corner[1] + 1, -R)]:
+			for bp in [Vector3(0, KT + 1, kcz), Vector3(-TC, st.corner[1] + 1, -TC), Vector3(TC, st.corner[1] + 1, -TC)]:
 				var base: Vector3 = wpos.call(bp.x, bp.y, bp.z)
 				add_child(_mesh_box(Vector3(0.15, 4.0, 0.15), _part_mat_plain(Color(0.3, 0.22, 0.12)), base + Vector3(0, 2.0, 0)))
 				add_child(_mesh_box(Vector3(0.08, 1.4, 2.0), _part_mat_plain(Color(0.6, 0.08, 0.08)), base + Vector3(0, 3.2, 1.0)))
@@ -3547,8 +3553,8 @@ func _make_caves() -> void:
 		for side in 4:
 			for i in range(-R - 1, R + 2, 2):
 				var lp := Vector2(i, R + 2.0)
-				if side == 0 and absi(i) <= 3:
-					continue
+				if (side == 0 and absi(i) <= 3) or absi(i) > CH + 1:
+					continue   # vor dem Tor und an den schrägen Ecken keine
 				for r in side:
 					lp = Vector2(-lp.y, lp.x)
 				var pos: Vector3 = wpos.call(lp.x, 0.0, lp.y)
@@ -3573,7 +3579,9 @@ func _make_caves() -> void:
 		var cw: Vector2i = to_world.call(0, kcz - KH + 1)
 		_make_chest(Vector3(cw.x + 0.5, h, cw.y + 0.5), cave.loot, cave.blueprint)
 		var yard := R - TH - 2
-		var sw: Vector2i = to_world.call(-yard, -yard)
+		var ylim := R + CH - TH - 2   # Hof innerhalb der schrägen Ecken: |x| + |z| <= ylim
+		var yc := mini(yard, ylim / 2)
+		var sw: Vector2i = to_world.call(-yc, -yc)
 		_make_chest(Vector3(sw.x + 0.5, h, sw.y + 0.5), cave.supply, "")
 		# Wächter: Hof (bei der Königsburg auch im inneren Ring)
 		var yard_list: Array = ROYAL_YARD if royal else CASTLE_YARD[tier]
@@ -3582,6 +3590,8 @@ func _make_caves() -> void:
 			var lz := rng.randi_range(1, yard) if absi(lx) <= KH + 1 else rng.randi_range(-yard, yard)
 			if royal and maxi(absi(lx), lz) <= INNER:   # äußerer Hof der Königsburg
 				lz = INNER + 2
+			while absi(lx) + absi(lz) > ylim:
+				lx -= signi(lx)
 			_guard_at(kind, wpos.call(lx, 0.3, lz))
 		if royal:
 			for n in ROYAL_INNER.size():
@@ -3592,7 +3602,7 @@ func _make_caves() -> void:
 			_guard_at("orc_archer", wpos.call(p.x, WH + 0.3, p.y), true)
 		for sx in [-1, 1]:
 			for sz in [-1, 1]:
-				_guard_at("orc_archer" if sz > 0 else "cultist", wpos.call(sx * R, st.corner[1] + 0.3, sz * R), true)
+				_guard_at("orc_archer" if sz > 0 else "cultist", wpos.call(sx * TC, st.corner[1] + 0.3, sz * TC), true)
 				if INNER > 0:
 					_guard_at("cultist", wpos.call(sx * INNER, WH + 6.3, sz * INNER), true)
 		for p in [Vector2(-2, kcz - 2), Vector2(2, kcz + 2)]:
@@ -3607,7 +3617,7 @@ func _make_caves() -> void:
 					continue
 				if (style_id == "fortress" and sz > 0) or royal:
 					corner_kind = "cannon"
-				guns.append([sx * (R - 1), st.corner[1], sz * (R - 1), corner_kind])
+				guns.append([sx * (TC - 1), st.corner[1], sz * (TC - 1), corner_kind])
 				if royal:
 					guns.append([sx * (INNER - 1), WH + 6, sz * (INNER - 1), "ballista"])
 					guns.append([sx * KH, KT + st.turrets, kcz + sz * KH, "cannon"])
