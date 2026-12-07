@@ -4471,6 +4471,9 @@ func _campfire_fx(camp: Node3D) -> void:
 	km.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED   # Helligkeit folgt dem Tageslicht (_update_daylight)
 	kq.material = km
 	sk.mesh = kq
+	# schon fertig aufgestiegen starten: noch nicht geborene Teilchen malte die Grafik sonst in den ersten
+	# Sekunden als schwarze Scheibe an die Startstelle über dem Feuer
+	sk.preprocess = sk.lifetime
 	camp.add_child(sk)
 
 
