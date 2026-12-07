@@ -661,9 +661,8 @@ func unlock_achievement(id: String) -> void:
 	achievements.append(id)
 	for a in ACHIEVEMENTS:
 		if a[0] == id:
-			announce("🏆 Erfolg: %s
-%s" % [a[1], a[2]])
-	Sfx.ui("levelup", -2.0)
+			notify("🏆 Erfolg: %s" % a[1])   # dezent am Rand statt großem Banner
+	Sfx.ui("notify", -12.0)
 
 
 func save_state() -> Dictionary:
