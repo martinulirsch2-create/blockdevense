@@ -4152,7 +4152,7 @@ func _make_camp() -> void:
 	_campfire_fx(camp)
 
 	# Modelle schauen nach +Z und werden zum Feuer gedreht
-	var old_man = _make_npc(camp, "Alter Mann", "res://assets/models/old_man.glb", 1.2, Vector3(0, 0, -2.2), Vector3(0.9, 1.4, 0.9), 1.75)
+	var old_man = _make_npc(camp, "Alter Mann", "res://assets/models/elder.glb", 1.0, Vector3(0, 0, -2.2), Vector3(0.9, 1.4, 0.9), 1.6)   # sitzt auf einem Baumstumpf
 	old_man.quests = OLD_MAN_QUESTS
 	old_man.done_text = "Ich habe dich alles gelehrt, was ich weiß. Suche in Ruinen und Höhlen, dort liegt noch mehr vergessenes Wissen."
 	old_man.summon_merchant.connect(func(_n): _spawn_merchant())

@@ -61,6 +61,9 @@ NPCS = {   # nur Hüfte, Brust, Kopf: Händler stehen oder sitzen an ihrem Stand
                    cx=298, pelvis=(298, 300), chest=(298, 200), neck=(296, 98), top=(296, 28)),
     "black_market": dict(src="Schwarzmarkthändler.glb", out="black_market.glb", height=1.5, verts=7000, norm=True,
                          cx=300, pelvis=(300, 370), chest=(300, 260), neck=(296, 150), top=(296, 30)),
+    # alter Mann am Lagerfeuer: sitzt auf einem Baumstumpf (Stumpf bleibt an der Hüfte)
+    "elder": dict(src="Alter_Mann_aktuell.glb", out="elder.glb", height=1.35, verts=8000, norm=True,
+                  cx=298, pelvis=(298, 400), chest=(298, 255), neck=(298, 135), top=(298, 28)),
     "camp_boy": dict(src="Junge.glb", out="camp_boy.glb", height=1.0, verts=7000, norm=True,
                      cx=300, pelvis=(300, 430), chest=(300, 300), neck=(300, 185), top=(300, 28)),
 }
@@ -328,7 +331,7 @@ def render_check(rig, key, folder, anims=("idle", "walk", "attack", "graze", "ru
 BUILD = {"dwarf": lambda: build_human("dwarf"), "skeleton": lambda: build_human("skeleton"),
          "trader": lambda: build_npc("trader"), "black_market": lambda: build_npc("black_market"),
          "sheep": build_sheep, "chicken": build_chicken,
-         "dark_knight": lambda: build_human("dark_knight"), "camp_boy": lambda: build_npc("camp_boy"),
+         "dark_knight": lambda: build_human("dark_knight"), "camp_boy": lambda: build_npc("camp_boy"), "elder": lambda: build_npc("elder"),
          "warrior": lambda: build_worker("warrior"), "player": lambda: build_worker("player")}
 OUTS = {**{k: v["out"] for k, v in HUMANS.items()}, **{k: v["out"] for k, v in WORKERS.items()}, **{k: v["out"] for k, v in NPCS.items()}, **{k: v["out"] for k, v in ANIMALS.items()}}
 

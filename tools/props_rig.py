@@ -1,5 +1,5 @@
-# Kanone, Katapult und Marktstand (Tripo-Modelle) für das Spiel aufbereiten.
-# Aufruf: blender --background --factory-startup --python tools/props_rig.py -- <cannon|catapult|stall|all> [render-Ordner]
+# Kanone, Katapult, Marktstand, Lagerfeuer, Wachturm (+ Leiter daraus) und Armbrust (Tripo-Modelle) für das Spiel aufbereiten.
+# Aufruf: blender --background --factory-startup --python tools/props_rig.py -- <cannon|catapult|stall|campfire|watchtower|crossbow|all> [render-Ordner]
 # Kanone: Lafette starr, Rohr unter dem Knoten "Head" (kippt beim Zielen, Mündung nach -Z in Godot).
 # Katapult: alles unter "Head" (dreht sich), Wurfarm unter "Head/Arm" (schwingt um seine Achse).
 import bpy, bmesh, math, sys
@@ -10,9 +10,9 @@ MODEL_DIR = "C:/Users/marti/Documents/blockdevense/assets/models/"
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else ["all"]
 
 
-def load(file):
+def load(file, merge=False):
     before = set(bpy.data.objects)
-    bpy.ops.import_scene.gltf(filepath=MODEL_DIR + file)
+    bpy.ops.import_scene.gltf(filepath=MODEL_DIR + file, merge_vertices=merge)   # merge: Nähte zu, sonst reißt es beim Verkleinern auf
     new = [o for o in bpy.data.objects if o not in before]
     meshes = [o for o in new if o.type == 'MESH']
     for o in bpy.context.view_layer.objects:
@@ -233,7 +233,9 @@ def render_check(objs, key, folder):
     sc.render.resolution_y = 400
     cd = bpy.data.cameras.new("cam")
     cd.type = 'ORTHO'
-    cd.ortho_scale = 3.0
+    co = np.vstack([co_of(o) @ np.array(o.matrix_world)[:3, :3].T + np.array(o.matrix_world)[:3, 3] for o in objs if o.type == 'MESH'])
+    zc = float(co[:, 2].max() + co[:, 2].min()) / 2
+    cd.ortho_scale = max(3.0, float(np.ptp(co, axis=0).max()) * 1.15)
     cam = bpy.data.objects.new("cam", cd)
     sc.collection.objects.link(cam)
     sc.camera = cam
@@ -245,7 +247,7 @@ def render_check(objs, key, folder):
                 head.rotation_euler.x = 0.35   # Rohr hoch
             elif arm:
                 arm.rotation_euler.x = -1.6   # wie rotation.x = -1.6 in Godot (gleiche Achse)
-        for view, loc, rot in (("side", (6, 0, 0.8), (math.pi / 2, 0, math.pi / 2)), ("front", (0, 6, 0.8), (math.pi / 2, 0, math.pi))):
+        for view, loc, rot in (("side", (6, 0, zc), (math.pi / 2, 0, math.pi / 2)), ("front", (0, 6, zc), (math.pi / 2, 0, math.pi)), ("back", (0, -6, zc), (math.pi / 2, 0, 0))):
             cam.location = loc
             cam.rotation_euler = rot
             sc.render.filepath = "%s/prop_%s_%s_%s.png" % (folder, key, pose, view)
@@ -256,7 +258,145 @@ def render_check(objs, key, folder):
         arm.rotation_euler.x = 0
 
 
-BUILD = {"cannon": build_cannon, "catapult": build_catapult, "stall": build_stall}
+def norm_co(ob):
+    """Punkte auf Höhe 1 gebracht, Mitte der Grundfläche bei 0 (zum Auswählen nach Bildpixeln)."""
+    co = co_of(ob)
+    mn, mx = co.min(0), co.max(0)
+    return (co - [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, mn[2]]) / (mx[2] - mn[2])
+
+
+def fit(ob, sxy, sz):
+    """Auf Höhe 1 normieren, Grundfläche mittig, dann waagerecht sxy und senkrecht sz Meter je Einheit."""
+    co = co_of(ob)
+    mn, mx = co.min(0), co.max(0)
+    h = mx[2] - mn[2]
+    ob.data.transform(Matrix.Translation((-(mn[0] + mx[0]) / 2, -(mn[1] + mx[1]) / 2, -mn[2])))
+    ob.data.transform(Matrix.Diagonal((sxy / h, sxy / h, sz / h, 1.0)))
+
+
+def build_campfire():
+    ob = load("Lagerfeuer.glb", True)
+    fit(ob, 0.68, 0.68)   # etwa 1,6 m breit, Holzstapel 0,68 m hoch
+    ob.name = "Campfire"
+    decimate(ob, 7000)
+    shrink_textures([ob], 1024)
+    return [ob], "campfire.glb"
+
+
+TOWER_SXY, TOWER_SZ = 2.4, 4.0   # Wachturm: Plattform auf etwa 3 m, Grundfläche etwa 1,25 m (Leiter vorn = Godot +Z)
+
+
+def ladder_mask(n):
+    """Leiter vorn am Wachturm (Rohmodell -Y): schräge Linie vom Fuß zur Plattformkante."""
+    xr = (n[:, 0] > -0.012) & (n[:, 0] < 0.178)
+    low = xr & (n[:, 2] < 0.35) & (n[:, 1] < -0.22)
+    a, b = np.polyfit(n[low][:, 2], n[low][:, 1], 1)   # y = a*z + b (Mitte der Leiter)
+    print("LADDER line y = %.3f z + %.3f" % (a, b))
+    return xr & (np.abs(n[:, 1] - (a * n[:, 2] + b)) < 0.035) & (n[:, 2] < 0.765), a
+
+
+def build_watchtower():
+    ob = load("Wachturm.glb", True)
+    # über der Leiter ist die Brüstung offen: dort steigt man auf die Plattform
+    n = norm_co(ob)
+    lmask, slope = ladder_mask(n)
+    lad = split(ob, np.nonzero(lmask)[0], "TowerLadder")
+    # Turm (ohne Leiter) mittig ins Feld, Leiter gleich mit verschieben und skalieren (ihr Fuß landet im Feld davor)
+    co_t = co_of(ob)
+    mn, mx = co_t.min(0), co_t.max(0)
+    h = mx[2] - mn[2]
+    for o in (ob, lad):
+        o.data.transform(Matrix.Translation((-(mn[0] + mx[0]) / 2, -(mn[1] + mx[1]) / 2, -mn[2])))
+        o.data.transform(Matrix.Diagonal((TOWER_SXY / h, TOWER_SXY / h, TOWER_SZ / h, 1.0)))
+    ob.name = "Tower"
+    lad.name = "TowerLadder"
+    decimate(ob, 9000)
+    decimate(lad, 2500)
+    shrink_textures([ob, lad], 1024)
+    c = co_of(ob)
+    print("TOWER x %.2f..%.2f  y %.2f..%.2f  h %.2f, ladder foot y %.2f" % (c[:, 0].min(), c[:, 0].max(), c[:, 1].min(), c[:, 1].max(), c[:, 2].max(), co_of(lad)[:, 1].min()))
+    return [ob, lad], "watchtower.glb"
+
+
+def build_ladder():
+    """Leiterstück aus der Wachturmleiter: senkrecht gestellt, genau drei Sprossenabstände lang, 0,72 m breit.
+    Im Spiel werden die Stücke übereinander gesetzt (Leiter-Bauteil, Ork-Leitern)."""
+    ob = load("Wachturm.glb", True)
+    n = norm_co(ob)
+    lmask, slope = ladder_mask(n)
+    lad = split(ob, np.nonzero(lmask)[0], "Ladder")
+    ob.hide_render = True   # Rest des Turms wird nicht gebraucht (nicht exportiert)
+    co = co_of(lad)
+    # senkrecht stellen: Neigung y = slope*z wegdrehen (um die X-Achse)
+    ang = math.atan(slope)
+    lad.data.transform(Matrix.Rotation(ang, 4, 'X'))
+    co = co_of(lad)
+    mn, mx = co.min(0), co.max(0)
+    lad.data.transform(Matrix.Translation((-(mn[0] + mx[0]) / 2, -(mn[1] + mx[1]) / 2, -mn[2])))
+    co = co_of(lad)
+    w = co[:, 0].max() - co[:, 0].min()
+    # Sprossen: Punkte zwischen den Holmen, nach Höhe gehäuft
+    mid = co[np.abs(co[:, 0]) < w * 0.25][:, 2]
+    hist, edges = np.histogram(mid, bins=400)
+    peaks = []
+    for i in range(1, len(hist) - 1):
+        if hist[i] > 0 and hist[i] >= hist[i - 1] and hist[i] >= hist[i + 1] and hist[i] > hist.max() * 0.25:
+            z = (edges[i] + edges[i + 1]) / 2
+            if not peaks or z - peaks[-1] > (co[:, 2].max() / 30):
+                peaks.append(z)
+    print("LADDER rungs", np.round(peaks, 3))
+    sp = float(np.median(np.diff(peaks)))
+    z0 = peaks[1] - sp / 2
+    z1 = z0 + 3 * sp
+    for o in bpy.context.view_layer.objects:
+        o.select_set(o == lad)
+    bpy.context.view_layer.objects.active = lad
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.mesh.bisect(plane_co=(0, 0, z0), plane_no=(0, 0, 1), clear_inner=True)
+    bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.mesh.bisect(plane_co=(0, 0, z1), plane_no=(0, 0, 1), clear_outer=True)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    lad.data.transform(Matrix.Translation((0, 0, -z0)))
+    s = 0.72 / w
+    lad.data.transform(Matrix.Scale(s, 4))
+    co = co_of(lad)
+    print("LADDER piece len %.3f m, width %.3f m, spacing %.3f m" % (co[:, 2].max(), co[:, 0].max() - co[:, 0].min(), sp * s))
+    decimate(lad, 1500)
+    shrink_textures([lad], 512)
+    return [lad], "ladder.glb"
+
+
+def build_crossbow():
+    """Armbruststation: Fuß starr, Bogen mit Schaft unter "Head" (dreht und kippt beim Zielen, schießt nach -Z in Godot)."""
+    ob = load("Armbruststation.glb", True)
+    n = norm_co(ob)
+    post = n[(n[:, 2] > 0.4) & (n[:, 2] < 0.6)]
+    px, py = float(post[:, 0].mean()), float(post[:, 1].mean())
+    head_mask = np.nonzero(n[:, 2] > 0.75)[0]
+    co = co_of(ob)
+    mn, mx = co.min(0), co.max(0)
+    h = mx[2] - mn[2]
+    s = 0.66   # Meter je Einheit: 1,3 m lang, Schaft auf 0,5 m
+    # Pfosten in den Ursprung, Bogen (Rohmodell -X) nach +Y = Godot -Z
+    ob.data.transform(Matrix.Translation((-((mn[0] + mx[0]) / 2 + px * h), -((mn[1] + mx[1]) / 2 + py * h), -mn[2])))
+    ob.data.transform(Matrix.Rotation(-math.pi / 2, 4, 'Z'))
+    ob.data.transform(Matrix.Scale(s / h, 4))
+    pivot = (0.0, 0.0, 0.75 * s)
+    headm = split(ob, head_mask, "Bow")
+    ob.name = "Stand"
+    decimate(ob, 3500)
+    decimate(headm, 6000)
+    shrink_textures([ob, headm], 1024)
+    root = empty("crossbow", (0, 0, 0))
+    head = empty("Head", pivot, root)
+    attach(ob, root)
+    attach(headm, head)
+    return [root, head, ob, headm], "crossbow.glb"
+
+
+BUILD = {"cannon": build_cannon, "catapult": build_catapult, "stall": build_stall, "campfire": build_campfire,
+         "watchtower": build_watchtower, "ladder": build_ladder, "crossbow": build_crossbow}
 keys = list(BUILD) if ARGS[0] == "all" else ARGS[0].split(",")
 folder = ARGS[1] if len(ARGS) > 1 else None
 for key in keys:
