@@ -946,6 +946,7 @@ func _respawn() -> void:
 	if not lost.is_empty():
 		if Game.rule("death") < 1.5:
 			world.drop_items(global_position + Vector3.UP * 0.8, lost)
+			Sfx.play("drop_bag", global_position, 0.0, 0.05, 0.0)
 			Game.notify("Dein Inventar liegt, wo du gefallen bist (5 Minuten lang).")
 		else:
 			Game.notify("Dein Inventar ist verloren.")

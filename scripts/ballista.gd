@@ -316,6 +316,9 @@ func _recoil() -> void:
 			tw.tween_property(head, "position:z", head.position.z, 0.5)
 			if operator and operator.is_in_group("player"):
 				operator.shake = maxf(operator.shake, 0.35)
+			get_tree().create_timer(0.7).timeout.connect(func():
+				if is_instance_valid(self):
+					Sfx.play("crank", global_position + Vector3.UP, -4.0, 0.06, 0.0))
 		_:
 			var tw := create_tween()
 			tw.tween_property(head, "position:y", head.position.y - 0.06, 0.05)

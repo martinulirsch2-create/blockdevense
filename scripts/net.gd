@@ -461,7 +461,7 @@ func chat_send(text: String) -> void:
 @rpc("any_peer", "reliable")
 func chat(who: String, text: String) -> void:
 	Game.chat.emit("%s: %s" % [who, text.left(200)])
-	Sfx.ui("click", -10.0)
+	Sfx.ui("ui_click", -10.0)
 
 
 # ---------------------------------------------------------------- Spielerfiguren

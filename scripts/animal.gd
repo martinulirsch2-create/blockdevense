@@ -94,6 +94,8 @@ func _physics_process(delta: float) -> void:
 		if wait <= 0.0 and Vector2(goal.x - global_position.x, goal.z - global_position.z).length() < 0.5:
 			wait = randf_range(2.0, 6.0)
 			grazing = kind in GRAZERS and randf() < 0.6   # Rehe/Schafe grasen, Hühner picken
+			if kind in ["sheep", "chicken"] and randf() < 0.35:
+				Sfx.play("baa" if kind == "sheep" else "cluck", global_position + Vector3.UP * 0.5, -6.0, 0.12, 0.0)
 			var a := randf() * TAU
 			goal = global_position + Vector3(cos(a), 0, sin(a)) * randf_range(3.0, 8.0)
 		if wait <= 0.0:

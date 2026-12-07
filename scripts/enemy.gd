@@ -498,6 +498,7 @@ func _pick_target() -> Node3D:
 
 
 var _asleep := false
+var _step_t := 0.0   # Rüstungsschritte des Schwarzen Ritters
 
 
 ## Sammelpunkt / Rückzug: gibt den Punkt zurück, auf den er gerade zuläuft (oder INF).
@@ -668,6 +669,7 @@ func _physics_process(delta: float) -> void:
 		velocity.y = 8.0
 	if moving:
 		_loop("walk", walk_speed / 2.6)
+		_armor_step(delta)
 	else:
 		_loop("idle")
 	if global_position.y < -70:   # aus der Welt gefallen: zählt als besiegt (sonst endet die Welle nie)
@@ -834,7 +836,7 @@ func _shatter() -> void:
 ## Gold je Abschuss im Mittel (0.4 = in 4 von 10 Fällen 1 Gold). Abgestimmt mit dem Wellenlohn:
 ## Kills + Wellen + Raubzüge bringen etwa 1–2 Arbeiter alle 2 Tage.
 const BOUNTY := {"ladder": 0.4, "rat": 0.3, "wolf": 0.4, "orc": 0.4, "orc_archer": 0.5, "skeleton": 0.5, "cultist": 1.0, "spider": 0.5, "dwarf": 1.0, "wraith": 1.0, "ram": 2.0, "troll": 3.0, "chief": 25.0, "dark_knight": 40.0, "king": 150.0}
-const VOICE := {"ladder": "grunt", "orc": "grunt", "orc_archer": "grunt", "dwarf": "grunt", "chief": "roar", "dark_knight": "roar", "king": "roar", "troll": "roar", "wolf": "growl", "spider": "hiss", "rat": "squeak", "wraith": "whisper", "skeleton": "bones"}
+const VOICE := {"ladder": "grunt", "orc": "grunt", "orc_archer": "grunt", "dwarf": "grunt", "chief": "roar", "dark_knight": "knight", "king": "roar", "troll": "roar", "wolf": "growl", "spider": "hiss", "rat": "squeak", "wraith": "whisper", "skeleton": "bones"}
 
 
 ## Stimme beim Angriff (nicht jedes Mal, damit es nicht nervt).
@@ -1052,6 +1054,8 @@ func _puppet(delta: float) -> void:
 	var sp := Vector2(global_position.x - before.x, global_position.z - before.z).length() / maxf(delta, 0.001)
 	_p_speed = lerpf(_p_speed, sp, minf(1.0, delta * 6.0))
 	if anim and not (anim.current_animation in ["attack", "cast"] and anim.is_playing()):
+		if _p_speed > 0.4:
+			_armor_step(get_physics_process_delta_time())
 		_loop("walk" if _p_speed > 0.4 else "idle", clampf(_p_speed / maxf(speed, 0.5), 0.6, 1.6) if _p_speed > 0.4 else 1.0)
 	# lange keine Nachricht und weit weg: Abbild weg (kommt wieder, wenn man näher kommt)
 	if _p_seen > 4.0 and player and global_position.distance_to(player.global_position) > 110.0:
@@ -1496,3 +1500,12 @@ func _end_climb() -> void:
 	collision_mask = 1 | 4 | 8
 	velocity = Vector3.ZERO
 	path_t = minf(path_t, 0.3)
+
+
+func _armor_step(delta: float) -> void:
+	if kind != "dark_knight":
+		return
+	_step_t -= delta
+	if _step_t <= 0.0:
+		_step_t = 0.55
+		Sfx.play("armor_step", global_position, -2.0, 0.1, 0.0)
