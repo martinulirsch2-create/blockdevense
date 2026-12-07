@@ -158,7 +158,7 @@ enum Tex { PLAIN, GRASS_TOP, GRASS_SIDE, DIRT, STONE, LEAVES, BARK, IRON_ORE, CA
 	DEAD_GRASS_TOP, DEAD_GRASS_SIDE, BARREN_TOP, BARREN_SIDE, TAR_SOIL, PLANKS, MOSSY_STONE, CRACKED_BRICK, COBBLE }
 const TILES := 20
 const TILE_PX := 16
-var block_mat: StandardMaterial3D
+var block_mat: ShaderMaterial
 # Wolken: blockige Haufen hoch oben, ziehen langsam vorbei
 const CLOUD_H := 46.0
 const CLOUD_CELL := 4.0
@@ -2342,16 +2342,56 @@ func _top_ao(x: int, z: int, h: int) -> PackedFloat32Array:
 	return out
 
 
-func _block_material() -> StandardMaterial3D:
+## Blockmaterial: Atlas-Farben mal Vertexfarbe, dazu PBR (Höhe/Rauheit/Metall) mit Parallax (shaders/block.gdshader).
+func _block_material() -> ShaderMaterial:
 	if block_mat:
 		return block_mat
-	block_mat = StandardMaterial3D.new()
-	block_mat.vertex_color_use_as_albedo = true
-	block_mat.albedo_texture = _make_atlas()
-	block_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	block_mat.roughness = 1.0
-	block_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	block_mat = ShaderMaterial.new()
+	block_mat.shader = preload("res://shaders/block.gdshader")
+	var atlas := _make_atlas()
+	block_mat.set_shader_parameter("atlas", atlas)
+	block_mat.set_shader_parameter("pbr", _make_pbr_atlas(atlas.get_image()))
+	block_mat.set_shader_parameter("tiles", float(TILES))
+	block_mat.set_shader_parameter("texel", float(TILE_PX))
 	return block_mat
+
+
+## Je Kachel: [Höhen-Kontrast, Grundrauheit, Erz-Metall]. Höhe kommt aus der Helligkeit des Pixels
+## gegenüber dem Kachelmittel: dunkle Fugen, Risse und Lücken liegen tiefer, helle Steine höher.
+const PBR_TILE := {
+	Tex.PLAIN: [0.0, 1.0, 0.0], Tex.GRASS_TOP: [1.4, 0.92, 0.0], Tex.GRASS_SIDE: [1.6, 0.9, 0.0], Tex.DIRT: [1.8, 0.95, 0.0],
+	Tex.STONE: [2.6, 0.78, 0.0], Tex.LEAVES: [2.2, 0.8, 0.0], Tex.BARK: [2.4, 0.9, 0.0], Tex.IRON_ORE: [2.2, 0.75, 0.75],
+	Tex.CAVE_STONE: [2.4, 0.82, 0.0], Tex.GRAVEL: [2.6, 0.88, 0.0], Tex.COPPER_ORE: [2.2, 0.75, 0.8],
+	Tex.DEAD_GRASS_TOP: [1.4, 0.95, 0.0], Tex.DEAD_GRASS_SIDE: [1.6, 0.93, 0.0], Tex.BARREN_TOP: [1.8, 0.95, 0.0],
+	Tex.BARREN_SIDE: [1.8, 0.95, 0.0], Tex.TAR_SOIL: [1.6, 0.45, 0.0], Tex.PLANKS: [2.2, 0.82, 0.0],
+	Tex.MOSSY_STONE: [2.4, 0.85, 0.0], Tex.CRACKED_BRICK: [2.6, 0.8, 0.0], Tex.COBBLE: [2.8, 0.72, 0.0],
+}
+
+
+func _make_pbr_atlas(img: Image) -> ImageTexture:
+	var out := Image.create(TILE_PX * TILES, TILE_PX, false, Image.FORMAT_RGB8)
+	for t in TILES:
+		var cfg: Array = PBR_TILE.get(t, [2.0, 0.9, 0.0])
+		var mean := 0.0
+		for py in TILE_PX:
+			for px in TILE_PX:
+				mean += img.get_pixel(t * TILE_PX + px, py).get_luminance()
+		mean /= TILE_PX * TILE_PX
+		for py in TILE_PX:
+			for px in TILE_PX:
+				var c := img.get_pixel(t * TILE_PX + px, py)
+				var dl := c.get_luminance() - mean
+				var h := clampf(0.62 + dl * cfg[0], 0.0, 1.0)
+				var rough: float = clampf(cfg[1] - dl * 0.4, 0.3, 1.0)
+				var metal := 0.0
+				if cfg[2] > 0.0 and c.s > 0.3:   # farbige Erzbrocken: erhaben, glatt, metallisch
+					h = minf(1.0, h + 0.3)
+					rough = 0.4
+					metal = cfg[2]
+				if t == Tex.PLAIN:
+					h = 1.0
+				out.set_pixel(t * TILE_PX + px, py, Color(h, rough, metal))
+	return ImageTexture.create_from_image(out)
 
 
 ## Fester Pseudo-Zufall je Blockposition (verbraucht keine Zufallszahlen der Weltgenerierung).
@@ -2387,7 +2427,7 @@ func block_cube(id: String, grassy: bool) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.name = "Block"
 	mi.mesh = st.commit()
-	var m: StandardMaterial3D = _block_material().duplicate()
+	var m: ShaderMaterial = _block_material().duplicate()
 	mi.material_override = m
 	mi.set_meta("base", Color.WHITE)
 	return mi

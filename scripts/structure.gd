@@ -278,6 +278,9 @@ func _shade() -> void:
 			var m: StandardMaterial3D = c.material_override
 			var base: Color = c.get_meta("base", Color.WHITE)
 			m.albedo_color = Color(base.r * k, base.g * k, base.b * k)
+		elif c.material_override is ShaderMaterial and c.material_override.shader == preload("res://shaders/block.gdshader"):
+			var base: Color = c.get_meta("base", Color.WHITE)
+			c.material_override.set_shader_parameter("albedo_color", Color(base.r * k, base.g * k, base.b * k))
 
 
 func get_demolish_refund() -> Dictionary:
