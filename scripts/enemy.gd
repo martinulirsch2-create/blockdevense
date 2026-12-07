@@ -36,6 +36,10 @@ const SKELETON_PARTS := [      # Knochen, in die ein Skelett zerfällt: [Knochen
 	["lowerarm01.L", "wrist.L", 0.02], ["lowerarm01.R", "wrist.R", 0.02],
 	["upperleg01.L", "lowerleg01.L", 0.03], ["upperleg01.R", "lowerleg01.R", 0.03],
 	["lowerleg01.L", "foot.L", 0.025], ["lowerleg01.R", "foot.R", 0.025],
+	# neues Skelett-Modell (Knochennamen wie bei Ork und Zwerg)
+	["chest", "head", 0.11], ["hips", "chest", 0.05], ["upperarm.L", "forearm.L", 0.025], ["upperarm.R", "forearm.R", 0.025],
+	["forearm.L", "hand.L", 0.02], ["forearm.R", "hand.R", 0.02], ["thigh.L", "shin.L", 0.03], ["thigh.R", "shin.R", 0.03],
+	["shin.L", "foot.L", 0.025], ["shin.R", "foot.R", 0.025],
 ]
 
 var kind := "orc"
