@@ -22,17 +22,16 @@ func _ready() -> void:
 ## Gibt false zurück, wenn das Werkzeug nicht passt.
 ## strength: Schlagkraft (Spieler: wächst mit der Fähigkeit), luck: Chance auf 1 Stück mehr.
 func chop(tool := "axe", quiet := false, bag = null, strength := 1.0, luck := 0.0) -> bool:
-	var chips := Color(0.55, 0.38, 0.2) if item == "wood" else Color(0.5, 0.5, 0.5)
 	var fx := preload("res://scripts/fx.gd")
 	if item != "wood" and not tool.ends_with("pickaxe"):
 		if not quiet:
 			Game.notify("Spitzhacke fehlt")
-		fx.burst(self, global_position + Vector3.UP * chip_h, chips, 4, 1.5, 0.04)
+		fx.mine_hit(self, global_position + Vector3.UP * chip_h, item, false)
 		return false
 	if item == "wood" and tool not in ["axe", "iron_axe"]:   # Bäume fällt man nur mit der Axt
 		if not quiet:
 			Game.notify("Bäume kann man nur mit einer Axt fällen")
-		fx.burst(self, global_position + Vector3.UP * chip_h, chips, 4, 1.5, 0.04)
+		fx.mine_hit(self, global_position + Vector3.UP * chip_h, item, false)
 		return false
 	if hp <= 0:
 		return false
@@ -42,7 +41,7 @@ func chop(tool := "axe", quiet := false, bag = null, strength := 1.0, luck := 0.
 	if power > 0 and not quiet:   # Mehrspieler: Mitspieler sehen den Treffer (Arbeiter folgen später)
 		Net.send("hit", [item, global_position, power])
 	if power == 0:   # noch zu schwach für einen ganzen Treffer: nur Splitter
-		fx.burst(self, global_position + Vector3.UP * chip_h, chips, 4, 1.5, 0.04)
+		fx.mine_hit(self, global_position + Vector3.UP * chip_h, item, false, tool.begins_with("iron"))
 		var tw0 := create_tween()
 		tw0.tween_property(self, "rotation:z", 0.015, 0.05)
 		tw0.tween_property(self, "rotation:z", 0.0, 0.1)
@@ -56,7 +55,7 @@ func chop(tool := "axe", quiet := false, bag = null, strength := 1.0, luck := 0.
 			_give(bag, item, n1)
 		if hp <= 0:
 			break
-	fx.burst(self, global_position + Vector3.UP * chip_h, chips, 10, 2.5, 0.06)
+	fx.mine_hit(self, global_position + Vector3.UP * chip_h, item, true, tool.begins_with("iron"))
 	if hp > 0:
 		var tw := create_tween()
 		tw.tween_property(self, "rotation:z", 0.04, 0.05)
@@ -82,8 +81,7 @@ func remote_hit(power: int) -> void:
 	if not endless:
 		hp -= power
 	hits += power
-	var chips := Color(0.55, 0.38, 0.2) if item == "wood" else Color(0.5, 0.5, 0.5)
-	preload("res://scripts/fx.gd").burst(self, global_position + Vector3.UP * chip_h, chips, 10, 2.5, 0.06)
+	preload("res://scripts/fx.gd").mine_hit(self, global_position + Vector3.UP * chip_h, item, true)
 	Sfx.play("chop" if item == "wood" else "mine", global_position + Vector3.UP * chip_h, -12.0)
 	if hp > 0:
 		var tw := create_tween()

@@ -564,7 +564,7 @@ func _try_dig() -> bool:
 		var sid: String = ["seed_wheat", "seed_potato", "seed_carrot"].pick_random()
 		dug_items[sid] = 1
 	world.drop_items(p + Vector3.UP * 0.3, dug_items)
-	preload("res://scripts/fx.gd").burst(world, p, Color(0.42, 0.3, 0.18), 10, 2.0, 0.06)
+	preload("res://scripts/fx.gd").mine_hit(world, p, "dirt")
 	return true
 
 
