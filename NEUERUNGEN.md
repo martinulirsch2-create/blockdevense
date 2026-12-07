@@ -27,3 +27,22 @@ Die Kennung steht in der Liste vorne (z. B. `8c7d162`). Danach Godot neu starten
 | bba7da8 | **Winken**: kommt man nah an einem Arbeiter vorbei, winkt er mit der linken Hand (manchmal mit „Hallo!“, „Grüß dich!“ …), jeder höchstens alle 1½–2½ Minuten. | im Lager |
 | 70d1ced | **Lagerfeuer lebendiger**: zusätzlich weiche, leuchtende Flammen, aufstiebende Funken (besonders nachts schön) und tagsüber eine dünne Rauchsäule. | am Lagerfeuer |
 | e240c2a | **Nordlicht**: in etwa jeder dritten klaren Nacht wehen grün-violette Lichtvorhänge tief am Nordhimmel (langsam wandernde Strahlen). Im Mehrspieler bei allen in derselben Nacht. | nachts Richtung N schauen |
+
+## Zweite Runde (deine Anmerkungen und neuen Modelle)
+
+| Kennung | Was ist neu | Wo im Spiel |
+|---|---|---|
+| 25b24cd | **Erste Wellen gnädiger**, die **Munitionskiste kommt jetzt mit dem Bogenturm** (Bauplan zusammen), Baupläne werden sinnvoller verteilt: Grundlagen früh, starke Sachen später, jeder Spieler bekommt passende. | Wellen, Bauplan-Belohnungen |
+| 1fd1260 | **Essen bei vollem Bauch**: statt dass scheinbar nichts passiert, steht jetzt „Du bist satt“ (Essen wird nicht verbraucht). Im Test verschwand gegrilltes Fleisch beim Essen richtig. | rechte Maustaste mit Essen |
+| d98f0c4 | **Weniger Ruckeln**: Bauwerke und Feindlager werden als ein Mesh gezeichnet, Pflanzen teilen sich ein Mesh, ferne Tiere und Fallen ruhen. | überall, besonders bei großen Dörfern |
+| ea575d7 | **Hauptmenü scrollbar**: bei kleinem Fenster mit dem Mausrad nach unten zu allen Gegner-Einstellungen (auch die Spielregeln). | Hauptmenü |
+| 967e0fc | **Ausdauerring wird grün**, wenn er gut gefüllt ist (halb: Messing, fast leer: blinkt orange). | unten links |
+| 2569afa | **Axt richtig herum**: Arbeiter und Mitspieler halten die Schneide in Schlagrichtung. **Spitzhacke** in der Ich-Ansicht weiter unten am Stiel gegriffen. | Arbeiter, eigene Hand |
+| 2b9720e | **Abbau-Effekte je Material**: Holzspäne und Blätter beim Baum, Steinsplitter mit Staub (mit Eisenwerkzeug Funken), farbige Erzbrocken, Erdklumpen beim Graben. | beim Abbauen |
+| 710b8c8 | **Palisaden und Mauern schräg ziehen**: Palisaden laufen diagonal Zelle an Zelle (mit Eckpfosten), Stein- und Wehrmauern als geschlossene Treppe. Gespeichert wie bisher. | Bauen, ziehen mit gedrückter Maus |
+| 78e207b | **Feindliche Burgen mit schrägen Ecken**: achteckiger Mauerring, Ecktürme, Schützen und Geschütze auf den Schrägen. | gegnerische Burgen |
+| 9b57663 | **Neue Modelle für Zwerg** (Axt, Speer) **und Skelettkrieger** (Schwert, Schild) aus deinen Dateien, mit Stehen, Gehen und Angriff. Skelette zerfallen weiter in Knochen. Werkzeug: tools/new_models_rig.py | Gegner |
+| 79253d9 | **Neue Händler**: der Rohstoffhändler in befreiten Burgen hat dein Händlermodell, der Sklavenhändler (Schwarzmarkt) sitzt mit Hut und Tasche auf einem Hocker hinter der Theke. | Burgen, Schwarzmarkt |
+| ba27fa6 | **Schafe und Hühner**: Schafe grasen (Beute: 2 Fleisch + 1 Fell), Hühner picken (1 Fleisch); beide fliehen vor dem Spieler. Deine Originaldateien bleiben unverändert und sind nicht im Commit. | Wiesen |
+| 3b8984d | **Lagerfeuer-Fehler behoben**: kurz nach dem Laden stand eine schwarze Scheibe über dem Feuer (noch nicht gestartete Rauchteilchen). Jetzt startet der Rauch schon aufgestiegen. | am Lagerfeuer |
+| 166fd31 | **Bessere Blockgrafik (PBR + Parallax)**: jede Blocktextur hat Höhe, Rauheit und Metall. Fugen und Risse liegen sichtbar tiefer, Erzbrocken stehen glänzend hervor, Licht und Himmel spiegeln sich je nach Pixel. Blockraster und Bauen bleiben gleich, die Bildrate auch (Test: ~35 FPS vorher wie nachher). Stärke einstellbar oben in shaders/block.gdshader (`depth`, `bump`). | alle Blöcke, am besten aus der Nähe |
