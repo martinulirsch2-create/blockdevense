@@ -146,7 +146,6 @@ func _fire(dir: Vector3) -> void:
 	Sfx.play(kind if kind != "ballista" else "ballista", global_position + Vector3.UP, 0.0, 0.06, 0.0)
 	if kind == "cannon" and head:
 		var m := head.global_position - head.global_transform.basis.z * 1.0
-		FxLib.burst(self, m, Color(1, 0.75, 0.3), 14, 4.0, 0.1)
 		FxLib.muzzle_smoke(self, m, -head.global_transform.basis.z)
 	elif kind == "catapult" and head:
 		var arm := head.get_node_or_null("Arm")

@@ -199,6 +199,7 @@ static func muzzle_smoke(at: Node, pos: Vector3, fwd: Vector3) -> void:
 	q.size = Vector2.ONE * 0.55
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = preload("res://scripts/torch_flame.gd").soft_dot()
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS   # weicher Rauch, nicht pixelig
 	m.vertex_color_use_as_albedo = true
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
