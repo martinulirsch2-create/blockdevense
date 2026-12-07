@@ -11,6 +11,7 @@ const UI_SLOT_SEL := preload("res://assets/ui/slot_selected.png")
 const UI_BREAD := preload("res://assets/ui/bread.png")
 const UI_BASKET_IN := preload("res://assets/ui/basket_inner.png")
 const UI_S := 0.69   # Maßstab: Bildpixel der Vorlage (1681 breit) -> Bildschirm
+const SMALL_S := UI_S * 0.75   # Pergament und Lebenskugel etwas kleiner als in der Vorlage
 const INK := Color(0.2, 0.12, 0.06)   # Tinte auf dem Pergament
 const BRASS := Color(0.84, 0.66, 0.36)
 ## HUD: Fadenkreuz, Hotbar, Status, Aufträge, Interaktionshinweis,
@@ -91,13 +92,13 @@ func _ready() -> void:
 	parch.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	parch.stretch_mode = TextureRect.STRETCH_SCALE
 	parch.position = Vector2(10, 4)
-	parch.size = Vector2(UI_PARCHMENT.get_size()) * UI_S
+	parch.size = Vector2(UI_PARCHMENT.get_size()) * SMALL_S
 	add_child(parch)
-	gold = _ink_label(18)
-	gold.position = Vector2(28, 16)
-	clock = _ink_label(18)
-	clock.position = Vector2(28, 42)
-	clock.add_theme_constant_override("line_spacing", 18)
+	gold = _ink_label(14)
+	gold.position = Vector2(23, 12)
+	clock = _ink_label(14)
+	clock.position = Vector2(23, 32)
+	clock.add_theme_constant_override("line_spacing", 0)
 
 	quest = _label("", 18)
 	_place(quest, Control.PRESET_TOP_RIGHT, -376, 12, -16, 400)
@@ -2704,7 +2705,7 @@ var needs: Control
 ## rechts die Wasserflasche (Durst, sie leert sich). Wird es knapp, glüht es rot dahinter.
 func _make_needs() -> void:
 	needs = Control.new()
-	_place(needs, Control.PRESET_BOTTOM_LEFT, 10, -301, 193, -185)
+	_place(needs, Control.PRESET_BOTTOM_LEFT, 6, -256, 189, -140)
 	needs.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	needs.draw.connect(_draw_needs)
 	add_child(needs)
@@ -2772,7 +2773,7 @@ func _need_number(bottom_center: Vector2, val: float) -> void:
 func _make_orb() -> void:
 	_make_needs()
 	orb = Control.new()
-	_place(orb, Control.PRESET_BOTTOM_LEFT, 10, -196, 187, -19)
+	_place(orb, Control.PRESET_BOTTOM_LEFT, 10, -151, 143, -19)
 	orb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	orb.draw.connect(_draw_orb)
 	add_child(orb)
@@ -2923,8 +2924,8 @@ func _on_player_hit(amount: float) -> void:
 
 ## Rote Lebenskugel, darum ein Ring für die Ausdauer.
 func _draw_orb() -> void:
-	# gezeichnet wird in Pixeln des Bildes (orb.png), verkleinert auf UI_S
-	orb.draw_set_transform(Vector2.ZERO, 0.0, Vector2(UI_S, UI_S))
+	# gezeichnet wird in Pixeln des Bildes (orb.png), verkleinert auf SMALL_S
+	orb.draw_set_transform(Vector2.ZERO, 0.0, Vector2(SMALL_S, SMALL_S))
 	var c := Vector2(127.5, 128)   # Mitte der Kugel im Bild
 	var r := 76.0                  # rotes Glas
 	var hp := clampf(Game.player_hp / 100.0, 0.0, 1.0)
@@ -2956,10 +2957,10 @@ func _draw_orb() -> void:
 	# Zahl in der Mitte
 	var font := UiStyle.body_font()
 	var txt := str(ceili(Game.player_hp))
-	var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x
-	var at := c * UI_S + Vector2(-w / 2, 11)
-	orb.draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 32, 5, Color(0.2, 0.02, 0.02, 0.8))
-	orb.draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 32, Color(0.98, 0.94, 0.88))
+	var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 25).x
+	var at := c * SMALL_S + Vector2(-w / 2, 9)
+	orb.draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 25, 4, Color(0.2, 0.02, 0.02, 0.8))
+	orb.draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 25, Color(0.98, 0.94, 0.88))
 
 
 var cd_ring: Control
