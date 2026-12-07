@@ -36,8 +36,7 @@ var down := false
 func setup(id: int) -> void:
 	peer_id = id
 	name = "Mitspieler_%d" % id
-	model = load("res://assets/models/boy.glb").instantiate()
-	model.scale = Vector3.ONE * 1.1
+	model = load("res://assets/models/player.glb").instantiate()
 	add_child(model)
 	anim = AnimUtil.setup(model)
 	var sk: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
@@ -48,12 +47,14 @@ func setup(id: int) -> void:
 	sk.add_child(att)
 	hand = Node3D.new()
 	hand.position = Vector3(0, 0.08, 0.02)
+	hand.basis = _hand_fix(sk, "wrist.R")   # Hand anders gedreht als beim Jungen: Werkzeug gleich halten
 	att.add_child(hand)
 	var att_l := BoneAttachment3D.new()
 	att_l.bone_name = "wrist.L"
 	sk.add_child(att_l)
 	bow_hand = Node3D.new()
 	bow_hand.position = Vector3(0, 0.08, 0.02)
+	bow_hand.basis = _hand_fix(sk, "wrist.L")
 	att_l.add_child(bow_hand)
 	# Mütze in einer festen Farbe je Spieler, am Kopf befestigt (mit Feder)
 	var head := BoneAttachment3D.new()
@@ -90,6 +91,24 @@ func setup(id: int) -> void:
 		hitbox.set_script(preload("res://scripts/remote_hitbox.gd"))
 		hitbox.peer_id = id
 		add_child(hitbox)
+
+
+## Drehung, die eine Hand der Figur so ausrichtet wie die Hand des Jungen (für Werkzeuge gebaut).
+func _hand_fix(sk: Skeleton3D, bone: String) -> Basis:
+	var b: Node3D = load("res://assets/models/boy.glb").instantiate()
+	var bs: Skeleton3D = b.find_children("*", "Skeleton3D", true, false)[0]
+	var want := _rest_basis(bs, b, bone)
+	b.free()
+	return _rest_basis(sk, model, bone).inverse() * want
+
+
+func _rest_basis(sk: Skeleton3D, root: Node, bone: String) -> Basis:
+	var t := sk.get_bone_global_rest(sk.find_bone(bone))
+	var n: Node = sk
+	while n != root and n is Node3D:
+		t = (n as Node3D).transform * t
+		n = n.get_parent()
+	return t.basis.orthonormalized()
 
 
 func _update_label() -> void:

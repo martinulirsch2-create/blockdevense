@@ -913,7 +913,7 @@ func _errand_next() -> void:
 
 # ---------------------------------------------------------------- Aussehen
 ## Eigene Figuren für einige Berufe, sonst der Junge mit Mütze.
-const JOB_MODELS := {"wood": "worker_lumber", "stone": "worker_stone", "cook": "worker_chef", "fish": "worker_fisher", "warrior": "worker_knight"}
+const JOB_MODELS := {"wood": "worker_lumber", "stone": "worker_stone", "cook": "worker_chef", "fish": "worker_fisher", "warrior": "worker_warrior"}
 var model_key := ""
 
 
@@ -1303,11 +1303,6 @@ func _refresh_gear() -> void:
 	for a in _armor_parts:
 		a.queue_free()
 	_armor_parts.clear()
-	if model_key == "worker_knight":   # der Ritter trägt schon Rüstung und Schwert
-		for n in get_children():
-			if n.has_meta("hat"):
-				n.visible = false
-		return
 	var metal := func(id: String) -> Color: return Color(0.8, 0.48, 0.25) if id.begins_with("copper") else (Color(0.25, 0.24, 0.26) if id == "chief_helmet" else Color(0.7, 0.72, 0.76))
 	if gear.head != "":
 		var c: Color = metal.call(gear.head)

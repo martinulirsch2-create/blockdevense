@@ -4153,7 +4153,7 @@ func _make_camp() -> void:
 	old_man.quests = OLD_MAN_QUESTS
 	old_man.done_text = "Ich habe dich alles gelehrt, was ich weiß. Suche in Ruinen und Höhlen, dort liegt noch mehr vergessenes Wissen."
 	old_man.summon_merchant.connect(func(_n): _spawn_merchant())
-	var boy = _make_npc(camp, "Junge", "res://assets/models/boy.glb", 1.05, Vector3(2.2, 0, -1.0), Vector3(0.6, 1.5, 0.6), 1.75)
+	var boy = _make_npc(camp, "Junge", "res://assets/models/camp_boy.glb", 1.0, Vector3(2.2, 0, -1.0), Vector3(0.8, 1.0, 0.8), 1.3)   # sitzt im Schneidersitz
 	boy.quests = BOY_QUESTS
 	old_man.summon_scholar.connect(func(_n): spawn_scholar())
 	boy.done_text = "Mehr Aufgaben habe ich gerade nicht. Pass auf uns auf!"
