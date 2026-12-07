@@ -29,12 +29,40 @@ HUMANS = {
                             hipL=(350, 292), kneeL=(410, 410), ankleL=(478, 535)),
                      # Schwert in der rechten Hand, Schild am linken Unterarm
                      props=[("hand.R", (45, 160), (50, 305)), ("forearm.L", (360, 560), (128, 385))]),
+    # Gegner-Boss Schwarzer Ritter: Körpermitte vor dem Gewichten auf x = 0, sonst landen beide Beine auf einer Seite
+    "dark_knight": dict(src="dark knight 3d model.glb", out="dark_knight.glb", height=2.3, verts=7000, cx=400, norm=True,
+                        j=dict(top=(395, 28), neck=(400, 140), chest=(400, 215), pelvis=(400, 310),
+                               shR=(345, 190), elR=(275, 235), wrR=(225, 275), tipR=(205, 290),
+                               shL=(460, 190), elL=(520, 215), wrL=(570, 255), tipL=(590, 270),
+                               hipR=(370, 345), kneeR=(350, 440), ankleR=(330, 540),
+                               hipL=(430, 345), kneeL=(450, 440), ankleL=(470, 540)),
+                        props=[("hand.R", (0, 235), (230, 410))]),
 }
+# Figuren mit Arbeiter-Knochennamen (wrist.R usw.), damit Werkzeug, Waffe und Rüstung passen
+WORKERS = {
+    "warrior": dict(src="Mein_Krieger.glb", out="worker_warrior.glb", height=1.85, verts=7000, cx=300, norm=True, down=8,
+                    j=dict(top=(300, 27), neck=(300, 110), chest=(300, 190), pelvis=(300, 320),
+                           shR=(240, 150), elR=(185, 230), wrR=(160, 265), tipR=(150, 295),
+                           shL=(360, 150), elL=(415, 230), wrL=(440, 265), tipL=(450, 295),
+                           hipR=(275, 330), kneeR=(262, 440), ankleR=(255, 535),
+                           hipL=(325, 330), kneeL=(338, 440), ankleL=(345, 535))),
+    "player": dict(src="Spieler_Character.glb", out="player.glb", height=1.8, verts=7000, cx=300, norm=True, down=68,
+                   j=dict(top=(300, 27), neck=(300, 105), chest=(300, 170), pelvis=(300, 300),
+                          shR=(245, 135), elR=(165, 148), wrR=(80, 152), tipR=(30, 158),
+                          shL=(355, 135), elL=(435, 148), wrL=(520, 152), tipL=(570, 158),
+                          hipR=(272, 330), kneeR=(262, 440), ankleR=(250, 530),
+                          hipL=(328, 330), kneeL=(338, 440), ankleL=(350, 530))),
+}
+RENAME = {"chest": "spine03", "upperarm.L": "upperarm01.L", "upperarm.R": "upperarm01.R", "forearm.L": "lowerarm01.L",
+          "forearm.R": "lowerarm01.R", "hand.L": "wrist.L", "hand.R": "wrist.R", "thigh.L": "upperleg01.L",
+          "thigh.R": "upperleg01.R", "shin.L": "lowerleg01.L", "shin.R": "lowerleg01.R"}
 NPCS = {   # nur Hüfte, Brust, Kopf: Händler stehen oder sitzen an ihrem Stand
     "trader": dict(src="Händler_in_der_Burg_nach_Befreiung.glb", out="trader.glb", height=1.8, verts=7000, norm=True,
                    cx=298, pelvis=(298, 300), chest=(298, 200), neck=(296, 98), top=(296, 28)),
     "black_market": dict(src="Schwarzmarkthändler.glb", out="black_market.glb", height=1.5, verts=7000, norm=True,
                          cx=300, pelvis=(300, 370), chest=(300, 260), neck=(296, 150), top=(296, 30)),
+    "camp_boy": dict(src="Junge.glb", out="camp_boy.glb", height=1.0, verts=7000, norm=True,
+                     cx=300, pelvis=(300, 430), chest=(300, 300), neck=(300, 185), top=(300, 28)),
 }
 ANIMALS = {
     "sheep": dict(src="schaf.glb", out="sheep.glb", s=1.05, verts=5000,
@@ -95,6 +123,58 @@ def build_human(key):
     pin_props(ob, rig, boxes)
     humanoid_anims(rig, "melee")
     return rig, ob
+
+
+def build_worker(key):
+    c = WORKERS[key]
+    clear(key)
+    src = import_src(c["src"], key, c.get("norm", False))
+    center(src, c["cx"])
+    h = c["height"]
+    j = shift_px(c["j"], c["cx"])
+    ob = prep(src.name, key, h, c["verts"])
+    bones = bones_from_px(ob, h, humanoid_spec(j))
+    rig = rig_tripo(ob, key, bones, humanoid_region(bones), 2.0)
+    for old, new in RENAME.items():
+        rig.data.bones[old].name = new
+        if ob.vertex_groups.get(old):
+            ob.vertex_groups[old].name = new
+    worker_anims(rig, c.get("down", 0))
+    return rig, ob
+
+
+def worker_anims(rig, down):
+    """Stehen und Gehen wie bei den Arbeitern; Arme um down Grad gesenkt."""
+    clear_tracks(rig)
+    base = {"upperarm01.L": [(Y, down)], "upperarm01.R": [(Y, -down)]} if down else {}
+
+    def k(d):
+        out = {b: list(v) for b, v in base.items()}
+        for b, v in d.items():
+            if isinstance(v, dict):
+                out[b] = v
+            else:
+                out[b] = out.get(b, []) + list(v)
+        return out
+    act(rig, "idle", {
+        1: k({"spine03": [], "head": []}),
+        24: k({"spine03": [(X, -2)], "head": [(X, 2)], "upperarm01.L": [(Y, 3)], "upperarm01.R": [(Y, -3)]}),
+        48: k({"spine03": [], "head": []}),
+    }, 48)
+    keys = {}
+    for i in range(9):
+        f = 1 + round(i * 32 / 8)
+        ph = i / 8 * math.tau
+        s = math.sin(ph)
+        keys[f] = k({
+            "upperleg01.L": [(X, -26 * s)], "upperleg01.R": [(X, 26 * s)],
+            "lowerleg01.L": [(X, 32 * max(0.0, -math.cos(ph)))], "lowerleg01.R": [(X, 32 * max(0.0, math.cos(ph)))],
+            "hips": {"rot": [(Z, 4 * s)], "loc": (0, 0, 0.03 * abs(math.cos(ph)))},
+            "spine03": [(Z, -5 * s)],
+            "upperarm01.L": [(X, 20 * s)], "upperarm01.R": [(X, -20 * s)],
+            "lowerarm01.L": [(X, -12)], "lowerarm01.R": [(X, -12)],
+        })
+    act(rig, "walk", keys, 32)
 
 
 def build_npc(key):
@@ -246,8 +326,10 @@ def render_check(rig, key, folder, anims=("idle", "walk", "attack", "graze", "ru
 
 BUILD = {"dwarf": lambda: build_human("dwarf"), "skeleton": lambda: build_human("skeleton"),
          "trader": lambda: build_npc("trader"), "black_market": lambda: build_npc("black_market"),
-         "sheep": build_sheep, "chicken": build_chicken}
-OUTS = {**{k: v["out"] for k, v in HUMANS.items()}, **{k: v["out"] for k, v in NPCS.items()}, **{k: v["out"] for k, v in ANIMALS.items()}}
+         "sheep": build_sheep, "chicken": build_chicken,
+         "dark_knight": lambda: build_human("dark_knight"), "camp_boy": lambda: build_npc("camp_boy"),
+         "warrior": lambda: build_worker("warrior"), "player": lambda: build_worker("player")}
+OUTS = {**{k: v["out"] for k, v in HUMANS.items()}, **{k: v["out"] for k, v in WORKERS.items()}, **{k: v["out"] for k, v in NPCS.items()}, **{k: v["out"] for k, v in ANIMALS.items()}}
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 keys = list(BUILD) if ARGS[0] == "all" else ARGS[0].split(",")

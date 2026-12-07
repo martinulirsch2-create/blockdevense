@@ -10,7 +10,7 @@ var extras: VBoxContainer
 var mp_box: VBoxContainer      # Mehrspieler: Adresse zum Weitergeben (Klick kopiert)
 var ach_box: VBoxContainer     # Erfolge (aufklappbar)
 const ENEMY_NAMES := {"orc": "Ork", "orc_archer": "Ork-Bogenschütze", "dwarf": "Zwerg", "cultist": "Kultist", "skeleton": "Skelett",
-	"troll": "Troll", "wolf": "Wolf", "spider": "Spinne", "wraith": "Geist", "rat": "Ratte", "ram": "Rammbock", "ladder": "Leiterträger", "chief": "Häuptling (Boss)"}
+	"troll": "Troll", "wolf": "Wolf", "spider": "Spinne", "wraith": "Geist", "rat": "Ratte", "ram": "Rammbock", "ladder": "Leiterträger", "chief": "Häuptling (Boss)", "dark_knight": "Schwarzer Ritter (Boss)"}
 
 
 func _ready() -> void:

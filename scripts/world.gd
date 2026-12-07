@@ -3357,7 +3357,7 @@ const CASTLE_YARD := [
 	["orc", "orc", "orc", "skeleton", "dwarf", "dwarf", "spider", "spider", "wolf", "wolf", "cultist", "wraith", "troll"],
 	["orc", "orc", "orc", "orc", "skeleton", "skeleton", "dwarf", "dwarf", "spider", "wolf", "wolf", "wolf", "cultist", "wraith", "wraith", "troll", "troll"],
 ]
-const CASTLE_HALL := [["dwarf", "dwarf", "troll"], ["dwarf", "wraith", "troll", "troll"], ["wraith", "troll", "troll", "chief"]]
+const CASTLE_HALL := [["dwarf", "dwarf", "troll"], ["dwarf", "wraith", "troll", "dark_knight"], ["wraith", "troll", "troll", "chief"]]
 
 
 ## Block-Ansammlung als ein Mesh bauen: nur sichtbare Seiten, Kollision je Blocksäule.
@@ -5866,7 +5866,7 @@ func _spawn_enemy(kind: String, pos: Vector3) -> Node:
 	e.setup(kind, player)
 	e.position = pos
 	add_child(e)
-	far_cull(e, 140.0 if kind in ["chief", "troll", "king"] else 110.0)
+	far_cull(e, 140.0 if kind in ["chief", "dark_knight", "troll", "king"] else 110.0)
 	if Net.is_client() and not _puppet_spawn:
 		# Mitspieler: Gegner denkt und kämpft nur beim Host, hier erscheint er als Abbild (snap)
 		e.remove_from_group("enemies")
@@ -6041,7 +6041,7 @@ const REINFORCE_DELAY := 50.0
 ## Schwerer als normal: 40 % mehr Fußvolk in jeder Welle (Häuptling, Rammböcke und Leiterträger nicht).
 func _wave_kinds(n: int) -> Array:
 	var kinds := _wave_kinds_base(n)
-	var foot := kinds.filter(func(k): return k not in ["chief", "ram", "ladder"])
+	var foot := kinds.filter(func(k): return k not in ["chief", "dark_knight", "ram", "ladder"])
 	# Spielregel Gegneranzahl: das Fußvolk wächst oder schrumpft (Häuptling, Rammböcke, Leiterträger bleiben)
 	var grow := 1.0 if n <= 1 else (1.2 if n == 2 else 1.4)   # die ersten Wellen sind gnädiger
 	var want := roundi(foot.size() * grow * Game.rule("count"))
@@ -6086,7 +6086,9 @@ func _wave_kinds_base(n: int) -> Array:
 		kinds.append("ram")
 	for i in 1 + int(n / 3.0):   # Leiterträger
 		kinds.append("ladder")
-	if n % 5 == 0:   # alle 5 Wellen führt ein Ork-Häuptling an
+	if n % 10 == 0:   # alle 10 Wellen führt der Schwarze Ritter an
+		kinds.append("dark_knight")
+	elif n % 5 == 0:   # sonst alle 5 Wellen ein Ork-Häuptling
 		kinds.append("chief")
 	else:   # später hat jede Welle einen Schwerpunkt: ein paar mehr von einer Art
 		for i in 2 + int(n / 4.0):
@@ -6112,7 +6114,7 @@ func _wave_focus(n: int) -> String:
 
 
 ## Wellen heißen nach ihrem gefährlichsten Gegner (statt Welle 1, 2, ...).
-const WAVE_NAMES := [["chief", "Häuptlingswelle"], ["troll", "Trollwelle"], ["wraith", "Geisterwelle"],
+const WAVE_NAMES := [["dark_knight", "Ritterwelle"], ["chief", "Häuptlingswelle"], ["troll", "Trollwelle"], ["wraith", "Geisterwelle"],
 	["spider", "Spinnenwelle"], ["dwarf", "Zwergenwelle"], ["wolf", "Wolfswelle"], ["orc", "Orkwelle"]]
 
 const FOCUS_NAMES := {"skeleton": "Skelettwelle", "wolf": "Wolfswelle", "spider": "Spinnenwelle", "wraith": "Geisterwelle",

@@ -23,6 +23,7 @@ const STATS := {
 	"wraith": {"hp": 70.0, "speed": 3.4, "damage": 10.0, "height": 2.2, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/wraith.glb", "name": "Schattengeist", "reach": 1.9, "blood": Color(0.5, 0.95, 0.85)},
 	"king": {"hp": 6000.0, "speed": 2.0, "damage": 42.0, "height": 5.4, "radius": 1.2, "scale": 1.95, "scene": "res://assets/models/orc_chief.glb", "name": "Orkkönig", "reach": 3.6, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
 	"chief": {"hp": 1500.0, "speed": 1.8, "damage": 32.0, "height": 4.2, "radius": 1.0, "scale": 1.5, "scene": "res://assets/models/orc_chief.glb", "name": "Ork-Häuptling", "reach": 3.0, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
+	"dark_knight": {"hp": 1100.0, "speed": 2.7, "damage": 28.0, "height": 2.6, "radius": 0.6, "scale": 1.05, "scene": "res://assets/models/dark_knight.glb", "name": "Schwarzer Ritter", "reach": 2.6, "heavy": true, "boss": true, "blood": Color(0.3, 0.02, 0.02)},
 	"ram": {"hp": 140.0, "speed": 2.4, "damage": 22.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Rammbock", "ram": true, "reach": 2.7},
 	"ladder": {"hp": 70.0, "speed": 3.0, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Ork-Leiterträger", "ladder": true},
 	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.55, "radius": 0.25, "scale": 0.7, "scene": "res://assets/models/rat.glb", "name": "Riesenratte", "reach": 1.3},
@@ -272,7 +273,7 @@ func _give_crown(s: Dictionary) -> void:
 
 ## Burgherr einer Burg: größer, viel mehr Leben, Lebensbalken oben am Bildschirm.
 func make_castle_boss() -> void:
-	if kind != "chief" and kind != "king":
+	if not STATS[kind].get("boss", false):
 		hp *= 3.0
 		damage *= 1.5
 		set_meta("max_hp", hp)
@@ -832,8 +833,8 @@ func _shatter() -> void:
 ## Kopfgeld: so viel Gold bringt ein besiegter Gegner.
 ## Gold je Abschuss im Mittel (0.4 = in 4 von 10 Fällen 1 Gold). Abgestimmt mit dem Wellenlohn:
 ## Kills + Wellen + Raubzüge bringen etwa 1–2 Arbeiter alle 2 Tage.
-const BOUNTY := {"ladder": 0.4, "rat": 0.3, "wolf": 0.4, "orc": 0.4, "orc_archer": 0.5, "skeleton": 0.5, "cultist": 1.0, "spider": 0.5, "dwarf": 1.0, "wraith": 1.0, "ram": 2.0, "troll": 3.0, "chief": 25.0, "king": 150.0}
-const VOICE := {"ladder": "grunt", "orc": "grunt", "orc_archer": "grunt", "dwarf": "grunt", "chief": "roar", "king": "roar", "troll": "roar", "wolf": "growl", "spider": "hiss", "rat": "squeak", "wraith": "whisper", "skeleton": "bones"}
+const BOUNTY := {"ladder": 0.4, "rat": 0.3, "wolf": 0.4, "orc": 0.4, "orc_archer": 0.5, "skeleton": 0.5, "cultist": 1.0, "spider": 0.5, "dwarf": 1.0, "wraith": 1.0, "ram": 2.0, "troll": 3.0, "chief": 25.0, "dark_knight": 40.0, "king": 150.0}
+const VOICE := {"ladder": "grunt", "orc": "grunt", "orc_archer": "grunt", "dwarf": "grunt", "chief": "roar", "dark_knight": "roar", "king": "roar", "troll": "roar", "wolf": "growl", "spider": "hiss", "rat": "squeak", "wraith": "whisper", "skeleton": "bones"}
 
 
 ## Stimme beim Angriff (nicht jedes Mal, damit es nicht nervt).
@@ -895,7 +896,7 @@ func take_damage(amount: float, trap := false) -> void:
 	_check_rage()
 	_check_boss_phase()
 	# schwer verwundet: manche ziehen sich kurz zurück (nicht Bosse, Wächter und Rammböcke)
-	if hp > 0 and not _retreated and not guard and amount >= 1.0 and hp < float(get_meta("max_hp", STATS[kind].hp)) * 0.25 			and kind not in ["chief", "troll", "ram", "rat", "wolf"] and randf() < 0.4:
+	if hp > 0 and not _retreated and not guard and amount >= 1.0 and hp < float(get_meta("max_hp", STATS[kind].hp)) * 0.25 			and kind not in ["chief", "dark_knight", "troll", "ram", "rat", "wolf"] and randf() < 0.4:
 		_retreated = true
 		retreat_t = 5.0
 		rally = Vector3.INF
@@ -940,7 +941,7 @@ func take_damage(amount: float, trap := false) -> void:
 		# Ringe erkämpfen: der König trägt den Königsring, Häuptlinge und selten Trolle einen anderen
 		if kind == "king":
 			_drop_ring("ring_king")
-		elif kind == "chief" and not guard:
+		elif kind in ["chief", "dark_knight"] and not guard:
 			_drop_ring("ring_gold")
 		elif kind == "troll" and randf() < 0.05:
 			_drop_ring(["ring_strength", "ring_guard", "ring_life"].pick_random())
