@@ -4148,7 +4148,6 @@ func _make_camp() -> void:
 	fire_light.omni_range = 11
 	fire_light.position.y = 0.8
 	camp.add_child(fire_light)
-	camp.add_child(_make_flames(0.18, 28))
 	_campfire_fx(camp)
 
 	# Modelle schauen nach +Z und werden zum Feuer gedreht
@@ -4451,6 +4450,7 @@ func _campfire_fx(camp: Node3D) -> void:
 	var flame: Node3D = TorchFlame.new()
 	flame.size = 2.4
 	flame.with_light = false
+	flame.tongues = true
 	flame.position.y = 0.12
 	camp.add_child(flame)
 	var soft: Texture2D = TorchFlame.soft_dot()
@@ -4479,6 +4479,7 @@ func _campfire_fx(camp: Node3D) -> void:
 	sq.size = Vector2(0.05, 0.05)
 	var sm := StandardMaterial3D.new()
 	sm.albedo_texture = soft
+	sm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	sm.vertex_color_use_as_albedo = true
 	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -4510,6 +4511,7 @@ func _campfire_fx(camp: Node3D) -> void:
 	kq.size = Vector2(0.9, 0.9)
 	var km := StandardMaterial3D.new()
 	km.albedo_texture = soft
+	km.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	km.vertex_color_use_as_albedo = true
 	km.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	km.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
@@ -4520,41 +4522,6 @@ func _campfire_fx(camp: Node3D) -> void:
 	# Sekunden als schwarze Scheibe an die Startstelle über dem Feuer
 	sk.preprocess = sk.lifetime
 	camp.add_child(sk)
-
-
-func _make_flames(radius: float, amount: int) -> CPUParticles3D:
-	var p := CPUParticles3D.new()
-	p.amount = amount
-	p.lifetime = 0.9
-	p.position.y = 0.15
-	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	p.emission_sphere_radius = radius
-	p.direction = Vector3.UP
-	p.spread = 12
-	p.gravity = Vector3(0, 1.2, 0)
-	p.initial_velocity_min = 0.4
-	p.initial_velocity_max = 0.9
-	p.scale_amount_min = 0.2
-	p.scale_amount_max = 0.35
-	var curve := Curve.new()
-	curve.add_point(Vector2(0, 1))
-	curve.add_point(Vector2(1, 0.1))
-	p.scale_amount_curve = curve
-	var grad := Gradient.new()
-	grad.set_color(0, Color(1, 0.75, 0.25, 0.8))
-	grad.set_color(1, Color(0.8, 0.1, 0.0, 0))
-	grad.add_point(0.4, Color(0.95, 0.35, 0.05, 0.6))
-	p.color_ramp = grad
-	var quad := QuadMesh.new()
-	quad.size = Vector2(radius * 2.8, radius * 2.8)
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.vertex_color_use_as_albedo = true
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	quad.material = m
-	p.mesh = quad
-	return p
 
 
 # ---------------------------------------------------------------- Spieler

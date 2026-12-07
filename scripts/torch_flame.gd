@@ -7,6 +7,7 @@ extends Node3D
 @export var light_range := 7.0
 @export var light_energy := 1.4
 @export var with_light := true
+@export var tongues := false   # Lagerfeuer: Flammenzungen statt runder Flecken, mehr und feinere Teilchen
 
 var light: OmniLight3D
 var _seed := 0.0
@@ -36,6 +37,26 @@ func _process(_delta: float) -> void:
 
 
 static var _soft: GradientTexture2D
+static var _tongue: ImageTexture
+
+
+## Flammenzunge: unten breit und rund, oben spitz auslaufend, weicher Rand (64 x 128).
+static func tongue_tex() -> ImageTexture:
+	if _tongue == null:
+		var img := Image.create(64, 128, false, Image.FORMAT_RGBA8)
+		for y in 128:
+			var v := 1.0 - y / 127.0   # 0 unten, 1 oben
+			var w := pow(clampf(1.0 - v, 0.0, 1.0), 0.75) * clampf(v * 5.0, 0.0, 1.0) * 0.95
+			for x in 64:
+				var u := absf(x - 31.5) / 31.5
+				var a := 0.0
+				if w > 0.001:
+					a = 1.0 - smoothstep(0.45, 1.0, u / w)
+				a *= smoothstep(0.0, 0.12, v) * (1.0 - smoothstep(0.75, 1.0, v))
+				img.set_pixel(x, y, Color(1, 1, 1, a))
+		img.generate_mipmaps()
+		_tongue = ImageTexture.create_from_image(img)
+	return _tongue
 
 
 ## Weicher, runder Fleck (Mitte voll, Rand durchsichtig) für Flammen und Funken.
@@ -58,6 +79,7 @@ static func soft_dot() -> GradientTexture2D:
 func _glow(col: Color, energy: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = soft_dot()
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS   # weich, nicht pixelig vergrößert
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.vertex_color_use_as_albedo = true
 	m.albedo_color = Color(1, 1, 1)
@@ -97,6 +119,23 @@ func _flames() -> CPUParticles3D:
 	var q := QuadMesh.new()
 	q.size = Vector2(0.24, 0.3) * size
 	q.material = _glow(color, 1.3)
+	if tongues:   # schmale, hohe Zungen, viele davon, die schnell aufsteigen und vergehen
+		p.amount = 46
+		p.lifetime = 0.7
+		p.emission_sphere_radius = 0.11 * size
+		p.initial_velocity_min = 0.25 * size
+		p.initial_velocity_max = 0.55 * size
+		p.scale_amount_min = 0.6
+		p.scale_amount_max = 1.2
+		p.angle_min = -12.0
+		p.angle_max = 12.0
+		q.size = Vector2(0.13, 0.32) * size
+		q.center_offset = Vector3(0, 0.1 * size, 0)
+		q.material.albedo_texture = tongue_tex()
+		var g2 := Gradient.new()
+		g2.offsets = PackedFloat32Array([0.0, 0.2, 0.55, 1.0])
+		g2.colors = PackedColorArray([Color(1, 0.92, 0.6, 0.9), Color(1, 0.7, 0.25, 0.85), Color(0.95, 0.35, 0.08, 0.55), Color(0.5, 0.1, 0.02, 0.0)])
+		p.color_ramp = g2
 	p.mesh = q
 	return p
 
