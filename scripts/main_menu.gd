@@ -35,9 +35,15 @@ func _ready() -> void:
 	for i in 40:
 		blocks.append(_new_block(true))
 
+	# Scrollbar, falls das Fenster zu klein ist (Mausrad oder Leiste rechts)
+	var scroll := ScrollContainer.new()
+	scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(scroll)
 	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(center)
+	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.add_child(center)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 16)
 	center.add_child(col)
@@ -174,7 +180,10 @@ func _open_setup(host: bool) -> void:
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 12)
 	grid.add_theme_constant_override("v_separation", 6)
-	v.add_child(grid)
+	var rules_scroll := ScrollContainer.new()   # viele Regeln: nach unten scrollen (Mausrad)
+	rules_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rules_scroll.add_child(grid)
+	v.add_child(rules_scroll)
 	setup_rows.clear()
 	for d in Game.RULE_DEFS:
 		var name_l := UI.label(d.name, 21)
@@ -189,7 +198,9 @@ func _open_setup(host: bool) -> void:
 		grid.add_child(val)
 		setup_rows[d.key] = val
 		grid.add_child(_arrow("▶", _step_rule.bind(d.key, 1)))
-	var hint_l := UI.label("Fahre mit der Maus über eine Regel für eine Erklärung.", 15, Color(0.9, 0.85, 0.75, 0.75))
+	var gs := grid.get_combined_minimum_size()
+	rules_scroll.custom_minimum_size = Vector2(gs.x + 14, minf(gs.y, get_viewport_rect().size.y - 330.0))
+	var hint_l := UI.label("Fahre mit der Maus über eine Regel für eine Erklärung. Mausrad: weitere Regeln.", 15, Color(0.9, 0.85, 0.75, 0.75))
 	v.add_child(hint_l)
 	var brow := HBoxContainer.new()
 	brow.alignment = BoxContainer.ALIGNMENT_CENTER
