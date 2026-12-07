@@ -1,6 +1,15 @@
 extends CanvasLayer
 const UiStyle := preload("res://scripts/ui_style.gd")
 const Inv := preload("res://scripts/inv.gd")
+# HUD-Teile aus dem Bild des Spielers (tools/cut_ui.gd schneidet sie aus assets/ui/vorlage)
+const UI_PARCHMENT := preload("res://assets/ui/parchment.png")
+const UI_COMPASS := preload("res://assets/ui/compass.png")
+const UI_NEEDS := preload("res://assets/ui/needs.png")
+const UI_ORB := preload("res://assets/ui/orb.png")
+const UI_SLOT := preload("res://assets/ui/slot.png")
+const UI_SLOT_SEL := preload("res://assets/ui/slot_selected.png")
+const INK := Color(0.2, 0.12, 0.06)   # Tinte auf dem Pergament
+const BRASS := Color(0.84, 0.66, 0.36)
 ## HUD: Fadenkreuz, Hotbar, Status, Aufträge, Interaktionshinweis,
 ## Dialogfeld (nur wenn jemand spricht), Randmeldungen, Ansagen,
 ## Inventar (Tab) und Baumenü (F), Lebenskugel mit Ausdauerring,
@@ -72,17 +81,23 @@ func _ready() -> void:
 	_place(prompt, Control.PRESET_CENTER, -250, 30, 250, 70)
 	prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
-	gold = _label("", 20)
-	gold.position = Vector2(16, 12)
-	clock = _label("", 17)
-	clock.position = Vector2(16, 40)
+	# Pergament oben links: Gold, Tag und Uhrzeit, Lager
+	var parch := TextureRect.new()
+	parch.texture = UI_PARCHMENT
+	parch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(parch)
+	gold = _ink_label(19)
+	gold.position = Vector2(14, 2)
+	clock = _ink_label(16)
+	clock.position = Vector2(14, 27)
+	clock.add_theme_constant_override("line_spacing", 6)
 
 	quest = _label("", 18)
 	_place(quest, Control.PRESET_TOP_RIGHT, -376, 12, -16, 400)
 	quest.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	compass = Control.new()
-	_place(compass, Control.PRESET_CENTER_TOP, -COMPASS_W / 2, 10, COMPASS_W / 2, 52)
+	_place(compass, Control.PRESET_CENTER_TOP, -COMPASS_W / 2, 2, COMPASS_W / 2, 64)
 	compass.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	compass.draw.connect(_draw_compass)
 	add_child(compass)
@@ -148,6 +163,19 @@ func _label(text: String, size: int, parent: Node = self) -> Label:
 	return l
 
 
+## Dunkle Schrift fürs Pergament, ohne schweren Schatten.
+func _ink_label(size: int) -> Label:
+	var l := Label.new()
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", INK)
+	l.add_theme_color_override("font_shadow_color", Color(1, 0.95, 0.8, 0.3))
+	l.add_theme_constant_override("shadow_offset_x", 1)
+	l.add_theme_constant_override("shadow_offset_y", 1)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(l)
+	return l
+
+
 func _place(c: Control, preset: Control.LayoutPreset, l: float, t: float, r: float, b: float) -> void:
 	c.set_anchors_preset(preset)
 	c.offset_left = l
@@ -202,12 +230,12 @@ func _make_dialog() -> void:
 func _make_hotbar() -> void:
 	var box := HBoxContainer.new()
 	hotbar_box = box
-	box.add_theme_constant_override("separation", 6)
+	box.add_theme_constant_override("separation", 4)
 	add_child(box)
 	_place_hotbar_bottom()
 	for i in Game.HOTBAR_SIZE:
 		var slot := PanelContainer.new()
-		slot.custom_minimum_size = Vector2(78, 60)
+		slot.custom_minimum_size = Vector2(72, 72)
 		var idx: int = i
 		# Symbol statt Text: Nummer oben links, Anzahl unten rechts, Name als Tooltip
 		var inner := Control.new()
@@ -224,9 +252,11 @@ func _make_hotbar() -> void:
 		inner.add_child(icon)
 		var num := Label.new()
 		num.text = str(i + 1)
-		num.add_theme_font_size_override("font_size", 11)
-		num.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
-		num.position = Vector2(-2, -8)
+		num.add_theme_font_size_override("font_size", 12)
+		num.add_theme_color_override("font_color", Color(0.92, 0.84, 0.66, 0.9))
+		num.add_theme_constant_override("outline_size", 3)
+		num.add_theme_color_override("font_outline_color", Color(0.08, 0.05, 0.03))
+		num.position = Vector2(-3, -6)
 		num.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		inner.add_child(num)
 		var cnt := Label.new()
@@ -252,8 +282,8 @@ func _make_hotbar() -> void:
 
 ## Hotbar am unteren Bildschirmrand.
 func _place_hotbar_bottom() -> void:
-	var w := Game.HOTBAR_SIZE * 84
-	_place(hotbar_box, Control.PRESET_CENTER_BOTTOM, -w / 2, -96, w / 2, -36)
+	var w := Game.HOTBAR_SIZE * 76 - 4
+	_place(hotbar_box, Control.PRESET_CENTER_BOTTOM, -w / 2, -86, w / 2, -14)
 
 
 ## Offenes Inventar: die Hotbar rutscht unten ins Inventarfenster (nichts liegt übereinander);
@@ -2576,6 +2606,20 @@ func set_prompt(text: String) -> void:
 	prompt.text = text
 
 
+var _slot_boxes := []
+
+
+## Hotbar-Feld aus dem Bild: dunkles Eisen, das gewählte mit Goldrahmen.
+func _slot_style(sel: bool) -> StyleBoxTexture:
+	if _slot_boxes.is_empty():
+		for t in [UI_SLOT, UI_SLOT_SEL]:
+			var sb := StyleBoxTexture.new()
+			sb.texture = t
+			sb.set_content_margin_all(8)
+			_slot_boxes.append(sb)
+	return _slot_boxes[1 if sel else 0]
+
+
 func _refresh() -> void:
 	gold.text = "Gold: %d" % Game.money
 	var q := []
@@ -2591,7 +2635,7 @@ func _refresh() -> void:
 		var slot := hotbar_slots[i]
 		var id: String = Game.hotbar[i]
 		var sel := i == Game.selected and Game.held_bp == ""
-		slot.add_theme_stylebox_override("panel", _style(Color(0.12, 0.1, 0.08, 0.8), Color(1, 0.85, 0.4) if sel else Color(0.3, 0.25, 0.18)))
+		slot.add_theme_stylebox_override("panel", _slot_style(sel))
 		var inner: Control = slot.get_child(0)
 		var cnt: Label = inner.get_node("Count")
 		cnt.text = "" if id == "" or id == "axe" or id in Game.TOOLS or Game.BLUEPRINTS.has(id) else str(Game.count(id))
@@ -2649,152 +2693,85 @@ func _make_hurt_overlay() -> void:
 var needs: Control
 
 
-## Ein Wandregal über der Lebenskugel: links ein Weidenkorb mit fünf Broten (je 20 % Hunger),
-## rechts eine Glasflasche, deren Wasserstand den Durst zeigt. Wird es knapp, glüht es rot dahinter.
+## Regal über der Lebenskugel: links der rote Trank (Hunger), rechts die Wasserflasche (Durst).
+## Der Füllstand wird über das Bild gemalt; wird es knapp, glüht es rot dahinter.
 func _make_needs() -> void:
 	needs = Control.new()
-	_place(needs, Control.PRESET_BOTTOM_LEFT, 18, -270, 178, -170)
+	_place(needs, Control.PRESET_BOTTOM_LEFT, 10, -241, 166, -156)
 	needs.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	needs.draw.connect(_draw_needs)
 	add_child(needs)
 
 
-const IRON := Color(0.23, 0.22, 0.21)
-const IRON_HI := Color(0.52, 0.5, 0.46)
-const WOOD := Color(0.36, 0.24, 0.13)
-
-
-## Niete: dunkler Kopf mit hellem Glanzpunkt.
-func _rivet(cv: CanvasItem, p: Vector2, r := 2.6) -> void:
-	cv.draw_circle(p, r, IRON.darkened(0.3))
-	cv.draw_circle(p - Vector2(r, r) * 0.3, r * 0.45, IRON_HI)
-
-
-## Brett mit Maserung (Rechteck r).
-func _plank(cv: CanvasItem, r: Rect2, seed_v: float) -> void:
-	cv.draw_rect(r, WOOD)
-	cv.draw_rect(Rect2(r.position, Vector2(r.size.x, 2)), WOOD.lightened(0.18))
-	cv.draw_rect(Rect2(r.position + Vector2(0, r.size.y - 2), Vector2(r.size.x, 2)), WOOD.darkened(0.35))
-	for g in 3:
-		var y := r.position.y + 4.0 + g * (r.size.y - 8.0) / 2.0
-		var pts := PackedVector2Array()
-		for i in 9:
-			var x := r.position.x + r.size.x * i / 8.0
-			pts.append(Vector2(x, y + sin(i * 1.7 + seed_v + g * 2.3) * 1.2))
-		cv.draw_polyline(pts, WOOD.darkened(0.25), 1.0)
-
-
 func _draw_needs() -> void:
-	var shelf_y := 84.0
-	# Warnglühen hinter dem, was knapp wird
-	for pair in [[Game.hunger, Vector2(46, 58)], [Game.thirst, Vector2(118, 52)]]:
+	var potion := Vector2(47, 43)
+	var flask := Vector2(112, 48)
+	for pair in [[Game.hunger, potion], [Game.thirst, flask]]:
 		if pair[0] < 25.0:
 			var gl := 0.25 + 0.2 * sin(time * 6.0)
-			needs.draw_circle(pair[1], 34, Color(0.9, 0.15, 0.08, gl * 0.5))
-			needs.draw_circle(pair[1], 24, Color(1, 0.25, 0.1, gl * 0.6))
-	_draw_bread_basket(Vector2(46, shelf_y), Game.hunger)
-	_draw_water_bottle(Vector2(118, shelf_y), Game.thirst)
-	# Regalbrett mit zwei Eisenwinkeln
-	var plank := Rect2(0, shelf_y, 160, 10)
-	_plank(needs, plank, 3.0)
-	for bx in [18.0, 132.0]:
-		needs.draw_colored_polygon(PackedVector2Array([Vector2(bx, shelf_y + 10), Vector2(bx + 10, shelf_y + 10), Vector2(bx, shelf_y + 18)]), IRON)
-		_rivet(needs, Vector2(bx + 3, shelf_y + 5), 1.8)
+			needs.draw_circle(pair[1], 30, Color(0.9, 0.15, 0.08, gl * 0.5))
+			needs.draw_circle(pair[1], 22, Color(1, 0.25, 0.1, gl * 0.6))
+	needs.draw_texture(UI_NEEDS, Vector2.ZERO)
+	_need_glass(potion, 16.5, 52.0, Game.hunger, Color(0.62, 0.06, 0.05))
+	_need_glass(flask, 17.0, 99.0, Game.thirst, Color(0.18, 0.4, 0.85))
+	_need_number(Vector2(46, 66), Game.hunger)
+	_need_number(Vector2(112, 52), Game.thirst)
 
 
-## Weidenkorb (Boden bei p) mit bis zu fünf Broten, das angebrochene ist kleiner.
-func _draw_bread_basket(p: Vector2, val: float) -> void:
-	var weave := Color(0.55, 0.38, 0.18)
-	var top := p.y - 26.0
-	# Rückwand
-	needs.draw_colored_polygon(PackedVector2Array([Vector2(p.x - 34, top), Vector2(p.x + 34, top), Vector2(p.x + 28, p.y), Vector2(p.x - 28, p.y)]), weave.darkened(0.45))
-	# Brote: unten drei, oben zwei
-	var spots := [Vector2(-18, -14), Vector2(0, -15), Vector2(18, -14), Vector2(-9, -27), Vector2(9, -27)]
-	for i in 5:
-		var f := clampf(val / 20.0 - i, 0.0, 1.0)
-		if f <= 0.0:
-			continue
-		var c: Vector2 = p + spots[i]
-		var sc := 0.55 + 0.45 * f
-		var pts := PackedVector2Array()
-		for k in 20:
-			var a := TAU * k / 20.0
-			pts.append(c + Vector2(cos(a) * 11.0, sin(a) * 6.5 - (2.5 if sin(a) < 0 else 0.0)) * sc)
-		needs.draw_colored_polygon(pts, Color(0.72, 0.45, 0.18))
-		needs.draw_arc(c + Vector2(0, 1) * sc, 9.0 * sc, PI * 1.1, PI * 1.9, 10, Color(0.88, 0.64, 0.3), 3.0 * sc)
-		for k in 3:   # Einschnitte
-			var x := (k - 1) * 5.0 * sc
-			needs.draw_line(c + Vector2(x - 2, -6) * Vector2(1, sc), c + Vector2(x + 2, -1) * Vector2(1, sc), Color(0.95, 0.82, 0.55), 1.4)
-	# Vorderseite: geflochten, deckt die unteren Brote halb
-	var front := PackedVector2Array([Vector2(p.x - 32, p.y - 14), Vector2(p.x + 32, p.y - 14), Vector2(p.x + 28, p.y), Vector2(p.x - 28, p.y)])
-	needs.draw_colored_polygon(front, weave)
-	for row in 2:
-		var y := p.y - 11.0 + row * 6.0
-		for k in 11:
-			var x := p.x - 29.0 + k * 5.8 + (2.9 if row == 1 else 0.0)
-			needs.draw_line(Vector2(x, y - 2), Vector2(x + 3, y + 2), weave.darkened(0.35), 1.6)
-	needs.draw_line(Vector2(p.x - 33, p.y - 14), Vector2(p.x + 33, p.y - 14), weave.lightened(0.25), 3.0)
-	# Henkel
-	needs.draw_arc(Vector2(p.x, top + 4), 30, PI * 1.08, PI * 1.92, 20, weave.darkened(0.2), 3.0)
-	_need_number(Vector2(p.x, p.y - 2), val)
+## Füllstand in einem runden Glas: oben dunkles leeres Glas, unten die Flüssigkeit (schwappt leicht).
+func _need_glass(c: Vector2, r: float, clip_y: float, val: float, liquid: Color) -> void:
+	var circle := PackedVector2Array()
+	for k in 32:
+		circle.append(c + Vector2.from_angle(TAU * k / 32.0) * r)
+	var bottom := minf(clip_y, c.y + r)
+	var level := lerpf(bottom, c.y - r, clampf(val / 100.0, 0.0, 1.0))
+	var wave := sin(time * 2.6) * 0.8
+	var l := c.x - r - 2.0
+	var rr := c.x + r + 2.0
+	var above := PackedVector2Array([Vector2(l, c.y - r - 2), Vector2(rr, c.y - r - 2), Vector2(rr, level + wave), Vector2(l, level - wave)])
+	var below := PackedVector2Array([Vector2(l, level - wave), Vector2(rr, level + wave), Vector2(rr, bottom), Vector2(l, bottom)])
+	var col := liquid
+	if val < 25.0:
+		col = col.lerp(Color(1, 0.3, 0.2), 0.3 + 0.3 * sin(time * 7.0))
+	for poly in Geometry2D.intersect_polygons(circle, above):
+		if _area(poly) > 1.0:   # winzige Reste lassen sich nicht zeichnen
+			needs.draw_colored_polygon(poly, Color(0.1, 0.08, 0.08, 0.82))
+	for poly in Geometry2D.intersect_polygons(circle, below):
+		if _area(poly) > 1.0:
+			needs.draw_colored_polygon(poly, Color(col, 0.85))
+	needs.draw_arc(c, r * 0.68, PI * 1.1, PI * 1.45, 10, Color(1, 1, 1, 0.35), 2.5)   # Glanz
 
 
-## Glasflasche mit Korken (Boden bei p), Wasserstand = Durst, die Oberfläche schwappt.
-func _draw_water_bottle(p: Vector2, val: float) -> void:
-	var bc := p + Vector2(0, -22)   # Mitte des Bauchs
-	var br := 21.0
-	var glass := PackedVector2Array()   # Umriss: Hals rechts, Bauch rundherum, Hals links
-	glass.append(bc + Vector2(6, -br - 12))
-	for k in 28:
-		var a := lerpf(-PI / 2 + 0.38, 3 * PI / 2 - 0.38, k / 27.0)
-		glass.append(bc + Vector2(cos(a), sin(a)) * br)
-	glass.append(bc + Vector2(-6, -br - 12))
-	needs.draw_colored_polygon(glass, Color(0.6, 0.75, 0.8, 0.18))
-	# Wasser bis zur Höhe des Werts (Hals zählt mit)
-	var full_top := bc.y - br - 8.0
-	var level := lerpf(p.y - 1.0, full_top, clampf(val / 100.0, 0.0, 1.0))
-	if val > 0.5:
-		var surf := PackedVector2Array()
-		for k in 13:
-			var x := bc.x - 30.0 + k * 5.0
-			surf.append(Vector2(x, level + sin(time * 2.6 + k * 0.9) * 1.3))
-		surf.append(Vector2(bc.x + 30, p.y + 4))
-		surf.append(Vector2(bc.x - 30, p.y + 4))
-		for poly in Geometry2D.intersect_polygons(glass, surf):
-			needs.draw_colored_polygon(poly, Color(0.2, 0.45, 0.85, 0.9))
-	# Glaskante, Lichtreflex, Korken
-	var outline := glass.duplicate()
-	outline.append(glass[0])
-	needs.draw_polyline(outline, Color(0.75, 0.88, 0.92, 0.75), 2.0)
-	needs.draw_arc(bc, br - 5.0, PI * 1.05, PI * 1.4, 10, Color(1, 1, 1, 0.45), 2.5)
-	needs.draw_rect(Rect2(bc + Vector2(-7, -br - 20), Vector2(14, 9)), Color(0.6, 0.42, 0.24))
-	needs.draw_rect(Rect2(bc + Vector2(-7, -br - 20), Vector2(14, 2)), Color(0.75, 0.56, 0.34))
-	needs.draw_line(bc + Vector2(-7, -br - 11), bc + Vector2(7, -br - 11), Color(0.4, 0.3, 0.2), 2.0)   # Schnur
-	_need_number(bc + Vector2(0, 6), val)
+func _area(poly: PackedVector2Array) -> float:
+	var a := 0.0
+	for i in poly.size():
+		a += poly[i].cross(poly[(i + 1) % poly.size()])
+	return absf(a) / 2.0
 
 
-## Genaue Prozentzahl, hell mit dunklem Rand (auf Korb und Flasche gut lesbar).
+## Genaue Prozentzahl (Mitte unten bei bottom_center), hell mit dunklem Rand.
 func _need_number(bottom_center: Vector2, val: float) -> void:
 	var font := UiStyle.body_font()
 	var txt := "%d %%" % ceili(val)
-	var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+	var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
 	var at := bottom_center + Vector2(-w / 2, 0)
-	needs.draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0.1, 0.05, 0.02, 0.95))
-	needs.draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 0.92, 0.72) if val >= 25.0 else Color(1, 0.55, 0.45))
+	needs.draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 4, Color(0.1, 0.05, 0.02, 0.95))
+	needs.draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 0.92, 0.76) if val >= 25.0 else Color(1, 0.55, 0.45))
 
 
 func _make_orb() -> void:
 	_make_needs()
 	orb = Control.new()
-	_place(orb, Control.PRESET_BOTTOM_LEFT, 18, -168, 168, -18)
+	_place(orb, Control.PRESET_BOTTOM_LEFT, 10, -158, 160, -11)
 	orb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	orb.draw.connect(_draw_orb)
 	add_child(orb)
 
 
 # ------------------------------------------------------------ Kompass
-const COMPASS_W := 560
-const COMPASS_SPAN := 180.0   # sichtbarer Bereich in Grad (±90°)
+const COMPASS_W := 574        # Breite des Kompass-Bilds
+const COMPASS_HALF := 247.0   # halbe Breite des Bereichs mit Buchstaben
+const COMPASS_SPAN := 170.0   # sichtbarer Bereich in Grad (±85°)
 var compass: Control
 
 
@@ -2811,12 +2788,11 @@ func _draw_compass() -> void:
 	var w := float(COMPASS_W)
 	var mid := w / 2.0
 	var y := 22.0
-	c.draw_rect(Rect2(0, 6, w, 32), Color(0.08, 0.06, 0.04, 0.55))
-	c.draw_rect(Rect2(0, 6, w, 32), Color(0.6, 0.48, 0.3, 0.8), false, 2.0)
+	c.draw_texture(UI_COMPASS, Vector2.ZERO)
 	var fwd: Vector3 = -p.global_transform.basis.z
 	var heading := _bearing(fwd)
-	var px_per_deg := w / COMPASS_SPAN
-	var font := ThemeDB.fallback_font
+	var px_per_deg := COMPASS_HALF * 2.0 / COMPASS_SPAN
+	var font := UiStyle.body_font()
 	# Striche alle 15°, Himmelsrichtungen alle 90°
 	var names := {0: "N", 90: "O", 180: "S", 270: "W", 45: "NO", 135: "SO", 225: "SW", 315: "NW"}
 	for deg in range(0, 360, 15):
@@ -2824,35 +2800,28 @@ func _draw_compass() -> void:
 		if absf(rel) > COMPASS_SPAN / 2.0 - 2.0:
 			continue
 		var x := mid + rel * px_per_deg
-		var fade := 1.0 - absf(rel) / (COMPASS_SPAN / 2.0) * 0.6
+		var fade := 1.0 - smoothstep(0.7, 1.0, absf(rel) / (COMPASS_SPAN / 2.0))
 		if names.has(deg):
 			var big: bool = deg % 90 == 0
 			var txt: String = names[deg]
-			var fs := 20 if big else 14
-			var col := (Color(1, 0.35, 0.3) if deg == 0 else Color(1, 0.95, 0.85)) if big else Color(0.85, 0.8, 0.7)
+			var fs := 18 if big else 12
+			var col := Color(0.88, 0.36, 0.26) if deg == 0 else Color(0.88, 0.78, 0.58)
 			col.a = fade
 			var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-			c.draw_string_outline(font, Vector2(x - tw / 2.0, y + fs * 0.35), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, fade * 0.8))
+			c.draw_string_outline(font, Vector2(x - tw / 2.0, y + fs * 0.35), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 3, Color(0, 0, 0, fade * 0.7))
 			c.draw_string(font, Vector2(x - tw / 2.0, y + fs * 0.35), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 		else:
-			c.draw_line(Vector2(x, 12), Vector2(x, 20), Color(1, 1, 1, 0.45 * fade), 2)
+			c.draw_line(Vector2(x, 10), Vector2(x, 16), Color(0.85, 0.76, 0.58, 0.5 * fade), 1.5)
 	# Lagerfeuer-Symbol: am Rand festhalten, wenn es hinter einem liegt
 	var to_camp: Vector3 = Vector3(0, 0, 0) - p.global_position
 	to_camp.y = 0
 	if to_camp.length() > 1.5:
 		var rel := clampf(wrapf(_bearing(to_camp) - heading, -180.0, 180.0), -COMPASS_SPAN / 2.0 + 4.0, COMPASS_SPAN / 2.0 - 4.0)
 		var x := mid + rel * px_per_deg
-		var base := Vector2(x, 40)
-		c.draw_colored_polygon(PackedVector2Array([base + Vector2(-7, -4), base + Vector2(7, -4), base + Vector2(0, 4)]), Color(1, 0.85, 0.5))
-		var f := Vector2(x, 54)
-		c.draw_line(f + Vector2(-8, 6), f + Vector2(8, 2), Color(0.45, 0.28, 0.12), 3)
-		c.draw_line(f + Vector2(-8, 2), f + Vector2(8, 6), Color(0.38, 0.23, 0.1), 3)
-		var flick := sin(time * 9.0) * 1.2
-		c.draw_colored_polygon(PackedVector2Array([f + Vector2(-6, 2), f + Vector2(-3, -6), f + Vector2(0, -11 - flick), f + Vector2(3, -6), f + Vector2(6, 2)]), Color(1, 0.45, 0.1))
-		c.draw_colored_polygon(PackedVector2Array([f + Vector2(-3, 2), f + Vector2(0, -6 - flick), f + Vector2(3, 2)]), Color(1, 0.9, 0.4))
+		_hourglass(c, Vector2(x, 47))
 		var dist := "%d m" % roundi(to_camp.length())
-		c.draw_string_outline(font, Vector2(x + 12, f.y + 6), dist, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.8))
-		c.draw_string(font, Vector2(x + 12, f.y + 6), dist, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 0.9, 0.7))
+		c.draw_string_outline(font, Vector2(x + 9, 53), dist, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.8))
+		c.draw_string(font, Vector2(x + 9, 53), dist, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.95, 0.86, 0.66))
 	# Entdeckte, noch nicht bezwungene Dungeons: kleine Raute mit Entfernung (nur wenn sie im Blickfeld liegen)
 	var wd = get_parent()
 	if wd and "dungeons" in wd:
@@ -2888,8 +2857,24 @@ func _draw_compass() -> void:
 		c.draw_circle(b + Vector2(0, 8), 2.5, Color(0.95, 0.2, 0.15, pulse))
 		c.draw_string_outline(font, Vector2(xw - 20, 50), "Welle!", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.8))
 		c.draw_string(font, Vector2(xw - 20, 50), "Welle!", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 0.4, 0.3))
-	# Mittelmarke
-	c.draw_colored_polygon(PackedVector2Array([Vector2(mid - 6, 2), Vector2(mid + 6, 2), Vector2(mid, 10)]), Color(1, 0.85, 0.4))
+	# Mittelmarke: kleines Messing-Dreieck oben
+	var tri := PackedVector2Array([Vector2(mid - 6, 0), Vector2(mid + 6, 0), Vector2(mid, 9)])
+	c.draw_colored_polygon(tri, BRASS)
+	tri.append(tri[0])
+	c.draw_polyline(tri, BRASS.darkened(0.6), 1.0)
+
+
+## Sanduhr aus Messing unter dem Kompass: zeigt zum Lager.
+func _hourglass(c: Control, at: Vector2) -> void:
+	var dark := BRASS.darkened(0.6)
+	for t in [PackedVector2Array([at + Vector2(-5, -8), at + Vector2(5, -8), at]), PackedVector2Array([at + Vector2(-5, 8), at + Vector2(5, 8), at])]:
+		c.draw_colored_polygon(t, BRASS)
+		var o: PackedVector2Array = t.duplicate()
+		o.append(t[0])
+		c.draw_polyline(o, dark, 1.0)
+	for yy in [-10.0, 8.0]:
+		c.draw_rect(Rect2(at + Vector2(-6.5, yy), Vector2(13, 2.5)), BRASS.lerp(Color(0.5, 0.35, 0.15), 0.4))
+		c.draw_rect(Rect2(at + Vector2(-6.5, yy), Vector2(13, 2.5)), dark, false, 1.0)
 
 
 var boss_bar: Control
@@ -2928,68 +2913,39 @@ func _on_player_hit(amount: float) -> void:
 
 ## Rote Lebenskugel, darum ein Ring für die Ausdauer.
 func _draw_orb() -> void:
-	var c := orb.size / 2
-	var r := 52.0
+	var c := Vector2(74, 70)   # Mitte der Kugel im Bild
+	var r := 46.0              # rotes Glas
 	var hp := clampf(Game.player_hp / 100.0, 0.0, 1.0)
 	var st := clampf(Game.player_stamina / Game.STAMINA_MAX, 0.0, 1.0)
-	# Ausdauer: Lederband mit geschmiedetem Messing, in 16 Glieder geteilt, außen ein Eisenreif mit Nieten
-	var sr := r + 13.0
-	orb.draw_arc(c, sr, 0, TAU, 72, Color(0.2, 0.12, 0.07, 0.92), 13)
-	if st > 0.001:
-		# voll: frisches Grün, halb: Messing, fast leer: blinkendes Orange
-		var brass := Color(0.82, 0.62, 0.24).lerp(Color(0.35, 0.78, 0.25), smoothstep(0.55, 0.85, st)) if st > 0.25 				else Color(0.85, 0.35, 0.12).lerp(Color(1, 0.5, 0.2), 0.5 + 0.5 * sin(time * 7.0))
-		var a_end := -PI / 2 + TAU * st
-		orb.draw_arc(c, sr, -PI / 2, a_end, 72, brass.darkened(0.25), 9)
-		orb.draw_arc(c, sr + 2.5, -PI / 2, a_end, 72, brass.lightened(0.3), 2)
-	for k in 16:   # Glieder
-		var a := -PI / 2 + TAU * k / 16.0
-		orb.draw_line(c + Vector2.from_angle(a) * (sr - 6), c + Vector2.from_angle(a) * (sr + 6), Color(0.12, 0.07, 0.04, 0.9), 2.0)
-	orb.draw_arc(c, sr + 7.5, 0, TAU, 72, IRON, 3.5)
-	orb.draw_arc(c, sr + 8.5, PI * 1.05, PI * 1.6, 16, IRON_HI, 1.2)
-	for k in 8:
-		_rivet(orb, c + Vector2.from_angle(TAU * k / 8.0 + PI / 8.0) * (sr + 7.5), 2.4)
-	# Glasflasche mit Blut
-	orb.draw_circle(c, r, Color(0.09, 0.02, 0.02, 0.95))
-	if hp > 0.02:   # darunter ist die Fläche zu klein zum Zeichnen
-		var level := r - 2.0 * r * hp   # Höhe der Oberfläche (y nach unten)
-		var pts := PackedVector2Array()
-		if hp >= 0.999:
-			for i in 48:
-				pts.append(c + Vector2.from_angle(TAU * i / 48.0) * r)
-		else:
-			var a0 := asin(clampf(level / r, -1.0, 1.0))
-			for i in 33:   # Bogen unten herum, von rechts nach links
-				var a := lerpf(a0, PI - a0, i / 32.0)
-				pts.append(c + Vector2(cos(a), sin(a)) * r)
-			var half := sqrt(maxf(0.0, r * r - level * level))
-			for i in range(1, 12):   # wellige Oberfläche, von links nach rechts
-				var x := lerpf(-half, half, i / 12.0)
-				var wave := sin(time * 3.0 + x * 0.12) * minf(2.0, half * 0.08) * sin(PI * i / 12.0)
-				pts.append(c + Vector2(x, level + wave))
-		var red := Color(0.62, 0.03, 0.04)
-		if Game.player_hp < 30:
-			red = red.lerp(Color(0.95, 0.15, 0.1), 0.5 + 0.5 * sin(time * 8.0))
-		orb.draw_colored_polygon(pts, red)
-	orb.draw_arc(c, r - 3.0, 0, TAU, 64, Color(0, 0, 0, 0.35), 6)   # Glasrand innen
-	orb.draw_arc(c, r * 0.72, PI * 1.12, PI * 1.42, 16, Color(1, 1, 1, 0.22), 5)   # Lichtreflex
-	orb.draw_circle(c + Vector2(r * 0.38, -r * 0.48), 3.0, Color(1, 1, 1, 0.25))
-	# Eisenfassung mit vier Klammern
-	orb.draw_arc(c, r + 1.5, 0, TAU, 64, IRON, 5)
-	orb.draw_arc(c, r - 0.5, PI * 1.05, PI * 1.55, 16, IRON_HI, 1.2)
-	for k in 4:
-		var a := PI / 4 + k * PI / 2
-		var p := c + Vector2.from_angle(a) * (r + 4)
-		var t := Vector2.from_angle(a + PI / 2) * 6.0
-		var n := Vector2.from_angle(a) * 7.0
-		orb.draw_colored_polygon(PackedVector2Array([p - t - n, p + t - n, p + t + n, p - t + n]), IRON)
-		orb.draw_line(p - t - n, p + t - n, IRON_HI, 1.0)
-		_rivet(orb, p, 2.2)
-	# Zahl in Buchschrift, goldbraun
+	orb.draw_texture(UI_ORB, Vector2.ZERO)
+	# Ausdauer: der Runenring wird für den verbrauchten Teil dunkel
+	if st < 0.999:
+		var a0 := -PI / 2 + TAU * st
+		var dim := 0.82 if st > 0.25 else 0.6 + 0.2 * sin(time * 7.0)
+		orb.draw_arc(c, 61.5, a0, 3 * PI / 2, 72, Color(0.05, 0.03, 0.02, dim), 13)
+	# Leben: über dem Blutspiegel ist das Glas dunkel
+	if hp < 0.999:
+		var circle := PackedVector2Array()
+		for k in 48:
+			circle.append(c + Vector2.from_angle(TAU * k / 48.0) * r)
+		var level := c.y + r - 2.0 * r * hp
+		var top := PackedVector2Array()
+		top.append(Vector2(c.x - r - 2, c.y - r - 2))
+		top.append(Vector2(c.x + r + 2, c.y - r - 2))
+		for i in 13:   # wellige Oberfläche, von rechts nach links
+			var x := lerpf(r + 2, -r - 2, i / 12.0)
+			top.append(Vector2(c.x + x, level + sin(time * 3.0 + x * 0.12) * 1.2))
+		for poly in Geometry2D.intersect_polygons(circle, top):
+			if _area(poly) > 1.0:
+				orb.draw_colored_polygon(poly, Color(0.07, 0.02, 0.02, 0.9))
+	if Game.player_hp < 30:
+		orb.draw_circle(c, r, Color(1, 0.2, 0.12, 0.12 + 0.12 * sin(time * 8.0)))
+	# Zahl in der Mitte
 	var font := UiStyle.body_font()
 	var txt := str(ceili(Game.player_hp))
-	var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x
-	orb.draw_string_outline(font, c + Vector2(-w / 2, 10), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, 7, Color(0.1, 0.05, 0.02, 0.9))
-	orb.draw_string(font, c + Vector2(-w / 2, 10), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1, 0.88, 0.62))
+	var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x
+	orb.draw_string_outline(font, c + Vector2(-w / 2, 10), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, 5, Color(0.2, 0.02, 0.02, 0.8))
+	orb.draw_string(font, c + Vector2(-w / 2, 10), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(0.98, 0.92, 0.82))
 
 
 var cd_ring: Control
