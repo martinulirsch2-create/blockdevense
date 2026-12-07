@@ -36,6 +36,7 @@ func _ready() -> void:
 	var sets := {
 		"humans": [["orc", "melee"], ["dwarf", "melee"], ["skeleton", "melee"], ["troll", "melee"], ["orc_archer", "archer"], ["dark_knight", "melee"]],
 		"animals": [["sheep", "animal"], ["wolf", "animal"], ["rat", "animal"], ["deer", "animal"], ["chicken", "animal"]],
+		"beasts": [["spider", "melee"], ["wraith", "melee"], ["cultist", "melee"], ["orc_chief", "melee"]],
 		"workers": [["worker_lumber", "worker"], ["worker_warrior", "worker"], ["player", "worker"], ["cultist", "melee"], ["orc_chief", "melee"]],
 	}
 	var names: Array = sets[set_name] if sets.has(set_name) else sets.humans
