@@ -546,7 +546,7 @@ func receive_world(packed: PackedByteArray, size: int) -> void:
 	Game.load_data = d
 	Game.load_pending = true
 	get_tree().paused = false
-	get_tree().change_scene_to_file("res://main.tscn")
+	preload("res://scripts/loading_screen.gd").go(get_tree(), "res://main.tscn", false)
 
 
 @rpc("authority", "unreliable_ordered")

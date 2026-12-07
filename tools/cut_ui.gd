@@ -165,5 +165,16 @@ func _loading() -> void:
 			sx = t0 + k if ((x - 156) / (t1 - t0)) % 2 == 0 else t1 - 1 - k
 		for y in range(684, 741):
 			img.set_pixel(x, y, src.get_pixel(sx, y))
+	# Übergang zum echten Ende der Rinne weich machen
+	for x in range(645, 655):
+		var f := (x - 645) / 10.0
+		for y in range(684, 741):
+			img.set_pixel(x, y, img.get_pixel(x, y).lerp(src.get_pixel(x, y), f))
+	# Goldspritzer in und über der Rinne: mit dem Holz links daneben überdecken
+	for patch in [Rect2i(512, 676, 76, 10), Rect2i(502, 726, 28, 12), Rect2i(657, 726, 16, 12)]:
+		var sh: int = patch.size.x + 4
+		for y in range(patch.position.y, patch.end.y):
+			for x in range(patch.position.x, patch.end.x):
+				img.set_pixel(x, y, img.get_pixel(x - sh, y))
 	img = img.get_region(Rect2i(6, 6, 986, 992))
 	_save(img, "loading.png")

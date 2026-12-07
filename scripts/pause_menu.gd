@@ -170,7 +170,7 @@ func _slot_pressed(path: String, saving: bool) -> void:
 	Game.reset()
 	Game.load_path = path
 	Game.load_pending = true
-	get_tree().change_scene_to_file("res://main.tscn")
+	preload("res://scripts/loading_screen.gd").go(get_tree())
 
 
 func is_open() -> bool:

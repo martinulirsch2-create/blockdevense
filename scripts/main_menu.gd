@@ -266,7 +266,7 @@ func _begin_game() -> void:
 		Net.leave()
 	Game.reset()
 	Game.rules = setup_rules.duplicate()
-	get_tree().change_scene_to_file("res://main.tscn")
+	preload("res://scripts/loading_screen.gd").go(get_tree())
 
 
 func _continue() -> void:
@@ -353,7 +353,7 @@ func _host(path: String) -> void:
 	if path != "":
 		Game.load_path = path
 		Game.load_pending = true
-	get_tree().change_scene_to_file("res://main.tscn")
+	preload("res://scripts/loading_screen.gd").go(get_tree())
 
 
 func _join() -> void:
@@ -372,7 +372,7 @@ func _load(path: String) -> void:
 	Game.reset()
 	Game.load_path = path
 	Game.load_pending = true
-	get_tree().change_scene_to_file("res://main.tscn")
+	preload("res://scripts/loading_screen.gd").go(get_tree())
 
 
 func _quit() -> void:
