@@ -1,16 +1,21 @@
 extends StaticBody3D
 ## Wildes Gemüse am Seeufer: Weizen, Kartoffeln oder Karotten.
-## Mit E ernten (oder ein Bauer erntet es), danach wächst es nach.
+## Mit E ernten (oder ein Bauer erntet es); wildes Gemüse gibt es nur einmal (WILD_REGROWS).
 
-const REGROW := 240.0   # Sekunden bis zur nächsten Ernte
+const WILD_REGROWS := false   # wildes Gemüse wächst nicht nach, nur einmal erntbar
+const REGROW := 600.0   # Sekunden, bis wildes Gemüse nach der Ernte wieder reif ist
 const GROW := 180.0     # Sekunden, bis eine frisch gepflanzte Pflanze reif ist
 
 var item := "carrot"
 var ripe := true
 var planted := false    # vom Spieler gesät: startet als Keimling
+var farm_perk := false  # Pflanzer hat "Ackerbau" erforscht: wächst 15 % schneller (wilde Pflanzen: Forschung des Teams)
 var plant: Node3D
 var grow_left := 0.0   # Sekunden bis reif (Regen lässt es schneller wachsen)
 var sprout: Node3D
+var wet := 0.0   # Sekunden, die das Gießen noch wirkt (Wassereimer): wächst dann schneller
+const WET_TIME := 300.0
+const WET_BOOST := 1.6
 
 
 func _ready() -> void:
@@ -42,7 +47,24 @@ static var _meshes := {}
 static var _mat: StandardMaterial3D
 
 
+## Modelle (aus Gemüse.glb, tools/dec12_models.py): Ursprung am Boden, über dem Boden 1 hoch.
+const VEG_MODELS := {"wheat": ["res://assets/models/veg_wheat.glb", 0.85], "carrot": ["res://assets/models/veg_carrot.glb", 0.42],
+	"potato": ["res://assets/models/veg_potato.glb", 0.55]}
+
+
 static func _shared(kind: String) -> MeshInstance3D:
+	if VEG_MODELS.has(kind) and ResourceLoader.exists(VEG_MODELS[kind][0]):
+		if not _meshes.has(kind):
+			var inst: Node = load(VEG_MODELS[kind][0]).instantiate()
+			var src: MeshInstance3D = inst.find_children("*", "MeshInstance3D", true, false)[0]
+			_meshes[kind] = src.mesh
+			inst.free()
+		var m := MeshInstance3D.new()
+		m.mesh = _meshes[kind]
+		m.scale = Vector3.ONE * VEG_MODELS[kind][1]
+		m.visibility_range_end = 80.0
+		m.visibility_range_end_margin = 4.0
+		return m
 	if not _meshes.has(kind):
 		var parts := []   # [Größe, Farbe, Transform]
 		match kind:
@@ -92,14 +114,18 @@ static func _shared(kind: String) -> MeshInstance3D:
 
 
 func get_prompt() -> String:
-	return "[E] %s ernten" % Game.item_name(item) if ripe else "%s wächst nach ..." % Game.item_name(item)
+	if ripe:
+		return "[E] Harvest %s" % Game.item_name(item)
+	if wet > 0.0:
+		return "%s is growing (watered) ..." % Game.item_name(item)
+	return "%s is growing ...  (water with a bucket: faster)" % Game.item_name(item)
 
 
 func interact(_player: Node) -> void:
 	if not ripe:
 		return
 	Net.send("harvest", [global_position])
-	harvest(false, randi_range(1, 2) + (1 if randf() < Game.skill_frac("farming") * 0.7 else 0))
+	harvest(false, Game.harvest_amount(randi_range(1, 2)) * (2 if randf() < Game.ts("farm_double") else 1))   # Talentbaum: doppelte Ernte
 	Game.add_xp("farming", 2.0)
 
 
@@ -118,9 +144,12 @@ func harvest(quiet: bool, amount := 0, into = null) -> int:
 	if planted:   # Acker-Pflanze: geerntet ist geerntet, der Acker wird wieder frei
 		queue_free()
 		return n
+	if not WILD_REGROWS:   # wildes Gemüse ist weg; der Platz wird gespeichert, damit es nach dem Laden nicht wiederkommt
+		Net.world().wild_picked.append(global_position)
+		queue_free()
+		return n
 	ripe = false
-	plant.visible = false
-	sprout.visible = true
+	plant.scale = Vector3.ONE * 0.3   # wilde Pflanze bleibt stehen (klein) und wächst sichtbar nach
 	grow_left = REGROW
 	return n
 
@@ -128,12 +157,41 @@ func harvest(quiet: bool, amount := 0, into = null) -> int:
 func _process(delta: float) -> void:
 	if ripe:
 		return
-	grow_left -= delta * Game.PLANT_SPEED * Game.rule("grow") * Game.growth_mult * (1.4 if Game.has_research("farming") else 1.0)
+	var boost := 1.0
+	if wet > 0.0:
+		wet -= delta
+		boost = WET_BOOST
+	grow_left -= delta * boost * Game.PLANT_SPEED * Game.rule("grow") * Game.growth_mult * (1.0 - Net.world().season_amount(global_position.x, global_position.z, 1)) * (1.15 if (farm_perk if planted else Game.team_has("farming")) else 1.0) * (1.0 + (Game.ts("grow_speed") if planted else 0.0))
+	if not planted:
+		plant.scale = Vector3.ONE * lerpf(1.0, 0.3, clampf(grow_left / REGROW, 0.0, 1.0))
 	if grow_left <= 0.0:
 		_regrow()
 
 
+## Gießen: wirkt eine Weile, die Erde darunter wird dunkler.
+func water() -> void:
+	wet = WET_TIME
+	var d := get_node_or_null("Wet")
+	if d == null:
+		d = MeshInstance3D.new()
+		d.name = "Wet"
+		var pm := PlaneMesh.new()
+		pm.size = Vector2(0.9, 0.9)
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(0.12, 0.08, 0.05, 0.45)
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		pm.material = m
+		d.mesh = pm
+		d.position.y = 0.03
+		d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(d)
+	d.visible = true
+	get_tree().create_timer(WET_TIME).timeout.connect(func(): if is_instance_valid(d) and wet <= 0.0: d.visible = false)
+
+
 func _regrow() -> void:
 	ripe = true
+	plant.scale = Vector3.ONE
 	plant.visible = true
 	sprout.visible = false

@@ -37,6 +37,13 @@ HUMANS = {
                                hipR=(370, 345), kneeR=(350, 440), ankleR=(330, 540),
                                hipL=(430, 345), kneeL=(450, 440), ankleL=(470, 540)),
                         props=[("hand.R", (0, 235), (230, 410))]),
+    # Hexe (Gegner): langer Mantel, T-Pose, steht mittig
+    "witch": dict(src="Hexe.glb", out="witch.glb", height=1.85, verts=7000, cx=300, norm=True,
+                  j=dict(top=(300, 30), neck=(300, 152), chest=(300, 212), pelvis=(300, 295),
+                         shR=(255, 170), elR=(195, 200), wrR=(140, 228), tipR=(122, 245),
+                         shL=(345, 170), elL=(405, 200), wrL=(460, 228), tipL=(478, 245),
+                         hipR=(280, 310), kneeR=(275, 420), ankleR=(262, 545),
+                         hipL=(320, 310), kneeL=(325, 420), ankleL=(338, 545))),
 }
 # Figuren mit Arbeiter-Knochennamen (wrist.R usw.), damit Werkzeug, Waffe und Rüstung passen
 WORKERS = {
@@ -328,7 +335,7 @@ def render_check(rig, key, folder, anims=("idle", "walk", "attack", "graze", "ru
         t.mute = False
 
 
-BUILD = {"dwarf": lambda: build_human("dwarf"), "skeleton": lambda: build_human("skeleton"),
+BUILD = {"dwarf": lambda: build_human("dwarf"), "witch": lambda: build_human("witch"), "skeleton": lambda: build_human("skeleton"),
          "trader": lambda: build_npc("trader"), "black_market": lambda: build_npc("black_market"),
          "sheep": build_sheep, "chicken": build_chicken,
          "dark_knight": lambda: build_human("dark_knight"), "camp_boy": lambda: build_npc("camp_boy"), "elder": lambda: build_npc("elder"),
@@ -339,6 +346,8 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 keys = list(BUILD) if ARGS[0] == "all" else ARGS[0].split(",")
 folder = ARGS[1] if len(ARGS) > 1 else None
 for key in keys:
+    HEAD_KEEP = 0 if key in ANIMALS else 100000   # Menschen: Gesicht wie im Originalmodell, nur der Rest wird vereinfacht
+    HEAD_FRAC = 0.3 if key in ["elder", "camp_boy"] else 0.14   # sitzend: Gesicht liegt tiefer
     rig, ob = BUILD[key]()
     if folder:
         render_check(rig, key, folder)

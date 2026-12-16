@@ -3,22 +3,23 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cyxyl254klre4"
-path="res://.godot/imported/worker_fisher_fisherman_character_3d_model_basecolor.jpg-ad6b7e10590e61c01b9918b47cd417d7.ctex"
+path.s3tc="res://.godot/imported/worker_fisher_fisherman_character_3d_model_basecolor.jpg-ad6b7e10590e61c01b9918b47cd417d7.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
-"md5": "46a616cd35a3b4865275d95e1e2341f5"
+"md5": "90779d94f98da0d3bf395df0b5b68722"
 }
 
 [deps]
 
 source_file="res://assets/models/worker_fisher_fisherman_character_3d_model_basecolor.jpg"
-dest_files=["res://.godot/imported/worker_fisher_fisherman_character_3d_model_basecolor.jpg-ad6b7e10590e61c01b9918b47cd417d7.ctex"]
+dest_files=["res://.godot/imported/worker_fisher_fisherman_character_3d_model_basecolor.jpg-ad6b7e10590e61c01b9918b47cd417d7.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

@@ -17,7 +17,8 @@ var _i := 0
 func _ready() -> void:
 	far = 600.0
 	current = true
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if not Game.ui_open:   # Spielende: die Übersicht ist offen und braucht den Mauszeiger
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	next_target(0)
 
 
@@ -55,15 +56,15 @@ func next_target(step := 1) -> void:
 ## Name dessen, dem man zuschaut (für die Anzeige unten).
 func target_name() -> String:
 	if target == null or not is_instance_valid(target):
-		return "dem Lager"
+		return "the camp"
 	for k in ["worker_name", "npc_name"]:
 		if target.get(k) != null:
 			return str(target.get(k))
 	if target.get("label") is Label3D and target.label.text != "":
 		return target.label.text.get_slice("\n", 0).get_slice(" /", 0)
 	if target.get("kind") != null:
-		return "einem Gegner"
-	return "jemandem"
+		return "an enemy"
+	return "someone"
 
 
 func _unhandled_input(e: InputEvent) -> void:

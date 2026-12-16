@@ -98,7 +98,7 @@ func _ready() -> void:
 	print("TEST after boss: music=", Sfx.mood, " kills=", main.kill_count)
 	# Gelehrter und Forschung
 	print("TEST scholar before quest: exists=", main.get_node_or_null("Camp/Gelehrter") != null)
-	var om = main.get_node("Camp/AlterMann")
+	var om = main.get_node("Camp/OldMan")
 	om.stage = 5   # Auftrag nach der zweiten Welle (Kupferbrustpanzer)
 	om.talked = false
 	Game.waves_done = 2

@@ -3,22 +3,23 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://datwdoftiv5vv"
-path="res://.godot/imported/worker_chef_chef_character_3d_model_basecolor.jpg-44062a471aca8c3da9f17106fa3a4fab.ctex"
+path.s3tc="res://.godot/imported/worker_chef_chef_character_3d_model_basecolor.jpg-44062a471aca8c3da9f17106fa3a4fab.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
-"md5": "2a2cf4cdc7d35955faa20d6463df1bad"
+"md5": "4a70c0a7434d477194c0593eacdc43eb"
 }
 
 [deps]
 
 source_file="res://assets/models/worker_chef_chef_character_3d_model_basecolor.jpg"
-dest_files=["res://.godot/imported/worker_chef_chef_character_3d_model_basecolor.jpg-44062a471aca8c3da9f17106fa3a4fab.ctex"]
+dest_files=["res://.godot/imported/worker_chef_chef_character_3d_model_basecolor.jpg-44062a471aca8c3da9f17106fa3a4fab.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

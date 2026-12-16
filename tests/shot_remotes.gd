@@ -16,6 +16,7 @@ func _ready() -> void:
 		r.setup(id)
 		var x := -7.0 + i * 2.0
 		r.apply(Vector3(x, main.h_at(floori(x), 8) , 8.5), 0.0, items[i], 0, 100.0 if i != 3 else 64.0)
+		r.set_class(["krieger", "schuetze", "bauer", "gelehrter", ""][i % 5])
 	var p = main.player
 	p.global_position = Vector3(0, main.h_at(0, 13) + 0.2, 13.0)
 	p.rotation.y = 0.0

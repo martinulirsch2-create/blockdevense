@@ -64,7 +64,7 @@ static func decorate(world: Node3D, ps: Dictionary, with_camp: bool) -> void:
 			if used.has(c):
 				continue
 			used[c] = true
-			return Vector3(p.x, world.h_at(c.x, c.y), p.y)
+			return Vector3(p.x, world.ground_y(p.x, p.y), p.y)   # auf dem geglätteten Gelände, nicht auf Blockhöhe
 		return Vector3.INF
 	# Platz der Truhe frei halten
 	var out := mid.normalized()
@@ -196,7 +196,7 @@ static func decorate(world: Node3D, ps: Dictionary, with_camp: bool) -> void:
 		var board := _box(camp, Vector3(0.6, 0.35, 0.05), Vector3(1.2, 0.75, -0.9), wood, Vector3(0, -0.3, 0.12))
 		_box(camp, Vector3(0.07, 0.9, 0.07), Vector3(1.2, 0.45, -0.95), wood, Vector3(0, -0.3, 0.12))
 		var lbl := Label3D.new()
-		lbl.text = "NICHT\nHINEINFALLEN"
+		lbl.text = "DO NOT\nFALL IN"
 		lbl.font_size = 28
 		lbl.pixel_size = 0.004
 		lbl.modulate = Color(0.12, 0.08, 0.05)

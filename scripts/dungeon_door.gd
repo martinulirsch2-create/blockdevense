@@ -16,15 +16,15 @@ func get_prompt() -> String:
 	if opened:
 		return ""
 	if Game.count(key_id) > 0:
-		return "[E] Tür aufschließen (%s)" % Game.item_name(key_id)
-	return "Verschlossen – %s nötig" % Game.item_name(key_id)
+		return "[E] Unlock door (%s)" % Game.item_name(key_id)
+	return "Locked – %s needed" % Game.item_name(key_id)
 
 
 func interact(_player: Node) -> void:
 	if opened:
 		return
 	if Game.count(key_id) <= 0:
-		Game.notify("Die Tür ist verschlossen. Du brauchst: %s" % Game.item_name(key_id))
+		Game.notify("The door is locked. You need: %s" % Game.item_name(key_id))
 		Sfx.play("hit_wood_0", global_position + Vector3.UP, -6.0)
 		return
 	Game.remove_items({key_id: 1})
@@ -49,4 +49,4 @@ func open_door(sound: bool, instant := false) -> void:
 			create_tween().tween_property(leaf, "position:y", leaf.position.y + 3.7, 2.2).set_trans(Tween.TRANS_SINE)
 	if sound:
 		Sfx.play("ram", global_position + Vector3.UP * 2.0, -4.0)
-		Game.announce("Die Tür ist offen!")
+		Game.announce("The door is open!")

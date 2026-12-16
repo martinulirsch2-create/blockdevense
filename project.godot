@@ -38,5 +38,54 @@ enabled=PackedStringArray("res://addons/godot_ai/plugin.cfg")
 [rendering]
 
 rendering_device/driver.windows="d3d12"
-renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+driver/depth_prepass/enable=false
+limits/opengl/max_lights_per_object=16
+
+[shader_globals]
+
+grass_push_0={
+"type": "vec4",
+"value": Vector4(0, -1000, 0, 0)
+}
+grass_push_1={
+"type": "vec4",
+"value": Vector4(0, -1000, 0, 0)
+}
+grass_push_2={
+"type": "vec4",
+"value": Vector4(0, -1000, 0, 0)
+}
+grass_push_3={
+"type": "vec4",
+"value": Vector4(0, -1000, 0, 0)
+}
+
+winter={
+"type": "float",
+"value": 0.0
+}
+autumn={
+"type": "float",
+"value": 0.0
+}
+season_map={
+"type": "sampler2D",
+"value": ""
+}
+snow_front={
+"type": "float",
+"value": -190.0
+}
+sand_front={
+"type": "float",
+"value": 190.0
+}
+season_half={
+"type": "float",
+"value": 336.0
+}
+season_size={
+"type": "float",
+"value": 672.0
+}

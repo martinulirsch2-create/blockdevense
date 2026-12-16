@@ -9,11 +9,11 @@ const FxLib := preload("res://scripts/fx.gd")
 ## range, cd (Nachladen), damage, speed, gravity (Bogen), splash, radius, hp, color
 const KINDS := {
 	"ballista": {"range": 30.0, "cd": 2.2, "damage": 16.0, "speed": 46.0, "gravity": 0.0, "splash": 0.0, "radius": 0.1, "hp": 300.0,
-		"color": Color(0.35, 0.25, 0.15), "name": "Burg-Armbrustgeschütz"},
+		"color": Color(0.35, 0.25, 0.15), "name": "Castle Crossbow Turret"},
 	"cannon": {"range": 36.0, "cd": 4.5, "damage": 30.0, "speed": 55.0, "gravity": 6.0, "splash": 2.4, "radius": 0.18, "hp": 520.0,
-		"color": Color(0.12, 0.12, 0.13), "name": "Burgkanone"},
+		"color": Color(0.12, 0.12, 0.13), "name": "Castle Cannon"},
 	"catapult": {"range": 44.0, "cd": 6.0, "damage": 34.0, "speed": 30.0, "gravity": 20.0, "splash": 3.2, "radius": 0.32, "hp": 450.0,
-		"color": Color(0.5, 0.48, 0.45), "name": "Burgkatapult"},
+		"color": Color(0.5, 0.48, 0.45), "name": "Castle Catapult"},
 }
 
 var kind := "ballista"
@@ -27,6 +27,8 @@ var cd := 1.0
 var scan := 0.0
 var target: Node3D = null
 var k: Dictionary
+var crew: Node = null   # Ork, der das Geschütz bedient: fällt er, schießt es nicht mehr
+var manned := true
 
 
 func setup(visual: Node3D) -> void:
@@ -46,10 +48,51 @@ func setup(visual: Node3D) -> void:
 	add_child(cs)
 	add_to_group("foe_guns")
 	cd = randf_range(0.5, k.cd)
+	if not Net.is_client():
+		_spawn_crew.call_deferred()
+
+
+## Bedienmannschaft: ein Ork stellt sich hinter (oder neben) das Geschütz auf festen Boden.
+func _spawn_crew() -> void:
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var w := get_parent()
+	if w == null or not w.has_method("_guard_at") or not is_inside_tree():
+		return
+	var space := get_world_3d().direct_space_state
+	var back := global_basis.z
+	back.y = 0
+	back = back.normalized()
+	var side := Vector3(-back.z, 0, back.x)
+	var spot := Vector3.INF
+	for off: Vector3 in [back, back + side * 0.6, back - side * 0.6, side, -side, back * 1.6, -back]:
+		var p := global_position + off * 0.95
+		var q := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 1.6, p + Vector3.DOWN * 1.2, 1)
+		q.exclude = [get_rid()]
+		var hit := space.intersect_ray(q)
+		if not hit.is_empty() and absf(hit.position.y - global_position.y) < 0.7:
+			spot = hit.position
+			break
+	if spot == Vector3.INF:
+		spot = global_position + back * 0.9
+	crew = w._guard_at("orc", spot + Vector3.UP * 0.2, true)
+	if crew:
+		crew.set_meta("gun_crew", true)
+
+
+func _crew_alive() -> bool:
+	if crew == null:
+		return true   # (noch) keine Mannschaft gesetzt – z. B. gerade erst entstanden
+	return is_instance_valid(crew) and crew.hp > 0
 
 
 func _physics_process(delta: float) -> void:
 	if hp <= 0 or Net.is_client():
+		return
+	if manned and not _crew_alive():   # Bedienung gefallen: Geschütz verstummt
+		manned = false
+		target = null
+	if not manned:
 		return
 	cd -= delta
 	scan -= delta
@@ -156,7 +199,7 @@ func _fire(dir: Vector3) -> void:
 
 
 func get_prompt() -> String:
-	return "%s  ♥ %d/%d" % [gun_name(), ceili(hp), int(max_hp)] if hp > 0 else ""
+	return ("%s  ♥ %d/%d%s" % [gun_name(), ceili(hp), int(max_hp), "" if manned else "  (unmanned)"]) if hp > 0 else ""
 
 
 func gun_name() -> String:
@@ -182,5 +225,5 @@ func destroyed(reward: bool) -> void:
 	FxLib.burst(self, global_position + Vector3.UP * 0.6, Color(0.4, 0.32, 0.22), 30, 5.0, 0.1)
 	if reward:
 		get_parent().drop_items(global_position + Vector3.UP * 0.8, {"gold": 25, "iron": 2})
-		Game.notify("%s zerstört!" % gun_name())
+		Game.notify("%s destroyed!" % gun_name())
 	queue_free()

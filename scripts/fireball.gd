@@ -173,8 +173,8 @@ func _explode() -> void:
 			if d > RADIUS + 0.5:
 				continue
 			var dmg := damage * clampf(1.2 - d / (RADIUS + 0.5), 0.35, 1.0)
-			if g == "player":
-				n.take_damage(dmg, at)
+			if g == "player":   # Talentbaum: Schutz vor Magie und Elementen
+				n.take_damage(dmg * maxf(0.1, 1.0 - Game.ts("magic_prot") - Game.ts("elem_prot")), at)
 				n.shake = maxf(n.shake, 0.4)
 			elif g == "structures":
 				n.take_damage(dmg * 0.5)

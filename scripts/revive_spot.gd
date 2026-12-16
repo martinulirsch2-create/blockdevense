@@ -23,11 +23,11 @@ func set_down(on: bool) -> void:
 
 func get_prompt() -> String:
 	if rp and rp.hp <= 0:
-		return "[E] %s aufhelfen" % Net.names.get(rp.peer_id, "Mitspieler")
+		return "[E] Help %s up" % Net.names.get(rp.peer_id, "Teammate")
 	return ""
 
 
 func interact(_p: Node) -> void:
 	if rp and rp.hp <= 0:
 		Net.revive.rpc_id(rp.peer_id)
-		Game.notify("Du hilfst %s auf." % Net.names.get(rp.peer_id, "Mitspieler"))
+		Game.notify("You help %s up." % Net.names.get(rp.peer_id, "Teammate"))

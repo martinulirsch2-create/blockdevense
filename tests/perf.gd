@@ -1,61 +1,100 @@
 extends Node
-## Leistungstest: Tag 2 Mittag mit umzäuntem Lager, Gegnern und Arbeitern; misst jede Sekunde die Bildzeit.
+## Leistungsmessung: Bildrate, Zeichenaufrufe, Objekte, Dreiecke; zählt Knoten nach Art und Gruppen.
 
-var main: Node3D
+func _mon() -> String:
+	return "fps=%d draws=%d objs=%d prims=%dk  cpu_ms=%.1f" % [Engine.get_frames_per_second(),
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME),
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME) / 1000,
+		Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0]
 
 
 func _ready() -> void:
-	main = load("res://main.tscn").instantiate()
+	var t0 := Time.get_ticks_msec()
+	var main: Node3D = load("res://main.tscn").instantiate()
 	add_child(main)
-	await get_tree().create_timer(2.0).timeout
-	Game.give_axe()
-	Game.waves_done = 1
-	main.wave = 1
-	main.day_count = 2
+	await get_tree().process_frame
+	print("PERF load_ms=", Time.get_ticks_msec() - t0)
 	main.hour = 12.0
-	main.player.hp = 1.0e6
-	for n in get_tree().get_nodes_in_group("inhabitants"):
-		n.hp = 1.0e6   # Lager soll den Test überstehen
-	# Ring aus Palisaden um das Lager (Radius 9), wie ein Spieler es baut
-	for a in 72:
-		var x := roundi(cos(a * TAU / 72.0) * 9.0)
-		var z := roundi(sin(a * TAU / 72.0) * 9.0)
-		var cell := Vector3i(x, main.h_at(x, z), z)
-		if not main.structures.has(cell):
-			main.place_structure("palisade", cell, 0)
-	print("TEST perf structs=", main.structures.size())
-	var t0 := Time.get_ticks_usec()
-	var r: Dictionary = main.enemy_path(Vector3(60, main.h_at(60, 0), 0), Vector3(0, 4, 0), 1.0, 0.05)
-	print("TEST perf one enemy_path ms=", (Time.get_ticks_usec() - t0) / 1000.0, " pts=", r.pts.size())
-	for bc in [0.05, 0.05, 0.0, 0.3]:
-		t0 = Time.get_ticks_usec()
-		r = main.enemy_path(Vector3(60, main.h_at(60, 0), 0), Vector3(0, 4, 0), 1.0, bc)
-		print("TEST perf again bc=", bc, " ms=", (Time.get_ticks_usec() - t0) / 1000.0, " pts=", r.pts.size())
-	t0 = Time.get_ticks_usec()
-	r = main.enemy_path(Vector3(30, main.h_at(30, 20), 20), Vector3(0, 4, 0), 1.0, 0.05)
-	print("TEST perf near ms=", (Time.get_ticks_usec() - t0) / 1000.0, " pts=", r.pts.size())
-	if OS.get_environment("PERF_QUICK") != "":
-		get_tree().quit()
-		return
-	t0 = Time.get_ticks_usec()
-	var fp: Array = main.find_path(Vector3(1, 4, 1), Vector3(60, main.h_at(60, 0), 0))
-	print("TEST perf one find_path(out of camp) ms=", (Time.get_ticks_usec() - t0) / 1000.0, " pts=", fp.size())
-	for i in 15:
-		var a := i * TAU / 15.0
-		var x := roundi(cos(a) * 28.0)
-		var z := roundi(sin(a) * 28.0)
-		main._spawn_enemy(["orc", "rat", "skeleton"][i % 3], Vector3(x + 0.5, main.h_at(x, z) + 0.5, z + 0.5))
-	for s in 40:
-		var frames := Engine.get_frames_drawn()
-		var worst := 0.0
-		var t := 0.0
-		while t < 1.0:
-			await get_tree().process_frame
-			var d := get_process_delta_time()
-			worst = maxf(worst, d)
-			t += d
-		print("TEST perf s=%d fps=%d worst_ms=%d enemies=%d workers=%d nodes=%d phys_ms=%.1f proc_ms=%.1f" % [s, Engine.get_frames_drawn() - frames, worst * 1000.0,
-			get_tree().get_nodes_in_group("enemies").size(), get_tree().get_nodes_in_group("workers").size(),
-			Performance.get_monitor(Performance.OBJECT_NODE_COUNT), Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
-			Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0])
+	await get_tree().create_timer(3.0).timeout
+	var p = main.player
+	var counts := {}
+	var tris := {}
+	var lights := 0
+	var shadow_lights := 0
+	var nodes := 0
+	for n in main.find_children("*", "", true, false):
+		nodes += 1
+		var c := n.get_class()
+		if n is MeshInstance3D and n.mesh:
+			var key := String(n.get_parent().name).left(18) if n.get_script() == null else c
+			key = c + ":" + (n.mesh.resource_path.get_file() if n.mesh.resource_path != "" else String(n.name).left(14))
+			counts[key] = counts.get(key, 0) + 1
+		elif n is MultiMeshInstance3D:
+			counts["MultiMesh:" + String(n.name).left(16)] = counts.get("MultiMesh:" + String(n.name).left(16), 0) + 1
+		if n is Light3D:
+			lights += 1
+			if n.shadow_enabled:
+				shadow_lights += 1
+		if n is GPUParticles3D or n is CPUParticles3D:
+			counts["Particles"] = counts.get("Particles", 0) + 1
+	print("PERF nodes=", nodes, " lights=", lights, " shadow_lights=", shadow_lights)
+	var arr := counts.keys()
+	arr.sort_custom(func(a, b): return counts[a] > counts[b])
+	for k in arr.slice(0, 25):
+		print("PERF count ", counts[k], "  ", k)
+	print("PERF groups enemies=", get_tree().get_nodes_in_group("enemies").size())
+	for view in [["camp", p.global_position, 0.0], ["turn", p.global_position, PI], ["high", p.global_position + Vector3(0, 40, 0), 0.0]]:
+		p.global_position = view[1]
+		p.rotation.y = view[2]
+		await get_tree().create_timer(2.0).timeout
+		print("PERF ", view[0], " ", _mon())
+	# Anteil je Gruppe: ausblenden, messen, wieder einblenden
+	p.global_position = main.player.global_position
+	p.rotation.y = 0.0
+	var cats := {
+		"enemies": get_tree().get_nodes_in_group("enemies"),
+		"primitive boxes/spheres": main.find_children("*", "MeshInstance3D", true, false).filter(func(n): return n.mesh is PrimitiveMesh),
+		"generated arraymesh": main.find_children("*", "MeshInstance3D", true, false).filter(func(n): return n.mesh is ArrayMesh and n.mesh.resource_path == ""),
+		"stick/pebble": main.find_children("*", "MeshInstance3D", true, false).filter(func(n): return n.mesh and (n.mesh.resource_path.contains("stick.glb") or n.mesh.resource_path.contains("pebble.glb"))),
+		"multimesh": main.find_children("*", "MultiMeshInstance3D", true, false),
+		"particles": main.find_children("*", "GPUParticles3D", true, false) + main.find_children("*", "CPUParticles3D", true, false),
+	}
+	await get_tree().create_timer(1.0).timeout
+	print("PERF base ", _mon())
+	for k in cats:
+		cats[k] = cats[k].filter(func(n): return is_instance_valid(n))
+		for n in cats[k]:
+			n.visible = false
+		await get_tree().create_timer(1.0).timeout
+		print("PERF without ", k, " (", cats[k].size(), ") ", _mon())
+		for n in cats[k]:
+			if is_instance_valid(n):
+				n.visible = true
+	# erzeugte Netze nach Elternknoten zusammengefasst
+	var grp := {}
+	for n in main.find_children("*", "MeshInstance3D", true, false):
+		if n.mesh is ArrayMesh and n.mesh.resource_path == "" or n.mesh is PrimitiveMesh:
+			var par := String(n.get_parent().name)
+			par = par.left(par.find("@")) if par.find("@") > 0 else par.left(14)
+			var key2 := ("PRIM " if n.mesh is PrimitiveMesh else "GEN ") + par + (" rng" if n.visibility_range_end > 0 else "")
+			if not grp.has(key2):
+				grp[key2] = [0, 0]
+			grp[key2][0] += 1
+			grp[key2][1] += n.mesh.get_faces().size() / 3
+	var ks := grp.keys()
+	ks.sort_custom(func(a, b): return grp[a][1] > grp[b][1])
+	for k in ks.slice(0, 22):
+		print("PERF grp ", k, " n=", grp[k][0], " tris=", grp[k][1])
+	print("PERF time phys_ms=", Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, " proc_ms=", Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
+	# Gelände: größte Einzelnetze
+	var big := main.find_children("*", "MeshInstance3D", true, false).filter(func(n): return n.mesh and n.mesh.get_surface_count() > 0)
+	big.sort_custom(func(a, b): return a.mesh.get_faces().size() > b.mesh.get_faces().size())
+	for n in big.slice(0, 12):
+		print("PERF big ", n.mesh.get_faces().size() / 3, " tris  ", n.get_path().get_concatenated_names().right(60), " range_end=", n.visibility_range_end)
+	# Profil: welche Skripte kosten in _process am meisten? grob über Gruppen
+	print("PERF static_mem_MB=", Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0,
+		" vram_MB=", Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
+		" phys_active=", Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS),
+		" phys_pairs=", Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS))
 	get_tree().quit()

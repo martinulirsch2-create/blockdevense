@@ -13,11 +13,13 @@ static var icons := {}   # Gegenstand -> Bild (einmal gezeichnet)
 var uid := 0
 var item := "wood"
 var amount := 1
+var wear := 0.0   # Werkzeug: schon verbrauchte Einsätze (bleibt beim Weitergeben erhalten)
 var vel := Vector3.ZERO
 var ground_y := -INF
 var age := 0.0
 var landed := false
 var taken := false
+var hold := false   # weggeworfen: erst nach dem Weggehen wieder einsammelbar
 var sprite: Sprite3D
 var _ground_at := Vector2.INF
 
@@ -103,7 +105,9 @@ func _physics_process(delta: float) -> void:
 	var p = get_parent().get("player")
 	if p and is_instance_valid(p) and p.hp > 0 and p.get("downed") <= 0.0 and not p.get("game_ended"):
 		var to: Vector3 = p.global_position + Vector3.UP * 0.6 - global_position
-		if to.length() < MAGNET and age > 0.5:
+		if hold and to.length() > MAGNET + 0.8:
+			hold = false
+		if not hold and to.length() < MAGNET and age > 0.5 and (item == "gold" or Game.has_room(item)):
 			global_position += to.normalized() * minf(to.length(), (6.0 + age) * delta)
 			if to.length() < TAKE:
 				_take()
@@ -126,9 +130,13 @@ func _take() -> void:
 	taken = true
 	if item == "gold":
 		Game.add_money(amount)
-		Game.notify("+%d Gold" % amount)
+		Game.notify("+%d gold" % amount)
 	else:
+		var before := Game.count(item)
 		Game.add_item(item, amount)
+		if wear > 0.0 and Game.count(item) > before:
+			Game.wear[item] = maxf(float(Game.wear.get(item, 0)), wear)
+			Game.hotbar_changed.emit()
 		Sfx.ui("pickup", -8.0)
 		Game.notify("+%d %s" % [amount, Game.item_name(item)])
 	var w := get_parent()

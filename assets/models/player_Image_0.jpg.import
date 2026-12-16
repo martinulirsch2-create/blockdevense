@@ -3,22 +3,23 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://f3y7kvl5l1bg"
-path="res://.godot/imported/player_Image_0.jpg-8e78f4a82f1f170e1c0285d3e49ef6da.ctex"
+path.s3tc="res://.godot/imported/player_Image_0.jpg-8e78f4a82f1f170e1c0285d3e49ef6da.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
-"md5": "1c9e7f9b53d41939b44613234f9288c1"
+"md5": "23b73ba9bf0ac4447d77a034319f2f63"
 }
 
 [deps]
 
 source_file="res://assets/models/player_Image_0.jpg"
-dest_files=["res://.godot/imported/player_Image_0.jpg-8e78f4a82f1f170e1c0285d3e49ef6da.ctex"]
+dest_files=["res://.godot/imported/player_Image_0.jpg-8e78f4a82f1f170e1c0285d3e49ef6da.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

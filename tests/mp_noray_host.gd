@@ -26,6 +26,16 @@ func _ready() -> void:
 		await get_tree().create_timer(0.5).timeout
 		t += 0.5
 	print("TEST nhost remotes=", Net.remotes.size(), " names=", Net.names.values(), " took=", t)
-	await get_tree().create_timer(8.0).timeout
+	await get_tree().create_timer(2.0 if OS.get_environment("MAP_SHOT") != "" else 8.0).timeout
+	if OS.get_environment("MAP_SHOT") != "" and not Net.remotes.is_empty():   # Karte mit Mitspieler fotografieren
+		var hud = main.get_node_or_null("HUD")
+		if hud == null:
+			for c in main.get_children():
+				if c.has_method("toggle_map"):
+					hud = c
+		hud.toggle_map()
+		await get_tree().create_timer(1.0).timeout
+		get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOT_DIR") + "/mp_map.png")
+		print("TEST map shot")
 	print("TEST DONE")
 	get_tree().quit()

@@ -33,7 +33,7 @@ func _ready() -> void:
 	get_viewport().get_texture().get_image().save_png(dir + "/knight.png")
 	for e in ks:
 		e.queue_free()
-	var boy: Node3D = main.get_node("Camp/Junge")
+	var boy: Node3D = main.get_node("Camp/Boy")
 	p.global_position = boy.global_position + Vector3(0, 1.5, 3.5)
 	p.look_at(boy.global_position + Vector3(0, 0.6, 0))
 	p.rotation.x = 0

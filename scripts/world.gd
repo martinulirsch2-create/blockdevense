@@ -3,10 +3,12 @@ extends Node3D
 ## Ruinen mit Truhen und Wächtern, Lagerfeuer mit Bewohnern, Licht/Himmel,
 ## Spieler, HUD, Bausystem und Gegnerwellen.
 
-const SIZE := 528           # Weltgröße in Blöcken (SIZE x SIZE)
+const SIZE := 672           # Weltgröße in Blöcken (SIZE x SIZE; vorher 528, ~1,3x)
 const CHUNK := 48           # Gelände wird in CHUNK x CHUNK Stücken gebaut
+const TREE_FAR := 115.0     # Baummodelle (viele Dreiecke): etwas früher ausblenden
 const FAR := 140.0          # Bäume und Felsen weiter weg werden nicht gezeichnet
 const HALF := SIZE / 2
+const SPREAD := 1.45        # Bauwerke (Ruinen, Burgen, Lager, Höhlen, Dungeons) so viel weiter draußen
 const CAMP_H := 4           # Bodenhöhe am Lager
 const CAMP_FLAT := 9.0      # Radius der flachen Lagerfläche
 const SAFE_ZONE := 7       # Schutzzone ums Lager: Zellen -7..6 in x und z, dort darf nichts gebaut werden
@@ -27,7 +29,8 @@ var _drop_seq := 0
 
 ## Gegenstände fallen lassen (statt sie gleich gutzuschreiben): je Sorte ein Häufchen, das herausspringt.
 ## items: {Gegenstand: Menge}, "gold" = Goldmünzen. Mehrspieler: alle sehen es, wer es aufhebt, bekommt es.
-func drop_items(pos: Vector3, items: Dictionary) -> void:
+## hold = true: absichtlich weggeworfen, wird erst wieder angezogen, wenn man einmal weggegangen ist.
+func drop_items(pos: Vector3, items: Dictionary, hold := false, wear := 0.0) -> void:   # wear: Abnutzung eines fallengelassenen Werkzeugs
 	for id in items:
 		var n: int = items[id]
 		if n <= 0:
@@ -36,16 +39,24 @@ func drop_items(pos: Vector3, items: Dictionary) -> void:
 		var uid := (multiplayer.get_unique_id() if Net.active else 1) * 1000000 + _drop_seq
 		var a := randf() * TAU
 		var vel := Vector3(cos(a) * randf_range(0.8, 2.0), randf_range(3.5, 5.0), sin(a) * randf_range(0.8, 2.0))
-		_spawn_drop(uid, pos, id, n, vel)
-		net_send("drop", [uid, pos, id, n, vel])
+		_spawn_drop(uid, pos, id, n, vel, hold, wear)
+		net_send("drop", [uid, pos, id, n, vel, wear])
 
 
-func _spawn_drop(uid: int, pos: Vector3, id: String, n: int, vel: Vector3) -> void:
+## Inventar voll: was nicht mehr hineinpasst, fällt vor dem Spieler zu Boden.
+func _on_inventory_full(id: String, amount: int) -> void:
+	if player and is_instance_valid(player):
+		drop_items(player.global_position + Vector3.UP, {id: amount})
+
+
+func _spawn_drop(uid: int, pos: Vector3, id: String, n: int, vel: Vector3, hold := false, wear := 0.0) -> void:
 	var d := Node3D.new()
 	d.set_script(DropScript)
+	d.hold = hold
 	d.uid = uid
 	d.item = id
 	d.amount = n
+	d.wear = wear
 	d.vel = vel
 	d.position = pos
 	add_child(d)
@@ -66,13 +77,13 @@ var kill_count := 0           # Statistik: besiegte Gegner (alle zusammen)
 ## Wächst das Lager, kommen bessere Arbeiter (mehr Angebote, höhere Werte), sie sind zufriedener
 ## und es gibt eine Belohnung. Stufen gehen nie verloren.
 const CAMP_LEVELS := [
-	{"name": "Lager"},
-	{"name": "Siedlung", "need": {"hut": 3, "well": 1, "workers": 3}, "gold": 50},
-	{"name": "Dorf", "need": {"hut": 6, "storage": 1, "food_storage": 1, "oven": 1, "workers": 6, "mood": 60}, "gold": 120},
-	{"name": "Burgdorf", "need": {"hut": 9, "workbench": 1, "watchtower": 1, "workers": 9, "mood": 70}, "gold": 250},
+	{"name": "Storage"},
+	{"name": "Settlement", "need": {"hut": 3, "well": 1, "workers": 3}, "gold": 50},
+	{"name": "Village", "need": {"hut": 6, "storage": 1, "food_storage": 1, "oven": 1, "workers": 6, "mood": 60}, "gold": 120},
+	{"name": "Castle Village", "need": {"hut": 9, "workbench": 1, "watchtower": 1, "workers": 9, "mood": 70}, "gold": 250},
 ]
-const CAMP_NEED_NAMES := {"hut": "Hütten", "well": "Brunnen", "workers": "Arbeiter", "storage": "Werkstofflager",
-	"food_storage": "Lebensmittellager", "oven": "Ofen", "workbench": "Werkbank", "watchtower": "Wachturm", "mood": "Ø Zufriedenheit %"}
+const CAMP_NEED_NAMES := {"hut": "Huts", "well": "Well", "workers": "Workers", "storage": "Material Storage",
+	"food_storage": "Food Storage", "oven": "Oven", "workbench": "Workbench", "watchtower": "Watchtower", "mood": "Ø happiness %"}
 var camp_level := 1
 var _camp_t := 0.0
 
@@ -85,7 +96,8 @@ func camp_progress() -> Array:
 	var have := {}
 	for s in get_tree().get_nodes_in_group("structures"):
 		if s.hp > 0:
-			have[s.id] = have.get(s.id, 0) + 1
+			var sid: String = "hut" if s.id in Game.HOUSE_BEDS else s.id   # jede Wohnhaus-Stufe zählt als Hütte
+			have[sid] = have.get(sid, 0) + 1
 	var ws := get_tree().get_nodes_in_group("workers").filter(func(w): return w.is_alive())
 	have.workers = ws.size()
 	var m := 0.0
@@ -109,15 +121,27 @@ func _check_camp_level(delta: float) -> void:
 	set_camp_level(camp_level + 1)
 	var gold: int = CAMP_LEVELS[camp_level - 1].get("gold", 0)
 	Game.add_money(gold)
-	Game.announce("Euer Lager ist jetzt ein %s! +%d Gold
-Der Händler bringt mehr und bessere Arbeiter." % [CAMP_LEVELS[camp_level - 1].name, gold])
+	Game.announce("Your camp is now a %s! +%d gold
+The trader brings more and better workers.%s" % [CAMP_LEVELS[camp_level - 1].name, gold,
+		{2: "
+New: house – huts can be upgraded (E at the hut).", 3: "
+New: longhouse for 4 workers."}.get(camp_level, "")])
 	Sfx.ui("levelup", 0.0)
 
 
 func set_camp_level(lv: int) -> void:
 	camp_level = clampi(lv, 1, CAMP_LEVELS.size())
 	Game.camp_level = camp_level
-	Game.camp_name = "%s (Stufe %d)" % [CAMP_LEVELS[camp_level - 1].name, camp_level]
+	Game.camp_name = "%s (level %d)" % [CAMP_LEVELS[camp_level - 1].name, camp_level]
+	if not Net.is_client():   # Häuser wachsen mit dem Lager: zuerst nur Hütten
+		if camp_level >= 2:   # ab Siedlung: Wohnhaus (Hütten ausbauen)
+			Game.unlock_blueprint("house")
+		else:
+			Game.blueprints.erase("house")   # alter Spielstand: bekam es zu früh
+		if camp_level >= 3:   # ab Dorf: Langhaus für 4 Arbeiter
+			Game.unlock_blueprint("big_house")
+		else:
+			Game.blueprints.erase("big_house")
 	net_send("camplvl", [camp_level])
 var _life_t := 0.0
 var _bell_day := -1
@@ -155,8 +179,9 @@ const C_BARK := Color(0.3, 0.2, 0.11)
 const C_LEAF := Color(0.18, 0.4, 0.14)
 # Texturatlas: Kacheln nebeneinander, je TILE_PX Pixel. 0 = weiß (nur Vertexfarbe).
 enum Tex { PLAIN, GRASS_TOP, GRASS_SIDE, DIRT, STONE, LEAVES, BARK, IRON_ORE, CAVE_STONE, GRAVEL, COPPER_ORE,
-	DEAD_GRASS_TOP, DEAD_GRASS_SIDE, BARREN_TOP, BARREN_SIDE, TAR_SOIL, PLANKS, MOSSY_STONE, CRACKED_BRICK, COBBLE }
-const TILES := 20
+	DEAD_GRASS_TOP, DEAD_GRASS_SIDE, BARREN_TOP, BARREN_SIDE, TAR_SOIL, PLANKS, MOSSY_STONE, CRACKED_BRICK, COBBLE, BIRCH_BARK, NEEDLES,
+	CUT_STONE, MOSS, LEAF_LITTER, PATH }
+const TILES := 26
 const TILE_PX := 16
 var block_mat: ShaderMaterial
 var tree_mat: ShaderMaterial   # wie block_mat, aber die Krone schwankt im Wind
@@ -164,115 +189,100 @@ var tree_mat: ShaderMaterial   # wie block_mat, aber die Krone schwankt im Wind
 const CLOUD_H := 46.0
 const CLOUD_CELL := 4.0
 const CLOUD_SPEED := 1.5
-const CLOUD_LIMIT := 330.0
+const CLOUD_LIMIT := 420.0
 var clouds: Array[Node3D] = []
 var cloud_mat: StandardMaterial3D
+var cloud_shader: ShaderMaterial
 
+## Einleitung (gekürzt): Junge 4 Aufträge, alter Mann die ersten 3 (INTRO_OLD_MAN). Danach gibt es Erfahrung (Game.intro_done).
 const BOY_QUESTS := [
 	{
-		"intro": "Hallo! Ohne Werkzeug kommst du hier nicht weit. Bring mir 3 Stöcke und 2 Kieselsteine, dann baue ich dir eine Holzaxt!",
+		"intro": "Hello! Without a tool you won't get far here. Bring me 3 sticks and 2 pebbles, and I'll build you a hand axe!",
 		"need": {"stick": 3, "pebble": 2},
-		"reward": {"axe": true, "blueprint": "axe"},
-		"thanks": "Fertig! Eine primitive Holzaxt. Nur mit einer Axt fällst du Bäume, und gegen die Orks wehrt sie dich auch. Wie man eine schnitzt, zeig ich dir gleich mit – für dich oder einen Holzfäller.",
+		"reward": {"axe": true, "blueprint": "hand_axe"},
+		"thanks": "Done! A hand axe – a pebble on a stick. With it you can fell trees and break stone, but only with effort, and it doesn't last long. I'll show you right away how to build one – for you or a worker.",
 	},
 	{
-		"intro": "Wir brauchen Holz für die Nacht. Fäll ein paar Bäume und bring mir 10 Holz!",
+		"intro": "We need wood for the night. Fell a few trees and bring me 10 wood!",
 		"need": {"wood": 10},
-		"reward": {"item": "pickaxe"},
-		"thanks": "Super, danke! Hier, meine alte Steinspitzhacke. Mit der Axt kommst du nicht durch Fels, mit der Spitzhacke schlägst du Würfel für Würfel Stein heraus. Frag mal den alten Mann, der weiß viel über das Bauen.",
+		"reward": {"gold": 15, "blueprint": ["bread", "baked_potato"]},
+		"thanks": "Great, thanks! Here, 15 gold – and mom's recipes for bread and baked potatoes. Food heals you: take it in your hand and left click. Ask the old man, he knows a lot about building.",
 	},
 	{
-		"intro": "Draußen im Wald gibt es alte Ruinen. Man sagt, dort liegen Truhen... aber auch Orks. Bring mir 5 Stein, dann weiß ich, dass du dich hinaustraust.",
-		"need": {"stone": 5},
-		"reward": {"gold": 30},
-		"thanks": "Du bist mutig! Hier, 30 Gold.",
+		"intro": "The hand axe doesn't last long. Bring me 5 stone and 3 sticks, and I'll show you how to build stone tools.",
+		"need": {"stone": 5, "stick": 3},
+		"reward": {"blueprint": ["pickaxe", "axe"], "gold": 20},
+		"thanks": "A sharp stone, tightly bound to the handle! You build the stone axe and stone pickaxe at the workbench – much stronger and more durable. The old man knows how to make a workbench.",
 	},
 	{
-		"intro": "Falls dir die Spitzhacke mal abhandenkommt: Bring mir 4 Stein und 3 Stöcke, dann zeige ich dir, wie man selbst eine baut.",
-		"need": {"stone": 4, "stick": 3},
-		"reward": {"blueprint": "pickaxe"},
-		"thanks": "Spitzer Stein, fest an den Stiel geschnürt! Bau sie an einer Werkbank. Aus Felsen holst du damit manchmal sogar Eisen.",
-	},
-	{
-		"intro": "Die Kultisten schießen aus der Ferne. Wir sollten zurückschießen! Bring mir 6 Holz und 5 Stöcke.",
+		"intro": "The cultists shoot from afar. We should shoot back! Bring me 6 wood and 5 sticks.",
 		"need": {"wood": 6, "stick": 5},
-		"reward": {"blueprint": ["bow", "arrows"]},
-		"thanks": "So baut man einen Bogen und Pfeile! Den Bogen an der Werkbank, Pfeile kannst du überall schnitzen.",
-	},
-	{
-		"intro": "An den Seen wächst wildes Gemüse. Bring mir 3 Kartoffeln und 3 Weizen, dann zeige ich dir, wie Mama Brot und Ofenkartoffeln gemacht hat.",
-		"need": {"potato": 3, "wheat": 3},
-		"reward": {"blueprint": ["bread", "baked_potato"]},
-		"thanks": "Lecker! Essen heilt dich: nimm es in die Hand und klicke links. Karotten und Kartoffeln kann man auch roh essen.",
+		"reward": {"blueprint": ["bow", "arrows", "feather_arrows"]},
+		"thanks": "That's how you build a bow and arrows! The bow at the workbench, arrows you can carve anywhere.",
 	},
 ]
+const INTRO_OLD_MAN := 3   # so viele Aufträge des alten Mannes gehören zur Einleitung
 const OLD_MAN_QUESTS := [
 	{
-		"intro": "Hmm... ein junger Krieger. Weisheit hat ihren Preis. Bring mir 5 Holz, und ich lehre dich, Holzblöcke zu zimmern.",
-		"need": {"wood": 5},
-		"reward": {"blueprint": "wood_block"},
-		"thanks": "Gerade Balken, fest verzapft. So fängt jede Festung an.",
+		"intro": "Hmm... a young warrior. Wisdom has its price. Bring me 6 wood and 2 sticks, and I'll teach you to make wooden blocks and carve a wooden sword.",
+		"need": {"wood": 6, "stick": 2},
+		"reward": {"blueprint": ["wood_block", "sword"]},
+		"thanks": "Straight beams, firmly jointed – that's how every fortress begins. And the sword: hard oak, well balanced. You'll find both in the build menu (F).",
 		"requires_axe": true,
 	},
 	{
-		"intro": "Mit einer Holzaxt kämpft es sich schlecht. Bring mir 4 Holz und 2 Stöcke, und ich zeige dir, wie man ein Holzschwert schnitzt.",
-		"need": {"wood": 4, "stick": 2},
-		"reward": {"blueprint": "sword"},
-		"thanks": "Hartes Eichenholz, gut ausbalanciert. Schnitz es dir im Baumenü (F) unter Waffen.",
-	},
-	{
-		"intro": "Bring mir 8 Holz, und ich zeige dir, wie man eine Palisade errichtet.",
+		"intro": "Bring me 8 wood, and I'll show you how to raise a palisade and ram spike stakes into the ground.",
 		"need": {"wood": 8},
 		"reward": {"blueprint": "palisade"},
-		"thanks": "Spitze Pfähle, tief in die Erde, dicht an dicht. Das hält die Orks auf. Mit R kannst du sie drehen. Und baue ein Holztor ein: dich und deine Leute lässt es durch, die Gegner nicht.",
+		"thanks": "Sharp stakes, deep in the earth, close together. That stops the orcs. You can rotate them with R. And build a wooden gate: it lets you and your people through, but not the enemies. Spike stakes in front (sticks and pebbles) slow the attackers and wound them.",
 	},
 	{
-		"intro": "Wer Werkzeug will, braucht eine Werkbank. Bring mir 10 Holz und 4 Stein, dann verrate ich dir, wie man eine zimmert.",
+		"intro": "Whoever wants tools needs a workbench. Bring me 10 wood and 4 stone, and I'll tell you how to make one.",
 		"need": {"wood": 10, "stone": 4},
-		"reward": {"blueprint": "workbench"},
-		"thanks": "Eine feste Platte, vier starke Beine. An ihr stellst du Spitzhacke und Bogen her.",
+		"reward": {"blueprint": ["workbench", "oven"]},
+		"thanks": "A solid top, four strong legs. At it you make pickaxe and bow. And take the plan for an oven: you cook in it. You smelt ore into bars in the forge.",
 	},
 	{
-		"intro": "Draußen gibt es Höhlen, tief im Fels glänzt Eisenerz. Aber sie sind voller Gezücht. Bring mir 4 Eisen, und ich lehre dich, Eisenwerkzeug zu schmieden.",
+		"intro": "Out there are caves, iron ore glitters deep in the rock. But they are full of vermin. Bring me 4 iron bars – you smelt the ore in the forge – and I'll teach you to forge iron tools.",
 		"need": {"iron": 4},
 		"reward": {"blueprint": ["iron_axe", "iron_pickaxe"]},
-		"thanks": "Eisen, gehärtet im Feuer! Eisenaxt und Eisenspitzhacke arbeiten doppelt so schnell. Ich spüre, dass bald ein seltsamer Fremder unser Lager besucht ... und komm wieder zu mir, wenn ihr ein paar Nächte überstanden habt.",
+		"thanks": "Iron, hardened in fire! At the anvil it becomes tools – the iron axe and iron pickaxe work twice as fast. Come back to me when you have survived a few nights.",
 		"merchant": true,
 	},
 	{
-		"intro": "Ihr habt zwei Nächte überlebt – nicht schlecht. Aber eure Haut ist dünn. Schmelze mir 4 Kupferbarren und bring 4 Felle, dann fertige ich dir einen Brustpanzer.",
+		"intro": "You survived two nights – not bad. But your skin is thin. Smelt me 4 copper bars and bring 4 hides, and I'll make you a breastplate.",
 		"need": {"copper_bar": 4, "hide": 4},
 		"reward": {"item": "copper_armor", "gold": 40},
-		"thanks": "Kupfer auf Leder genietet – trag ihn, er fängt manchen Keulenschlag ab. Und hör: Ich habe nach einem alten Freund geschickt, einem Gelehrten. Er kann vieles erforschen, was selbst ich nicht weiß.",
+		"thanks": "Copper riveted onto leather – wear it, it catches many a club blow. And listen: I have sent for an old friend, a scholar. He can research many things that even I don't know.",
 		"requires_waves": 2,
 		"scholar": true,
 	},
 	{
-		"intro": "Holzpalisaden brennen, Steine nicht. Bring mir 30 Stein und 6 Eisen, und ich zeige dir einen Turm, aus dem Armbrüste die Orks auf Abstand halten.",
+		"intro": "Wooden palisades burn, stones don't. Bring me 30 stone and 6 iron, and I'll show you a tower from which crossbows keep the orcs at a distance.",
 		"need": {"stone": 30, "iron": 6},
 		"reward": {"blueprint": "crossbow_tower"},
-		"thanks": "Dicke Mauern unten, Schießscharten oben. Der Armbrustturm schießt von selbst, wenn er Bolzen hat.",
+		"thanks": "Thick walls below, arrow slits above. The crossbow tower shoots by itself when it has bolts.",
 		"requires_waves": 3,
 	},
 	{
-		"intro": "Mein Großvater erzählte von schwarzem Pech, das weit draußen aus der Erde quillt – fast am Rand der Welt. Schöpfe mir 6 Pech an einer Pechquelle, dann lehre ich dich das alte Burgwissen.",
+		"intro": "My grandfather told of black pitch that wells up from the earth far out – almost at the edge of the world. Scoop me 6 pitch at a pitch spring, and I'll teach you the old castle lore.",
 		"need": {"pitch": 6},
 		"reward": {"blueprint": "pitch_nose"},
-		"thanks": "Heißes Pech von der Mauer – das hat schon ganze Heere aufgehalten! Wie man Brandpfeile macht, weiß der Gelehrte.",
+		"thanks": "Hot pitch from the wall – that has stopped whole armies! The scholar knows how to make fire arrows.",
 		"requires_waves": 3,
 	},
 	{
-		"intro": "Bald kommt eine Welle, die wir nicht mit Pfeilen allein aufhalten. Ein Heer marschiert auf vollem Magen: Bring mir 6 gebratenes Fleisch, 4 Brot und 10 Brandpfeile.",
+		"intro": "Soon a wave will come that we can't stop with arrows alone. An army marches on a full stomach: bring me 6 cooked meat, 4 bread and 10 fire arrows.",
 		"need": {"cooked_meat": 6, "bread": 4, "fire_arrow": 10},
 		"reward": {"blueprint": "catapult", "gold": 60},
-		"thanks": "Damit seid ihr gerüstet. Hier der Plan für ein Katapult – es schleudert Steinkugeln weit über eure Mauern.",
+		"thanks": "With that you are prepared. Here is the plan for a catapult – it hurls stone balls far over your walls.",
 		"requires_waves": 4,
 	},
 	{
-		"intro": "Der Häuptling der Orks ist gefallen ... doch sein Stamm wird wiederkommen, stärker als je zuvor. Für das letzte Geheimnis brauche ich 15 Eisen, 8 Kupferbarren und 10 Pech.",
+		"intro": "The orc chieftain has fallen ... but his tribe will return, stronger than ever. For the last secret I need 15 iron, 8 copper bars and 10 pitch.",
 		"need": {"iron": 15, "copper_bar": 8, "pitch": 10},
 		"reward": {"blueprint": "cannon", "gold": 250},
-		"thanks": "Eisen, gegossen um Pulver und Feuer – eine Kanone! Mehr weiß ich nicht. Du bist jetzt der Meister dieses Lagers.",
+		"thanks": "Iron, cast around powder and fire – a cannon! I know nothing more. You are now the master of this camp.",
 		"requires_waves": 5,
 	},
 ]
@@ -282,7 +292,7 @@ var rng := RandomNumberGenerator.new()
 var fire_light: OmniLight3D
 var player
 var t := 0.0
-const DAY_LENGTH := 1200.0  # Sekunden für einen ganzen Tag (24 Stunden)
+const DAY_LENGTH := 1800.0  # Sekunden für einen ganzen Tag (24 Stunden) = 30 min (vorher 20)
 const FIRST_DAY := 1800.0   # Tag 1 von 8 Uhr bis zur ersten Welle um Mitternacht: 30 Minuten
 var hour := 8.0
 var day_count := 1
@@ -297,6 +307,7 @@ var camps: Array = []   # Feindlager mit Holzpalisade
 const CAMP_RING := 8.0  # Größe des Lagers (Abstand für Einebnen usw.)
 const CAMP_HALF := 7    # halbe Seitenlänge der viereckigen Palisade
 const PITCH_R := 2.7
+const PITCH_SINK := 0.5   # Pechspiegel so weit unter dem Rand: das geglättete Ufer liegt tiefer als die Blockhöhe
 var pitch_spots: Array = []   # Pechquellen: [{"center": Vector2i, "found": bool}]
 ## Höhlen wie in Minecraft: ein rauer, unzerstörbarer Gang, der mit 45° nach unten führt
 ## und dabei mal links, mal rechts abbiegt; ganz unten eine Halle mit einer Steinquelle
@@ -308,16 +319,21 @@ var mines: Array = []
 ## Erkundete Karte (M): je Zelle zwei Bytes (Grauwert, Deckkraft des Nebels).
 const REVEAL_R := 28
 var fog := PackedByteArray()
+var _map_open := false   # Karte schon ganz aufgedeckt (Regel "map")
+var fog_ver := 0   # zählt hoch, sobald neues Gebiet aufgedeckt wird (Minimap zieht dann nach)
 var last_reveal := Vector3(INF, 0, INF)
 const MINE_COUNT := 4
 const MINE_ORES := ["stone", "stone", "copper", "iron"]   # was unten in der Halle abgebaut wird
-const MINE_NAMES := {"stone": "Steinhöhle", "copper": "Kupferhöhle", "iron": "Eisenhöhle"}
-const MINE_DEPTH := 32.0  # so tief windet sich die Höhlenspirale hinab
+const MINE_NAMES := {"stone": "Stone Cave", "copper": "Copper Cave", "iron": "Iron Cave", "silver": "Silver Cave"}
+const MINE_DEPTH := 14.7  # (vorher 32, dann 21, jetzt x0.7) so tief windet sich die Höhlenspirale hinab
 const SPIRAL_R0 := 16.5   # Radius der Spirale am Eingang
 const SPIRAL_R1 := 6.5    # Radius am Ende (vor der Halle) – Windungen liegen weit genug auseinander, keine Klippen
-const SPIRAL_TURNS := 1.8 # Umdrehungen
+const SPIRAL_TURNS := 0.9 # Umdrehungen (vorher 1.8: Höhlen halb so lang)
 const TUBE_R := 1.5       # Röhre: 3 Blöcke Durchmesser
 const MINE_HALF := 2      # Höhlenende: Halbmesser der runden Ausbuchtung am Gangende
+const MINE_DROP := 2.1    # so viel tiefer geht es gleich am Anfang hinab ...
+const MINE_DROP_U := 0.25 # ... auf diesem Anteil der Spirale (etwa die ersten 10 Felder)
+const MINE_HILL_R := 8.5  # Hügel über dem Gangbeginn: so weit reicht er seitlich über den Gang hinaus
 var lakes: Array = []
 var water_mat: ShaderMaterial
 var structures: Dictionary = {}   # Vector3i -> Bauwerk
@@ -325,14 +341,41 @@ var structures: Dictionary = {}   # Vector3i -> Bauwerk
 var wave := 0
 var next_wave_angle := -1.0   # Richtung der nächsten Welle (der Wachturm verrät sie)
 var wave_alive := 0
+var _wave_on_remote := false   # Mitspieler: läuft beim Host gerade eine Welle (für die Kampfmusik)
+var _wave_on_sent := false
+var _wtext_sent := ""
+var wave_peak := 0             # meiste Wellengegner dieser Nacht (für die 10-%-Regel)
+var _wave_hold_t := 0.0        # so lange (s) hält die Welle schon die Uhr auf 5:59
+var _wave_hold_said := false
+var _wave_hold_sent := false
+var _wave_hold_remote := false  # Mitspieler: Host hält die Uhr an
+const WAVE_HOLD_MAX := 600.0   # shortcut: Sicherheitsgrenze (10 min), falls ein Gegner unerreichbar feststeckt
+
+
+## Um 6 Uhr: Morgen erst, wenn höchstens 10 % der Welle übrig sind und kein Boss mehr lebt.
+func _wave_holds(delta: float) -> bool:
+	var boss := false
+	for e in get_tree().get_nodes_in_group("wave_foes"):
+		if is_instance_valid(e) and e.hp > 0 and e.is_in_group("bosses"):
+			boss = true
+	var hold := wave_alive > 0 and (boss or wave_alive > wave_peak * 0.1) and _wave_hold_t < WAVE_HOLD_MAX
+	if hold:
+		_wave_hold_t += delta
+		if not _wave_hold_said:
+			_wave_hold_said = true
+			announce_all("Morning only comes once the wave is beaten back!" + ("\nThe leader is still alive." if boss else "\n%d enemies left." % wave_alive), "horn", -6.0)
+	return hold
 var trickle_timer := 90.0
 var trickle_alive := 0
+var trickle_foes: Array = []   # nachts gekommene Streuner: verschwinden bei Tag, wenn kein Spieler nah ist
+var _dawn_t := 0.0
 var game_over := false
 var veg_noise: FastNoiseLite
 var pause_menu: CanvasLayer
 
 
 func _ready() -> void:
+	Game.inventory_full.connect(_on_inventory_full)
 	var save := {}
 	if Game.load_pending:   # "Spiel fortsetzen": gleiche Welt aus dem gespeicherten Seed
 		Game.load_pending = false
@@ -346,10 +389,11 @@ func _ready() -> void:
 	else:
 		rng.seed = save.seed
 	world_seed = rng.seed
-	print("Welt-Seed: ", rng.seed)
+	print("World seed: ", rng.seed)
 	_plan_ruins()
 	_plan_pitch()
 	_plan_dungeons()
+	_add_silver_mine()
 	_make_environment()
 	var amb := Node3D.new()   # fallende Blätter, Glühwürmchen (nur Optik)
 	amb.name = "AmbientFx"
@@ -362,10 +406,26 @@ func _ready() -> void:
 		for c in dig_log:
 			heights[(c.x + HALF) + (c.y + HALF) * SIZE] = dig_log[c]
 		dug = save.get("dug", {})
+		wear = save.get("wear", {})
+		_house_paths_saved = save.has("house_paths")
+		house_paths = save.get("house_paths", {})
 	_flatten_pitch()
+	_plan_landmarks()
+	_carve_streams()
+	for c in dig_log:   # abgegrabene Erde gilt auch an Bächen und Steinkreisen
+		heights[(c.x + HALF) + (c.y + HALF) * SIZE] = dig_log[c]
+	_plan_caravan_routes()   # vor den Bäumen: auf den Straßen wächst nichts
 	_make_terrain()
 	_make_lakes()
+	_make_sea()
+	_make_streams()
+	_make_water_plants()
+	_make_landmarks()
 	_make_trees_and_rocks()
+	_build_splat()
+	_paint_roads()
+	_make_bridges()
+	_make_glow_shrooms()
 	_make_meadows()
 	_make_border()
 	_make_pickups()
@@ -375,13 +435,28 @@ func _ready() -> void:
 	_make_safe_zone_marker()
 	_make_plots()
 	_make_player()
+	var bfx := Node3D.new()   # Biom-Stimmung: Hitzeflimmern, Sandstaub, Schneeverwehungen, Eisknarzen
+	bfx.set_script(preload("res://scripts/biome_fx.gd"))
+	bfx.world = self
+	add_child(bfx)
 	_make_ruins()   # nach dem Spieler: Wächter brauchen ihn als Ziel
+	_make_desert_tombs()
+	for i in landmarks.size():   # Steinkreise: heutige Wächter (Gegner werden nicht gespeichert)
+		if landmarks[i].kind == "circle":
+			_circle_strike(i, false)
 	_make_caves()
 	_make_camps()
 	_make_pitch_pits()
 	for i in mines.size():
 		_make_mine(mines[i], i)
+	_cave_pebbles()
 	_make_dungeons()
+	_apply_view_ranges.call_deferred()
+	# Kleine Lichter (Fackeln, Fenster, Runen ...) blenden in der Ferne aus: der Kompatibilitäts-Renderer
+	# nimmt pro Geländestück nur wenige Lichter, sonst fällt das Lagerfeuer heraus.
+	for n in find_children("*", "OmniLight3D", true, false):
+		_fade_light(n)
+	get_tree().node_added.connect(_fade_light)
 	var ach := Timer.new()   # Erfolge prüfen (alle paar Sekunden)
 	ach.wait_time = 3.0
 	ach.autostart = true
@@ -394,7 +469,7 @@ func _ready() -> void:
 		_load_rest(save)
 	if Net.hosting:
 		var ips: Array = Net.local_ips()
-		get_tree().create_timer(2.5).timeout.connect(func(): Game.announce("Dein Spiel ist offen für Mitspieler!\nAdresse: %s" % (", ".join(ips) if not ips.is_empty() else "127.0.0.1")))
+		get_tree().create_timer(2.5).timeout.connect(func(): Game.announce("Your game is open for players!\nAddress: %s" % (", ".join(ips) if not ips.is_empty() else "127.0.0.1")))
 
 
 # ---------------------------------------------------------------- Umgebung
@@ -432,14 +507,14 @@ func _make_environment() -> void:
 	sun.light_energy = 1.1
 	sun.light_color = Color(1, 0.95, 0.85)
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 60
-	# ruhige Schatten: 4 Stufen, etwas Abstand zur Fläche (kein Flimmern auf Blöcken), weiche Kanten
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_blend_splits = true
+	sun.directional_shadow_max_distance = 45
+	# Leistung: 2 statt 4 Stufen (jede Stufe zeichnet die Welt noch einmal); etwas Abstand zur Fläche, weiche Kanten
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_blend_splits = false   # Leistung
 	sun.shadow_bias = 0.06
 	sun.shadow_normal_bias = 2.5   # weniger: Streifen auf Blättern bei tiefer Sonne
 	sun.shadow_blur = 1.4
-	RenderingServer.directional_shadow_atlas_set_size(4096, true)
+	RenderingServer.directional_shadow_atlas_set_size(2048, true)   # Leistung (vorher 4096)
 	add_child(sun)
 	moon = DirectionalLight3D.new()
 	moon.light_color = Color(0.55, 0.65, 1.0)
@@ -453,8 +528,10 @@ func _make_environment() -> void:
 ## Ein ganzer Tag dauert DAY_LENGTH Sekunden; nachts kommen mehr Gegner.
 func _update_daylight() -> void:
 	var elev := sin((hour - 6.0) / 12.0 * PI)      # >0 tagsüber, Höhepunkt 12 Uhr
-	var day := smoothstep(-0.12, 0.25, elev)         # 0 Nacht ... 1 Tag (weiche Dämmerung)
-	var dusk := clampf(1.0 - absf(elev) * 4.0, 0.0, 1.0)   # rötlich bei Sonnenauf/-untergang
+	# Helligkeit: lange voll hell, die Dämmerung kommt kurz vor Nachtbeginn (dunkel, wenn die Nacht beginnt)
+	# Nacht ist von 20 bis 6 Uhr (wie die Ansage); die Dämmerung liegt davor bzw. danach
+	var day := smoothstep(5.9, 7.2, hour) if hour < 12.0 else 1.0 - smoothstep(18.7, 20.0, hour)   # 0 Nacht ... 1 Tag
+	var dusk := clampf(1.0 - absf(hour - 19.3) / 1.4, 0.0, 1.0) + clampf(1.0 - absf(hour - 6.5) / 1.1, 0.0, 1.0)   # rötlich
 	# Die Sonne wandert jedes Bild ein kleines Stück weiter (flüssige Schatten). Flach steht sie nie (Streifen).
 	sun.rotation = Vector3(-maxf(elev, 0.2) * PI / 2.2, (hour - 12.0) / 12.0 * PI * 0.9 - 0.5, 0)
 	sun.light_energy = 1.1 * day
@@ -486,17 +563,23 @@ func _update_daylight() -> void:
 	sky_mat.sky_horizon_color = sky_mat.sky_horizon_color.lerp(grey, wk * 0.85)
 	if cloud_mat:
 		cloud_mat.albedo_color = cloud_mat.albedo_color.lerp(grey * 1.1, wk * 0.8)
+		cloud_shader.set_shader_parameter("tint", cloud_mat.albedo_color)
 	env.fog_density = 0.006 + 0.012 * wk + 0.016 * morning_mist()
 	_color_mood(day, dusk, wk)
+	# Wind-Takt selbst aufsummieren: TIME * Windstärke im Shader ließe das Gras bei jeder Änderung rasend zittern
+	var wind := 0.25 + wk * (0.5 + 0.25 * weather_storm_k)
 	for gm in grass_mats:
-		gm.set_shader_parameter("wind", 0.25 + wk * (0.5 + 0.25 * weather_storm_k))
-	is_night = day < 0.3
+		gm.set_shader_parameter("wind", wind)
+		gm.set_shader_parameter("wind_time", _wind_phase)
+	_grass_push()
+	is_night = hour >= 20.0 or hour < 6.0
 	var camp_smoke := get_node_or_null("Camp/CampSmoke") as CPUParticles3D
 	if camp_smoke:
 		camp_smoke.visible = day > 0.4   # nachts sieht man ihn ohnehin kaum
 		var sm := (camp_smoke.mesh as QuadMesh).material as StandardMaterial3D
 		sm.albedo_color = Color(1, 1, 1).lerp(Color(0.12, 0.12, 0.15), 1.0 - day)
-	Game.clock_text = "Tag %d · %02d:%02d%s" % [day_count, int(hour), int(fmod(hour, 1.0) * 60.0), "  ☾" if is_night else ""]
+	Game.clock_text = "%s · Day %d · %02d:%02d%s" % [SEASONS[season_index()], day_count, int(hour), int(fmod(hour, 1.0) * 60.0), "  ☾" if is_night else ""]
+	_season_tick()
 
 
 ## Morgennebel: an etwa jedem zweiten Tag liegt früh Dunst über dem Land (4:30–8:30 Uhr,
@@ -537,6 +620,7 @@ func _color_mood(day: float, dusk: float, wk: float) -> void:
 var weather := "clear"
 var weather_t := 200.0
 var weather_k := 0.0        # 0 = klar ... 1 = voller Regen (weich überblendet)
+var _wind_phase := 0.0       # Takt des Gras-Winds (wächst mit der Windstärke, ohne Sprünge)
 var weather_storm_k := 0.0
 var flash := 0.0
 var flash_t := 8.0
@@ -550,11 +634,11 @@ func set_weather(w: String) -> void:
 	weather = w
 	match w:
 		"rain":
-			Game.notify("Es regnet.")
+			pass
 		"storm":
-			Game.notify("Ein Sturm zieht auf!")
+			Game.notify("A storm is coming!")
 		_:
-			Game.notify("Es klart auf.")
+			pass
 
 
 func _make_rain() -> void:
@@ -571,21 +655,275 @@ func _make_rain() -> void:
 	pm.initial_velocity_max = 26.0
 	pm.gravity = Vector3(0, -10, 0)
 	rain.process_material = pm
-	var drop := BoxMesh.new()
-	drop.size = Vector3(0.035, 0.7, 0.035)
+	# weiche, schmale Schliere (radialer Verlauf auf einem hohen Viereck), stets aufrecht zur Kamera gedreht
+	var drop := QuadMesh.new()
+	drop.size = Vector2(0.04, 0.65)
+	var gt := GradientTexture2D.new()
+	gt.width = 16
+	gt.height = 64
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(0.5, 0.0)
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(1, Color(1, 1, 1, 0))
+	gt.gradient = g
 	var dm := StandardMaterial3D.new()
 	dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	dm.albedo_color = Color(0.62, 0.68, 0.8, 0.6)
+	dm.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	dm.albedo_texture = gt
+	dm.albedo_color = Color(0.78, 0.82, 0.9, 0.5)
 	drop.material = dm
 	rain.draw_pass_1 = drop
 	rain.emitting = false
 	add_child(rain)
 
 
+var _rain_water_t := 0.0
+var _snowing := false
+
+
+## Gruppen-Erfahrung: einmal pro Sekunde das Verdiente an die Mitspieler schicken.
+var _gxp_t := 0.0
+
+
+func _group_xp_tick(delta: float) -> void:
+	_gxp_t -= delta
+	if _gxp_t > 0.0:
+		return
+	_gxp_t = 1.0
+	if Game.group_xp_pool > 0.0 and Net.active and player and is_instance_valid(player):
+		net_send("gxp", [player.global_position, Game.group_xp_pool])
+	Game.group_xp_pool = 0.0
+
+
+## Fußspuren im Schnee: ein MultiMesh mit Ringpuffer; jede Spur verblasst nach PRINT_LIFE Sekunden.
+const PRINT_MAX := 320
+const PRINT_LIFE := 40.0
+var _prints: MultiMesh
+var _print_born := PackedFloat32Array()
+var _print_i := 0
+var _print_fade_t := 0.0
+var _prints_mat: ShaderMaterial
+
+
+## Von Spielern, Mitspielern und Tieren in jedem Bild gerufen: alle `stride` Meter ein Abdruck, abwechselnd links/rechts.
+func track(who: Node3D, size: float, stride: float) -> void:
+	var p := who.global_position
+	if not who.has_meta("trk"):
+		who.set_meta("trk", p)
+		return
+	var last: Vector3 = who.get_meta("trk")
+	var d := Vector2(p.x - last.x, p.z - last.z)
+	if d.length() < stride:
+		return
+	who.set_meta("trk", p)
+	if d.length() > stride * 4.0 or absf(p.y - last.y) > 1.2:
+		return   # gesprungen, teleportiert
+	var side: int = who.get_meta("trk_s", 1)
+	who.set_meta("trk_s", -side)
+	snow_print(p, atan2(-d.x, -d.y), side, size)
+
+
+func snow_print(pos: Vector3, yaw: float, side: int, size := 1.0) -> void:
+	if biome_amount(pos.x, pos.z, BIOME_SNOW) < 0.55:
+		return
+	if pos.y < water_level(pos.x, pos.z) + 0.05:
+		return   # im Wasser
+	if _prints == null:
+		_make_prints()
+	var b := Basis(Vector3.UP, yaw)
+	var at := pos + b * Vector3(0.12 * side * size, 0, 0)
+	# echte Bodenfläche per Strahl (das Gelände weicht vom geglätteten top_y ab); auf Bauten keine Spur
+	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(at + Vector3.UP * 0.8, at + Vector3.DOWN * 1.2, 1))
+	if hit.is_empty() or pos.y - hit.position.y > 0.9 or pos.y - hit.position.y < -0.3 or (hit.collider is Node and (hit.collider.is_in_group("structures") or hit.collider.get_parent().is_in_group("structures"))):
+		return
+	at.y = hit.position.y + 0.03
+	var nrm: Vector3 = hit.normal   # an den Hang anlegen, damit der Abdruck nicht halb im Boden steckt
+	var tilt := Basis(Quaternion(Vector3.UP, nrm)) if nrm.y < 0.999 and nrm.y > 0.5 else Basis()
+	_prints.set_instance_transform(_print_i, Transform3D(tilt * b.scaled(Vector3(size, 1, size)), at))
+	_prints.set_instance_color(_print_i, Color(1, 1, 1, 1))
+	_print_born[_print_i] = t
+	_print_i = (_print_i + 1) % PRINT_MAX
+
+
+func _make_prints() -> void:
+	# Fußform (Ballen + Ferse) direkt im Shader; dunkelt den Schnee darunter ab (Multiplikation):
+	# sichtbar bei jedem Licht, auch im grellen Mittagsschnee
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode blend_mix, unshaded, cull_disabled, depth_draw_never, shadows_disabled;\nuniform float light = 1.0;
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float sole = length(vec2(p.x / 0.8, (UV.y - 0.33) / 0.3));
+	float heel = length(vec2(p.x / 0.62, (UV.y - 0.78) / 0.19));
+	float a = clamp((1.0 - min(sole, heel)) * 5.0, 0.0, 1.0) * COLOR.a;
+	ALBEDO = vec3(0.17, 0.2, 0.29) * mix(0.25, 1.0, light);   // bläulicher Schatten im Schnee, nachts dunkler
+	ALPHA = a * 0.6;
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	_prints_mat = mat
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(0.16, 0.3)
+	pm.material = mat
+	_prints = MultiMesh.new()
+	_prints.transform_format = MultiMesh.TRANSFORM_3D
+	_prints.use_colors = true
+	_prints.mesh = pm
+	_prints.instance_count = PRINT_MAX
+	_print_born.resize(PRINT_MAX)
+	for i in PRINT_MAX:
+		_prints.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ZERO), Vector3(0, -500, 0)))
+		_prints.set_instance_color(i, Color(1, 1, 1, 0))
+		_print_born[i] = -1000.0
+	var mi := MultiMeshInstance3D.new()
+	mi.name = "SnowPrints"
+	mi.multimesh = _prints
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.custom_aabb = AABB(Vector3(-HALF, -60, -HALF), Vector3(SIZE, 200, SIZE))
+	add_child(mi)
+
+
+func _prints_fade(delta: float) -> void:
+	if _prints == null:
+		return
+	_print_fade_t -= delta
+	if _print_fade_t > 0.0:
+		return
+	_print_fade_t = 0.5
+	_prints_mat.set_shader_parameter("light", sun.light_energy / 1.1 if sun.visible else 0.0)
+	for i in PRINT_MAX:
+		var age := t - _print_born[i]
+		if age >= 0.0 and age < PRINT_LIFE + 1.0:
+			_prints.set_instance_color(i, Color(1, 1, 1, clampf(1.0 - (age - PRINT_LIFE * 0.6) / (PRINT_LIFE * 0.4), 0.0, 1.0)))
+
+
+# ---------------------------------------------------------------- Jahreszeiten
+## Ein Jahr = 15 Tage: 4 Frühling, 4 Sommer, 4 Herbst, 3 Winter. Hängt nur an Tag und Uhrzeit (im Mehrspieler bei allen gleich).
+## Winter: Schnee deckt die Wiese (zur Wüste hin dünn und fleckig, die Wüste bleibt Sand), Seen und Bäche frieren zu
+## (kein Fischen), auf den Feldern wächst nichts, Kälte zehrt am Hunger. Die Shader lesen die globalen Werte winter/autumn.
+const SEASONS := ["Spring", "Summer", "Autumn", "Winter"]
+const SEASON_DAYS := 4.0   # Frühling, Sommer, Herbst je 4 Tage, danach 3 Tage Winter
+const YEAR_DAYS := 15.0
+var winter_k := 0.0
+var autumn_k := 0.0
+var _season_last := -1
+var _sand_k := 0.0
+var _winter_warned := -1
+
+
+## Stelle im Jahr in Tagen (0 = Frühlingsbeginn); der Tag beginnt um 6 Uhr.
+func year_pos() -> float:
+	return fposmod(day_count - 1 + fposmod(hour - 6.0, 24.0) / 24.0, YEAR_DAYS)
+
+
+func season_index() -> int:
+	return mini(int(year_pos() / SEASON_DAYS), 3)
+
+
+## Wie weit Schnee (Herbst und Winter) und Wüste (Frühling bis Herbstanfang) vorgedrungen sind, 0..1:
+## bei 1 liegt die Grenze ein Stück hinter dem Lager (SEASON_REACH).
+func season_spread() -> Vector2:
+	var y := year_pos()
+	var s := smoothstep(8.5, 12.5, y) * (1.0 - smoothstep(14.0, 15.0, y))   # Schnee: wächst im Herbst, voll im Winter, taut am letzten Wintertag
+	var d := smoothstep(1.5, 5.0, y) * (1.0 - smoothstep(7.0, 10.0, y))   # Wüste: wächst im Frühling, voll im Sommer
+	return Vector2(s, d)
+
+
+const SEASON_REACH := 30.0   # so weit (m) hinter die Lagermitte reichen Schnee bzw. Wüste auf dem Höhepunkt
+var snow_front := SNOW_LINE
+var sand_front := SAND_LINE
+
+
+## Wie season_cover im Shader: Schnee/Wüste an dieser Stelle samt der gewanderten Grenzen (fürs Spiel: Kälte, Durst, Eis ...).
+func season_amount(x: float, z: float, kind: int) -> float:
+	if _biome_n == 0:
+		_build_biomes()
+	var k := clampi(int((x + HALF) / BIOME_RES), 0, _biome_n - 1) + clampi(int((z + HALF) / BIOME_RES), 0, _biome_n - 1) * _biome_n
+	var e: float = _biome_e[k]
+	var pn: float = _biome_pn[k]
+	if kind == BIOME_SNOW:
+		return maxf(_biome_snow[k], smoothstep(0.35, 0.65, clampf((snow_front - e) / 45.0 + 0.5 + pn * 0.9, 0.0, 1.0)))
+	return maxf(_biome_sand[k], smoothstep(0.35, 0.65, clampf((e - sand_front) / 45.0 + 0.5 + pn * 0.9, 0.0, 1.0)))
+
+
+func _season_tick() -> void:
+	var y := year_pos()
+	var sp := season_spread()
+	var w := sp.x
+	var a := smoothstep(8.0, 9.0, y) * (1.0 - smoothstep(14.5, 15.0, y))
+	if absf(w - winter_k) > 0.002 or absf(sp.y - _sand_k) > 0.002 or absf(a - autumn_k) > 0.002 or _season_last == -1:
+		winter_k = w
+		_sand_k = sp.y
+		autumn_k = a
+		snow_front = lerpf(SNOW_LINE, SEASON_REACH, w)
+		sand_front = lerpf(SAND_LINE, -SEASON_REACH, sp.y)
+		RenderingServer.global_shader_parameter_set("winter", w)
+		RenderingServer.global_shader_parameter_set("autumn", a)
+		RenderingServer.global_shader_parameter_set("snow_front", snow_front)
+		RenderingServer.global_shader_parameter_set("sand_front", sand_front)
+		if _season_last == -1:
+			if _biome_n == 0:
+				_build_biomes()
+			RenderingServer.global_shader_parameter_set("season_map", biome_tex)
+			RenderingServer.global_shader_parameter_set("season_half", float(HALF))
+			RenderingServer.global_shader_parameter_set("season_size", float(SIZE))
+		_freeze_lakes()
+	var si := season_index()
+	if si != _season_last:
+		if _season_last != -1:
+			Game.announce("%s begins" % SEASONS[si])
+			if si == 3:
+				Game.notify("Lakes and streams freeze, nothing grows in the fields and the cold makes you hungry.")
+			elif si == 0:
+				Game.notify("The ice thaws, the fields grow again.")
+		_season_last = si
+	if si == 2 and y >= 10.0 and _winter_warned != day_count:   # zwei Tage vorher warnen
+		_winter_warned = day_count
+		Game.notify("Winter is coming: lakes freeze and nothing grows – lay in supplies!")
+
+
+## Seen, bis zu denen der Schnee gewandert ist, frieren zu: begehbar, keine Fische (im Schneegebiet immer gefroren).
+func _freeze_lakes() -> void:
+	for l in lakes:
+		if not l.has("mi_w"):
+			continue
+		var on := season_amount(l.center.x, l.center.y, BIOME_SNOW) > 0.5
+		if l.frozen == on:
+			continue
+		l.frozen = on
+		var mi: MeshInstance3D = l.mi_w
+		if on:
+			var ib := StaticBody3D.new()
+			ib.name = "Eis"
+			var ics := CollisionShape3D.new()
+			ics.shape = mi.mesh.create_trimesh_shape()
+			ib.add_child(ics)
+			mi.add_child(ib)
+		elif mi.has_node("Eis"):
+			mi.get_node("Eis").queue_free()
+
+
+## Im Schneegebiet fallen statt Regentropfen langsame Flocken.
+func _set_snowfall(on: bool) -> void:
+	if on == _snowing or rain == null:
+		return
+	_snowing = on
+	var pm := rain.process_material as ParticleProcessMaterial
+	pm.initial_velocity_min = 1.5 if on else 22.0
+	pm.initial_velocity_max = 3.0 if on else 26.0
+	pm.gravity = Vector3(0, -1.2 if on else -10.0, 0)
+	pm.spread = 25.0 if on else 3.0
+	(rain.draw_pass_1 as QuadMesh).size = Vector2(0.09, 0.09) if on else Vector2(0.04, 0.65)
+	rain.lifetime = 5.0 if on else 1.1
+
+
 func _update_weather(delta: float) -> void:
 	weather_t -= delta
-	if weather_t <= 0.0:
+	if weather_t <= 0.0 and not Net.is_client():   # Mitspieler bekommen das Wetter vom Host (sonst springt es hin und her)
 		var r := rng.randf()
 		if weather == "clear":
 			set_weather("storm" if r < 0.25 else ("rain" if r < 0.7 else "clear"))
@@ -596,6 +934,13 @@ func _update_weather(delta: float) -> void:
 	weather_k = move_toward(weather_k, wet, delta * 0.1)
 	weather_storm_k = move_toward(weather_storm_k, 1.0 if weather == "storm" else 0.0, delta * 0.1)
 	Game.growth_mult = 1.0 + weather_k * 1.5
+	_rain_water_t -= delta
+	if weather_k > 0.5 and _rain_water_t <= 0.0:   # Regen gießt die Felder (wie ein Wassereimer)
+		_rain_water_t = 5.0
+		for c in get_tree().get_nodes_in_group("crops"):
+			if not c.ripe and c.wet < 60.0:
+				c.water()
+	_wind_phase = fmod(_wind_phase + delta * (1.1 + (0.25 + weather_k * (0.5 + 0.25 * weather_storm_k)) * 1.6), 10000.0)
 	if rain == null:
 		_make_rain()
 	rain.emitting = weather_k > 0.3
@@ -603,6 +948,10 @@ func _update_weather(delta: float) -> void:
 	var p := get_tree().get_first_node_in_group("player") as Node3D
 	if p:
 		rain.global_position = p.global_position + Vector3(0, 16, 0)
+		var pb := biome(p.global_position.x, p.global_position.z)
+		_set_snowfall(season_amount(p.global_position.x, p.global_position.z, BIOME_SNOW) > 0.5)
+		if season_amount(p.global_position.x, p.global_position.z, BIOME_DESERT) > 0.5:
+			rain.emitting = false   # in der Wüste regnet es nicht
 	(rain.process_material as ParticleProcessMaterial).direction = Vector3(0.1 + 0.5 * weather_storm_k, -1, 0)
 	# Blitze im Sturm
 	flash = maxf(0.0, flash - delta * 4.0)
@@ -631,7 +980,7 @@ var dig_log := {}   # Zelle -> neue Höhe (abgegrabene Erde)
 ## Äcker, Arbeiter, Spieler. Gegner, Ruinen und Bäume entstehen beim Laden neu.
 func save_game(auto := false, path := "") -> bool:
 	if Net.is_client():
-		Game.notify("Im Mehrspieler speichert nur der Host.")
+		Game.notify("In multiplayer only the host saves.")
 		return false
 	var d := save_data()
 	if d.is_empty():
@@ -639,7 +988,8 @@ func save_game(auto := false, path := "") -> bool:
 	var ok := Game.write_save(d, Game.AUTO_SAVE if auto else path)
 	if ok:
 		var slot := Game.SAVE_SLOTS.find(path)
-		Game.notify("Automatisch gespeichert." if auto else ("Spiel gespeichert (Platz %d)." % (slot + 1) if slot >= 0 else "Spiel gespeichert."))
+		if not auto:
+			Game.notify("Saved" + (" (slot %d)" % (slot + 1) if slot >= 0 else ""))
 	return ok
 
 
@@ -653,12 +1003,62 @@ func net_send(kind: String, args: Array) -> void:
 		Net.world_event(kind, args)
 
 
+var _dirty_stores := {}
+var _store_t := 0.0
+var _hp_sent := {}   # Host: zuletzt gesendetes Leben je Bauwerk
+var _hp_t := 0.0
+
+
+func _store_dirty(s: Node) -> void:
+	if not net_quiet and Net.active:
+		_dirty_stores[s] = true
+
+
+## Mehrspieler, alle 0,3 s: geänderte Lager an alle; der Host schickt dazu das Leben beschädigter Bauwerke.
+func _net_sync(delta: float) -> void:
+	if not Net.active:
+		return
+	_store_t -= delta
+	if _store_t <= 0.0 and not _dirty_stores.is_empty():
+		_store_t = 0.3
+		for s in _dirty_stores:
+			if is_instance_valid(s):
+				net_store(s)
+		_dirty_stores.clear()
+	if Net.is_client():
+		return
+	_hp_t -= delta
+	if _hp_t > 0.0:
+		return
+	_hp_t = 0.5
+	var out := []
+	for s in get_tree().get_nodes_in_group("structures"):
+		if s.cells.is_empty() or s.hp <= 0:
+			continue
+		var k: int = s.get_instance_id()
+		if absf(_hp_sent.get(k, s.max_hp) - s.hp) >= 0.5:
+			_hp_sent[k] = s.hp
+			out.append([s.cells[0], s.hp])
+	if not out.is_empty():
+		net_send("shp", [out])
+
+
 func net_store(s: Node) -> void:
 	if s and not s.cells.is_empty() and s.inv:
 		net_send("store", [s.cells[0], s.inv.slots.duplicate(true), s.level])
 
 
 ## Ernten, Fällen usw. finden das Ding beim Mitspieler über seinen Platz.
+## Wassereimer über Pflanzen ausgießen: alle wachsenden Pflanzen im Umkreis werden gegossen.
+func water_crops(p: Vector3, r := 2.6) -> int:
+	var n := 0
+	for c in get_tree().get_nodes_in_group("crops"):
+		if c is Node3D and not c.ripe and Vector2(c.global_position.x - p.x, c.global_position.z - p.z).length() < r and absf(c.global_position.y - p.y) < 3.0:
+			c.water()
+			n += 1
+	return n
+
+
 func _find_near(group: String, p: Vector3, r := 0.6) -> Node:
 	var best: Node = null
 	var bd := r
@@ -671,11 +1071,31 @@ func _find_near(group: String, p: Vector3, r := 0.6) -> Node:
 	return best
 
 
+## Bauwerk zu einer Zelle aus einer Netz-Nachricht. Die Höhe kann beim Mitspieler abweichen
+## (Boden unter Lagern/Häusern ist schon eingeebnet), darum zur Not dieselbe Säule absuchen.
+func net_struct(cell: Vector3i) -> Node:
+	var s = structures.get(cell)
+	if s != null and is_instance_valid(s):
+		return s
+	for dy in [1, -1, 2, -2, 3, -3]:
+		s = structures.get(cell + Vector3i(0, dy, 0))
+		if s != null and is_instance_valid(s) and not s.cells.is_empty() and s.cells[0] == cell + Vector3i(0, dy, 0):
+			return s
+	return null
+
+
 func net_apply(kind: String, a: Array) -> void:
 	net_quiet = true
 	match kind:
 		"report":
 			Game.notify(a[0])
+		"cheat":   # ein Spieler hat "Alles bekommen" gedrückt: alle bekommen die Sachen
+			preload("res://scripts/pause_menu.gd").cheat_items()
+			Game.announce("Everything unlocked (by a teammate)")
+		"announce":   # Wellenmeldungen vom Host
+			Game.announce(a[0])
+			if a[1] != "":
+				Sfx.ui(a[1], a[2])
 		"rules":   # Host hat eine Spielregel geändert
 			Game.rules.merge(a[0], true)
 		"dgdoor":
@@ -683,30 +1103,48 @@ func net_apply(kind: String, a: Array) -> void:
 				dungeon_doors[a[0]].open_door(true)
 		"place":
 			if not structures.has(a[1]):
-				place_structure(a[0], a[1], a[2])
+				place_structure(a[0], a[1], a[2], a[3] if a.size() > 3 else -1, a[4] if a.size() > 4 else "")
+		"akind":   # Produktionsart eines Wirtschaftsgebäudes [Zelle, Art]
+			var ps = structures.get(a[0])
+			if ps and is_instance_valid(ps):
+				ps.set_meta("akind", a[1])
+		"rlist":   # Mitspieler meldet seine Forschung [Peer, ids] (für gemeinsame Arbeiter)
+			Net.team_research[a[0]] = a[1]
+		"hwood":   # Mitspieler hat Gehärtetes Holz erforscht: seine Holzbauten werden fester [Name]
+			if not Net.is_client():
+				harden_wood_of(a[0])
 		"remove":
-			var s = structures.get(a[0])
+			var s = net_struct(a[0])
 			if s and is_instance_valid(s):
 				Sfx.play("demolish", s.global_position, -8.0)
 				remove_structure(s)
+		"shp":   # Host: Leben der Bauwerke (0 = zerstört)
+			for e in a[0]:
+				var s = net_struct(e[0])
+				if s and is_instance_valid(s) and s.hp > 0:
+					if e[1] <= 0.0:
+						s.take_damage(s.hp + 1.0)
+					else:
+						s.hp = e[1]
+						s._shade()
 		"hp":
-			var s = structures.get(a[0])
+			var s = net_struct(a[0])
 			if s and is_instance_valid(s):
 				s.hp = a[1]
 				s._shade()
 		"meta":
-			var s = structures.get(a[0])
+			var s = net_struct(a[0])
 			if s and is_instance_valid(s):
 				if a[1] == "water":
 					s.set_barrel(a[2])
 				else:
 					s.set_meta(a[1], a[2])
 		"store":
-			var s = structures.get(a[0])
+			var s = net_struct(a[0])
 			if s and is_instance_valid(s) and s.inv:
-				if s.id == "storage" and a[2] != s.level:
+				if s.id in LEVELS and a[2] != s.level:
 					s.level = a[2]
-					s.inv.resize(STORAGE_LEVELS[s.level - 1])
+					s.inv.resize(LEVELS[s.id][s.level - 1])
 				s.inv.slots = a[1]
 				s.inv.changed.emit()
 				refresh_store(s)
@@ -722,9 +1160,11 @@ func net_apply(kind: String, a: Array) -> void:
 		"till":
 			till(a[0])
 		"crop":
-			plant_crop(a[0], a[1])
+			plant_crop(a[0], a[1], a[2] if a.size() > 2 else -1)
 		"sapling":
 			plant_sapling(a[0])
+		"water":   # Mitspieler hat Pflanzen gegossen
+			water_crops(a[0])
 		"harvest":
 			var c := _find_near("crops", a[0])
 			if c and c.ripe:
@@ -733,6 +1173,10 @@ func net_apply(kind: String, a: Array) -> void:
 			var p := _find_near("pickups", a[0])
 			if p:
 				p.queue_free()
+		"pickspawn":   # Host: ein Stock/Kiesel ist nachgewachsen
+			spawn_regen_pickup(a[0], a[1])
+		"rockspawn":
+			spawn_regen_rock(a[0], a[1], a[2])
 		# ---- Schritt 4: Gegner und Arbeiter (denken beim Host)
 		"edie":   # Gegner gefallen: Abbild fällt um
 			var e = net_nodes.get(a[0])
@@ -752,7 +1196,34 @@ func net_apply(kind: String, a: Array) -> void:
 			if Net.hosting and e and is_instance_valid(e) and not e.puppet and e.hp > 0:
 				var r = Net.remotes.get(a[2])
 				e.provoker = r.hitbox if r and is_instance_valid(r) and r.hitbox else null
+				net_quiet = false   # Tod ("edie") und Kill-Erfahrung müssen raus, obwohl wir gerade eine Nachricht verarbeiten
 				e.take_damage(a[1])
+				if e.hp <= 0:   # tödlicher Treffer des Mitspielers: er bekommt die Kill-Erfahrung
+					net_send("killxp", [a[2], Game.KILL_XP.enemies])
+				net_quiet = true
+		"gxp":   # Gruppen-Erfahrung [Position des Verdieners, Menge]: wer in der Nähe ist, bekommt einen Anteil
+			if player and is_instance_valid(player) and player.global_position.distance_to(a[0]) < Game.GROUP_XP_RANGE:
+				Game.add_group_xp(a[1])
+		"wavemus":   # Host: Welle läuft / ist vorbei (Kampfmusik beim Mitspieler)
+			_wave_on_remote = a[0]
+		"whold":   # Host hält die Uhr auf 5:59 (Welle noch nicht geschlagen)
+			_wave_hold_remote = a[0]
+			if a[0] and hour < 5.98:
+				hour = 5.0 + 59.0 / 60.0
+		"yday":   # Host: Tagesbilanz der Arbeiter (Produktionsübersicht)
+			yield_days.append([a[0], a[1]])
+		"wtext":   # Host: Wellen-Ansage oben
+			Game.set_wave_text(a[0])
+		"wdir":   # Host: Glocke hat geläutet, Richtung der nächsten Welle (Kompass)
+			Game.wave_dir = a[0]
+		"xpon":   # ein Mitspieler hat die Einleitung geschafft: Erfahrung für alle frei
+			if not Game.xp_unlocked:
+				Game.xp_unlocked = true
+				Game.announce("Introduction complete!\nFrom now on you gain experience – the green flask shows how far it is to the next level.")
+				Game.quest_changed.emit()
+		"killxp":   # [Peer, Erfahrung] – nur der gemeinte Spieler nimmt sie
+			if Net.active and a[0] == multiplayer.get_unique_id():
+				Game.add_xp("combat", a[1])
 		"bp":
 			Game.unlock_blueprint(a[0])
 		"camplvl":
@@ -792,7 +1263,7 @@ func net_apply(kind: String, a: Array) -> void:
 				if caves[best].get("style", "") == "royal":
 					_royal_won()
 				else:
-					Game.announce("Ein Rohstoffhändler zieht in die Burg")
+					Game.announce("A resource trader moves into the castle")
 		"mine_clear":
 			mines[a[0]].cleared = true
 		"eladder":   # Ork lehnt eine Leiter an [Standort, Mauerzelle]
@@ -819,18 +1290,30 @@ func net_apply(kind: String, a: Array) -> void:
 				p.make_burning()
 		"bslam":
 			EnemyScript.slam_fx(a[0])
-		"rstart":
+		"rstart":   # Forschung ist wieder gemeinsam: Start [id, Restzeit]
 			start_research(a[0], true)
+			if a.size() > 1 and Game.research_active == a[0]:
+				Game.research_left = a[1]
+		"lmloot":   # Steinkreis/Brunnen wurde geplündert
+			landmark_looted(a[0], true)
+		"lmday":   # Altar eines Steinkreises heute schon berührt
+			landmarks[a[0]].claim_day = a[1]
+		"csum":   # Fluch am Altar: Tote erheben sich (Gegner entstehen beim Host)
+			if not Net.is_client():
+				circle_summon(a[0], a[1])
+		"rpay":   # gemeinsame Forschung: Mitspieler hat eingezahlt [id, Rohstoff, Menge]
+			Game.add_research_paid(a[0], a[1], a[2])
+			Game.inventory_changed.emit()
 		"scholar":
 			spawn_scholar(true)
 		"drop":
-			_spawn_drop(a[0], a[1], a[2], a[3], a[4])
+			_spawn_drop(a[0], a[1], a[2], a[3], a[4], false, a[5] if a.size() > 5 else 0.0)
 		"dpick":
 			for d in get_tree().get_nodes_in_group("drops"):
 				if d.uid == a[0]:
 					d.queue_free()
 		"bgrass":
-			var gs = structures.get(a[0])
+			var gs = net_struct(a[0])
 			if gs and is_instance_valid(gs) and gs.id == "dirt_block":
 				set_block_grass(gs, a[1])
 		"cgun_hp":
@@ -839,6 +1322,12 @@ func net_apply(kind: String, a: Array) -> void:
 				g.hp = minf(g.hp, a[1])
 				if g.hp <= 0:
 					g.destroyed(false)
+		"spell":
+			var sp := Area3D.new()
+			sp.set_script(preload("res://scripts/spell.gd"))
+			sp.visual = true
+			add_child(sp)
+			sp.setup(a[0], a[1], a[2])
 		"fb":
 			var fb := Area3D.new()
 			fb.set_script(preload("res://scripts/fireball.gd"))
@@ -865,6 +1354,19 @@ func net_register(n: Node) -> void:
 			net_nodes.erase(id)
 		if Net.hosting and not n.puppet:
 			net_send("gone", [id]))
+
+
+## Gras weicht beim Durchlaufen zur Seite (shaders/grass.gdshader): Füße des eigenen Spielers und bis zu drei Mitspieler.
+func _grass_push() -> void:
+	var feet: Array[Vector3] = []
+	if player and is_instance_valid(player):
+		feet.append(player.global_position)
+	for r in Net.remotes.values():
+		if feet.size() < 4 and is_instance_valid(r) and r.get("hitbox") and is_instance_valid(r.hitbox):
+			feet.append(r.hitbox.global_position)
+	for i in 4:
+		var p: Vector3 = feet[i] if i < feet.size() else Vector3(0, -1000, 0)
+		RenderingServer.global_shader_parameter_set("grass_push_%d" % i, Vector4(p.x, p.y, p.z, 0.0))
 
 
 ## Alle Spieler, auf die Gegner losgehen können (eigener Spieler + Mitspieler beim Host).
@@ -921,18 +1423,20 @@ func apply_snap(foes: Array, ws: Array) -> void:
 func save_data() -> Dictionary:
 	if game_over or player == null:
 		return {}
-	var d := {"version": 1, "rules": Game.rules.duplicate(), "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "weather": weather,
-		"dig_log": dig_log, "dug": dug, "fog": fog, "game": Game.save_state(),
+	var d := {"version": 1, "rules": Game.rules.duplicate(), "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "wave_paid": wave_paid, "weather": weather,
+		"dig_log": dig_log, "dug": dug, "wear": wear, "house_paths": house_paths, "fog": fog, "game": Game.save_state(),
 		"player": {"pos": player.global_position, "rot": player.rotation.y, "hp": player.hp},
 		"merchant": has_node("Haendler"), "castles_won": castles_won, "trade_sold": trade_sold, "kills": kill_count, "camp_level": camp_level,
-		"research": Game.research, "research_active": Game.research_active, "research_left": Game.research_left,
+		"research": Game.research, "research_active": Game.research_active, "research_left": Game.research_left, "landmarks_looted": landmarks.map(func(l): return l.looted), "circle_days": landmarks.map(func(l): return l.get("claim_day", -1)), "research_paid": Game.research_paid,
 		"guests": Net.guest_saves.duplicate(true)}
 	d.mines = mines.map(func(m): return m.discovered)
 	d.mines_cleared = mines.map(func(m): return m.get("cleared", false))
 	d.dg_doors = dungeon_doors.filter(func(o): return o.opened).map(func(o): return o.idx)
 	d.dg_cleared = dungeons.map(func(o): return o.get("cleared", false))
 	d.pitch_found = pitch_spots.map(func(ps): return ps.found)
-	d.scholar = has_node("Camp/Gelehrter")
+	d.scholar = has_node("Camp/Scholar")
+	d.yield_days = yield_days
+	d.day_yield = day_yield
 	var gd := []
 	for i in castle_guns.size():
 		if not is_instance_valid(castle_guns[i]) or castle_guns[i].hp <= 0:
@@ -940,14 +1444,16 @@ func save_data() -> Dictionary:
 	d.guns_down = gd
 	var npcs := {}
 	for n in get_tree().get_nodes_in_group("inhabitants"):
+		if not "stage" in n:   # Sklavenhändler am Feuer: hat keine Aufträge
+			continue
 		npcs[n.npc_name] = {"stage": n.stage, "talked": n.talked, "hp": n.hp}
 	d.npcs = npcs
 	var sts := []
 	for s in get_children():
 		if not s.is_in_group("structures") or s.hp <= 0 or s.cells.is_empty():
 			continue
-		var e := {"id": s.id, "cell": s.cells[0], "hp": s.hp, "level": s.level}
-		e.rot = s.get_meta("axis", 0) + (2 if s.get_meta("axis", 0) >= 2 else 0) + (2 if s.get_meta("inner", 1) < 0 else 0) if s.id == "palisade" else posmod(roundi(s.rotation.y / (PI / 2)), 4)
+		var e := {"id": s.id, "cell": s.cells[0], "hp": s.hp, "level": s.level, "rp": s.get_meta("rp", 0), "by": s.get_meta("by", "")}
+		e.rot = s.get_meta("axis", 0) + (2 if s.get_meta("axis", 0) >= 2 else 0) + (2 if s.get_meta("inner", 1) < 0 else 0) if s.id == "palisade" else (s.get_meta("diag") if s.has_meta("diag") else posmod(roundi(s.rotation.y / (PI / 2)), 4))
 		if s.inv:
 			e.slots = s.inv.slots.duplicate(true)
 		if s.has_meta("water"):
@@ -956,6 +1462,11 @@ func save_data() -> Dictionary:
 			e.pitch = s.get_meta("pitch")
 		if s.get_meta("grass", false):
 			e.grass = true
+		if s.has_meta("akind"):
+			e.akind = s.get_meta("akind")
+		if s.id == "altar":   # Altar-Mana und eingelegter Stab
+			e.amana = s.altar_mana()
+			e.wands = s.altar_wands().duplicate(true)
 		sts.append(e)
 	d.structures = sts
 	var crops := []
@@ -966,15 +1477,17 @@ func save_data() -> Dictionary:
 			e.item = p.item
 			e.ripe = p.ripe
 			e.left = p.grow_left
+			e.farm = p.farm_perk
 		crops.append(e)
 	d.farmland = crops
+	d.wild_picked = wild_picked
 	var ws := []
 	for w in get_tree().get_nodes_in_group("workers"):
 		if not w.is_alive():
 			continue
 		ws.append({"name": w.worker_name, "stats": w.stats.duplicate(), "job": w.job, "area": w.area.duplicate(),
 			"gear": w.gear.duplicate(), "bag": w.bag.slots.duplicate(true), "hp": w.hp, "pos": w.global_position,
-			"idle": w.idle_spot, "hunger": w.hunger, "xp": w.xp.duplicate(), "thirst": w.thirst, "mood": w.mood, "water_q": w.water_q, "bought": w.bought})
+			"idle": w.idle_spot, "hunger": w.hunger, "xp": w.xp.duplicate(), "thirst": w.thirst, "mood": w.mood, "water_q": w.water_q, "bought": w.bought, "job_t": w.job_t, "tool_wear": w.tool_wear})
 	d.workers = ws
 	return d
 
@@ -994,37 +1507,60 @@ func _load_rest_inner(d: Dictionary) -> void:
 		var axe := Game.has_axe
 		var bps := Game.blueprints.duplicate()
 		var gold := Game.money
-		var quests := Game.quests.duplicate(true)
 		var waves := Game.waves_done
 		var mine = d.get("guests", {}).get(Net.my_name)   # schon einmal mitgespielt: eigener Stand zurück
 		Game.reset()
 		if mine is Dictionary and mine.has("game"):
 			Game.load_state(mine.game)
-			for b in bps:
-				if b not in Game.blueprints:
-					Game.blueprints.append(b)
 			d.player = mine.get("player", {})
 		else:
 			if axe:
 				Game.give_axe()
 			d.erase("player")
+		for b in bps:   # Baupläne gehören allen (auch neuen Mitspielern, deren Quest beim Host schon erledigt ist)
+			if b not in Game.blueprints and not Game.research_blueprint(b):   # ... außer erforschte: jeder forscht für sich
+				Game.blueprints.append(b)
 		Game.money = gold
-		Game.quests = quests
-		Game.waves_done = waves
+		Game.waves_done = waves   # Aufträge (Game.quests, npc_progress) bleiben pro Spieler
+		if d.get("game", {}).get("xp_unlocked", false):   # Host ist über die Einleitung hinaus: Mitspieler sammelt gleich Erfahrung wie er
+			Game.xp_unlocked = true
+		# Forschung ist gemeinsam: Stand des Hosts übernehmen (eigene frühere Forschung bleibt dazu erhalten)
+		for rid in d.get("research", {}):
+			if not Game.research.has(rid) and Game.RESEARCH.has(rid):
+				Game.research[rid] = true
+				for bp in Game.RESEARCH[rid].get("blueprint", []):
+					Game.unlock_blueprint(bp, false)
+		Game.research_active = d.get("research_active", "")
+		Game.research_left = d.get("research_left", 0.0)
+		Game.research_paid = d.get("research_paid", {}).duplicate(true)
+		net_send.call_deferred("rlist", [multiplayer.get_unique_id(), Game.research.keys()])   # eigene Forschung dem Host melden
 		Game.inventory_changed.emit()
 		Game.quest_changed.emit()
 	hour = d.get("hour", 8.0)
 	kill_count = d.get("kills", 0)
 	set_camp_level(d.get("camp_level", 1))
-	Game.research = d.get("research", {})
-	Game.research_active = d.get("research_active", "")
-	Game.research_left = d.get("research_left", 0.0)
+	if not Net.is_client() and not d.get("game", {}).has("research"):   # älterer Spielstand: Forschung stand in der Welt
+		Game.research = d.get("research", {})
+		Game.research_active = d.get("research_active", "")
+		Game.research_left = d.get("research_left", 0.0)
+		Game.research_paid = d.get("research_paid", {})
+	var lml: Array = d.get("landmarks_looted", [])
+	for i in mini(lml.size(), landmarks.size()):
+		landmarks[i].looted = lml[i]
 	if Game.research.has("scouting"):
 		_reveal_map()
 	day_count = d.get("day", 1)
+	var lcd: Array = d.get("circle_days", [])
+	for i in mini(lcd.size(), landmarks.size()):
+		landmarks[i].claim_day = lcd[i]
+		if lcd[i] == day_count:   # heute schon freigekämpft: der Kreis bleibt bis Mitternacht leer
+			for e in get_tree().get_nodes_in_group("circle_foes"):
+				if e.get_meta("circle", -1) == i:
+					e.queue_free()
 	Game.rules = Game.default_rules()
 	Game.rules.merge(d.get("rules", {}), true)   # Spielregeln der Welt (Mitspieler bekommen die des Hosts)
 	wave = d.get("wave", 0)
+	wave_paid = d.get("wave_paid", wave)   # ältere Stände: als bezahlt ansehen
 	Game.waves_done = maxi(Game.waves_done, wave)
 	weather = d.get("weather", "clear")
 	weather_k = 0.0 if weather == "clear" else 1.0
@@ -1063,27 +1599,44 @@ func _load_rest_inner(d: Dictionary) -> void:
 	for i in d.get("guns_down", []):
 		if i < castle_guns.size() and is_instance_valid(castle_guns[i]):
 			castle_guns[i].queue_free()
-	var npcs: Dictionary = d.get("npcs", {})
-	if d.get("scholar", npcs.has("Gelehrter")):
+	var npcs: Dictionary = d.get("npcs", {}).duplicate()
+	for old in Game.NPC_RENAME:   # older saves: German NPC names
+		if npcs.has(old):
+			npcs[Game.NPC_RENAME[old]] = npcs[old]
+	if d.get("scholar", npcs.has("Scholar")):
 		spawn_scholar(true)
+	yield_days = d.get("yield_days", []).duplicate(true)
+	day_yield = d.get("day_yield", {}).duplicate()
 	for n in get_tree().get_nodes_in_group("inhabitants"):
 		if npcs.has(n.npc_name):
-			n.stage = npcs[n.npc_name].stage
-			n.talked = npcs[n.npc_name].talked
+			if not Net.is_client() and not Game.npc_progress.has(n.npc_name):   # älterer Spielstand: Fortschritt aus der Welt
+				n.stage = npcs[n.npc_name].stage
+				n.talked = npcs[n.npc_name].talked
 			n.hp = npcs[n.npc_name].hp
 			if n.has_method("_update_label"):
 				n._update_label()
 	for e in d.get("structures", []):
-		if e.id == "pit_trap":   # Fallgrube gibt es nicht mehr
+		if e.id in ["pit_trap", "magic_table"]:   # Fallgrube und Magietisch gibt es nicht mehr
 			continue
-		place_structure(e.id, e.cell, e.rot)
+		if e.id in PLOTS:   # Werkstätten aus älteren Spielständen auf ihren neuen festen Platz
+			e.cell = plot_cell(e.id)
+		place_structure(e.id, e.cell, e.rot, int(e.get("rp", -1)), e.get("by", ""))   # ältere Stände: Forschung des Ladenden
 		var s = structures.get(e.cell)
 		if s == null:
 			continue
 		s.hp = e.hp
-		if s.id == "storage" and e.level > 1:
+		if e.has("akind"):
+			s.set_meta("akind", e.akind)
+		if e.has("amana"):
+			s.set_meta("amana", e.amana)
+			if e.has("wands"):
+				s.set_meta("wands", e.wands.duplicate(true))
+			else:   # ältere Stände: ein Stab im Fach
+				s.set_meta("wand", e.get("wand", ""))
+				s.set_meta("wand_wear", e.get("wand_wear", 0.0))
+		if s.id in LEVELS and e.level > 1:
 			s.level = e.level
-			s.inv.resize(STORAGE_LEVELS[s.level - 1])
+			s.inv.resize(LEVELS[s.id][s.level - 1])
 		if e.has("slots") and s.inv:
 			s.inv.slots = e.slots
 			s.inv.changed.emit()
@@ -1093,18 +1646,23 @@ func _load_rest_inner(d: Dictionary) -> void:
 			s.set_meta("pitch", e.pitch)
 		if e.get("grass", false):
 			set_block_grass(s, true)
+	wild_picked = d.get("wild_picked", []).duplicate()
+	for wp in wild_picked:
+		var wc := _find_near("crops", wp)
+		if wc and not wc.planted:
+			wc.queue_free()
 	for e in d.get("farmland", []):
 		_make_plot(e.cell)
 		if e.has("item"):
 			var h := h_at(e.cell.x, e.cell.y)
-			if plant_crop(e.item, Vector3(e.cell.x + 0.5, h, e.cell.y + 0.5)):
+			if plant_crop(e.item, Vector3(e.cell.x + 0.5, h, e.cell.y + 0.5), (Game.PERK_BITS.farming if e.farm else 0) if e.has("farm") else -1):
 				var c = planted[e.cell]
 				c.grow_left = e.left
 				if e.ripe:
 					c._regrow()
 	for e in ([] if Net.is_client() else d.get("workers", [])):   # Mitspieler: Arbeiter kommen als Abbilder vom Host
 		var w = spawn_worker(e.name, e.stats, true)
-		w.idle_spot = e.idle
+		w.idle_spot = e.idle if not _idle_blocked(e.idle) else free_idle_spot()   # alte Stände: nicht auf dem Platz des Sklavenhändlers
 		w.global_position = e.pos + Vector3.UP * 0.2
 		w.hp = e.hp
 		w.hunger = e.hunger
@@ -1114,10 +1672,12 @@ func _load_rest_inner(d: Dictionary) -> void:
 		w.bought = e.get("bought", 0)
 		w.xp = e.xp
 		w.bag.slots = e.bag
-		w.set_job(e.job, true)
+		w.set_job(e.job if e.job != "pitch" else "", true)   # Pechsammler gibt es nicht mehr: ohne Arbeit
 		if not e.area.is_empty():
 			w.set_area(e.area)
+		w.job_t = e.get("job_t", -1000.0)   # ältere Stände: Beruf frei
 		w.gear = e.gear   # erst nach dem Beruf: sonst legt set_job das Werkzeug ab
+		w.tool_wear = e.get("tool_wear", 0)
 		w._refresh_gear()
 		w._update_label()
 	var p: Dictionary = d.get("player", {})
@@ -1128,25 +1688,31 @@ func _load_rest_inner(d: Dictionary) -> void:
 		Game.player_hp = p.hp
 	_update_daylight()
 	if Net.is_client():
-		Game.announce("Mitspielen bei %s – Tag %d" % [Net.last_ip, day_count])
+		Game.announce("Playing with %s – day %d" % [Net.last_ip, day_count])
 	else:
-		Game.announce("Spielstand geladen – Tag %d" % day_count)
+		Game.announce("Save loaded – day %d" % day_count)
 
 
 func _advance_time(delta: float) -> void:
 	var before := hour
-	hour += delta * Game.rule("tempo") * ((24.0 - 8.0) / FIRST_DAY if day_count == 1 else 24.0 / DAY_LENGTH)
+	var night_fast := 2.0 if (hour >= 20.0 or hour < 6.0) else 1.0   # Nacht vergeht doppelt so schnell
+	hour += delta * Game.rule("tempo") * night_fast * ((24.0 - 8.0) / FIRST_DAY if day_count == 1 else 24.0 / DAY_LENGTH)
+	if before < 6.0 and hour >= 6.0 and (_wave_hold_remote if Net.is_client() else _wave_holds(delta)):
+		hour = 5.0 + 59.0 / 60.0   # Welle noch nicht zurückgeschlagen: die Nacht endet erst danach (5:59)
 	if hour >= 24.0:
 		hour -= 24.0
+		_circle_midnight()   # Steinkreise: Blitz, neue Wächter
 		if not game_over and Game.has_axe and not Net.is_client():
 			_start_wave()   # Punkt Mitternacht: große Welle (im Mehrspieler nur beim Host)
 	if before < 20.0 and hour >= 20.0:
-		Game.announce("Die Nacht bricht herein")
+		Game.announce("Night falls")
 	if before < 22.0 and hour >= 22.0 and not game_over and Game.has_axe:
 		_ring_bell()
 	if before < 6.0 and hour >= 6.0:
+		if not Net.is_client():
+			clear_wave_foes()   # hängengebliebene Wellengegner verschwinden bei Tagesanbruch
 		day_count += 1
-		Game.announce("Tag %d bricht an" % day_count)
+		Game.announce("Day %d dawns" % day_count)
 		if not Net.is_client():
 			_day_report()
 		if day_count >= 2 and not has_node("Haendler") and not game_over:
@@ -1158,6 +1724,7 @@ func _advance_time(delta: float) -> void:
 
 ## Was die Arbeiter seit dem letzten Morgen ins Lager gebracht haben (nur beim Host gezählt).
 var day_yield := {}
+var yield_days := []   # alle bisherigen Tage: [[Tag, {Ware: Menge}], ...] (Produktionsübersicht, Taste H)
 
 
 func count_yield(items: Dictionary) -> void:
@@ -1167,6 +1734,8 @@ func count_yield(items: Dictionary) -> void:
 
 ## Morgens: kurzer Bericht über die Ernte des Vortags (geht auch an die Mitspieler).
 func _day_report() -> void:
+	yield_days.append([day_count - 1, day_yield.duplicate()])
+	net_send("yday", [day_count - 1, day_yield.duplicate()])
 	if day_yield.is_empty():
 		return
 	var ks := day_yield.keys()
@@ -1176,7 +1745,7 @@ func _day_report() -> void:
 		parts.append("%d %s" % [day_yield[k], Game.item_name(k)])
 	if ks.size() > 6:
 		parts.append("…")
-	var text := "Bericht von Tag %d – die Arbeiter brachten: %s" % [day_count - 1, ", ".join(PackedStringArray(parts))]
+	var text := "Report of day %d – the workers brought: %s" % [day_count - 1, ", ".join(PackedStringArray(parts))]
 	day_yield.clear()
 	Game.notify(text)
 	net_send("report", [text])
@@ -1186,9 +1755,9 @@ func _day_report() -> void:
 func _plan_ruins() -> void:
 	# Ruinen: zufällige Richtungen (mit Abstand zueinander) und Entfernungen
 	ruins = [
-		{"r": rng.randf_range(75, 95), "blueprint": "torch", "loot": {"wood": 6, "stone": 4, "stick": 4}, "guards": ["skeleton", "skeleton", "rat", "rat", "orc"]},
-		{"r": rng.randf_range(105, 125), "blueprint": "spikes", "loot": {"stone": 8, "iron": 2}, "guards": ["cultist", "cultist", "orc_archer", "skeleton", "orc", "spider", "wolf"]},
-		{"r": rng.randf_range(140, 165), "blueprint": "stone_block", "loot": {"stone": 12, "iron": 4, "ring_life": 1}, "guards": ["dwarf", "cultist", "skeleton", "wraith", "dwarf", "wraith", "troll"]},
+		{"r": rng.randf_range(_sp(75), _sp(95)), "blueprint": "torch", "loot": {"wood": 6, "stone": 4, "stick": 4}, "guards": ["skeleton", "skeleton", "rat", "rat", "orc"]},
+		{"r": rng.randf_range(_sp(105), _sp(125)), "blueprint": "", "loot": {"stone": 8, "iron": 4, "gold": 40}, "guards": ["cultist", "cultist", "orc_archer", "skeleton", "orc", "spider", "wolf"]},
+		{"r": rng.randf_range(_sp(140), _sp(165)), "blueprint": "stone_block", "loot": {"stone": 12, "iron": 4, "ring_life": 1}, "guards": ["dwarf", "witch", "skeleton", "wraith", "dwarf", "wraith", "troll"]},
 	]
 	var a0 := rng.randf() * TAU
 	var order := [0, 1, 2]
@@ -1205,7 +1774,7 @@ func _plan_ruins() -> void:
 		{"blueprint": "iron_sword", "loot": {"iron": 20, "gold": 130, "stone": 40, "ring_archer": 1}, "supply": {"wood": 35, "stone": 35, "fire_arrow": 15, "cooked_meat": 6}},
 	]
 	for c in cave_loot:
-		var spot := _free_spot(100.0, 172.0, 40.0)
+		var spot := _free_spot(_sp(100.0), _sp(172.0), 40.0)
 		c.center = Vector2i(roundi(spot.x), roundi(spot.y))
 		caves.append(c)
 	# je weiter weg, desto stärker die Burg (und desto besser die Beute)
@@ -1220,7 +1789,7 @@ func _plan_ruins() -> void:
 	var rp := Vector2.ZERO
 	for tries in 60:
 		var ra := rr.randf() * TAU
-		rp = Vector2(cos(ra), sin(ra)) * rr.randf_range(198.0, 222.0)
+		rp = Vector2(cos(ra), sin(ra)) * rr.randf_range(238.0, 252.0)
 		if caves.all(func(c): return rp.distance_to(Vector2(c.center)) > 75.0) and ruins.all(func(r): return rp.distance_to(Vector2(r.center)) > 45.0):
 			break
 	caves.append({"style": "royal", "center": Vector2i(roundi(rp.x), roundi(rp.y)), "blueprint": "",
@@ -1237,7 +1806,7 @@ func _plan_ruins() -> void:
 			"guards": ["orc", "orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "orc_archer", "wolf", "wolf", "wolf", "cultist", "troll", "troll"]},
 	]
 	for c in camp_plan:
-		var spot := _free_spot(c.ring.x, c.ring.y, 34.0)
+		var spot := _free_spot(_sp(c.ring.x), _sp(c.ring.y), 34.0)
 		c.center = Vector2i(roundi(spot.x), roundi(spot.y))
 		camps.append(c)
 	# Höhlen: zwei Steinhöhlen (eine nah am Lager), weiter draußen eine Kupfer-
@@ -1247,9 +1816,9 @@ func _plan_ruins() -> void:
 		var ring: Vector2 = {"stone": Vector2(60.0, 120.0), "copper": Vector2(120.0, 150.0), "iron": Vector2(150.0, 175.0)}[ore]
 		var m := {}
 		for attempt in 60:
-			var spot := _free_spot(42.0, 55.0, 45.0) if i == 0 else _free_spot(ring.x, ring.y, 45.0)   # eine nah am Lager
+			var spot := _free_spot(52.0, 66.0, 45.0) if i == 0 else _free_spot(_sp(ring.x), _sp(ring.y), 45.0)   # eine nah am Lager
 			m = _gen_mine(Vector2i(roundi(spot.x), roundi(spot.y)))
-			if not m.is_empty() and m.cells.keys().all(func(q): return Vector2(q).length() > 17.0):
+			if not m.is_empty() and _mine_inland(m) and m.cells.keys().all(func(q): return Vector2(q).length() > 17.0):
 				break   # nicht unter dem Lager hindurch
 			m = {}
 		if m.is_empty():
@@ -1259,9 +1828,16 @@ func _plan_ruins() -> void:
 		m.name = MINE_NAMES[ore]
 		mines.append(m)
 	# Seen
-	for i in 7:
-		var spot := _free_spot(50.0, 50.0, 30.0) if i == 0 else _free_spot(85.0, 225.0, 40.0)
-		lakes.append({"center": spot, "r": rng.randf_range(9.0, 16.0) if i > 0 else 9.0, "name": "See %d" % (i + 1)})
+	for i in 11:
+		var spot := _free_spot(50.0, 50.0, 30.0) if i == 0 else _free_spot(85.0, HALF - 40.0, 40.0)
+		lakes.append({"center": spot, "r": rng.randf_range(9.0, 16.0) if i > 0 else 9.0, "name": "Lake %d" % (i + 1)})
+		lakes[-1]["frozen"] = biome(spot.x, spot.y) == BIOME_SNOW   # im Schneegebiet: zugefroren, begehbar
+	_add_snow_lakes()
+
+
+## Abstand vom Lager, weiter nach außen gerückt (aber nicht in den Randhügel).
+func _sp(r: float) -> float:
+	return minf(r * SPREAD, 250.0)   # weiter über die Karte verteilt (Küste beginnt bei ~296)
 
 
 ## Zufälliger Punkt im Ring rmin..rmax, mit Abstand zu Ruinen, Höhlen und Seen.
@@ -1273,8 +1849,651 @@ func _plan_pitch() -> void:
 	var a0 := r.randf() * TAU
 	for i in 3:
 		var a := a0 + i * TAU / 3.0 + r.randf_range(-0.4, 0.4)
-		var d := r.randf_range(150.0, 185.0)
+		var d := r.randf_range(_sp(150.0), _sp(185.0))
 		pitch_spots.append({"center": Vector2i(roundi(cos(a) * d), roundi(sin(a) * d)), "found": false, "a": a, "d": d})
+
+
+## Handelskarawane (scripts/caravan.gd): ab Tag 2 mit 1/3 je Tag (nie zwei Tage hintereinander), aus Norden oder Süden,
+## auf einem von drei festen Wegen je Welt: vom Nordrand (Schnee) durch die Wiesen zum Südrand (Wüste), mit Abstand
+## zum Lager. Unterwegs rastet sie auf einem freien Platz in der Wiese. Weg und Zeit hängen nur von Seed und Tag ab.
+const CaravanScript := preload("res://scripts/caravan.gd")
+const CARAVAN_CAMP_GAP := 50.0   # so weit bleiben die Wege vom Lager weg
+var _caravan_t := 0.0
+var _caravan_told := -1   # Tag, an dem die Karawane schon gemeldet wurde
+const CARAVAN_TELL_H := 8.0
+var _cplan := {}
+var _cplan_day := -1
+var caravan_routes: Array = []   # [{"n": Vector2, "rest": Vector2, "s": Vector2}] (beim ersten Bedarf geplant)
+
+
+## Karawanenstraßen: drei feste Wege je Welt, je einer quer (West → Ost) durch Schnee, Wiese und Wüste, mit Rastplatz.
+## Wegsuche über ein grobes Raster: steile Hänge und Höhen kosten viel (die Straße geht um Berge herum), Seen, Burgen,
+## Lager, Höhlen und Orte sind gesperrt, ebenso der Umkreis des Spielerlagers. Geplant, bevor die Bäume wachsen:
+## auf Straße und Rastplatz steht kein Baum (road_cells, siehe _near_site). Gemalt in der Bodenkarte (soil B).
+const ROAD_GRID := 4
+var road_cells := {}   # Zelle -> true
+
+
+func _road_blocked(p: Vector2) -> bool:
+	for l in lakes:
+		if p.distance_to(Vector2(l.center)) < l.r + 4.0:
+			return true
+	for c in caves:
+		if p.distance_to(Vector2(c.center)) < castle_style(c).r + 12.0:
+			return true
+	for c in camps:
+		if p.distance_to(Vector2(c.center)) < CAMP_RING + 8.0:
+			return true
+	for o in ruins + dungeons + pitch_spots:
+		if p.distance_to(Vector2(o.center)) < (30.0 if o in dungeons else 14.0):
+			return true
+	for lm in landmarks:
+		if p.distance_to(Vector2(lm.center)) < lm.get("r", 6.0) + 6.0:
+			return true
+	for m in mines:
+		if m.zone.has(Vector2i(floori(p.x), floori(p.y))):
+			return true
+	return false
+
+
+func _plan_caravan_routes() -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = world_seed + 5150
+	caravan_routes = []
+	road_cells = {}
+	var n := SIZE / ROAD_GRID
+	var ag := AStarGrid2D.new()
+	ag.region = Rect2i(0, 0, n, n)
+	ag.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	ag.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	ag.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	ag.update()
+	var cell_xz := func(i: int, j: int) -> Vector2: return Vector2(i * ROAD_GRID - HALF + ROAD_GRID / 2.0, j * ROAD_GRID - HALF + ROAD_GRID / 2.0)
+	var base := PackedFloat32Array()   # Grundkosten je Rasterpunkt (< 0: gesperrt)
+	base.resize(n * n)
+	for j in n:
+		for i in n:
+			var p: Vector2 = cell_xz.call(i, j)
+			var x := floori(p.x)
+			var z := floori(p.y)
+			if p.length() < CARAVAN_CAMP_GAP or absf(p.y) > HALF - 14 or _road_blocked(p):
+				base[i + j * n] = -1.0
+				ag.set_point_solid(Vector2i(i, j))
+				continue
+			var h := h_at(x, z)
+			var sl := 0
+			for d in [Vector2i(ROAD_GRID, 0), Vector2i(0, ROAD_GRID), Vector2i(-ROAD_GRID, 0), Vector2i(0, -ROAD_GRID)]:
+				sl = maxi(sl, absi(h_at(x + d.x, z + d.y) - h))
+			base[i + j * n] = 1.0 + sl * sl * 2.0 + maxf(0.0, h - CAMP_H - 5.0) * 0.8
+	var to_id := func(p: Vector2) -> Vector2i:
+		var id := Vector2i(clampi(floori((p.x + HALF) / ROAD_GRID), 0, n - 1), clampi(floori((p.y + HALF) / ROAD_GRID), 0, n - 1))
+		for rr in 6:   # nächster freier Punkt
+			for dj in range(-rr, rr + 1):
+				for di in range(-rr, rr + 1):
+					var q := id + Vector2i(di, dj)
+					if ag.is_in_boundsv(q) and not ag.is_point_solid(q):
+						return q
+		return id
+	var path := func(a: Vector2, b: Vector2) -> PackedVector2Array:
+		var ids: Array[Vector2i] = ag.get_id_path(to_id.call(a), to_id.call(b))
+		var out := PackedVector2Array()
+		for q in ids:
+			out.append(cell_xz.call(q.x, q.y))
+		for it in 2:   # glätten (Chaikin): sanfte Kurven statt Rasterecken
+			if out.size() < 3:
+				break
+			var sm := PackedVector2Array([out[0]])
+			for k in out.size() - 1:
+				sm.append(out[k].lerp(out[k + 1], 0.25))
+				sm.append(out[k].lerp(out[k + 1], 0.75))
+			sm.append(out[-1])
+			out = sm
+		return out
+	# Je Biom eine Straße von West nach Ost: auf der Höhe (z), wo das Biom quer über die Karte am breitesten ist,
+	# und möglichst waagerecht – Abweichen von dieser Linie und Verlassen des Bioms kosten extra.
+	for bm in [BIOME_SNOW, BIOME_MEADOW, BIOME_DESERT]:
+		var best_z := 0.0
+		var best_f := -1.0
+		var zz := -HALF + 30.0
+		while zz < HALF - 30.0:
+			var f := 0.0
+			var xx := -HALF + 20.0
+			while xx < HALF - 20.0:
+				f += 1.0 if biome(xx, zz) == bm else 0.0
+				xx += 16.0
+			if bm == BIOME_MEADOW and absf(zz) < CARAVAN_CAMP_GAP + 25.0:
+				f -= 1000.0   # Wiese: nicht mitten durchs Lager, sondern nördlich oder südlich daran vorbei
+			f += r.randf() * 2.0
+			if f > best_f:
+				best_f = f
+				best_z = zz
+			zz += 8.0
+		for j in n:
+			for i in n:
+				var bw: float = base[i + j * n]
+				if bw < 0.0:
+					continue
+				var p: Vector2 = cell_xz.call(i, j)
+				var dz := absf(p.y - best_z)
+				ag.set_point_weight_scale(Vector2i(i, j), bw + dz * dz * 0.004 + (0.0 if biome(p.x, p.y) == bm else 3.0))
+		for t in 40:
+			var rest := Vector2(r.randf_range(-70.0, 70.0), best_z + r.randf_range(-12.0, 12.0))
+			if rest.length() < CARAVAN_CAMP_GAP + 10.0 or biome(rest.x, rest.y) != bm or _road_blocked(rest) or _water_near(rest, 7.0):
+				continue
+			var ww := Vector2(-HALF + 22.0, best_z)
+			var ee := Vector2(HALF - 22.0, best_z)
+			var p1: PackedVector2Array = path.call(ww, rest)
+			var p2: PackedVector2Array = path.call(rest, ee)
+			if p1.size() < 2 or p2.size() < 2:
+				continue
+			caravan_routes.append({"n": p1[0], "rest": rest, "s": p2[-1], "p1": p1, "p2": p2, "biome": bm})
+			break
+	_plan_bridges()
+	for rt in caravan_routes:
+		for pl in [rt.p1, rt.p2]:
+			for k in pl.size() - 1:
+				var a: Vector2 = pl[k]
+				var b: Vector2 = pl[k + 1]
+				var ln := a.distance_to(b)
+				var t := 0.0
+				while t <= ln:
+					var q := a.lerp(b, t / maxf(ln, 0.001))
+					for dz in range(-2, 3):
+						for dx in range(-2, 3):
+							road_cells[Vector2i(floori(q.x) + dx, floori(q.y) + dz)] = true
+					t += 1.0
+		for dz in range(-6, 7):   # Rastplatz
+			for dx in range(-6, 7):
+				road_cells[Vector2i(floori(rt.rest.x) + dx, floori(rt.rest.y) + dz)] = true
+
+
+func _water_near(p: Vector2, r: float) -> bool:
+	for dz in range(-int(r), int(r) + 1, 2):
+		for dx in range(-int(r), int(r) + 1, 2):
+			if stream_cells.has(Vector2i(floori(p.x) + dx, floori(p.y) + dz)):
+				return true
+	return false
+
+
+## Brücken: wo eine Straße einen Bach kreuzt, eine Holzbrücke von Ufer zu Ufer. [{"a", "b": Vector2, "y": Deckhöhe}]
+var road_bridges: Array = []
+
+
+func _plan_bridges() -> void:
+	road_bridges = []
+	for rt in caravan_routes:
+		for pl in [rt.p1, rt.p2]:
+			var wet := false
+			var a := Vector2.ZERO
+			var top := -INF
+			for k in pl.size() - 1:
+				var ln: float = pl[k].distance_to(pl[k + 1])
+				var t := 0.0
+				while t < ln:
+					var q: Vector2 = pl[k].lerp(pl[k + 1], t / ln)
+					var w := false
+					for dz in [-1, 0, 1]:   # Straße ist breit: auch knapp daneben zählt
+						for dx in [-1, 0, 1]:
+							if stream_cells.has(Vector2i(floori(q.x) + dx, floori(q.y) + dz)):
+								w = true
+					if w and not wet:
+						wet = true
+						a = q
+						top = -INF
+					if w:
+						top = maxf(top, ground_y(q.x, q.y))
+						var sc := Vector2i(floori(q.x), floori(q.y))
+						if stream_cells.has(sc):
+							top = maxf(top, stream_cells[sc] - 0.15)
+					elif wet:
+						wet = false
+						var dir := (q - a).normalized()
+						var a2 := a - dir * 1.2
+						var b2 := q + dir * 1.2
+						var y := maxf(top, maxf(ground_y(a2.x, a2.y), ground_y(b2.x, b2.y))) + 0.25
+						road_bridges.append({"a": a2, "b": b2, "y": y})
+					t += 0.5
+
+
+## Deckhöhe einer Brücke an (x, z) oder -INF (für Karawane und Spieler).
+## Brückenmodell (Brücke_Neu.glb, tools/dec12_models.py): Quelle 1.9 lang, 0.6 breit, Deck 0.133 über den Rampenenden,
+## Rampen je 18 % der Länge. Es reicht 2 m über beide Ufer hinaus.
+const BRIDGE_MODEL := "res://assets/models/bridge_model.glb"
+const BRIDGE_W := 5.5        # Breite und Höhe: 0.6 * 5.5 = 3.3 m breit
+const BRIDGE_OVER := 2.0
+
+
+func bridge_y(x: float, z: float) -> float:
+	var p := Vector2(x, z)
+	if ResourceLoader.exists(BRIDGE_MODEL):
+		for br in road_bridges:
+			var d: Vector2 = (br.b - br.a).normalized()
+			var a: Vector2 = br.a - d * BRIDGE_OVER
+			var ab: Vector2 = br.b + d * BRIDGE_OVER - a
+			var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+			if p.distance_to(a + ab * t) < 1.6:
+				return br.y - 0.25 + 0.133 * BRIDGE_W * clampf(minf(t, 1.0 - t) / 0.18, 0.0, 1.0)
+		return -INF
+	for br in road_bridges:
+		var ab: Vector2 = br.b - br.a
+		var t := clampf((p - br.a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+		if p.distance_to(br.a + ab * t) < 1.7:
+			return br.y + sin(t * PI) * 0.35
+	return -INF
+
+
+func _make_bridges() -> void:
+	var wood := StandardMaterial3D.new()
+	wood.albedo_color = Color(0.5, 0.36, 0.22)
+	wood.roughness = 0.9
+	for br in road_bridges:
+		var a: Vector2 = br.a
+		var b: Vector2 = br.b
+		var ln := a.distance_to(b)
+		var node := StaticBody3D.new()
+		node.name = "Bruecke"
+		node.position = Vector3((a.x + b.x) * 0.5, br.y, (a.y + b.y) * 0.5)
+		node.rotation.y = atan2(b.x - a.x, b.y - a.y)
+		add_child(node)
+		if ResourceLoader.exists(BRIDGE_MODEL):
+			node.position.y = br.y - 0.25   # Rampenenden auf dem Ufer
+			var sc := Vector3(BRIDGE_W, BRIDGE_W, (ln + 2.0 * BRIDGE_OVER) / 1.9)
+			var inst: Node3D = load(BRIDGE_MODEL).instantiate()
+			inst.scale = sc
+			node.add_child(inst)
+			var faces := PackedVector3Array()   # Kollision aus dem Modell (Geländer inklusive), Maßstab eingerechnet
+			for mi in inst.find_children("*", "MeshInstance3D", true, false):
+				for f in mi.mesh.get_faces():
+					faces.append(f * sc)
+			var shape := ConcavePolygonShape3D.new()
+			shape.set_faces(faces)
+			var mcs := CollisionShape3D.new()
+			mcs.shape = shape
+			node.add_child(mcs)
+			far_cull(node, 200.0)
+			continue
+		var planks := ceili(ln / 0.42)
+		for k in planks:   # Bohlen quer, leicht gewölbt
+			var t := (k + 0.5) / planks
+			var m := MeshInstance3D.new()
+			var bx := BoxMesh.new()
+			bx.size = Vector3(3.0, 0.12, 0.38)
+			m.mesh = bx
+			m.material_override = wood
+			m.position = Vector3(0, sin(t * PI) * 0.35 - 0.06, (t - 0.5) * ln)
+			m.rotation.y = (_hash01(k, 7, 3) - 0.5) * 0.06
+			node.add_child(m)
+		for s in [-1.0, 1.0]:   # Geländer: Pfosten und Handlauf
+			var posts := maxi(2, ceili(ln / 1.6) + 1)
+			for k in posts:
+				var t := float(k) / (posts - 1)
+				var pm := MeshInstance3D.new()
+				var pb := BoxMesh.new()
+				pb.size = Vector3(0.14, 0.9, 0.14)
+				pm.mesh = pb
+				pm.material_override = wood
+				pm.position = Vector3(s * 1.42, sin(t * PI) * 0.35 + 0.4, (t - 0.5) * ln)
+				node.add_child(pm)
+			for k in 2:   # zwei Hälften folgen der Wölbung
+				var rm := MeshInstance3D.new()
+				var rb := BoxMesh.new()
+				rb.size = Vector3(0.09, 0.09, ln * 0.52)
+				rm.mesh = rb
+				rm.material_override = wood
+				var zc := (k - 0.5) * ln * 0.5
+				rm.position = Vector3(s * 1.42, 0.85 + 0.35 * 0.72, zc)
+				rm.rotation.x = (0.35 * 2.0 / ln) * (1.0 if k == 0 else -1.0) * 1.2
+				node.add_child(rm)
+		var cs := CollisionShape3D.new()   # begehbar: flache Kiste unter dem Deck
+		var box := BoxShape3D.new()
+		box.size = Vector3(3.0, 0.3, ln)
+		cs.shape = box
+		cs.position = Vector3(0, 0.05, 0)
+		node.add_child(cs)
+		far_cull(node, 160.0)
+
+
+## Straßen in die Bodenkarte malen (soil B, A = kein Gras): Mitte kräftig, Ränder ausgefranst.
+func _paint_roads() -> void:
+	if soil_img == null:
+		return
+	for rt in caravan_routes:
+		var pls := [rt.p1, rt.p2]
+		for pl in pls:
+			for k in pl.size() - 1:
+				var a: Vector2 = pl[k]
+				var b: Vector2 = pl[k + 1]
+				var ln := a.distance_to(b)
+				var side := (b - a).orthogonal() / maxf(ln, 0.001)
+				var t := 0.0
+				while t <= ln:
+					var q := a.lerp(b, t / maxf(ln, 0.001))
+					for o in [-1.3, -0.7, 0.0, 0.7, 1.3]:
+						var w: Vector2 = q + side * o
+						var c := Vector2i(floori(w.x), floori(w.y))
+						if c.x < -HALF or c.x >= HALF or c.y < -HALF or c.y >= HALF or water_level(c.x + 0.5, c.y + 0.5) > -INF:
+							continue
+						var v := 1.0 - absf(o) * 0.4
+						var px := soil_img.get_pixel(c.x + HALF, c.y + HALF)
+						if px.b < v:
+							px.b = v
+							px.a = maxf(px.a, v)
+							soil_img.set_pixel(c.x + HALF, c.y + HALF, px)
+					t += 0.5
+		for dz in range(-5, 6):   # Rastplatz: runder, festgefahrener Platz
+			for dx in range(-5, 6):
+				var d := Vector2(dx, dz).length()
+				if d > 5.0:
+					continue
+				var c := Vector2i(floori(rt.rest.x) + dx, floori(rt.rest.y) + dz)
+				var px := soil_img.get_pixel(c.x + HALF, c.y + HALF)
+				px.b = maxf(px.b, clampf((5.0 - d) / 2.0, 0.0, 0.9))
+				px.a = maxf(px.a, px.b)
+				soil_img.set_pixel(c.x + HALF, c.y + HALF, px)
+	soil_tex.update(soil_img)
+	_road_details()
+
+
+## Straßen-Details: zwei dunkle Fahrspuren, ab und zu ein Stein am Rand; am Rastplatz Feuerstelle und Kisten.
+## Fester Zufall aus der Lage (_hash01), verbraucht keine Welt-Zufallszahlen.
+func _road_details() -> void:
+	var ruts := []
+	var stones := []
+	for rt in caravan_routes:
+		for pl in [rt.p1, rt.p2]:
+			for k in pl.size() - 1:
+				var a: Vector2 = pl[k]
+				var b: Vector2 = pl[k + 1]
+				var ln := a.distance_to(b)
+				if ln < 0.01:
+					continue
+				var dir := (b - a) / ln
+				var side := dir.orthogonal()
+				var yaw := atan2(dir.x, dir.y)
+				var t := 0.0
+				while t < ln:
+					var q := a + dir * t
+					t += 1.0
+					if q.distance_to(rt.rest) < 5.5 or water_level(q.x, q.y) > -INF:
+						continue
+					for s in [-0.82, 0.82]:   # Spurweite des Planwagens (Räder bei ±0,82 m)
+						var w: Vector2 = q + side * s
+						ruts.append(Transform3D(Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(0.24, 1.0, 1.15)),   # schmal quer, lang längs zum Weg
+						 Vector3(w.x, ground_y(w.x, w.y) + 0.05, w.y)))
+					var hv := _hash01(floori(q.x * 3.0), 71, floori(q.y * 3.0))
+					if hv < 0.28:
+						var sgn := -1.0 if hv < 0.14 else 1.0
+						var w2: Vector2 = q + side * sgn * (1.9 + hv)
+						var sc := 0.6 + hv * 2.0
+						stones.append(Transform3D(Basis(Vector3.UP, hv * 40.0).scaled(Vector3(sc * 1.3, sc * 0.7, sc)), Vector3(w2.x, ground_y(w2.x, w2.y) + 0.04, w2.y)))
+		_rest_place(rt)
+	var rm := StandardMaterial3D.new()
+	rm.albedo_color = Color(0.3, 0.21, 0.12)   # deckend: halbtransparent verschwanden die Spuren im Boden
+	rm.roughness = 1.0
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(1, 1)
+	pm.material = rm
+	var sm := SphereMesh.new()
+	sm.radius = 0.16
+	sm.height = 0.24
+	sm.radial_segments = 6
+	sm.rings = 3
+	var stm := StandardMaterial3D.new()
+	stm.albedo_color = Color(0.55, 0.53, 0.5)
+	stm.roughness = 1.0
+	sm.material = stm
+	for pair in [[pm, ruts], [sm, stones]]:
+		var list: Array = pair[1]
+		var chunks := {}   # in 40-m-Feldern, damit Ferne ausgeblendet wird
+		for xf in list:
+			var key := Vector2i(floori(xf.origin.x / 40.0), floori(xf.origin.z / 40.0))
+			if not chunks.has(key):
+				chunks[key] = []
+			chunks[key].append(xf)
+		for key in chunks:
+			var org := Vector3(key.x * 40.0 + 20.0, 0.0, key.y * 40.0 + 20.0)   # Knoten in die Feldmitte: Sichtweite zählt ab dort
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = pair[0]
+			mm.instance_count = chunks[key].size()
+			for i in chunks[key].size():
+				var lx: Transform3D = chunks[key][i].translated(-org)
+				if pair[1] == ruts:   # Spurrillen erst, wenn die Karawane drüberfährt (siehe _ruts_tick)
+					var cell := Vector2i(floori(chunks[key][i].origin.x / 3.0), floori(chunks[key][i].origin.z / 3.0))
+					if not _rut_grid.has(cell):
+						_rut_grid[cell] = []
+					_rut_grid[cell].append(_ruts.size())
+					_ruts.append([mm, i, lx, chunks[key][i].origin])
+					lx = Transform3D(Basis.from_scale(Vector3.ZERO), lx.origin)
+				mm.set_instance_transform(i, lx)
+			var mmi := MultiMeshInstance3D.new()
+			mmi.position = org
+			mmi.multimesh = mm
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mmi.visibility_range_end = 90.0
+			add_child(mmi)
+
+
+var _ruts := []         # je Spur: [MultiMesh, Index, Transform, Weltpunkt]
+var _rut_grid := {}     # 3-m-Feld -> Spurnummern
+var _rut_until := {}    # sichtbare Spur -> Spieltag (mit Bruchteil), bis zu dem sie bleibt
+var _ruts_t := 0.0
+
+
+## Spurrillen erscheinen, wo die Karawane fährt, und verschwinden einen Spieltag später wieder.
+func _ruts_tick(delta: float) -> void:
+	_ruts_t -= delta
+	if _ruts_t > 0.0 or _ruts.is_empty():
+		return
+	_ruts_t = 0.25
+	var now := day_count + hour / 24.0
+	var car = get_node_or_null("Caravan")
+	if car:
+		var cp: Vector3 = car.global_position
+		var c0 := Vector2i(floori(cp.x / 3.0), floori(cp.z / 3.0))
+		for dz in range(-1, 2):
+			for dx in range(-1, 2):
+				for ri: int in _rut_grid.get(c0 + Vector2i(dx, dz), []):
+					var r: Array = _ruts[ri]
+					if Vector2(r[3].x - cp.x, r[3].z - cp.z).length() < 2.6:
+						if not _rut_until.has(ri):
+							r[0].set_instance_transform(r[1], r[2])
+						_rut_until[ri] = now + 1.0
+	for ri in _rut_until.keys():
+		if now >= _rut_until[ri]:
+			_rut_until.erase(ri)
+			var r: Array = _ruts[ri]
+			r[0].set_instance_transform(r[1], Transform3D(Basis.from_scale(Vector3.ZERO), r[2].origin))
+
+
+## Rastplatz: Feuerstelle (Steinring, Holzscheite, Glut) an der einen Seite, Kisten an der anderen.
+func _rest_place(rt: Dictionary) -> void:
+	var pl: PackedVector2Array = rt.p1
+	var dir := (pl[-1] - pl[maxi(pl.size() - 4, 0)]).normalized()
+	var side := dir.orthogonal()
+	var node := Node3D.new()
+	node.name = "Rest Stop"
+	add_child(node)
+	var f: Vector2 = rt.rest + side * 5.0
+	var fy := ground_y(f.x, f.y)
+	for k in 9:
+		var a := TAU * k / 9.0
+		var s := _part_box(Vector3(0.28, 0.2, 0.24), Color(0.5, 0.48, 0.45).darkened(0.15 * _hash01(k, 3, 7)), Vector3(f.x + cos(a) * 0.62, fy + 0.1, f.y + sin(a) * 0.62))
+		s.rotation.y = -a
+		node.add_child(s)
+	for k in 3:
+		var lg := _part_cyl(0.07, 0.07, 0.8, Color(0.3, 0.2, 0.11), Vector3(f.x, fy + 0.12, f.y))
+		lg.rotation = Vector3(PI / 2 - 0.25, TAU * k / 3.0, 0)
+		node.add_child(lg)
+	var ember := MeshInstance3D.new()   # Glut
+	var es := SphereMesh.new()
+	es.radius = 0.22
+	es.height = 0.18
+	ember.mesh = es
+	var em := StandardMaterial3D.new()
+	em.albedo_color = Color(0.2, 0.05, 0.02)
+	em.emission_enabled = true
+	em.emission = Color(1.0, 0.35, 0.08)
+	em.emission_energy_multiplier = 1.6
+	ember.material_override = em
+	ember.position = Vector3(f.x, fy + 0.05, f.y)
+	node.add_child(ember)
+	var lt := OmniLight3D.new()
+	lt.light_color = Color(1.0, 0.5, 0.2)
+	lt.light_energy = 0.6
+	lt.omni_range = 3.5
+	lt.distance_fade_enabled = true
+	lt.distance_fade_begin = 30.0
+	lt.distance_fade_length = 10.0
+	lt.position = Vector3(f.x, fy + 0.5, f.y)
+	node.add_child(lt)
+	var c: Vector2 = rt.rest - side * 5.2
+	var cy := ground_y(c.x, c.y)
+	var wood := Color(0.5, 0.36, 0.2)
+	var crates := [[Vector3(0, 0.3, 0), 0.6, 0.2], [Vector3(0.7, 0.25, 0.25), 0.5, -0.3], [Vector3(0.2, 0.85, 0.05), 0.5, 0.5]]
+	for cr in crates:
+		var o: Vector3 = cr[0]
+		var w: Vector2 = c + dir * o.x + side * o.z
+		var b := _part_box(Vector3.ONE * cr[1], wood.darkened(0.1 * cr[1]), Vector3(w.x, cy + o.y, w.y))
+		b.rotation.y = cr[2] + atan2(dir.x, dir.y)
+		node.add_child(b)
+	far_cull(node, 110.0)
+
+
+## Kommt an diesem Tag eine Karawane? Tag 1 nie, sonst mit 1/3, aber nie zwei Tage hintereinander.
+## Fester Zufall aus Seed und Tag (alle Mitspieler sehen dasselbe).
+func _caravan_roll(day: int) -> float:
+	var r := RandomNumberGenerator.new()
+	r.seed = world_seed + day * 977
+	return r.randf()
+
+
+var _caravan_days: Array[bool] = [false, false]   # Tag -> kommt eine (Tag 0 und 1 nie); wächst nur einmal je Tag
+
+
+func caravan_comes(day: int) -> bool:
+	if day < 0:
+		return false
+	while _caravan_days.size() <= day:   # jeder Tag hängt nur vom Vortag ab: einmal ausrechnen, dann nachschlagen
+		var d := _caravan_days.size()
+		_caravan_days.append(not _caravan_days[d - 1] and _caravan_roll(d) < 1.0 / 3.0)
+	return _caravan_days[day]
+
+
+func caravan_plan(day: int) -> Dictionary:
+	if caravan_routes.is_empty() or not caravan_comes(day):
+		return {}
+	var r := RandomNumberGenerator.new()
+	r.seed = world_seed + day * 977 + 1
+	var ri := r.randi() % caravan_routes.size()   # eine der drei Straßen
+	var rt: Dictionary = caravan_routes[ri]
+	var west := r.randf() < 0.5
+	var bm: int = rt.get("biome", BIOME_MEADOW)   # Schneeweg: Nordkarawane, Wüstenweg: Wüstenkarawane, Wiese: beide
+	var north := bm == BIOME_SNOW or (bm == BIOME_MEADOW and r.randf() < 0.5)
+	var p1: PackedVector2Array = rt.p1
+	var p2: PackedVector2Array = rt.p2
+	if not west:   # von Osten: derselbe Weg rückwärts
+		p1 = rt.p2.duplicate()
+		p1.reverse()
+		p2 = rt.p1.duplicate()
+		p2.reverse()
+	var road := "snow" if bm == BIOME_SNOW else ("desert" if bm == BIOME_DESERT else "meadow")   # Ware hängt an der Strecke
+	return {"kind": "north" if north else "south", "p1": p1, "p2": p2, "rest": rt.rest, "route": ri, "road": road}
+
+
+## "62 m westlich vom Lager" (für Ansagen).
+func dir_text(p: Vector2) -> String:
+	var dirs := ["east", "southeast", "south", "southwest", "west", "northwest", "north", "northeast"]
+	return "%d m %s of the camp" % [roundi(p.length()), dirs[posmod(roundi(p.angle() / (TAU / 8.0)), 8)]]
+
+
+func _caravan_tick(delta: float) -> void:
+	_caravan_t -= delta
+	if _caravan_t > 0.0 or player == null:
+		return
+	_caravan_t = 1.0
+	if _cplan_day != day_count:
+		_cplan_day = day_count
+		_cplan = caravan_plan(day_count)
+	var plan := _cplan
+	var cur := get_node_or_null("Caravan")
+	var late: float = cur.held if cur else 0.0   # hat für den Spieler angehalten: kommt entsprechend später ans Ende
+	var want: bool = not plan.is_empty() and hour >= CaravanScript.T_START and hour < CaravanScript.T_END + late
+	if cur and (not want or cur.plan.kind != plan.get("kind", "")):
+		cur.queue_free()
+		cur = null
+	if want and cur == null:
+		var c := StaticBody3D.new()
+		c.name = "Caravan"
+		c.set_script(CaravanScript)
+		c.setup(plan)
+		add_child(c)
+	# Meldung um 8 Uhr morgens (einmal je Tag), solange sie noch nicht rastet
+	if cur == null:
+		cur = get_node_or_null("Caravan")
+	if cur and not cur.is_queued_for_deletion() and _caravan_told != day_count and hour >= CARAVAN_TELL_H and hour < CaravanScript.T_ARRIVE:
+		_caravan_told = day_count
+		Game.announce("A caravan has been sighted!")
+		Game.notify("The %s approaches %s – at noon it rests %s." % [cur.title, CaravanScript.KINDS[plan.kind].from, dir_text(plan.rest)])
+
+
+## Steht man auf einem zugefrorenen See?
+func on_ice(p: Vector3) -> bool:
+	for l in lakes:
+		if l.get("frozen", false) and lake_d(l, p.x, p.z) < l.r - 0.6:
+			return true
+	return false
+
+
+## Silberhöhle: nur im Norden (Schneegebiet). Eigener Zufall und nach allem anderen geplant: der übrige Weltaufbau bleibt gleich.
+func _add_silver_mine() -> void:
+	var keep := rng
+	rng = RandomNumberGenerator.new()
+	rng.seed = world_seed + 8088
+	for t in 300:
+		var p := Vector2(rng.randf_range(-HALF + 45, HALF - 45), rng.randf_range(-HALF + 40, SNOW_LINE - 25.0))
+		if biome_amount(p.x, p.y, BIOME_SNOW) < 0.85:
+			continue
+		var ok := true
+		for o in ruins + caves + camps + lakes + mines + pitch_spots + dungeons:
+			var oc: Vector2 = Vector2(o.start) if o in mines else Vector2(o.center)
+			if oc.distance_to(p) < (75.0 if o in dungeons or o in caves else 50.0):
+				ok = false
+				break
+		if not ok:
+			continue
+		var m := _gen_mine(Vector2i(roundi(p.x), roundi(p.y)))
+		if m.is_empty() or not _mine_inland(m):
+			continue
+		m.discovered = false
+		m.ore = "silver"
+		m.name = MINE_NAMES.silver
+		mines.append(m)
+		break
+	rng = keep
+
+
+## Im Schneegebiet liegen immer zwei zugefrorene Seen (eigener Zufall: der übrige Weltaufbau bleibt gleich).
+func _add_snow_lakes() -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = world_seed + 6060
+	var have := lakes.filter(func(l): return l.frozen).size()
+	for t in 400:
+		if have >= 2:
+			return
+		var p := Vector2(r.randf_range(-HALF + 30, HALF - 30), r.randf_range(-HALF + 25, -150.0))
+		if biome_amount(p.x, p.y, BIOME_SNOW) < 0.9:
+			continue
+		var ok := true
+		for o in ruins + caves + camps + lakes + mines:
+			var extra := 16.0 if o in mines else (14.0 if o in caves else (6.0 if o in camps else 0.0))
+			if o.has("center") and Vector2(o.center).distance_to(p) < 40.0 + extra:
+				ok = false
+				break
+		if not ok:
+			continue
+		lakes.append({"center": p, "r": r.randf_range(9.0, 14.0), "name": "Ice Lake %d" % (have + 1), "frozen": true})
+		have += 1
 
 
 func _free_spot(rmin: float, rmax: float, gap: float) -> Vector2:
@@ -1287,7 +2506,7 @@ func _free_spot(rmin: float, rmax: float, gap: float) -> Vector2:
 		var ok := true
 		for o in ruins + caves + camps + lakes + mines:
 			var extra := 16.0 if o in mines else (14.0 if o in caves else (6.0 if o in camps else 0.0))
-			if o.has("center") and Vector2(o.center).distance_to(p) < gap + extra:
+			if o.has("center") and Vector2(o.center).distance_to(p) < gap * 1.3 + extra:   # mehr Abstand: Orte verteilen sich
 				ok = false
 				break
 		if ok:
@@ -1296,9 +2515,28 @@ func _free_spot(rmin: float, rmax: float, gap: float) -> Vector2:
 
 
 ## Wasserspiegel an dieser Stelle (oder -INF, wenn kein See).
+## Seen sind nicht kreisrund: der Abstand zur Mitte wird je Richtung gestaucht/gedehnt (Ufer buchtig).
+## Alle Prüfungen "lake_d < l.r + x" folgen so derselben Uferlinie (Gelände, Wasserfläche, Wasserstand).
+const LAKE_WOB := 1.3   # so weit kann das Ufer höchstens über l.r hinausreichen
+static func lake_d(l: Dictionary, x: float, z: float) -> float:
+	var dx: float = x - l.center.x
+	var dz: float = z - l.center.y
+	var raw := sqrt(dx * dx + dz * dz)
+	if raw < 0.01:
+		return raw
+	var a := atan2(dz, dx)
+	var ph := fmod(float(l.center.x) * 7.31 + float(l.center.y) * 13.7, TAU)   # je See eigene Form
+	return raw / (1.0 + 0.13 * sin(2.0 * a + ph) + 0.08 * sin(3.0 * a + ph * 1.7) + 0.05 * sin(5.0 * a + ph * 2.3))
+
+
 func water_level(x: float, z: float) -> float:
+	var sc := Vector2i(floori(x), floori(z))
+	if coast_d(x, z) > HALF - SEA_BAND and h_at(sc.x, sc.y) < SEA_Y:
+		return SEA_Y   # Meer
+	if stream_cells.has(sc):
+		return stream_cells[sc] - 0.15
 	for l in lakes:
-		if Vector2(x - l.center.x, z - l.center.y).length() < l.r:
+		if lake_d(l, x, z) < l.r and not l.get("frozen", false):
 			return l.h - 0.15
 	return -INF
 
@@ -1363,6 +2601,7 @@ func _make_heights() -> void:
 	ripple_noise.fractal_octaves = 1
 	for r in ruins + caves + camps:
 		r.h = roundi(_noise_h(noise, r.center.x, r.center.y))
+	_lower_mines(noise)
 	for m in mines:
 		m.h0 = maxi(CAMP_H, roundi(_noise_h(noise, m.start.x, m.start.y)))
 	for l in lakes:
@@ -1374,52 +2613,117 @@ func _make_heights() -> void:
 		for x in range(-HALF, HALF):
 			var h := _noise_h(noise, x, z)
 			var d := Vector2(x + 0.5, z + 0.5).length()
+			# Ebene Flächen gehen mit höchstens ~0,9 Blöcken pro Feld ins Gelände über (statt fester Übergangsbreite):
+			# so entstehen auch bei großem Höhenunterschied keine Steilwände
 			if d < CAMP_FLAT:
 				h = CAMP_H
-			elif d < CAMP_FLAT + 8:
-				h = lerpf(CAMP_H, h, (d - CAMP_FLAT) / 8.0)
+			else:
+				h = _slope_to(h, CAMP_H, d - CAMP_FLAT)
 			for r in ruins:   # Ruinen stehen auf ebenem Grund
 				var rd := Vector2(x + 0.5 - r.center.x, z + 0.5 - r.center.y).length()
-				if rd < 7:
+				if rd < RUIN_FLAT:   # ebener Grund bis zur äußeren Mauer
 					h = r.h
-				elif rd < 11:
-					h = lerpf(r.h, h, (rd - 7) / 4.0)
+				else:
+					h = _slope_to(h, r.h, rd - RUIN_FLAT)
 			for r in caves:   # Burgen: große ebene Fläche (quadratisch), drumherum ein Bergfuß
 				var half: float = castle_style(r).r + 5.0
-				var qx := absf(x + 0.5 - r.center.x) - half
-				var qz := absf(z + 0.5 - r.center.y) - half
-				if qx < 0.0 and qz < 0.0:
+				const KR := 5.0   # Eckenrundung der Fläche: die Mauern bleiben innen, außen kein Quadrat
+				var qx := absf(x + 0.5 - r.center.x) - half + KR
+				var qz := absf(z + 0.5 - r.center.y) - half + KR
+				var rd := Vector2(maxf(qx, 0.0), maxf(qz, 0.0)).length() + minf(maxf(qx, qz), 0.0) - KR
+				if rd < 0.0:
 					h = r.h
 				else:
 					# sanfter, runder Bergfuß (Abstand zur Fläche mit runden Ecken), etwas unregelmäßig
-					var rd := Vector2(maxf(qx, 0.0), maxf(qz, 0.0)).length()
 					var out := rd * (0.8 + 0.2 * ripple_noise.get_noise_2d(x * 0.5, z * 0.5))   # höchstens ~1 Block pro Feld: begehbar
 					if h < r.h - out:
 						h = r.h - out
 					elif h > r.h + out:
 						h = r.h + out
 			for r in camps:   # Feindlager: ebene Fläche
-				var rd := maxf(absf(x + 0.5 - r.center.x - 0.5), absf(z + 0.5 - r.center.y - 0.5))
+				# Abstand zum abgerundeten Quadrat (Ecken Radius 3), Rand leicht gewellt
+				var qx := absf(x + 0.5 - r.center.x - 0.5) - CAMP_RING + 1.0
+				var qz := absf(z + 0.5 - r.center.y - 0.5) - CAMP_RING + 1.0
+				var rd := CAMP_RING - 1.0 + Vector2(maxf(qx, 0.0), maxf(qz, 0.0)).length() + minf(maxf(qx, qz), 0.0)
+				rd += ripple_noise.get_noise_2d(x * 0.4, z * 0.4) * 1.2
 				if rd < CAMP_RING + 2:
 					h = r.h
-				elif rd < CAMP_RING + 6:
-					h = lerpf(r.h, h, (rd - CAMP_RING - 2) / 4.0)
+				else:
+					h = _slope_to(h, r.h, rd - CAMP_RING - 2)
 			for l in lakes:   # Mulde mit flachem Ufer
-				var ld := Vector2(x + 0.5 - l.center.x, z + 0.5 - l.center.y).length()
+				var ld := lake_d(l, x + 0.5, z + 0.5)
 				if ld < l.r:
 					h = l.h - (2 if ld < l.r * 0.55 else 1)
 				elif ld < l.r + 3:
 					h = l.h
-				elif ld < l.r + 14:
-					h = lerpf(l.h, h, (ld - l.r - 3) / 11.0)
+				else:
+					h = _slope_to(h, l.h, ld - l.r - 3)
 			for m in mines:
 				h = _mine_height(m, x, z, h)
 			h = _dungeon_height(x, z, h)
-			var edge := maxf(absf(x + 0.5), absf(z + 0.5))
-			if edge > HALF - 8:
-				h += (edge - (HALF - 8)) * 1.6   # Hügelrand als Weltgrenze
-			var lowest := -99 if not mine_at(x, z).is_empty() else 1   # nur Höhlen dürfen tiefer liegen
+			var edge := coast_d(x + 0.5, z + 0.5)
+			var lowest := -99 if not mine_at(x, z).is_empty() else 1   # nur Höhlen (und der Meeresgrund) dürfen tiefer liegen
+			if edge > HALF - 40 and mine_at(x, z).is_empty():   # Küste: flacher Strand, der sanft ins Meer läuft
+				var beach := maxf(SEA_FLOOR, SEA_Y + 1.2 - (edge - (HALF - 22)) * 0.3)
+				var t := smoothstep(HALF - 40.0, HALF - 22.0, edge)   # höheres Land senkt sich vorher zum Strand ab
+				h = lerpf(h, minf(h, beach), t)
+				if edge > HALF - SEA_BAND:
+					lowest = roundi(SEA_FLOOR)
 			heights[(x + HALF) + (z + HALF) * SIZE] = maxi(lowest, roundi(h))
+
+
+## Höhlen nur im Flachland (höchstens MINE_MAX_DH über dem Lagerfeuer): am Berg schnitt der Eingang
+## hohe senkrechte Wände ins Gelände. Zu hohe Höhlen ziehen in derselben Entfernung an eine flache Stelle um.
+## Eigener Zufall, damit der übrige Weltaufbau gleich bleibt.
+const MINE_MAX_DH := 2.0
+func _lower_mines(noise: FastNoiseLite) -> void:
+	var too_high := func(m: Dictionary) -> bool:
+		for q in [m.start] + m.zone.keys():
+			if _noise_h(noise, q.x, q.y) > CAMP_H + MINE_MAX_DH:
+				return true
+		return false
+	var keep := rng
+	rng = RandomNumberGenerator.new()
+	rng.seed = world_seed + 5151
+	for i in mines.size():
+		var m: Dictionary = mines[i]
+		if not too_high.call(m):
+			continue
+		var r := Vector2(m.start).length()
+		for t in 400:
+			var a := rng.randf() * TAU
+			var p := Vector2(cos(a), sin(a)) * (r + rng.randf_range(-12.0, 12.0) + t * 0.05)
+			if coast_d(p.x, p.y) > HALF - 30 or _noise_h(noise, p.x, p.y) > CAMP_H + MINE_MAX_DH:
+				continue
+			if m.ore == "silver" and biome_amount(p.x, p.y, BIOME_SNOW) < 0.85:
+				continue
+			var ok := true
+			for o in ruins + caves + camps + lakes + mines + pitch_spots + dungeons:
+				if o == m:
+					continue
+				var oc: Vector2 = Vector2(o.start) if o in mines else Vector2(o.center)
+				if oc.distance_to(p) < (75.0 if o in dungeons or o in caves else 45.0):
+					ok = false
+					break
+			if not ok:
+				continue
+			var n := _gen_mine(Vector2i(roundi(p.x), roundi(p.y)))
+			if n.is_empty() or too_high.call(n) or not _mine_inland(n) or not n.cells.keys().all(func(q): return Vector2(q).length() > 17.0):
+				continue
+			for k in ["discovered", "ore", "name"]:
+				n[k] = m[k]
+			mines[i] = n
+			break
+	rng = keep
+
+
+## Gelände h im Abstand dist von einer ebenen Fläche auf Höhe flat: nah dran weich angeglichen,
+## und nie steiler als ~0,9 Blöcke pro Feld (reicht so weit hinaus, wie der Höhenunterschied verlangt).
+func _slope_to(h: float, flat: float, dist: float) -> float:
+	if dist < 6.0:
+		h = lerpf(flat, h, smoothstep(0.0, 6.0, dist))
+	var out := dist * 0.9 + 0.5
+	return clampf(h, flat - out, flat + out)
 
 
 ## Gang planen: Schritt für Schritt vorwärts und eine Stufe tiefer, alle 2-4 Schritte
@@ -1474,7 +2778,8 @@ func _gen_mine(c: Vector2i) -> Dictionary:
 		var u := th / th_max
 		var r := SPIRAL_R0 - (SPIRAL_R0 - SPIRAL_R1) * u + 0.25 * sin(th * 2.3 + ph)
 		pc = Vector2(c) + Vector2(0.5, 0.5) + Vector2(cos(a0 + spin * th), sin(a0 + spin * th)) * r
-		yc = 0.8 - MINE_DEPTH * u + 0.4 * sin(th * 3.1 + ph)
+		# am Eingang steiler hinab (sonst läge der Gang lange offen wie eine Schlucht), danach gleichmäßig
+		yc = (TUBE_R + 0.05) - (MINE_DEPTH - MINE_DROP) * u - MINE_DROP * smoothstep(0.0, MINE_DROP_U, u)   # Boden beginnt genau auf Wiesenhöhe (vorher 0.8: eine Stufe tiefer); ohne Wellen im Boden: ohne Springen begehbar
 		touch.call(pc, yc)
 		th += 0.2 / r
 	# Verbindung geradeaus in die Halle
@@ -1513,8 +2818,27 @@ func _gen_mine(c: Vector2i) -> Dictionary:
 				if dist < zone.get(r2, 99):
 					zone[r2] = dist
 	var mid := Vector2(lo + hi) / 2.0
+	# kleiner Hügel über dem Gangbeginn: deckt den Gang zu, bis er tief genug liegt; vor dem Eingang
+	# flach, damit die Höhle seitlich aus dem Hang kommt statt aus einer langen offenen Rinne
+	var hill := {}
+	var mouth := Vector2(path[0]) + Vector2(0.5, 0.5)
+	var fwd := (Vector2(path[mini(4, path.size() - 1)]) - Vector2(path[0])).normalized()
+	for j in range(2, mini(path.size(), 60)):
+		var need: float = cells[path[j]].y + 1.6   # über der Decke noch so viel Erde
+		if need <= 0.0:
+			continue
+		var pj := Vector2(path[j]) + Vector2(0.5, 0.5)
+		var rr := ceili(MINE_HILL_R)
+		for dz in range(-rr, rr + 1):
+			for dx in range(-rr, rr + 1):
+				var q: Vector2i = path[j] + Vector2i(dx, dz)
+				var qc := Vector2(q) + Vector2(0.5, 0.5)
+				var f := need * (1.0 - smoothstep(1.2, MINE_HILL_R, qc.distance_to(pj)))
+				f *= smoothstep(-0.5, 2.2, (qc - mouth).dot(fwd))
+				if f > hill.get(q, 0.0):
+					hill[q] = f
 	return {"start": path[0], "dir": dir, "path": path, "cells": cells, "index": index, "zone": zone,
-		"hall": hall, "center": mid, "lo": lo - Vector2i(8, 8), "hi": hi + Vector2i(8, 8)}
+		"hall": hall, "center": mid, "lo": lo - Vector2i(8, 8), "hi": hi + Vector2i(8, 8), "hill": hill}
 
 
 ## Höhle, deren Gang/Halle diese Zelle enthält (oder {}).
@@ -1524,6 +2848,56 @@ func mine_at(x: int, z: int) -> Dictionary:
 		if m.cells.has(q):
 			return m
 	return {}
+
+
+## Gangzellen mit Decke (darüber liegt Erde/Wiese) und die Höhe der Wiese darauf je Ecke (lid_top).
+## Wird beim ersten Bedarf berechnet (braucht das fertige Gelände ringsum).
+func _mine_lid(m: Dictionary) -> Dictionary:
+	if m.has("lid"):
+		return m.lid
+	var lid := {}
+	var hill: Dictionary = m.get("hill", {})
+	for q: Vector2i in m.cells:
+		if m.cells[q].y < roundi(hill.get(q, 0.0)):
+			lid[q] = true
+	var top := {}
+	for q: Vector2i in lid:
+		for k in 4:
+			var pt: Vector2i = q + _CORNERS[k]
+			if top.has(pt):
+				continue
+			# grenzt weiches Gelände an die Ecke: genau dessen Eckhöhe (keine Ritzen); sonst Mittel der Wiesenhöhen
+			var soft := NAN
+			var sum := 0.0
+			var n := 0
+			for kk in 4:
+				var cell: Vector2i = pt - _CORNERS[kk]
+				if not m.cells.has(cell) and not _hard_cell(cell.x, cell.y):
+					soft = cell_corners(cell.x, cell.y)[kk]
+					break
+				if lid.has(cell):
+					sum += m.h0 + roundi(hill.get(cell, 0.0))
+					n += 1
+			top[pt] = soft if not is_nan(soft) else sum / maxi(n, 1)
+	m.lid = lid
+	m.lid_top = top
+	return lid
+
+
+## Sichtbare Oberfläche: über Höhlengängen die Wiese auf der Decke, sonst das Gelände.
+func top_y(px: float, pz: float) -> float:
+	var x := floori(px)
+	var z := floori(pz)
+	for m in mines:
+		if m.cells.has(Vector2i(x, z)) and _mine_lid(m).has(Vector2i(x, z)):
+			var t: Dictionary = m.lid_top
+			var cn := [t[Vector2i(x, z)], t[Vector2i(x + 1, z)], t[Vector2i(x + 1, z + 1)], t[Vector2i(x, z + 1)]]
+			var fx := px - x
+			var fz := pz - z
+			if fx >= fz:
+				return cn[0] + (cn[1] - cn[0]) * fx + (cn[2] - cn[1]) * fz
+			return cn[0] + (cn[2] - cn[3]) * fx + (cn[3] - cn[0]) * fz
+	return ground_y(px, pz)
 
 
 ## Gelände um die Höhle: eben auf Eingangshöhe, Gang und Halle ausgehoben.
@@ -1536,9 +2910,9 @@ func _mine_height(m: Dictionary, x: int, z: int, h: float) -> float:
 	if not m.zone.has(q):
 		return h
 	var d: int = m.zone[q]
-	if d <= 2:
-		return m.h0
-	return lerpf(m.h0, h, (d - 2) / 6.0)
+	var out: float = m.h0 if d <= 2 else lerpf(m.h0, h, (d - 2) / 6.0)
+	var hl: Dictionary = m.get("hill", {})
+	return maxf(out, m.h0 + hl[q]) if hl.has(q) else out   # ohne Hügel fällt der Rand weich ab (sonst Steilwand)
 
 
 ## Höhle, in deren Gang/Halle der Punkt unten steht (oder {}).
@@ -1593,6 +2967,7 @@ const WALK_TOP := ["rampart", "stone_wall", "stone_block", "wood_block", "dirt_b
 const NAV_PASS := ["gate", "spikes", "torch", "pit_trap", "ladder", "storage", "ammo_box", "pitch_bucket"]
 var nav_cache := {}    # Vector2i -> Standhöhe (oder NAV_BLOCK)
 var nav_obst := {}     # Vector2i -> true (Bäume, Felsen, Leute)
+var nav_pitch := {}    # Vector2i -> true: Pech (Gegner laufen lieber außen herum)
 var nav_people := {}   # Vector2i -> true: nur Leute (für Gegner kein Hindernis, sie wollen ja zu ihnen)
 var nav_obst_t := -100.0
 
@@ -1606,6 +2981,23 @@ func _nav_obstacles() -> void:
 	nav_people.clear()
 	nav_cache.clear()
 	enemy_nav.clear()
+	nav_pitch.clear()
+	for p in get_tree().get_nodes_in_group("pitch_puddles"):
+		var pp: Vector3 = p.global_position
+		var rr := ceili(p.radius + 0.6)
+		for dx in range(-rr, rr + 1):
+			for dz in range(-rr, rr + 1):
+				var pc := Vector2i(floori(pp.x) + dx, floori(pp.z) + dz)
+				if Vector2(pc.x + 0.5 - pp.x, pc.y + 0.5 - pp.z).length() < p.radius + 0.6:
+					nav_pitch[pc] = true
+	for ps in pitch_spots:   # Pechquellen: die ganze Grube (plus Rand) meiden, nicht nur die Mitte
+		var pc0: Vector2i = ps.center
+		for dx in range(-4, 5):
+			for dz in range(-4, 5):
+				if Vector2(dx, dz).length() < PITCH_R + 0.8:
+					nav_pitch[pc0 + Vector2i(dx, dz)] = true
+	for p in get_tree().get_nodes_in_group("pitch_pits"):
+		nav_pitch[Vector2i(floori(p.global_position.x), floori(p.global_position.z))] = true
 	for g in ["harvest_wood", "harvest_stone", "inhabitants"]:
 		for n in get_tree().get_nodes_in_group(g):
 			if n is Node3D and (not "hp" in n or n.hp > 0):
@@ -1767,12 +3159,12 @@ func find_path(from: Vector3, to: Vector3, reach := 1.2) -> Array:
 
 
 ## Gerade Linie von a nach b frei begehbar auf Höhe h? (prüft auch etwas Breite links und rechts)
-func _nav_clear(a: Vector2, b: Vector2, h: int, enemy: bool) -> bool:
+func _nav_clear(a: Vector2, b: Vector2, h: int, enemy: bool, half_w := 0.3) -> bool:
 	var d := b - a
 	var l := d.length()
 	if l < 0.01:
 		return true
-	var side := Vector2(-d.y, d.x) / l * 0.3
+	var side := Vector2(-d.y, d.x) / l * half_w
 	var n := ceili(l / 0.3)
 	for s in n + 1:
 		var p := a + d * (float(s) / n)
@@ -1781,7 +3173,7 @@ func _nav_clear(a: Vector2, b: Vector2, h: int, enemy: bool) -> bool:
 			var c := Vector2i(floori(q.x), floori(q.y))
 			if enemy:
 				var col := _enemy_col(c)
-				if col[0] != h or col[1] != null:
+				if col[0] != h or col[1] != null or nav_pitch.has(c):
 					return false
 			elif nav_h(c) != h:
 				return false
@@ -1826,16 +3218,23 @@ func _enemy_col(c: Vector2i) -> Array:
 
 ## Weg für Gegner: {"pts": [Vector3...], "walls": [Bauwerk oder null je Punkt]}.
 ## break_cost: Felder pro Lebenspunkt eines Bauwerks (Tempo / Schaden pro Sekunde).
-func enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float) -> Dictionary:
+func enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wide := false) -> Dictionary:
 	path_frame = Engine.get_physics_frames()
 	var t0 := Time.get_ticks_msec()
-	var r := _enemy_path(from, to, reach, break_cost)
+	var r := _enemy_path(from, to, reach, break_cost, wide)
 	var now := Time.get_ticks_msec()
 	path_next_ms = now + (now - t0) * 3
 	return r
 
 
-func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float) -> Dictionary:
+## Feld für Gegner frei (begehbar, kein Bauwerk)?
+func _enemy_open(c: Vector2i) -> bool:
+	var col := _enemy_col(c)
+	return col[0] != NAV_BLOCK and col[1] == null
+
+
+## wide: breiter Gegner (Troll, Häuptling, Ritter): passt nicht durch 1 Feld breite Lücken.
+func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wide := false) -> Dictionary:
 	_nav_obstacles()
 	var start := Vector2i(floori(from.x), floori(from.z))
 	var goal2 := Vector2(to.x, to.z)
@@ -1889,8 +3288,12 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float) ->
 				if sa[1] != null or sb[1] != null:
 					continue
 				step = 1.414
+			elif wide and col[1] == null and not _enemy_open(nb + Vector2i(d.y, d.x)) and not _enemy_open(nb - Vector2i(d.y, d.x)):
+				continue   # Lücke zu eng für ihn: lieber herum oder eine Mauer zerschlagen
 			if col[1] != null:
 				step += 1.0 + col[1].hp * break_cost
+			if nav_pitch.has(nb):
+				step += 40.0   # Pech: lieber (fast jeden) Umweg
 			var nk: int = (nb.x + HALF) + (nb.y + HALF) * SIZE
 			var cost: float = g[ck] + step
 			if cost < g.get(nk, INF):
@@ -1930,7 +3333,7 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float) ->
 		var j := i
 		while j + 1 < cells.size() and j - i < 24 and not via.has(key.call(cells[j])) and not via.has(key.call(cells[j + 1])) \
 				and _enemy_col(cells[j])[1] == null and hts[key.call(cells[j + 1])] == ah \
-				and hts[key.call(cells[j])] == ah and _nav_clear(anchor, Vector2(cells[j + 1]) + Vector2(0.5, 0.5), ah, true):
+				and hts[key.call(cells[j])] == ah and _nav_clear(anchor, Vector2(cells[j + 1]) + Vector2(0.5, 0.5), ah, true, 0.6 if wide else 0.4):
 			j += 1
 		var q: Vector2i = cells[j]
 		pts.append(Vector3(q.x + 0.5, hts[key.call(q)], q.y + 0.5))
@@ -2009,7 +3412,7 @@ func place_enemy_ladder(from: Vector3, wall: Node) -> Node:
 	for e in get_tree().get_nodes_in_group("enemies"):
 		e.path_t = minf(e.path_t, randf_range(0.0, 1.5))
 	Sfx.play("hit_wood", lad.global_position + Vector3.UP * 2.0, 0.0)
-	Game.notify("Orks haben eine Leiter an deine Mauer gelehnt! Zerhacke sie mit der Axt!")
+	Game.notify("Orc ladder at the wall!")
 	return lad
 
 
@@ -2064,28 +3467,39 @@ func _discover_mines() -> void:
 	if absf(want - cave_dim) > 0.01:
 		cave_dim = move_toward(cave_dim, want, get_process_delta_time() * 1.5)
 		_update_daylight()
-	if Vector2(pp.x - last_reveal.x, pp.z - last_reveal.z).length() > 3.0:
+	if not _map_open and Game.rule("map") < 0.5:   # Regel "Karte: Aufgedeckt" (leicht): alles auf einmal
+		_map_open = true
+		reveal(0, 0, 1)   # legt die Nebelkarte an, falls es sie noch nicht gibt
+		for i in SIZE * SIZE:
+			fog[i * 2 + 1] = 0
+		fog_ver += 1
+		_reveal_map()
+	if Vector2(pp.x - last_reveal.x, pp.z - last_reveal.z).length() > 1.5:   # öfter aufdecken (Minimap wirkt flüssiger)
 		last_reveal = pp
-		reveal(floori(pp.x), floori(pp.z), REVEAL_R)
+		reveal(floori(pp.x), floori(pp.z), roundi(REVEAL_R * (1.0 + Game.ts("explore"))))   # Talentbaum: Entdeckungsradius
 	# Höhlen erscheinen erst auf der Karte, wenn man den Eingang gefunden hat
 	for m in mines:
 		if not m.discovered and _found(pp, mine_door(m), 7.0):
 			m.discovered = true
-			Game.announce("%s gefunden! Auf der Karte (M) kannst du Arbeiter dorthin schicken." % m.name)
+			Game.add_xp("digging", 15.0)   # Orte finden gibt Erfahrung
+			Game.announce("%s found! On the map (M) you can send workers there." % m.name)
 	for ps in pitch_spots:
 		if not ps.found and _found(pp, Vector3(ps.center.x + 0.5, h_at(ps.center.x, ps.center.y), ps.center.y + 0.5), 12.0):
 			ps.found = true
-			Game.notify("Pechquelle auf der Karte eingetragen")
+			Game.add_xp("crafting", 5.0)
+			Game.notify("Pitch spring marked on the map")
 	for c in caves:
 		var door := Vector3(c.center.x + 0.5, c.h, c.center.y + 0.5)
 		if not c.get("found", false) and _found(pp, door, 24.0):
 			c.found = true
-			Game.notify("Feindliche Burg auf der Karte eingetragen")
+			Game.add_xp("combat", 20.0)
+			Game.notify("Enemy castle marked on the map")
 	for c in camps:
 		var door := Vector3(c.center.x + 0.5, c.h, c.center.y + 0.5)
 		if not c.get("found", false) and _found(pp, door, 16.0):
 			c.found = true
-			Game.notify("Feindlager auf der Karte eingetragen")
+			Game.add_xp("combat", 15.0)
+			Game.notify("Enemy camp marked on the map")
 
 
 func _found(pp: Vector3, door: Vector3, r: float) -> bool:
@@ -2106,6 +3520,7 @@ func reveal(cx: int, cz: int, r: int) -> void:
 				var a := 0 if d < r - 4 else int((d - (r - 4)) / 4.0 * 255)   # weicher Rand
 				if a < fog[i]:
 					fog[i] = a
+					fog_ver += 1
 
 
 func is_explored(x: int, z: int) -> bool:
@@ -2122,7 +3537,180 @@ func h_at(x: int, z: int) -> int:
 
 ## tex: Kachel im Atlas. Texturierte Flächen bekommen eine graue Vertexfarbe (nur Helligkeit).
 ## ao: optional vier Helligkeiten für die Ecken a, b, c, d (Umgebungsverdeckung).
+## Wasser in einer Uferzelle: nur der Teil, wo das Gelände (bilinear über die Ecken) unter dem Spiegel liegt.
+## Sutherland-Hodgman gegen die Höhenlinie, die Schnittpunkte liegen linear auf den Zellkanten.
+func _near_stream(c: Vector2i) -> bool:
+	for dz in [-1, 0, 1]:
+		for dx in [-1, 0, 1]:
+			if stream_cells.has(c + Vector2i(dx, dz)):
+				return true
+	return false
+
+
+func _clip_water(st: SurfaceTool, x: int, z: int, cn: PackedFloat32Array, y: float, col: Color) -> void:
+	_clip_water4(st, x, z, cn, PackedFloat32Array([y, y, y, y]), col)
+
+
+## Wie _clip_water, aber mit eigener Wasserhöhe je Ecke (schräge Bachoberfläche).
+func _clip_water4(st: SurfaceTool, x: int, z: int, cn: PackedFloat32Array, wy: PackedFloat32Array, col: Color, cols := PackedColorArray()) -> void:
+	var pts: Array[Vector3] = []
+	var pc: Array[Color] = []   # Farbe je Punkt (cols: je Ecke, sonst überall col) – so verlaufen Uferschaum und Strömung stufenlos
+	for k in 4:
+		var j := (k + 1) % 4
+		var p := Vector3(x + _CORNERS[k].x, wy[k], z + _CORNERS[k].y)
+		var q := Vector3(x + _CORNERS[j].x, wy[j], z + _CORNERS[j].y)
+		var ck: Color = cols[k] if cols.size() == 4 else col
+		var cj: Color = cols[j] if cols.size() == 4 else col
+		var fp := cn[k] - wy[k]
+		var fq := cn[j] - wy[j]
+		if fp < 0.0:
+			pts.append(p)
+			pc.append(ck)
+		if (fp < 0.0) != (fq < 0.0):
+			var t := fp / (fp - fq)
+			pts.append(p.lerp(q, t))
+			pc.append(ck.lerp(cj, t))
+	if pts.size() < 3:
+		return
+	st.set_normal(Vector3.UP)
+	st.set_uv(Vector2(0.5 / TILES, 0.5))
+	for i in range(1, pts.size() - 1):
+		for idx in [0, i, i + 1]:
+			st.set_color(pc[idx])
+			st.add_vertex(pts[idx])
+
+
+## Bach- oder Bachuferzelle in der Uferzone von l, deren Bach auf Seehöhe mündet (dann zeichnet nur der See).
+func _is_mouth(c: Vector2i, l: Dictionary) -> bool:
+	if lake_d(l, c.x + 0.5, c.y + 0.5) >= l.r + 2.5:
+		return false
+	var found := false
+	for dz in [-1, 0, 1]:
+		for dx in [-1, 0, 1]:
+			var q: Vector2i = c + Vector2i(dx, dz)
+			if stream_cells.has(q):
+				if absf(stream_cells[q] - l.h) > 0.5:
+					return false
+				found = true
+	return found
+
+
+## Seewasser-Farbe an einem Gitterpunkt (rot = Ufernähe für den Schaum), stufenlos statt je Kachel.
+func _lake_col_at(l: Dictionary, px: float, pz: float) -> Color:
+	var dl := lake_d(l, px, pz)
+	var e := clampf((dl - (l.r - 1.6)) / 1.6, 0.0, 1.0)
+	# Mündung: Strömung fächert in den See auf (bzw. zieht zum Abfluss hin), am Einlauf etwas Schaum
+	var fl := Vector2.ZERO
+	var st := 0.0
+	for m in _mouths_of(l):
+		var mp: Vector2 = m.p
+		var v: Vector2 = Vector2(px, pz) - mp
+		var d: float = v.length()
+		var k := clampf(1.0 - d / 5.5, 0.0, 1.0)
+		if k <= 0.0:
+			continue
+		var dir: Vector2 = m.dir if d < 0.01 else v / d
+		dir = (dir + m.dir).normalized()   # Hauptrichtung des Bachs, nach außen aufgefächert
+		if not m.inflow:
+			dir = -dir
+		fl += dir * k
+		st = maxf(st, k)
+		if m.inflow:
+			e = maxf(e, 0.86 * clampf(1.0 - d / 2.2, 0.0, 1.0))
+	if st <= 0.0:
+		return Color(e, e, e, 1.0)
+	fl = fl.normalized() * 0.5 + Vector2(0.5, 0.5)
+	return Color(e, fl.x, fl.y, 1.0 - st * 0.75)
+
+
+var _mouth_cache := {}   # Seemitte -> [{p: Mündungspunkt, dir: Bachrichtung in den See hinein, inflow}]
+
+
+## Wo Bäche auf Seehöhe in den See münden (einmal berechnet; ändert sich nach der Weltentstehung nicht).
+func _mouths_of(l: Dictionary) -> Array:
+	var key: Vector2 = Vector2(l.center)
+	if _mouth_cache.has(key):
+		return _mouth_cache[key]
+	var groups := []   # Bachzellen am Seeufer, nach Nähe gruppiert
+	for c in stream_cells:
+		if not _is_mouth(c, l):
+			continue
+		var pc := Vector2(c.x + 0.5, c.y + 0.5)
+		var g = null
+		for gg in groups:
+			if gg.p.distance_to(pc) < 6.0:
+				g = gg
+		if g == null:
+			g = {"p": pc, "sum": Vector2.ZERO, "n": 0, "best": INF, "flow": Vector2.ZERO}
+			groups.append(g)
+		g.sum += pc
+		g.n += 1
+		g.flow += stream_dir.get(c, Vector2.ZERO)
+		var dl := pc.distance_to(Vector2(l.center))
+		if dl < g.best:   # Mündungspunkt: die Bachzelle, die am weitesten im See liegt
+			g.best = dl
+			g.p = pc
+	var out := []
+	for g in groups:
+		var inward: Vector2 = (Vector2(l.center) - g.p).normalized()
+		out.append({"p": g.p, "dir": inward, "inflow": g.flow.dot(inward) >= 0.0})
+	_mouth_cache[key] = out
+	return out
+
+
+## See, dessen Uferzone (bis 2,5 hinaus) an einem Gitterpunkt liegt, sonst {}.
+func _lake_zone_at(px: float, pz: float, grow := 2.5) -> Dictionary:
+	for l in lakes:
+		if lake_d(l, px, pz) < l.r + grow:
+			return l
+	return {}
+
+
 func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3, col: Color, tex := Tex.PLAIN, ao := PackedFloat32Array()) -> void:
+	if _warp_on:
+		# senkrechte Höhlenwand in halbe Meter teilen, damit die Verbiegung Rundungen statt Knicke ergibt
+		if absf(n.y) < 0.5 and Vector2(a.x - d.x, a.z - d.z).length() > 0.6:   # nur waagrecht messen, sonst T-Stöße
+			var m0 := (a + d) * 0.5
+			var m1 := (b + c) * 0.5
+			var ao0 := PackedFloat32Array()
+			var ao1 := PackedFloat32Array()
+			if ao.size() == 4:
+				var am0: float = (ao[0] + ao[3]) * 0.5
+				var am1: float = (ao[1] + ao[2]) * 0.5
+				ao0 = PackedFloat32Array([ao[0], ao[1], am1, am0])
+				ao1 = PackedFloat32Array([am0, am1, ao[2], ao[3]])
+			_quad(st, a, b, m1, m0, n, col, tex, ao0)
+			_quad(st, m0, m1, c, d, n, col, tex, ao1)
+			return
+		# Boden/Decke ebenso 2×2 teilen, sonst passen die Kantenmitten nicht zu den geteilten Wänden (Risse)
+		if absf(n.y) >= 0.5 and Vector2(a.x - c.x, a.z - c.z).length() > 0.9:
+			var ab := (a + b) * 0.5
+			var bc := (b + c) * 0.5
+			var cd := (c + d) * 0.5
+			var da := (d + a) * 0.5
+			var mm := (a + b + c + d) * 0.25
+			var q := [PackedFloat32Array(), PackedFloat32Array(), PackedFloat32Array(), PackedFloat32Array()]
+			if ao.size() == 4:
+				var aab: float = (ao[0] + ao[1]) * 0.5
+				var abc: float = (ao[1] + ao[2]) * 0.5
+				var acd: float = (ao[2] + ao[3]) * 0.5
+				var ada: float = (ao[3] + ao[0]) * 0.5
+				var amm: float = (ao[0] + ao[1] + ao[2] + ao[3]) * 0.25
+				q = [PackedFloat32Array([ao[0], aab, amm, ada]), PackedFloat32Array([aab, ao[1], abc, amm]),
+					PackedFloat32Array([amm, abc, ao[2], acd]), PackedFloat32Array([ada, amm, acd, ao[3]])]
+			_quad(st, a, ab, mm, da, n, col, tex, q[0])
+			_quad(st, ab, b, bc, mm, n, col, tex, q[1])
+			_quad(st, mm, bc, c, cd, n, col, tex, q[2])
+			_quad(st, da, mm, cd, d, n, col, tex, q[3])
+			return
+		a = _cave_warp(a)
+		b = _cave_warp(b)
+		c = _cave_warp(c)
+		d = _cave_warp(d)
+		var g := (c - a).cross(b - d)
+		if g.length() > 0.0001:
+			g = g.normalized()
+			n = g if g.dot(n) >= 0.0 else -g
 	st.set_normal(n)
 	st.set_color(col)
 	var lo := a.min(b).min(c).min(d)
@@ -2164,6 +3752,8 @@ func _block_tex(y: int, top: int) -> int:
 
 ## Höhlenwand: meist grauer Stein, dazwischen Flecken aus Erde und Kies (in Klumpen).
 func _cave_tex(x: int, y: int, z: int) -> int:
+	if SMOOTH_TERRAIN:
+		return Tex.CAVE_STONE   # Fels; Kies-/Erdflecken und Gesteinsbänder malt der Geländeshader ohne Blockraster
 	var k := fposmod(sin(floori(x / 2.0) * 31.7 + floori(y / 2.0) * 17.3 + floori(z / 2.0) * 57.1) * 43758.5453, 1.0)
 	if k < 0.1:
 		return Tex.DIRT
@@ -2182,7 +3772,8 @@ func _side_tex(x: int, y: int, z: int, top: int, mm: Dictionary) -> int:
 		var ps := pitch_soil(x, z)
 		if ps > 0:
 			return [Tex.GRASS_SIDE, Tex.DEAD_GRASS_SIDE, Tex.BARREN_SIDE, Tex.TAR_SOIL][ps]
-	return _block_tex(y, top)
+	var bt := _block_tex(y, top)
+	return Tex.CAVE_STONE if bt == Tex.STONE else bt   # Geländefels: Rausch-Gestein statt Steinquader mit Fugen
 
 
 ## Boden rund um eine Pechquelle: 0 = normal, 1 = absterbendes Gras,
@@ -2215,10 +3806,158 @@ func _grey(x: int, y: int, z: int, dark := 0.0) -> Color:
 	return _shade(Color.WHITE, x, y, z).darkened(dark)
 
 
+## Höhlen ohne Blockkanten: jeder Eckpunkt in einer Höhle (unter der Wiese) wird seitlich nach einem
+## glatten 3D-Rauschen verschoben. Die Verschiebung hängt nur von der Lage ab, darum passen Boden, Wände
+## und Decke lückenlos zusammen – Wände werden schief und wellig, Ecken weich statt rechtwinklig.
+var _cave_pts := {}      # Gitterpunkt (Vector2i) -> Höhe der Wiese über der Höhle
+var _warp_on := false
+var _cave_noise: FastNoiseLite
+const CAVE_WARP := 0.85
+const CAVE_COVE := 0.55   # so weit steigt der Höhlenboden an der Wand an bzw. senkt sich die Decke
+
+
+func _cave_warp_prep() -> void:
+	_cave_noise = FastNoiseLite.new()
+	_cave_noise.seed = world_seed + 77
+	_cave_noise.frequency = 0.33
+	_cave_pts = {}
+	for m in mines:
+		for q: Vector2i in m.cells:
+			for c in _CORNERS:
+				_cave_pts[q + c] = maxi(_cave_pts.get(q + c, -9999), m.h0)
+
+
+func _cave_warp(v: Vector3) -> Vector3:
+	var key := Vector2i(roundi(v.x), roundi(v.z))
+	if not _cave_pts.has(key) or v.y >= _cave_pts[key] - 0.05:
+		return v
+	var k := clampf((_cave_pts[key] - 0.05 - v.y) / 0.6, 0.0, 1.0)   # oben an der Wiese sanft auf 0
+	# nur von x/z abhängig: senkrechte Kanten verschieben sich überall gleich, darum keine Risse zwischen Wandstücken
+	return v + Vector3(_cave_noise.get_noise_2d(v.x, v.z), 0.0, _cave_noise.get_noise_2d(v.x + 91.0, v.z + 13.0)) * CAVE_WARP * k
+
+
+## Weiche Schattierung in Höhlen: Normalen aller Eckpunkte an derselben Stelle (unter der Wiese) mitteln,
+## sofern sie nicht entgegengesetzt zeigen – Kanten zwischen Boden, Wand und Decke wirken gerundet.
+func _smooth_cave_normals(mesh: ArrayMesh) -> ArrayMesh:
+	if mesh.get_surface_count() == 0:
+		return mesh
+	var arr := mesh.surface_get_arrays(0)
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var groups := {}
+	for i in vs.size():
+		var v := vs[i]
+		var key := Vector2i(roundi(v.x), roundi(v.z))
+		if not _cave_pts.has(key) or v.y >= _cave_pts[key] - 0.3:
+			continue
+		var k := Vector3i(roundi(v.x * 50.0), roundi(v.y * 50.0), roundi(v.z * 50.0))
+		if not groups.has(k):
+			groups[k] = PackedInt32Array()
+		groups[k].append(i)
+	var out := ns.duplicate()
+	for k in groups:
+		var ids: PackedInt32Array = groups[k]
+		if ids.size() < 2:
+			continue
+		for i in ids:
+			var s := Vector3.ZERO
+			for j in ids:
+				if ns[i].dot(ns[j]) > -0.3:
+					s += ns[j]
+			if s.length() > 0.001:
+				out[i] = s.normalized()
+	arr[Mesh.ARRAY_NORMAL] = out
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
+
+
+## Weiche Schattierung der Oberfläche: Normale an jedem Eckpunkt = Mittel der Flächen-Normalen aller Zellen,
+## die dort auf gleicher Höhe zusammenstoßen (Klippen bleiben kantig). Aus den Höhen berechnet, daher ohne Naht an Chunkgrenzen.
+func _smooth_top_normals(mesh: ArrayMesh, x0: int, z0: int) -> ArrayMesh:
+	if mesh.get_surface_count() == 0:
+		return mesh
+	var W := CHUNK + 2
+	var cn := []      # Ecken der Zellen x0-1 .. x0+CHUNK
+	var fn := PackedVector3Array()
+	cn.resize(W * W)
+	fn.resize(W * W)
+	for j in W:
+		for i in W:
+			var c := cell_corners(x0 - 1 + i, z0 - 1 + j)
+			cn[i + j * W] = c
+			var a := Vector3(0, c[0], 0)
+			var b := Vector3(1, c[1], 0)
+			var cc := Vector3(1, c[2], 1)
+			var d := Vector3(0, c[3], 1)
+			var t := (cc - a).cross(b - d).normalized()
+			fn[i + j * W] = -t if t.y < 0.0 else t
+	# Schnellweg: Punkte, an denen alle vier Zellen auf gleicher Höhe zusammenstoßen (der Normalfall)
+	var P := CHUNK + 1
+	var pn := PackedVector3Array()
+	var py := PackedFloat32Array()
+	pn.resize(P * P)
+	py.resize(P * P)
+	for j in P:
+		for i in P:
+			var c0: PackedFloat32Array = cn[(i + 1) + (j + 1) * W]
+			var c1: PackedFloat32Array = cn[i + (j + 1) * W]
+			var c2: PackedFloat32Array = cn[i + j * W]
+			var c3: PackedFloat32Array = cn[(i + 1) + j * W]
+			var y0: float = c0[0]
+			if absf(c1[1] - y0) < 0.02 and absf(c2[2] - y0) < 0.02 and absf(c3[3] - y0) < 0.02:
+				pn[i + j * P] = (fn[(i + 1) + (j + 1) * W] + fn[i + (j + 1) * W] + fn[i + j * W] + fn[(i + 1) + j * W]).normalized()
+				py[i + j * P] = y0
+			else:
+				py[i + j * P] = NAN
+	var arr := mesh.surface_get_arrays(0)
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	for vi in vs.size():
+		if ns[vi].y < 0.3:
+			continue
+		var v := vs[vi]
+		var px := roundi(v.x)
+		var pz := roundi(v.z)
+		if absf(v.x - px) > 0.001 or absf(v.z - pz) > 0.001:
+			continue
+		var pi := (px - x0) + (pz - z0) * P
+		if pi >= 0 and pi < P * P and px - x0 <= CHUNK and absf(py[pi] - v.y) < 0.02:
+			ns[vi] = pn[pi]
+			continue
+		var s := Vector3.ZERO
+		# Zellen um den Punkt (Index der Ecke, die auf dem Punkt liegt)
+		for q in 4:
+			var cx: int = px - (1 if q == 1 or q == 2 else 0)
+			var cz: int = pz - (1 if q >= 2 else 0)
+			var i := cx - x0 + 1
+			var j := cz - z0 + 1
+			if i < 0 or j < 0 or i >= W or j >= W:
+				continue
+			var c: PackedFloat32Array = cn[i + j * W]
+			if absf(c[q] - v.y) < 0.02:
+				s += fn[i + j * W]
+		if s.length() > 0.001:
+			ns[vi] = s.normalized()
+	arr[Mesh.ARRAY_NORMAL] = ns
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
+
+
+func _chunk_has_cave(x0: int, z0: int) -> bool:
+	for m in mines:
+		if m.hi.x + 2 >= x0 and m.lo.x - 2 < x0 + CHUNK and m.hi.y + 2 >= z0 and m.lo.y - 2 < z0 + CHUNK:
+			return true
+	return false
+
+
 func _make_terrain() -> void:
+	_cave_warp_prep()
 	var holder := Node3D.new()
 	holder.name = "Terrain"
 	add_child(holder)
+	_build_corner_cache()
 	for cz in range(-HALF, HALF, CHUNK):
 		for cx in range(-HALF, HALF, CHUNK):
 			_make_chunk(holder, cx, cz)
@@ -2227,17 +3966,404 @@ func _make_terrain() -> void:
 var chunks := {}   # Vector2i(x0, z0) -> MeshInstance3D eines Geländestücks
 
 
+## Glattes Gelände über dem Blockraster: Die Höhen bleiben ganze Blöcke (Bauen, Wege, Graben),
+## aber die sichtbare/begehbare Oberfläche verbindet Nachbarn mit höchstens 1 Block Unterschied
+## als sanfte Rampe. Eckhöhe = Mittel der Zellen an dieser Ecke, die höchstens 1 Block von der
+## eigenen Höhe abweichen. Feste Zellen (Höhle, Dungeon) bleiben eckig; Zellen mit Bauwerk oder
+## Acker bleiben eben, und ihre Nachbarn schließen auf deren Höhe an.
+var _hard_cache := PackedByteArray()      # 0 = unbekannt, 1 = weich, 2 = fest (Höhle/Dungeon)
+var _corner_cache := PackedFloat32Array()  # 4 Eckhöhen je Zelle, NAN = noch nicht berechnet
+
+
+func _hard_cell(x: int, z: int) -> bool:
+	if x < -HALF or x >= HALF or z < -HALF or z >= HALF:
+		return false
+	if _hard_cache.is_empty():
+		_hard_cache.resize(SIZE * SIZE)
+	var i := (x + HALF) + (z + HALF) * SIZE
+	if _hard_cache[i] == 0:
+		_hard_cache[i] = 2 if not mine_at(x, z).is_empty() or not dungeon_cell(x, z).is_empty() else 1
+	return _hard_cache[i] == 2
+
+
+## Dünne Bauten (Palisaden, Spitzpfähle) halten das Gelände nicht flach: sie stehen auf dem glatten Hang
+## und ragen an der hohen Seite etwas in den Boden. So entsteht unter ihnen keine Blockstufe.
+const THIN := ["palisade", "spikes", "path", "fence"]
+
+
+func _pins(s) -> bool:
+	return s != null and is_instance_valid(s) and not (s.id in THIN)
+
+
+func _pinned_cell(x: int, z: int, h: int) -> bool:
+	return _pins(structures.get(Vector3i(x, h, z))) or farmland.has(Vector2i(x, z))
+
+
+const _CORNERS := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1)]   # a, b, c, d wie in _quad
+
+
+## Höhen der vier Ecken einer Zelle (Reihenfolge a=(x,z), b=(x+1,z), c=(x+1,z+1), d=(x,z+1)).
+func cell_corners(x: int, z: int) -> PackedFloat32Array:
+	var inside := x >= -HALF and x < HALF and z >= -HALF and z < HALF
+	var ci := ((x + HALF) + (z + HALF) * SIZE) * 4
+	if inside:
+		if _corner_cache.is_empty():
+			_corner_cache.resize(SIZE * SIZE * 4)
+			_corner_cache.fill(NAN)
+		if not is_nan(_corner_cache[ci]):
+			return _corner_cache.slice(ci, ci + 4)
+	var out := _calc_corners(x, z)
+	if inside:
+		for k in 4:
+			_corner_cache[ci + k] = out[k]
+	return out
+
+
+## Alle Eckhöhen auf einmal: Der Normalfall (vier weiche, unbebaute Zellen an einer Ecke, höchstens
+## 1 Block Unterschied) ist für alle vier Zellen derselbe Mittelwert; nur Sonderfälle einzeln rechnen.
+func _build_corner_cache() -> void:
+	var n := SIZE * SIZE
+	_hard_cache.resize(n)
+	for z in range(-HALF, HALF):
+		for x in range(-HALF, HALF):
+			_hard_cell(x, z)
+	var pin := PackedByteArray()
+	pin.resize(n)
+	for c in structures:
+		if c.y == h_at(c.x, c.z) and _pins(structures[c]) and c.x >= -HALF and c.x < HALF and c.z >= -HALF and c.z < HALF:
+			pin[(c.x + HALF) + (c.z + HALF) * SIZE] = 1
+	for c in farmland:
+		if c.x >= -HALF and c.x < HALF and c.y >= -HALF and c.y < HALF:
+			pin[(c.x + HALF) + (c.y + HALF) * SIZE] = 1
+	# Eckpunkte (SIZE+1)^2: Mittelwert oder NAN (Sonderfall)
+	var S1 := SIZE + 1
+	var pt := PackedFloat32Array()
+	pt.resize(S1 * S1)
+	for pz in range(1, SIZE):
+		for px in range(1, SIZE):
+			var i00 := (px - 1) + (pz - 1) * SIZE
+			var i10 := i00 + 1
+			var i01 := i00 + SIZE
+			var i11 := i01 + 1
+			var a: int = heights[i00]
+			var b: int = heights[i10]
+			var c: int = heights[i01]
+			var d: int = heights[i11]
+			var lo := mini(mini(a, b), mini(c, d))
+			var hi := maxi(maxi(a, b), maxi(c, d))
+			var lim := SMOOTH_STEP
+			if hi - lo == SMOOTH_STEP and not dug.is_empty():
+				var gx := px - 1 - HALF
+				var gz := pz - 1 - HALF
+				if dug.has(Vector2i(gx, gz)) or dug.has(Vector2i(gx + 1, gz)) or dug.has(Vector2i(gx, gz + 1)) or dug.has(Vector2i(gx + 1, gz + 1)):
+					lim = 1
+			if SMOOTH_TERRAIN and hi - lo <= lim and _hard_cache[i00] == 1 and _hard_cache[i10] == 1 and _hard_cache[i01] == 1 and _hard_cache[i11] == 1 					and pin[i00] == 0 and pin[i10] == 0 and pin[i01] == 0 and pin[i11] == 0 and not _stream_corner(px - HALF, pz - HALF):
+				pt[px + pz * S1] = _wide_corner(px - HALF, pz - HALF, (a + b + c + d) * 0.25) + _jit(px - HALF, pz - HALF)
+			else:
+				pt[px + pz * S1] = NAN
+	_corner_cache.resize(n * 4)
+	for z in range(-HALF, HALF):
+		for x in range(-HALF, HALF):
+			var i := (x + HALF) + (z + HALF) * SIZE
+			var ci := i * 4
+			var h: float = heights[i]
+			if _hard_cache[i] == 2 and pin[i] == 0 and not mine_at(x, z).is_empty():
+				var mc := _calc_corners(x, z)
+				for k in 4:
+					_corner_cache[ci + k] = mc[k]
+				continue
+			if _hard_cache[i] == 2 or pin[i] == 1:
+				_corner_cache[ci] = h
+				_corner_cache[ci + 1] = h
+				_corner_cache[ci + 2] = h
+				_corner_cache[ci + 3] = h
+				continue
+			var px := x + HALF
+			var pz := z + HALF
+			var v0 := pt[px + pz * S1] if px > 0 and pz > 0 else NAN
+			var v1 := pt[px + 1 + pz * S1] if px + 1 < SIZE and pz > 0 else NAN
+			var v2 := pt[px + 1 + (pz + 1) * S1] if px + 1 < SIZE and pz + 1 < SIZE else NAN
+			var v3 := pt[px + (pz + 1) * S1] if px > 0 and pz + 1 < SIZE else NAN
+			if is_nan(v0) or is_nan(v1) or is_nan(v2) or is_nan(v3):
+				var cc := _calc_corners(x, z)
+				for k in 4:
+					_corner_cache[ci + k] = cc[k]
+			else:
+				_corner_cache[ci] = v0
+				_corner_cache[ci + 1] = v1
+				_corner_cache[ci + 2] = v2
+				_corner_cache[ci + 3] = v3
+
+
+const SMOOTH_TERRAIN := true   # false = altes Stufengelände
+## Bis zu diesem Höhenunterschied zwischen Nachbarzellen wird geglättet (steile Hügel ohne Stufenwände).
+## Gegrabene Zellen glätten nur 1 Block: Gruben behalten ihre Kanten.
+const SMOOTH_STEP := 4
+
+
+func _calc_corners(x: int, z: int) -> PackedFloat32Array:
+	var h := h_at(x, z)
+	var out := PackedFloat32Array([h, h, h, h])
+	if SMOOTH_TERRAIN and _hard_cell(x, z):
+		# Höhlengang: Boden glätten, aber nur mit Gangzellen derselben Höhle und höchstens 1 Stufe Unterschied
+		# (aus Treppen werden Rampen; die Felswände zur Umgebung bleiben senkrecht)
+		var mm := mine_at(x, z)
+		if mm.is_empty():
+			return out
+		for k in 4:
+			var c: Vector2i = _CORNERS[k]
+			var sum := 0.0
+			var cnt := 0
+			var inside := 0
+			for dz in [c.y - 1, c.y]:
+				for dx in [c.x - 1, c.x]:
+					var q := Vector2i(x + dx, z + dz)
+					if not mm.cells.has(q):
+						continue
+					inside += 1
+					var hn := h_at(q.x, q.y)
+					if absi(hn - h) > 2:   # auch Zweierstufen werden zur Rampe (Aufstieg ohne Hängenbleiben)
+						continue
+					sum += hn
+					cnt += 1
+			# an der Felswand steigt der Boden an: runder Übergang (Mulde) statt Kante zwischen Boden und Wand
+			out[k] = sum / cnt + (CAVE_COVE if inside < 4 and h < mm.h0 - 1 else 0.0)
+		return out
+	if not SMOOTH_TERRAIN or _hard_cell(x, z) or _pinned_cell(x, z, h):
+		return out
+	for k in 4:
+		var c: Vector2i = _CORNERS[k]
+		var sum := 0.0
+		var cnt := 0
+		var pin := -9999
+		var pins_ok := true
+		for dz in [c.y - 1, c.y]:
+			for dx in [c.x - 1, c.x]:
+				var hn := h_at(x + dx, z + dz)
+				var lim := SMOOTH_STEP
+				if not dug.is_empty() and (dug.has(Vector2i(x, z)) or dug.has(Vector2i(x + dx, z + dz))):
+					lim = 1
+				if absi(hn - h) > lim or _hard_cell(x + dx, z + dz):
+					continue
+				sum += hn
+				cnt += 1
+				if (dx != 0 or dz != 0) and _pinned_cell(x + dx, z + dz, hn):
+					if pin != -9999 and pin != hn:
+						pins_ok = false
+					pin = hn
+		if pin != -9999 and pins_ok:
+			out[k] = float(pin)
+		else:
+			# am Bach nicht weit glätten: sonst füllt der Ring aus Ufer und Umland das schmale Bett auf und das Wasser schwebt
+			out[k] = _wide_corner(x + c.x, z + c.y, sum / cnt) + _jit(x + c.x, z + c.y) if cnt == 4 and pin == -9999 and not _stream_corner(x + c.x, z + c.y) else sum / cnt
+	return out
+
+
+func _stream_corner(px: int, pz: int) -> bool:
+	if stream_cells.is_empty():
+		return false
+	for q in [Vector2i(px - 1, pz - 1), Vector2i(px, pz - 1), Vector2i(px - 1, pz), Vector2i(px, pz)]:
+		if stream_cells.has(q):
+			return true
+	return false
+
+
+## Weichere Hügel: Eckhöhe zusätzlich mit dem äußeren Ring (12 Zellen) mitteln, innere 4 Zellen zählen doppelt.
+## Nur weiche, unbebaute, nicht gegrabene Zellen, die höchstens 2 Blöcke abweichen.
+func _wide_corner(px: int, pz: int, inner: float) -> float:
+	var sum := inner * 8.0
+	var w := 8.0
+	for z in range(pz - 2, pz + 2):
+		for x in range(px - 2, px + 2):
+			if (x == px - 1 or x == px) and (z == pz - 1 or z == pz):
+				continue
+			var h := h_at(x, z)
+			if absf(h - inner) > 2.0 or _hard_cell(x, z) or _pinned_cell(x, z, h) or dug.has(Vector2i(x, z)):
+				continue
+			sum += h
+			w += 1.0
+	return sum / w
+
+
+## Mikrorelief: feste, kleine Höhenabweichung je Eckpunkt (Welle über einige Meter plus Körnung je Ecke).
+## Nur wo vier weiche Zellen zusammenstoßen; Gebäudeflächen, Äcker, Höhlen und Kanten bleiben exakt.
+const MICRO_RELIEF := 0.5
+
+func _jit(x: int, z: int) -> float:
+	var hsh := fposmod(sin(x * 12.9898 + z * 78.233) * 43758.5453, 1.0)
+	return MICRO_RELIEF * ((hsh - 0.5) * 0.1 + sin(x * 0.31 + z * 0.17) * sin(z * 0.23 - x * 0.11) * 0.12)
+
+
+## Höhe der sichtbaren Oberfläche an einer beliebigen Stelle (für Bäume, Gras, Ablagen …).
+func ground_y(px: float, pz: float) -> float:
+	var x := floori(px)
+	var z := floori(pz)
+	var cn := cell_corners(x, z)
+	var fx := px - x
+	var fz := pz - z
+	# wie die zwei Dreiecke des Vierecks (a,b,c) und (a,c,d)
+	if fx >= fz:
+		return cn[0] + (cn[1] - cn[0]) * fx + (cn[2] - cn[1]) * fz
+	return cn[0] + (cn[2] - cn[3]) * fx + (cn[3] - cn[0]) * fz
+
+
+## Tiefste Ecke einer Zelle: Blöcke (Baumstamm, Felsen) stehen dort, damit nichts schwebt.
+func ground_min(x: int, z: int) -> float:
+	var cn := cell_corners(x, z)
+	return minf(minf(cn[0], cn[1]), minf(cn[2], cn[3]))
+
+
+## Geländestücke rund um eine Zelle neu bauen (nach Graben, Bauen, Abreißen).
+func refresh_terrain_at(x: int, z: int) -> void:
+	if not _corner_cache.is_empty():
+		for dz in range(-2, 3):
+			for dx in range(-2, 3):
+				var cx := x + dx
+				var cz := z + dz
+				if cx >= -HALF and cx < HALF and cz >= -HALF and cz < HALF:
+					_corner_cache[((cx + HALF) + (cz + HALF) * SIZE) * 4] = NAN
+	for dz in [-2, 0, 2]:
+		for dx in [-2, 0, 2]:
+			var key := Vector2i(floori(float(x + dx + HALF) / CHUNK) * CHUNK - HALF, floori(float(z + dz + HALF) / CHUNK) * CHUNK - HALF)
+			if chunks.has(key):
+				if _terrain_dirty.is_empty():
+					_flush_terrain.call_deferred()
+				_terrain_dirty[key] = true
+
+
+var _terrain_dirty := {}   # Geländestücke, die am Ende des Frames neu gebaut werden (gesammelt, z. B. beim Laden)
+
+
+func _flush_terrain() -> void:
+	for key in _terrain_dirty:
+		if chunks.has(key) and is_instance_valid(chunks[key]):
+			var holder: Node = chunks[key].get_parent()
+			if _terrain_live:
+				_rebuild_chunk_spread(holder, key)   # im Spiel: über mehrere Frames, kein Ruckler
+				continue
+			chunks[key].queue_free()
+			_make_chunk(holder, key.x, key.y)
+	_terrain_dirty.clear()
+
+
+var _terrain_live := false   # ab dem ersten Frame: Geländestücke verteilt neu bauen
+var _chunk_busy := {}        # Geländestück wird gerade neu gebaut -> true = inzwischen wieder geändert
+const CHUNK_ROWS := 4        # Zeilen je Frame (ganzes Stück auf einmal: ~170 ms Ruckler)
+
+
+## Geländestück neu bauen, verteilt auf mehrere Frames; das alte bleibt so lange stehen.
+func _rebuild_chunk_spread(holder: Node3D, key: Vector2i) -> void:
+	if _chunk_busy.has(key):
+		_chunk_busy[key] = true   # läuft schon: danach gleich noch einmal
+		return
+	_chunk_busy[key] = false
+	var warp := _cave_noise != null and _chunk_has_cave(key.x, key.y)   # Höhle: Wände verbiegen (nur während der Teilschritte an)
+	var bands := []   # je Streifen (CHUNK_ROWS Zeilen) die fertigen Dreiecke
+	while true:
+		bands.clear()
+		var z := key.y
+		while z < key.y + CHUNK:
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			_warp_on = warp
+			_chunk_rows(st, key.x, key.y, z, mini(z + CHUNK_ROWS, key.y + CHUNK))
+			_warp_on = false
+			bands.append(st.commit_to_arrays())
+			z += CHUNK_ROWS
+			await get_tree().process_frame
+			if not is_inside_tree() or not is_instance_valid(holder):
+				return
+		if not _chunk_busy.get(key, false):
+			break
+		_chunk_busy[key] = false   # während des Baus wieder verändert: von vorn
+	# Streifen zu einem Stück zusammenlegen (ein Zeichenaufruf), Kanten glätten
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	var vs := PackedVector3Array()
+	var ns := PackedVector3Array()
+	var cs := PackedColorArray()
+	var us := PackedVector2Array()
+	for b in bands:
+		if b[Mesh.ARRAY_VERTEX] == null:
+			continue
+		vs.append_array(b[Mesh.ARRAY_VERTEX])
+		ns.append_array(b[Mesh.ARRAY_NORMAL])
+		cs.append_array(b[Mesh.ARRAY_COLOR])
+		us.append_array(b[Mesh.ARRAY_TEX_UV])
+	var mesh := ArrayMesh.new()
+	if not vs.is_empty():
+		arr[Mesh.ARRAY_VERTEX] = vs
+		arr[Mesh.ARRAY_NORMAL] = ns
+		arr[Mesh.ARRAY_COLOR] = cs
+		arr[Mesh.ARRAY_TEX_UV] = us
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	mesh = _smooth_top_normals(mesh, key.x, key.y)
+	if warp:
+		mesh = _smooth_cave_normals(mesh)
+	await get_tree().process_frame
+	if not is_inside_tree() or not is_instance_valid(holder):
+		return
+	# neues Aussehen sofort; Kollision Streifen für Streifen (am Stück ~35 ms), solange trägt die alte
+	var old = chunks.get(key)
+	var mi := _install_chunk(holder, key.x, key.y, mesh, false)
+	if old != null and is_instance_valid(old):
+		old.visible = false
+	var body := StaticBody3D.new()
+	mi.add_child(body)
+	for b in bands:
+		if b[Mesh.ARRAY_VERTEX] == null or b[Mesh.ARRAY_VERTEX].is_empty():
+			continue
+		var shape := ConcavePolygonShape3D.new()
+		shape.backface_collision = true
+		shape.set_faces(b[Mesh.ARRAY_VERTEX])
+		var col := CollisionShape3D.new()
+		col.shape = shape
+		body.add_child(col)
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
+	if old != null and is_instance_valid(old):
+		old.queue_free()
+	var again: bool = _chunk_busy.get(key, false)
+	_chunk_busy.erase(key)
+	if again:   # währenddessen noch verändert
+		_rebuild_chunk_spread(holder, key)
+
+
+## Bauwerk/Acker auf dem Boden dieser Zellen: Gelände darunter eben machen bzw. wieder glätten.
+func _terrain_cells_changed(cells: Array) -> void:
+	for c in cells:
+		if c is Vector3i and c.y == h_at(c.x, c.z):
+			refresh_terrain_at(c.x, c.z)
+
+
+## Nicht bebaubarer Bereich: dort bleibt das Gelände unveränderlich (Graben und Aufschütten).
+## Ein Feld Rand, weil eine Zelle ihre Eckhöhen mit den Nachbarn teilt.
+func terrain_locked(x: int, z: int) -> String:
+	if x >= -SAFE_ZONE - 1 and x < SAFE_ZONE + 1 and z >= -SAFE_ZONE - 1 and z < SAFE_ZONE + 1:
+		return "In the camp the ground stays as it is."
+	if absi(x) > HALF - 3 or absi(z) > HALF - 3:
+		return "The ground is too hard here."
+	for d in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		if not dungeon_cell(x + d.x, z + d.y).is_empty():
+			return "The ground is too hard here (vault)."
+	if _near_site(x + 0.5, z + 0.5) or _near_ruin(x + 0.5, z + 0.5, 12.0):
+		return "The ground is too hard here (cave, lake, camp or ruin)."
+	if _near_water(x, z, 2):
+		return "At the shore the ground stays as it is."
+	return ""
+
+
 ## Schaufel: oberste Erdschicht an dieser Zelle abgraben. Gibt "" oder einen Grund zurück.
 func dig(x: int, z: int) -> String:
 	var h := h_at(x, z)
 	if h <= 1:
-		return "Darunter ist fester Fels."
-	if in_safe_zone(Vector3i(x, h, z)):
-		return "Im Lager wird nicht gegraben."
-	if _near_site(x + 0.5, z + 0.5):
-		return "Hier ist der Boden zu hart (Höhle oder See)."
+		return "Solid rock is underneath."
+	var lk := terrain_locked(x, z)
+	if lk != "":
+		return lk
 	if structures.has(Vector3i(x, h, z)) or farmland.has(Vector2i(x, z)):
-		return "Da steht etwas drauf."
+		return "Something is standing on it."
 	var q := PhysicsShapeQueryParameters3D.new()
 	var box := BoxShape3D.new()
 	box.size = Vector3(0.8, 0.7, 0.8)
@@ -2250,9 +4376,39 @@ func dig(x: int, z: int) -> String:
 			continue   # das Gelände selbst
 		if c.is_in_group("player") or c.is_in_group("workers"):
 			continue
-		return "Da steht etwas drauf."
+		return "Something is standing on it."
 	net_send("dig", [x, z, h - 1])
 	_dig_apply(x, z, h - 1)
+	return ""
+
+
+## Gelände mit einem Erdklumpen um eine Stufe anheben. Nur sanft: höchstens eine Stufe über dem
+## niedrigsten Nachbarn, damit keine Türme oder Mauern aus Erde entstehen.
+func raise_ground(x: int, z: int) -> String:
+	var h := h_at(x, z)
+	var lk := terrain_locked(x, z)
+	if lk != "":
+		return lk
+	if structures.has(Vector3i(x, h, z)) or structures.has(Vector3i(x, h + 1, z)) or farmland.has(Vector2i(x, z)):
+		return "Something is standing on it."
+	var low := 9999
+	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		low = mini(low, h_at(x + d.x, z + d.y))
+	if h + 1 > low + 2:   # höchstens zwei Stufen über dem niedrigsten Nachbarn
+		return "It can't go higher here – fill up next to it first."
+	var q := PhysicsShapeQueryParameters3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.8, 1.6, 0.8)
+	q.shape = box
+	q.transform = Transform3D(Basis(), Vector3(x + 0.5, h + 0.9, z + 0.5))
+	q.collision_mask = 1 | 2
+	for r in get_world_3d().direct_space_state.intersect_shape(q, 8):
+		var c: Node = r.collider
+		if c.get_parent() is MeshInstance3D and c.get_parent().get_parent() and c.get_parent().get_parent().name == "Terrain":
+			continue
+		return "Something or someone is in the way."
+	net_send("dig", [x, z, h + 1])
+	_dig_apply(x, z, h + 1)
 	return ""
 
 
@@ -2263,63 +4419,131 @@ func _dig_apply(x: int, z: int, new_h: int) -> void:
 	var had_tufts := _remove_grass(Vector2i(x, z))
 	last_dig_grass = had_tufts or not dug.has(Vector2i(x, z))
 	dug[Vector2i(x, z)] = true
-	var done := {}
-	for d in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-		var key := Vector2i(floori(float(x + d.x + HALF) / CHUNK) * CHUNK - HALF, floori(float(z + d.y + HALF) / CHUNK) * CHUNK - HALF)
-		if not done.has(key) and chunks.has(key):
-			done[key] = true
-			chunks[key].queue_free()
-			_make_chunk(chunks[key].get_parent(), key.x, key.y)
+	if soil_img != null:
+		_soil_dug(Vector2i(x, z))
+		soil_tex.update(soil_img)
+	refresh_terrain_at(x, z)
 
 
 func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for z in range(z0, z0 + CHUNK):
+	_warp_on = _cave_noise != null and _chunk_has_cave(x0, z0)
+	_chunk_rows(st, x0, z0, z0, z0 + CHUNK)
+	_finish_chunk(holder, x0, z0, st)
+
+
+## Zeilen za..zb eines Geländestücks in st schreiben.
+func _chunk_rows(st: SurfaceTool, x0: int, _z0: int, za: int, zb: int) -> void:
+	for z in range(za, zb):
 		for x in range(x0, x0 + CHUNK):
 			var h := h_at(x, z)
 			var mm := mine_at(x, z)
 			var cave: bool = not mm.is_empty() and h < mm.h0 - 1
-			var top_tex := _cave_tex(x, h, z) if cave else (Tex.DIRT if dug.has(Vector2i(x, z)) else Tex.GRASS_TOP)   # Höhlenboden aus Stein, abgegraben: Erde
+			var top_tex := _cave_tex(x, h, z) if cave else Tex.GRASS_TOP   # Höhlenboden aus Stein; abgegraben/Bach: Bodenkarte "soil"
 			var dgc := dungeon_cell(x, z)
 			if not dgc.is_empty() and h < dgc.d.h:   # Dungeon: Boden aus Pflaster bzw. Kies
 				cave = true
 				top_tex = DG_INFO[dgc.d.kind].floor if dgc.d.kind == "temple" or _hash01(x, h, z) < 0.6 else Tex.CAVE_STONE
-			elif not cave and not dug.has(Vector2i(x, z)):
-				var ps := pitch_soil(x, z)
-				if ps > 0:
-					top_tex = [Tex.GRASS_TOP, Tex.DEAD_GRASS_TOP, Tex.BARREN_TOP, Tex.TAR_SOIL][ps]
-			_quad(st, Vector3(x, h, z), Vector3(x + 1, h, z), Vector3(x + 1, h, z + 1), Vector3(x, h, z + 1), Vector3.UP, _grey(x, h, z, 0.25 if cave else 0.0), top_tex, _top_ao(x, z, h))
+			var cn := cell_corners(x, z)
+			var ta := Vector3(x, cn[0], z)
+			var tb := Vector3(x + 1, cn[1], z)
+			var tc := Vector3(x + 1, cn[2], z + 1)
+			var td := Vector3(x, cn[3], z + 1)
+			var tn := (tc - ta).cross(tb - td).normalized()
+			if tn.y < 0.0:
+				tn = -tn
+			_quad(st, ta, tb, tc, td, tn, Color.WHITE.darkened(0.25 if cave else 0.0), top_tex, _top_ao(x, z, h))   # keine Helligkeit je Zelle: sonst sieht man das Raster
 			if mm.is_empty():   # Nachbarzellen einer Höhle zählen für die Wandfarbe mit
 				for nb in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 					mm = mine_at(x + nb.x, z + nb.y)
 					if not mm.is_empty():
 						break
 			var wd := 0.2 if not mm.is_empty() else (0.12 if not dgc.is_empty() else 0.0)   # Höhlenwände etwas dunkler
-			# Seitenflächen nur wo der Nachbar niedriger ist
-			# Seitenwände: unten am Fuß (wo sie auf den tieferen Boden treffen) dunkler, die Kante oben normal
-			var hn := h_at(x + 1, z)
-			for y in range(hn, h):
-				var lo_k := 0.7 if y == hn else 1.0
-				_quad(st, Vector3(x + 1, y, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y + 1, z + 1), Vector3(x + 1, y, z + 1), Vector3.RIGHT, _grey(x, y, z, 0.1 + wd), _wall_tex(dgc, x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
-			hn = h_at(x - 1, z)
-			for y in range(hn, h):
-				var lo_k := 0.7 if y == hn else 1.0
-				_quad(st, Vector3(x, y, z + 1), Vector3(x, y + 1, z + 1), Vector3(x, y + 1, z), Vector3(x, y, z), Vector3.LEFT, _grey(x, y, z, 0.1 + wd), _wall_tex(dgc, x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
-			hn = h_at(x, z + 1)
-			for y in range(hn, h):
-				var lo_k := 0.7 if y == hn else 1.0
-				_quad(st, Vector3(x + 1, y, z + 1), Vector3(x + 1, y + 1, z + 1), Vector3(x, y + 1, z + 1), Vector3(x, y, z + 1), Vector3.BACK, _grey(x, y, z, 0.2 + wd), _wall_tex(dgc, x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
-			hn = h_at(x, z - 1)
-			for y in range(hn, h):
-				var lo_k := 0.7 if y == hn else 1.0
-				_quad(st, Vector3(x, y, z), Vector3(x, y + 1, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y, z), Vector3.FORWARD, _grey(x, y, z, 0.2 + wd), _wall_tex(dgc, x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
-	var mesh := st.commit()
+			# Seitenflächen: von der eigenen Kante hinunter zur Kante des Nachbarn (nur wo er tiefer liegt).
+			# Bei sanften Rampen gibt es keine, bei Klippen/Höhlen/Gebäudesockeln Blockwände in Scheiben je Block.
+			var gk := [0.1 + wd, 0.1 + wd, 0.2 + wd, 0.2 + wd] if mm.is_empty() else [0.15 + wd, 0.15 + wd, 0.15 + wd, 0.15 + wd]   # Höhle: keine Helligkeitsstufe je Wandrichtung
+			var nbs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+			var nrm := [Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD]
+			for k in 4:
+				var nb: Vector2i = nbs[k]
+				var nx := x + nb.x
+				var nz := z + nb.y
+				var nin := nx >= -HALF and nx < HALF and nz >= -HALF and nz < HALF
+				var nci := ((nx + HALF) + (nz + HALF) * SIZE) * 4
+				if nin and not is_nan(_corner_cache[nci]) and h_at(nx, nz) >= h:
+					# Nachbar gleich hoch oder höher: Wand nur, falls eine eigene Ecke über seiner liegt
+					var o0: float = cn[[1, 3, 2, 0][k]]
+					var o1: float = cn[[2, 0, 3, 1][k]]
+					var m0: float = _corner_cache[nci + [0, 2, 1, 3][k]]
+					var m1: float = _corner_cache[nci + [3, 1, 0, 2][k]]
+					if o0 <= m0 + 0.01 and o1 <= m1 + 0.01:
+						continue
+				var nc := cell_corners(nx, nz)
+				# Kante als Punktpaar (p0, p1) in Blickrichtung von außen gegen den Uhrzeigersinn, mit Ecken-Indizes
+				var e0: Vector2
+				var e1: Vector2
+				var t0: float
+				var t1: float
+				var b0: float
+				var b1: float
+				match k:
+					0:
+						e0 = Vector2(x + 1, z); e1 = Vector2(x + 1, z + 1); t0 = cn[1]; t1 = cn[2]; b0 = nc[0]; b1 = nc[3]
+					1:
+						e0 = Vector2(x, z + 1); e1 = Vector2(x, z); t0 = cn[3]; t1 = cn[0]; b0 = nc[2]; b1 = nc[1]
+					2:
+						e0 = Vector2(x + 1, z + 1); e1 = Vector2(x, z + 1); t0 = cn[2]; t1 = cn[3]; b0 = nc[1]; b1 = nc[0]
+					_:
+						e0 = Vector2(x, z); e1 = Vector2(x + 1, z); t0 = cn[0]; t1 = cn[1]; b0 = nc[3]; b1 = nc[2]
+				b0 = minf(b0, t0)
+				b1 = minf(b1, t1)
+				if t0 - b0 < 0.01 and t1 - b1 < 0.01:
+					continue
+				if _warp_on:
+					# Höhle: Wand in gleichmäßige Reihen zwischen Unter- und Oberkante teilen, damit Ober- und
+					# Unterkante genau auf den (geteilten) Bodenkanten liegen – sonst Risse nach dem Verbiegen
+					var rows := maxi(1, ceili(maxf(t0 - b0, t1 - b1) - 0.001))
+					for ri in rows:
+						var f0 := float(ri) / rows
+						var f1 := float(ri + 1) / rows
+						var ry := floori(lerpf(minf(b0, b1), maxf(t0, t1), (f0 + f1) * 0.5))
+						_quad(st, Vector3(e0.x, lerpf(b0, t0, f0), e0.y), Vector3(e0.x, lerpf(b0, t0, f1), e0.y), Vector3(e1.x, lerpf(b1, t1, f1), e1.y),
+							Vector3(e1.x, lerpf(b1, t1, f0), e1.y), nrm[k], Color.WHITE.darkened(gk[k]), _wall_tex(dgc, x, ry, z, h, mm),
+							PackedFloat32Array([0.7 if ri == 0 else 1.0, 1.0, 1.0, 0.7 if ri == 0 else 1.0]))
+					continue
+				var y := floori(minf(b0, b1))
+				while y < maxf(t0, t1):
+					var lo0 := maxf(b0, y)
+					var lo1 := maxf(b1, y)
+					var hi0 := minf(t0, y + 1)
+					var hi1 := minf(t1, y + 1)
+					if hi0 > lo0 + 0.001 or hi1 > lo1 + 0.001:
+						hi0 = maxf(hi0, lo0)
+						hi1 = maxf(hi1, lo1)
+						var lo_k := 0.7 if y == floori(minf(b0, b1)) else 1.0
+						_quad(st, Vector3(e0.x, lo0, e0.y), Vector3(e0.x, hi0, e0.y), Vector3(e1.x, hi1, e1.y), Vector3(e1.x, lo1, e1.y), nrm[k],
+							Color.WHITE.darkened(gk[k]), _wall_tex(dgc, x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
+					y += 1
+
+
+func _finish_chunk(holder: Node3D, x0: int, z0: int, st: SurfaceTool) -> void:
+	var smooth := _warp_on
+	_warp_on = false
+	var mesh := _smooth_top_normals(st.commit(), x0, z0)
+	if smooth:
+		mesh = _smooth_cave_normals(mesh)
+	_install_chunk(holder, x0, z0, mesh)
+
+
+func _install_chunk(holder: Node3D, x0: int, z0: int, mesh: ArrayMesh, collide := true) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
-	mi.material_override = _block_material()
+	mi.material_override = _terrain_material()
 	holder.add_child(mi)
 	chunks[Vector2i(x0, z0)] = mi
+	if not collide:
+		return mi
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
 	var shape := mesh.create_trimesh_shape()
@@ -2327,6 +4551,7 @@ func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
 	cs.shape = shape
 	body.add_child(cs)
 	mi.add_child(body)
+	return mi
 
 
 ## Umgebungsverdeckung der Oberseite: jede Ecke wird dunkler, je mehr der drei Nachbarzellen
@@ -2336,10 +4561,12 @@ const AO_K := [1.0, 0.8, 0.66, 0.55]
 
 func _top_ao(x: int, z: int, h: int) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
+	var hard := _hard_cell(x, z)
+	var th := h if hard and mine_at(x, z).is_empty() else (h + 1 if hard or dug.has(Vector2i(x, z)) else h + SMOOTH_STEP)   # sanfte Rampen werfen keinen Schatten, nur echte Wände
 	for cr in [Vector2i(-1, -1), Vector2i(1, -1), Vector2i(1, 1), Vector2i(-1, 1)]:
-		var s1 := 1 if h_at(x + cr.x, z) > h else 0
-		var s2 := 1 if h_at(x, z + cr.y) > h else 0
-		var dg := 1 if h_at(x + cr.x, z + cr.y) > h else 0
+		var s1 := 1 if h_at(x + cr.x, z) > th else 0
+		var s2 := 1 if h_at(x, z + cr.y) > th else 0
+		var dg := 1 if h_at(x + cr.x, z + cr.y) > th else 0
 		out.append(AO_K[3] if s1 + s2 == 2 else AO_K[s1 + s2 + dg])
 	return out
 
@@ -2358,6 +4585,457 @@ func _block_material() -> ShaderMaterial:
 	return block_mat
 
 
+## Gelände: eigenes Material (gleicher Shader), damit nur der Boden das Bauraster zeigt.
+var terrain_mat: ShaderMaterial
+var _grid_frame := -1
+
+func _terrain_material() -> ShaderMaterial:
+	if terrain_mat == null:
+		var bm := _block_material()
+		terrain_mat = ShaderMaterial.new()
+		terrain_mat.shader = preload("res://shaders/terrain.gdshader")
+		for p in ["atlas", "pbr", "tiles", "texel"]:
+			terrain_mat.set_shader_parameter(p, bm.get_shader_parameter(p))
+		terrain_mat.set_shader_parameter("world_half", float(HALF))
+		terrain_mat.set_shader_parameter("world_size", float(SIZE))
+		if _biome_n == 0:
+			_build_biomes()
+		terrain_mat.set_shader_parameter("biome_map", biome_tex)
+		var ids := {"t_grass": Tex.GRASS_TOP, "t_dirt": Tex.DIRT, "t_stone": Tex.STONE, "t_gravel": Tex.GRAVEL,
+			"t_moss": Tex.MOSS, "t_leaf": Tex.LEAF_LITTER, "t_path": Tex.PATH,
+			"t_dead": Tex.DEAD_GRASS_TOP, "t_barren": Tex.BARREN_TOP, "t_tar": Tex.TAR_SOIL, "t_cave": Tex.CAVE_STONE}
+		for k in ids:
+			terrain_mat.set_shader_parameter(k, float(ids[k]))
+	return terrain_mat
+
+
+# ---------------------------------------------------------------- Bodenkarte (Splatmap)
+## Ein Pixel je Rasterzelle über die ganze Welt, im Shader bilinear gefiltert (weiche Übergänge über Zellgrenzen):
+## R = Laubstreu unter Bäumen, G = Trampelpfad (Lager und wo Spieler/Arbeiter oft laufen), B = Feuchte (Moos am Wasser, im Wald),
+## A = Pechboden (0, 1/3 absterbendes Gras, 2/3 kahle Erde, 1 Pech). So laufen auch diese Böden rund und ausgefranst aus
+## statt an den Zellkanten.
+var splat_img: Image
+var soil_img: Image     # zweite Karte: R = Bachbett, G = abgegrabene Erde
+var soil_tex: ImageTexture
+var _base_g := PackedFloat32Array()   # G ohne Laufspuren und Bauplätze
+var pad_g := {}          # Vector2i -> Array[float]: festgetretener Boden rund um planierte Gebäude
+var splat_tex: ImageTexture
+var tree_cells: Array[Vector2i] = []
+var _leaf_fade := {}    # Vector2i -> Sekunden seit dem Fällen: das Laub darunter verblasst langsam
+var _leaf_t := 0.0
+const LEAF_DELAY := 120.0   # so lange bleibt der braune Fleck nach dem Fällen ganz
+const LEAF_FADE := 120.0    # danach wächst in dieser Zeit wieder Gras darüber
+var wear := {}          # Vector2i -> 0..255: wie oft hier gelaufen wurde (wird gespeichert)
+var _wear_dirty := false
+var _wear_t := 0.0
+var _wear_up := 0.0
+const WEAR_STEP := 4    # je halbe Sekunde auf derselben Zelle; ab ~30 Durchgängen sieht man einen Pfad
+
+
+func _stamp(arr: PackedFloat32Array, c: Vector2i, r: float, v: float) -> void:
+	var ri := ceili(r)
+	for dz in range(-ri, ri + 1):
+		for dx in range(-ri, ri + 1):
+			var x := c.x + dx
+			var z := c.y + dz
+			if x < -HALF or x >= HALF or z < -HALF or z >= HALF:
+				continue
+			var k := 1.0 - sqrt(float(dx * dx + dz * dz)) / r
+			if k > 0.0:
+				var i := (x + HALF) + (z + HALF) * SIZE
+				arr[i] = maxf(arr[i], v * minf(1.0, k * 1.6))
+
+
+func _build_splat() -> void:
+	var n := SIZE * SIZE
+	var lr := PackedFloat32Array()
+	var lg := PackedFloat32Array()
+	var lb := PackedFloat32Array()
+	lr.resize(n)
+	lg.resize(n)
+	lb.resize(n)
+	for t in tree_cells:
+		_stamp(lr, t, 3.6, 1.0)
+		_stamp(lb, t, 3.0, 0.45)
+	for c in stream_cells:
+		_stamp(lb, c, 2.5, 0.9)
+	for l in lakes:
+		var rr := ceili(l.r * LAKE_WOB + 4.0)
+		for dz in range(-rr, rr + 1):
+			for dx in range(-rr, rr + 1):
+				var x := floori(l.center.x) + dx
+				var z := floori(l.center.y) + dz
+				if x < -HALF or x >= HALF or z < -HALF or z >= HALF:
+					continue
+				var d: float = lake_d(l, x + 0.5, z + 0.5) - l.r
+				if d > -1.0 and d < 4.0:
+					var i := (x + HALF) + (z + HALF) * SIZE
+					lb[i] = maxf(lb[i], 1.0 - maxf(d, 0.0) / 4.0)
+	# Lager: festgetretener Ring um die Feuerstelle
+	for dz in range(-6, 7):
+		for dx in range(-6, 7):
+			var d := Vector2(dx + 0.5, dz + 0.5).length()
+			if d > 1.5 and d < 5.0:
+				lg[(dx + HALF) + (dz + HALF) * SIZE] = 0.85 - absf(d - 3.2) * 0.25
+	# Feindlager und Ruinen: festgetretener Boden innen, ausgefranst nach außen
+	for r in camps:
+		var cc := Vector2(r.center) + Vector2(0.5, 0.5)
+		for dz in range(-CAMP_HALF - 3, CAMP_HALF + 4):
+			for dx in range(-CAMP_HALF - 3, CAMP_HALF + 4):
+				var x: int = r.center.x + dx
+				var z: int = r.center.y + dz
+				if x < -HALF or x >= HALF or z < -HALF or z >= HALF:
+					continue
+				var d := Vector2(x + 0.5, z + 0.5).distance_to(cc)
+				var i := (x + HALF) + (z + HALF) * SIZE
+				lg[i] = maxf(lg[i], clampf((CAMP_HALF + 1.5 - d) / 4.0, 0.0, 0.7))
+	for r in ruins:
+		_stamp(lg, Vector2i(roundi(r.center.x), roundi(r.center.y)), RUIN_FLAT, 0.55)
+	for lm in landmarks:
+		_stamp(lg, lm.center, 4.5, 0.6)
+	_base_g = lg.duplicate()
+	for c in pad_g:
+		var i: int = (c.x + HALF) + (c.y + HALF) * SIZE
+		for v in pad_g[c]:
+			lg[i] = maxf(lg[i], v)
+	var la := PackedFloat32Array()
+	la.resize(n)
+	for ps in pitch_spots:
+		var rr := ceili(PITCH_R + 14)
+		for dz in range(-rr, rr + 1):
+			for dx in range(-rr, rr + 1):
+				var x: int = ps.center.x + dx
+				var z: int = ps.center.y + dz
+				if x < -HALF or x >= HALF or z < -HALF or z >= HALF:
+					continue
+				la[(x + HALF) + (z + HALF) * SIZE] = pitch_soil(x, z) / 3.0
+	var bytes := PackedByteArray()
+	bytes.resize(n * 4)
+	for i in n:
+		bytes[i * 4] = int(clampf(lr[i], 0.0, 1.0) * 255.0)
+		bytes[i * 4 + 1] = int(clampf(lg[i], 0.0, 1.0) * 255.0)
+		bytes[i * 4 + 2] = int(clampf(lb[i], 0.0, 1.0) * 255.0)
+		bytes[i * 4 + 3] = int(la[i] * 255.0)
+	splat_img = Image.create_from_data(SIZE, SIZE, false, Image.FORMAT_RGBA8, bytes)
+	for c in wear:
+		_wear_pixel(c)
+	splat_tex = ImageTexture.create_from_image(splat_img)
+	_terrain_material().set_shader_parameter("splat", splat_tex)
+	soil_img = Image.create(SIZE, SIZE, false, Image.FORMAT_RGBA8)
+	for c in stream_cells:
+		if c.x >= -HALF and c.x < HALF and c.y >= -HALF and c.y < HALF:
+			# Kiesbett; zum See hin ausgeblendet, sonst liegt ein eckiges helles Kiesrechteck unter dem Seewasser
+			var gl := _lake_zone_at(c.x + 0.5, c.y + 0.5, 4.0)
+			var g := 1.0
+			if not gl.is_empty():
+				var dl := Vector2(c.x + 0.5 - gl.center.x, c.y + 0.5 - gl.center.y).length()
+				g = clampf((dl - gl.r) / 4.0, 0.0, 1.0)
+			soil_img.set_pixel(c.x + HALF, c.y + HALF, Color(g, 0, 0, g))
+	for c in dug:
+		_soil_dug(c)
+	# Lagerfeuer: rundherum festgetretene Erde statt Gras (zum Rand hin ausgefranst)
+	for dz in range(-5, 5):
+		for dx in range(-5, 5):
+			var fd := Vector2(dx + 0.5, dz + 0.5).length()
+			var fg := clampf((3.6 - fd) / 1.4, 0.0, 1.0)
+			if fg > 0.0:
+				var fp := soil_img.get_pixel(dx + HALF, dz + HALF)
+				fp.g = maxf(fp.g, fg)
+				fp.a = 1.0
+				soil_img.set_pixel(dx + HALF, dz + HALF, fp)
+	soil_tex = ImageTexture.create_from_image(soil_img)
+	_terrain_material().set_shader_parameter("soil", soil_tex)
+
+
+func _soil_dug(c: Vector2i) -> void:
+	if soil_img == null or c.x < -HALF or c.x >= HALF or c.y < -HALF or c.y >= HALF:
+		return
+	var px := soil_img.get_pixel(c.x + HALF, c.y + HALF)
+	px.g = 1.0
+	px.a = 1.0
+	soil_img.set_pixel(c.x + HALF, c.y + HALF, px)
+
+
+func _wear_pixel(c: Vector2i) -> void:
+	if splat_img == null or c.x < -HALF or c.x >= HALF or c.y < -HALF or c.y >= HALF:
+		return
+	var px := splat_img.get_pixel(c.x + HALF, c.y + HALF)
+	var g: float = _base_g[(c.x + HALF) + (c.y + HALF) * SIZE] if not _base_g.is_empty() else 0.0
+	g = maxf(g, minf(1.0, wear.get(c, 0) / 255.0 * 1.4))
+	for v in pad_g.get(c, []):
+		g = maxf(g, v)
+	if absf(g - px.g) > 0.002:
+		px.g = g
+		splat_img.set_pixel(c.x + HALF, c.y + HALF, px)
+		_wear_dirty = true
+
+
+## Bauplatz: rund um ein planiertes Gebäude ist der Boden festgetreten (Pfad), außen ausgefranst.
+## Abstand zum Rechteck euklidisch: runde Ecken. add = false nimmt den Beitrag beim Abriss wieder weg.
+func _pad_splat(lo: Vector2i, hi: Vector2i, add: bool) -> void:
+	for z in range(lo.y - 3, hi.y + 4):
+		for x in range(lo.x - 3, hi.x + 4):
+			var qx := maxf(maxf(lo.x - (x + 0.5), (x + 0.5) - (hi.x + 1)), 0.0)
+			var qz := maxf(maxf(lo.y - (z + 0.5), (z + 0.5) - (hi.y + 1)), 0.0)
+			var d := Vector2(qx, qz).length()
+			var v := snappedf(clampf(0.75 - d * 0.17, 0.0, 0.75), 0.01)
+			if v <= 0.0:
+				continue
+			var c := Vector2i(x, z)
+			var arr: Array = pad_g.get(c, [])
+			if add:
+				arr.append(v)
+			else:
+				arr.erase(v)
+			if arr.is_empty():
+				pad_g.erase(c)
+			else:
+				pad_g[c] = arr
+			_wear_pixel(c)
+	if splat_tex != null:
+		splat_tex.update(splat_img)
+		_wear_dirty = false
+
+
+## Baum gefällt: sein Laubfleck (Bodenkarte R) verschwindet nach einer Weile langsam.
+func tree_felled(pos: Vector3) -> void:
+	var c := Vector2i(floori(pos.x), floori(pos.z))
+	if tree_cells.has(c):
+		tree_cells.erase(c)
+		_leaf_fade[c] = 0.0
+
+
+func _leaf_tick(delta: float) -> void:
+	if _leaf_fade.is_empty():
+		return
+	_leaf_t += delta
+	if _leaf_t < 2.0:
+		return
+	var dt := _leaf_t
+	_leaf_t = 0.0
+	var changed := false
+	_leaf_set = {}   # stehende Bäume als Menge: Nachbarn nachschlagen statt alle Bäume durchgehen
+	for t in tree_cells:
+		_leaf_set[t] = true
+	for c in _leaf_fade.keys():
+		_leaf_fade[c] += dt
+		if _leaf_fade[c] < LEAF_DELAY:
+			continue
+		_leaf_region(c)
+		changed = true
+		if _leaf_fade[c] >= LEAF_DELAY + LEAF_FADE:
+			_leaf_fade.erase(c)
+			_leaf_region(c)
+	if changed:
+		splat_tex.update(splat_img)
+
+
+## Laubstärke rund um c neu: stehende Bäume voll, gefällte je nach Verblassen.
+var _leaf_set := {}
+
+
+func _leaf_region(c: Vector2i) -> void:
+	var src := []
+	if _leaf_set.is_empty():
+		for t in tree_cells:
+			_leaf_set[t] = true
+	for dz in range(-8, 9):
+		for dx in range(-8, 9):
+			var t := Vector2i(c.x + dx, c.y + dz)
+			if _leaf_set.has(t):
+				src.append([t, 1.0])
+	for t in _leaf_fade:
+		if absi(t.x - c.x) < 9 and absi(t.y - c.y) < 9:
+			src.append([t, clampf(1.0 - (_leaf_fade[t] - LEAF_DELAY) / LEAF_FADE, 0.0, 1.0)])
+	for dz in range(-4, 5):
+		for dx in range(-4, 5):
+			var x := c.x + dx
+			var z := c.y + dz
+			if x < -HALF or x >= HALF or z < -HALF or z >= HALF:
+				continue
+			var v := 0.0
+			for e in src:
+				var k := 1.0 - Vector2(x - e[0].x, z - e[0].y).length() / 3.6
+				if k > 0.0:
+					v = maxf(v, e[1] * minf(1.0, k * 1.6))
+			var px := splat_img.get_pixel(x + HALF, z + HALF)
+			if px.r > v + 0.002:   # nur verblassen, nie neues Laub malen
+				px.r = v
+				splat_img.set_pixel(x + HALF, z + HALF, px)
+
+
+## Neues Haus: ein Trampelpfad führt von selbst zum Lagerfeuer (leicht geschwungen, ~1,5 Felder breit).
+var house_paths := {}      # Haus (erste Zelle als Text) -> {Zelle: [gemalter Wert, Wert vorher]}
+var _paths_wait := 0.3   # kurz sammeln, falls mehrere Bauteile auf einmal kommen
+var _paths_dirty := false  # Mauern/Tore/Häuser geändert: Hauswege neu legen (beim nächsten Lagertakt)
+
+
+## Alle Hauswege neu legen: per Wegsuche wie die Arbeiter, also um Palisaden und Mauern herum
+## und durch die Tore. Alte Wege werden vorher wieder zu Gras (wo sie niemand festgetreten hat).
+func rebuild_house_paths() -> void:
+	_paths_dirty = false
+	if splat_img == null:
+		return
+	var houses := {}
+	for n in structures.values():
+		if is_instance_valid(n) and n.id in Game.HOUSE_BEDS and not n.cells.is_empty():
+			houses[str(n.cells[0])] = n
+	for key in house_paths.keys():
+		_erase_house_path(key)
+	if not _house_paths_saved:   # einmalig: die früher gerade gemalten Wege wegnehmen
+		_house_paths_saved = true
+		for key in houses:
+			_erase_legacy_path(houses[key].global_position)
+	nav_obst_t = -100.0   # Hindernisse frisch einlesen
+	nav_cache.clear()
+	for key in houses:
+		_house_path(houses[key], key)
+	splat_tex.update(splat_img)
+	_wear_dirty = false
+
+
+var _house_paths_saved := false   # Spielstand kannte schon gespeicherte Hauswege (sonst alte gerade Wege wegnehmen)
+
+
+func _erase_house_path(key: String) -> void:
+	var rec: Dictionary = house_paths.get(key, {})
+	for c in rec:
+		if wear.get(c, 0) == rec[c][0]:   # nur, wenn seitdem niemand darüber gelaufen ist
+			if rec[c][1] > 0:
+				wear[c] = rec[c][1]
+			else:
+				wear.erase(c)
+			_wear_pixel(c)
+	house_paths.erase(key)
+
+
+## Ältere Spielstände: der früher gerade gemalte Weg vom Haus zum Feuer verschwindet wieder.
+func _erase_legacy_path(from: Vector3) -> void:
+	var a := Vector2(from.x, from.z)
+	var dist := a.length()
+	if dist < 6.0:
+		return
+	var dir := -a / dist
+	var side := Vector2(-dir.y, dir.x)
+	var bend := 1.0 if hash(Vector2i(floori(a.x), floori(a.y))) % 2 == 0 else -1.0
+	var t := 1.5
+	while t < dist - 4.5:
+		var k := t / dist
+		var p := a + dir * t + side * sin(k * PI) * minf(3.0, dist * 0.12) * bend
+		for o in [0.0, 0.7, -0.7]:
+			var q: Vector2 = p + side * o
+			var c := Vector2i(floori(q.x), floori(q.y))
+			if wear.get(c, 0) in [190, 120]:
+				wear.erase(c)
+				_wear_pixel(c)
+		t += 0.5
+
+
+## Weg von der Haustür bis an den festgetretenen Ring ums Lagerfeuer.
+func _house_path(hn: Node3D, key: String) -> void:
+	_nav_obstacles()
+	var hc := hn.global_position
+	var door := Vector2(sin(hn.rotation.y), cos(hn.rotation.y))
+	# erstes freies Feld vor der Tür (das Haus selbst ist ein Hindernis)
+	var start := Vector3.INF
+	for r in range(1, 7):
+		var best_s := INF
+		for dz in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dz)) != r:
+					continue
+				var c := Vector2i(floori(hc.x) + dx, floori(hc.z) + dz)
+				if nav_h(c) == NAV_BLOCK:
+					continue
+				var off := Vector2(dx, dz).normalized()
+				var sc := -off.dot(door) * 2.0 + Vector2(c.x, c.y).length() * 0.05
+				if sc < best_s:
+					best_s = sc
+					start = Vector3(c.x + 0.5, nav_h(c), c.y + 0.5)
+		if start != Vector3.INF:
+			break
+	if start == Vector3.INF or Vector2(start.x, start.z).length() < 6.0:
+		return
+	var pts: Array = find_path(start, Vector3(0, h_at(0, 0), 0), 4.5)
+	if pts.is_empty():
+		return
+	var rec := {}
+	var prev := Vector2(start.x, start.z)
+	for pt in pts:
+		var nxt := Vector2(pt.x, pt.z)
+		var seg := nxt - prev
+		var ln := seg.length()
+		var side := Vector2(-seg.y, seg.x) / maxf(ln, 0.001)
+		var t := 0.0
+		while t <= ln:
+			var p := prev + seg / maxf(ln, 0.001) * t
+			if p.length() < 4.5:
+				break
+			for o in [0.0, 0.3, -0.3]:   # schmal: Mitte kräftig, knapp daneben nur ein Hauch
+				var q: Vector2 = p + side * o
+				var c := Vector2i(floori(q.x), floori(q.y))
+				var v := 170 if o == 0.0 else 70
+				if water_level(c.x + 0.5, c.y + 0.5) > -INF or (rec.has(c) and rec[c][0] >= v):
+					continue
+				var before: int = rec[c][1] if rec.has(c) else wear.get(c, 0)
+				if wear.get(c, 0) < v:
+					rec[c] = [v, before]
+					wear[c] = v
+					_wear_pixel(c)
+			t += 0.4
+		prev = nxt
+	house_paths[key] = rec
+
+
+## Trampelpfade: wo Spieler und Arbeiter oft gehen, tritt sich der Boden fest.
+func _wear_tick(delta: float) -> void:
+	if splat_img == null:
+		return
+	_leaf_tick(delta)
+	_wear_t += delta
+	_wear_up += delta
+	if _wear_t >= 0.5:
+		_wear_t = 0.0
+		var walkers: Array = get_tree().get_nodes_in_group("workers")
+		if player:
+			walkers.append(player)
+		for wk in walkers:
+			if not is_instance_valid(wk) or not wk.is_on_floor():
+				continue
+			var c := Vector2i(floori(wk.global_position.x), floori(wk.global_position.z))
+			if wk.velocity.length() < 0.5 or farmland.has(c):
+				continue
+			wear[c] = mini(255, wear.get(c, 0) + WEAR_STEP)
+			_wear_pixel(c)
+	if _wear_dirty and _wear_up >= 0.5:   # Pfade sofort zeigen (früher nur alle 3 s)
+		_wear_up = 0.0
+		_wear_dirty = false
+		splat_tex.update(splat_img)
+
+
+## Bauvorschau: Raster um den Bauplatz einblenden (jedes Bild neu aufrufen, sonst geht es aus).
+func set_build_grid(id: String, cell: Vector3i, ok: bool) -> void:
+	var m := _terrain_material()
+	var lo := Vector2(cell.x, cell.z)
+	var hi := lo + Vector2.ONE
+	for c in _cells_for(id, cell):
+		lo = Vector2(minf(lo.x, c.x), minf(lo.y, c.z))
+		hi = Vector2(maxf(hi.x, c.x + 1), maxf(hi.y, c.z + 1))
+	m.set_shader_parameter("grid_on", 1.0)
+	m.set_shader_parameter("grid_center", (lo + hi) * 0.5)
+	m.set_shader_parameter("grid_radius", 7.0 + (hi - lo).length())
+	m.set_shader_parameter("grid_fp", Vector4(lo.x, lo.y, hi.x, hi.y))
+	m.set_shader_parameter("grid_falloff", float(FLAT_FALLOFF) if flattens(id) else 0.0)
+	m.set_shader_parameter("grid_ok", 1.0 if ok else 0.0)
+	_grid_frame = Time.get_ticks_msec()
+
+
+func _grid_tick() -> void:
+	if _grid_frame >= 0 and Time.get_ticks_msec() - _grid_frame > 150:
+		_grid_frame = -1
+		_terrain_material().set_shader_parameter("grid_on", 0.0)
+
+
 ## Je Kachel: [Höhen-Kontrast, Grundrauheit, Erz-Metall]. Höhe kommt aus der Helligkeit des Pixels
 ## gegenüber dem Kachelmittel: dunkle Fugen, Risse und Lücken liegen tiefer, helle Steine höher.
 const PBR_TILE := {
@@ -2367,6 +5045,8 @@ const PBR_TILE := {
 	Tex.DEAD_GRASS_TOP: [1.4, 0.95, 0.0], Tex.DEAD_GRASS_SIDE: [1.6, 0.93, 0.0], Tex.BARREN_TOP: [1.8, 0.95, 0.0],
 	Tex.BARREN_SIDE: [1.8, 0.95, 0.0], Tex.TAR_SOIL: [1.6, 0.45, 0.0], Tex.PLANKS: [2.2, 0.82, 0.0],
 	Tex.MOSSY_STONE: [2.4, 0.85, 0.0], Tex.CRACKED_BRICK: [2.6, 0.8, 0.0], Tex.COBBLE: [2.8, 0.72, 0.0],
+	Tex.BIRCH_BARK: [1.2, 0.95, 0.0], Tex.NEEDLES: [2.2, 0.85, 0.0], Tex.CUT_STONE: [2.4, 0.7, 0.0],
+	Tex.MOSS: [1.6, 0.97, 0.0], Tex.LEAF_LITTER: [2.0, 0.9, 0.0], Tex.PATH: [2.2, 0.93, 0.0],
 }
 
 
@@ -2397,6 +5077,193 @@ func _make_pbr_atlas(img: Image) -> ImageTexture:
 
 
 ## Fester Pseudo-Zufall je Blockposition (verbraucht keine Zufallszahlen der Weltgenerierung).
+## Biome: Norden (-Z) Schnee, Süden (+Z) Wüste, dazwischen Wiesen und Wälder.
+## Die Grenze wellt sich (gleiche Formel wie shaders/terrain.gdshader, dort noch weich verrauscht).
+const SNOW_LINE := -190.0
+const SAND_LINE := 190.0
+const BIOME_MEADOW := 0
+const BIOME_SNOW := 1
+const BIOME_DESERT := 2
+
+
+
+## Wüste: Kakteen (vorläufige Grafik: Zylinder). Feste Plätze aus dem Hash, kein Welt-Zufall.
+func _make_cacti(taken: Dictionary) -> void:
+	var parts := {"trunk": [], "arm": [], "up": []}
+	var models := []   # Kaktus1/Kaktus2 (vereinfacht): [Mesh, Maßstab je Meter, Versatz]
+	for f in ["res://assets/models/Kaktus1_lp.glb", "res://assets/models/Kaktus2_lp.glb"]:   # volle Pfade, damit sie in die Zip kommen
+		var mm: Mesh = _glb_mesh(f)
+		if mm != null:
+			for si in mm.get_surface_count():   # Modell kommt mit Alpha-Mischung: im Spiel deckend (sonst Löcher/halb durchsichtig)
+				var sm := mm.surface_get_material(si)
+				if sm is BaseMaterial3D:
+					sm = sm.duplicate()
+					sm.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+					mm.surface_set_material(si, sm)
+			var ab := mm.get_aabb()
+			models.append([mm, 1.0 / maxf(ab.size.y, 0.01), Vector3(-ab.get_center().x, -ab.position.y, -ab.get_center().z), []])
+	var holder := Node3D.new()
+	holder.name = "Cacti"
+	add_child(holder)
+	var shape := CylinderShape3D.new()
+	shape.radius = 0.3
+	shape.height = 2.6
+	for z in range(-HALF + 6, HALF - 6, 3):
+		for x in range(-HALF + 6, HALF - 6, 3):
+			var cx := x + int(_hash01(x, 91, z) * 3.0)
+			var cz := z + int(_hash01(x, 92, z) * 3.0)
+			if biome(cx, cz) != BIOME_DESERT or _hash01(cx, 93, cz) > 0.07:
+				continue
+			if taken.has(Vector2i(cx, cz)) or not is_grass(cx, cz) or _near_water(cx, cz, 2) or _near_ruin(cx, cz, 6) or _near_site(cx, cz):
+				continue
+			var y := top_y(cx + 0.5, cz + 0.5)
+			var hgt := 1.6 + _hash01(cx, 94, cz) * 1.6
+			var rot := _hash01(cx, 95, cz) * TAU
+			var base := Transform3D(Basis(Vector3.UP, rot), Vector3(cx + 0.5, y, cz + 0.5))
+			if not models.is_empty():   # echtes Modell: eine von zwei Formen, verschieden hoch
+				var md: Array = models[int(_hash01(cx, 97, cz) * models.size()) % models.size()]
+				var k: float = md[1] * hgt
+				md[3].append(base * Transform3D(Basis().scaled(Vector3.ONE * k), md[2] * k - Vector3(0, 0.05, 0)))
+			else:
+				parts.trunk.append(base * Transform3D(Basis().scaled(Vector3(1, hgt, 1)), Vector3(0, hgt * 0.5, 0)))
+			for side in [-1.0, 1.0]:   # Arme: kurz waagrecht, dann nach oben (nur Ersatzgrafik)
+				if not models.is_empty() or _hash01(cx, 96 + int(side), cz) < 0.35:
+					continue
+				var ay := hgt * (0.35 + 0.3 * _hash01(cx, 98 + int(side), cz))
+				parts.arm.append(base * Transform3D(Basis(Vector3.FORWARD, PI / 2).scaled(Vector3(0.5, 0.75, 0.75)), Vector3(side * 0.3, ay, 0)))
+				var uh := 0.5 + 0.5 * _hash01(cx, 99 + int(side), cz)
+				parts.up.append(base * Transform3D(Basis().scaled(Vector3(0.75, uh, 0.75)), Vector3(side * 0.58, ay + uh * 0.5 - 0.05, 0)))
+			var body := StaticBody3D.new()
+			body.add_to_group("cacti")   # stachelig: Berühren tut weh (player.gd)
+			var cs := CollisionShape3D.new()
+			cs.shape = shape
+			cs.position.y = 1.3
+			body.add_child(cs)
+			holder.add_child(body)
+			body.global_position = Vector3(cx + 0.5, y, cz + 0.5)
+			taken[Vector2i(cx, cz)] = true
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.16, 0.32, 0.13)
+	mat.roughness = 0.85
+	for k in parts:
+		if parts[k].is_empty():
+			continue
+		var cy := CylinderMesh.new()
+		cy.top_radius = 0.24
+		cy.bottom_radius = 0.27
+		cy.height = 1.0
+		cy.radial_segments = 8
+		cy.rings = 1
+		cy.material = mat
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = cy
+		mm.instance_count = parts[k].size()
+		for i in parts[k].size():
+			mm.set_instance_transform(i, parts[k][i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		holder.add_child(mmi)
+	for md in models:
+		if md[3].is_empty():
+			continue
+		# Modelle in 24-m-Feldern: jedes Feld wird für sich weggelassen, wenn es außer Sicht ist.
+		var chunks := {}
+		for xf in md[3]:
+			var key := Vector2i(floori(xf.origin.x / 24.0), floori(xf.origin.z / 24.0))
+			if not chunks.has(key):
+				chunks[key] = []
+			chunks[key].append(xf)
+		for key in chunks:
+			var list: Array = chunks[key]
+			var org := Vector3(key.x * 24.0 + 12.0, 0.0, key.y * 24.0 + 12.0)   # Knoten in die Feldmitte: Sichtweite zählt ab dort
+			var mmm := MultiMesh.new()
+			mmm.transform_format = MultiMesh.TRANSFORM_3D
+			mmm.mesh = md[0]
+			mmm.instance_count = list.size()
+			for i in list.size():
+				mmm.set_instance_transform(i, list[i].translated(-org))
+			var mi := MultiMeshInstance3D.new()
+			mi.position = org
+			mi.multimesh = mmm
+			mi.visibility_range_end = 280.0   # echte Modelle bis weit weg (Fernbilder sahen halb durchsichtig aus)
+			holder.add_child(mi)
+		cacti_count += md[3].size()
+	cacti_count += parts.trunk.size()
+
+
+var cacti_count := 0
+
+
+func biome_edge(x: float, z: float) -> float:
+	return z + 25.0 * sin(x * 0.031) + 15.0 * sin(x * 0.077 + 1.3)
+
+
+## Biomkarte (2 m je Pixel): R = Schnee, G = Wüste (0..1, weich). Die Grenze franst aus:
+## große Rauschbuchten, dazu Schneeinseln vor der Schneegrenze und Sandflecken vor der Wüste.
+const BIOME_RES := 2
+var _biome_snow := PackedFloat32Array()
+var _biome_sand := PackedFloat32Array()
+var _biome_n := 0
+var _biome_e := PackedFloat32Array()    # Grenzkoordinate je Pixel (für die wandernden Jahreszeit-Grenzen)
+var _biome_pn := PackedFloat32Array()
+var biome_tex: ImageTexture
+
+
+func _build_biomes() -> void:
+	_biome_n = SIZE / BIOME_RES
+	_biome_snow.resize(_biome_n * _biome_n)
+	_biome_sand.resize(_biome_n * _biome_n)
+	_biome_e.resize(_biome_n * _biome_n)
+	_biome_pn.resize(_biome_n * _biome_n)
+	var big := FastNoiseLite.new()
+	big.seed = world_seed + 9101
+	big.frequency = 0.008
+	big.fractal_octaves = 3
+	var patch := FastNoiseLite.new()
+	patch.seed = world_seed + 9102
+	patch.frequency = 0.045
+	patch.fractal_octaves = 3
+	var img := Image.create(_biome_n, _biome_n, false, Image.FORMAT_RGBA8)
+	for j in _biome_n:
+		for i in _biome_n:
+			var x := (i + 0.5) * BIOME_RES - HALF
+			var z := (j + 0.5) * BIOME_RES - HALF
+			var e := biome_edge(x, z) + big.get_noise_2d(x, z) * 45.0
+			var pn := patch.get_noise_2d(x, z)
+			# Übergangszone ~45 m: dort entscheiden Flecken, je näher an der Grenze desto mehr
+			var sn := clampf((SNOW_LINE - e) / 45.0 + 0.5 + pn * 0.9, 0.0, 1.0)
+			var sa := clampf((e - SAND_LINE) / 45.0 + 0.5 + pn * 0.9, 0.0, 1.0)
+			sn = smoothstep(0.35, 0.65, sn)
+			sa = smoothstep(0.35, 0.65, sa)
+			_biome_snow[i + j * _biome_n] = sn
+			_biome_sand[i + j * _biome_n] = sa
+			# B/A: Grenzkoordinate und Flecken, auf 8 Bit gerundet (der Shader rechnet damit die Jahreszeit-Grenzen)
+			var eb := roundf(clampf((e + 512.0) / 1024.0, 0.0, 1.0) * 255.0)
+			var pb := roundf(clampf(pn * 0.5 + 0.5, 0.0, 1.0) * 255.0)
+			_biome_e[i + j * _biome_n] = eb / 255.0 * 1024.0 - 512.0
+			_biome_pn[i + j * _biome_n] = pb / 255.0 * 2.0 - 1.0
+			img.set_pixel(i, j, Color(sn, sa, eb / 255.0, pb / 255.0))
+	biome_tex = ImageTexture.create_from_image(img)
+
+
+## 0..1: wie sehr hier Schnee (Art BIOME_SNOW) bzw. Wüste liegt.
+func biome_amount(x: float, z: float, kind: int) -> float:
+	if _biome_n == 0:
+		_build_biomes()
+	var i := clampi(int((x + HALF) / BIOME_RES), 0, _biome_n - 1)
+	var j := clampi(int((z + HALF) / BIOME_RES), 0, _biome_n - 1)
+	return _biome_snow[i + j * _biome_n] if kind == BIOME_SNOW else _biome_sand[i + j * _biome_n]
+
+
+func biome(x: float, z: float) -> int:
+	if biome_amount(x, z, BIOME_SNOW) > 0.5:
+		return BIOME_SNOW
+	if biome_amount(x, z, BIOME_DESERT) > 0.5:
+		return BIOME_DESERT
+	return BIOME_MEADOW
+
+
 func _hash01(x: int, y: int, z: int) -> float:
 	return fposmod(sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453, 1.0)
 
@@ -2415,6 +5282,10 @@ func block_cube(id: String, grassy: bool) -> MeshInstance3D:
 	var side := Tex.PLANKS if id == "wood_block" else (Tex.GRASS_SIDE if grassy else Tex.DIRT)
 	var top := Tex.PLANKS if id == "wood_block" else (Tex.GRASS_TOP if grassy else Tex.DIRT)
 	var bottom := Tex.PLANKS if id == "wood_block" else Tex.DIRT
+	if id == "stone_block":   # gesetzter Steinblock: eigene Textur (behauene Quader)
+		side = Tex.CUT_STONE
+		top = Tex.CUT_STONE
+		bottom = Tex.CUT_STONE
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var g := Color(0.92, 0.92, 0.92)
@@ -2536,11 +5407,18 @@ func _make_atlas() -> ImageTexture:
 						elif n > 0.93:
 							c = C_STONE.lightened(0.3)
 					Tex.LEAVES:
-						c = C_LEAF.lightened(0.15).darkened(n * 0.35)
-						if n > 0.86:
-							c = C_LEAF.darkened(0.6)   # Lücken zwischen den Blättern
-						elif n < 0.08:
-							c = C_LEAF.lightened(0.35)
+						# Blätterbüschel: runde Tupfen in mehreren Grüntönen, Licht oben links, dunkle Lücken
+						var lx := fposmod(px + (py / 4) * 2.0, 4.0) - 1.5
+						var ly := fposmod(py, 4.0) - 1.5
+						var lb := Vector2(lx, ly).length()
+						var shade := float((px / 4 * 3 + py / 4 * 5) % 4) * 0.07
+						c = C_LEAF.lightened(0.22 - shade).darkened(n * 0.18 + lb * 0.12)
+						if lx < -0.4 and ly < -0.4:
+							c = c.lightened(0.18)   # Glanz auf dem Blatt
+						if lb > 2.0 or n > 0.9:
+							c = C_LEAF.darkened(0.55 + n * 0.1)   # Lücken zwischen den Blättern
+						elif n < 0.05:
+							c = Color(0.45, 0.62, 0.25)
 					Tex.IRON_ORE:
 						c = C_STONE.darkened(0.1 + n * 0.2)
 						# rostbraune Erzbrocken
@@ -2572,8 +5450,18 @@ func _make_atlas() -> ImageTexture:
 						elif n < 0.15:
 							c = Color(0.25, 0.24, 0.24)
 					Tex.BARK:
-						var stripe := 0.25 if px % 4 == 0 else 0.0
-						c = C_BARK.lightened(0.1).darkened(n * 0.2 + stripe)
+						# Eichenrinde: senkrechte, leicht wellige Furchen zwischen rauen Platten
+						var wob := int(round(sin(py * 0.9 + px * 0.5) * 0.8))
+						var fur := (px + wob) % 5
+						c = C_BARK.lightened(0.14).darkened(n * 0.16 + float(py / 3 % 2) * 0.04)
+						if fur == 0:
+							c = C_BARK.darkened(0.5)
+						elif fur == 1:
+							c = C_BARK.darkened(0.18)
+						elif fur == 3 and n > 0.6:
+							c = C_BARK.lightened(0.3)   # helle Kante der Platte
+						if n > 0.96:
+							c = Color(0.3, 0.38, 0.18)   # etwas Moos
 					Tex.DEAD_GRASS_TOP:
 						c = _dead_grass_px(n, px, py)
 					Tex.DEAD_GRASS_SIDE:
@@ -2589,6 +5477,65 @@ func _make_atlas() -> ImageTexture:
 							c = _dirt_px(n, px, py).darkened(0.2).lerp(Color(0.28, 0.23, 0.18), 0.5)
 					Tex.TAR_SOIL:
 						c = _tar_px(n, px, py)
+					Tex.BIRCH_BARK:
+						# Birke: warmweiße Rinde mit wenigen schwarzen Querstrichen (Lentizellen)
+						c = Color(0.94, 0.9, 0.8).darkened(n * 0.06)
+						var dash := (px + py * 7) % 11
+						if py % 6 == 2 and dash < 4:
+							c = Color(0.16, 0.14, 0.12)
+						elif py % 6 == 3 and dash > 0 and dash < 3:
+							c = Color(0.45, 0.42, 0.38)   # weicher Rand unter dem Strich
+						elif py % 6 == 5 and (px * 3 + py) % 13 == 0:
+							c = Color(0.22, 0.2, 0.18)
+					Tex.NEEDLES:
+						# Fichte: dunkle blaugrüne Nadeln, schräge Striche
+						var nd := (px + py) % 3 == 0 or (px - py + 16) % 4 == 0
+						c = Color(0.12, 0.3, 0.2).darkened(n * 0.25)
+						if nd:
+							c = Color(0.2, 0.42, 0.28).darkened(n * 0.2)
+						if n > 0.9:
+							c = Color(0.06, 0.14, 0.1)
+						elif n < 0.05:
+							c = Color(0.3, 0.5, 0.32)
+					Tex.CUT_STONE:
+						# gesetzter Steinblock (vom Spieler gebaut): glatt behauene, hellere Quader mit Kante und
+						# Eisenklammern – sieht anders aus als gewachsener Fels, den man abbauen kann
+						var row := py / 8
+						var jx := (px + row * 8) % 16
+						c = Color(0.66, 0.64, 0.6).darkened(n * 0.08 + 0.04 * row)
+						if py % 8 == 7 or jx == 15:
+							c = Color(0.3, 0.29, 0.28)   # Fuge
+						elif py % 8 == 0 or jx == 0:
+							c = Color(0.78, 0.76, 0.72)   # Licht auf der Kante
+						elif py % 8 == 6 or jx == 14:
+							c = Color(0.5, 0.48, 0.45)   # Schatten auf der Kante
+						elif (jx == 7 or jx == 8) and py % 8 == 3:
+							c = Color(0.28, 0.27, 0.3)   # Eisenklammer
+					Tex.MOSS:
+						# Moospolster: weiche dunkelgrüne Kissen mit hellen Spitzen (feuchter Boden, Waldrand)
+						var cush := 0.5 + 0.5 * sin(px * 1.3 + sin(py * 0.7) * 2.0) * sin(py * 1.1 + px * 0.3)
+						c = Color(0.16, 0.3, 0.14).darkened(n * 0.2 + (1.0 - cush) * 0.25)
+						if n > 0.94:
+							c = Color(0.34, 0.5, 0.22)
+						elif n < 0.08:
+							c = Color(0.1, 0.17, 0.08)
+					Tex.LEAF_LITTER:
+						# Laubstreu: braune, ockerfarbene und gelbe Blätter auf dunkler Walderde
+						c = _dirt_px(n, px, py).darkened(0.25)
+						var lf := (px / 3 * 5 + py / 3 * 7 + int(n * 3.0)) % 6
+						if lf < 4 and (px + py * 2) % 3 != 0:
+							c = [Color(0.6, 0.34, 0.13), Color(0.72, 0.52, 0.2), Color(0.46, 0.27, 0.11), Color(0.56, 0.5, 0.22)][lf].darkened(n * 0.2)
+						if n > 0.96:
+							c = Color(0.3, 0.42, 0.18)   # ein Grashalm dazwischen
+					Tex.PATH:
+						# Trampelpfad: festgetretene helle Erde mit Kieseln und feinen Spuren
+						c = Color(0.56, 0.46, 0.33).darkened(n * 0.16)
+						if py % 7 == 3 and n > 0.3:
+							c = c.darkened(0.12)   # Fußspur
+						if n > 0.92:
+							c = Color(0.66, 0.63, 0.58)   # Kiesel
+						elif n < 0.06:
+							c = Color(0.36, 0.3, 0.22)
 					Tex.PLANKS:
 						# vier waagrechte Bretter mit dunklen Fugen, versetzten Stößen und Nägeln
 						var board := py / 4
@@ -2646,28 +5593,49 @@ func _dirt_px(n: float, px: int, py: int) -> Color:
 
 
 ## top_tex: eigene Kachel für die Oberseite (-1 = wie der Rest).
-func _cube(st: SurfaceTool, p: Vector3, col: Color, s := 1.0, tex := Tex.PLAIN, top_tex := -1) -> void:
+## skip: verdeckte Seiten weglassen (Bits: 1 oben, 2 unten, 4 +X, 8 -X, 16 +Z, 32 -Z).
+func _cube(st: SurfaceTool, p: Vector3, col: Color, s := 1.0, tex := Tex.PLAIN, top_tex := -1, skip := 0) -> void:
 	var o := p + Vector3.ONE * (1.0 - s) * 0.5
 	var a := o
 	var b := o + Vector3(s, 0, 0)
 	var c := o + Vector3(s, 0, s)
 	var d := o + Vector3(0, 0, s)
 	var up := Vector3(0, s, 0)
-	_quad(st, a + up, b + up, c + up, d + up, Vector3.UP, col, tex if top_tex < 0 else top_tex)
-	_quad(st, a, d, c, b, Vector3.DOWN, col.darkened(0.3), tex)
-	_quad(st, b, b + up, c + up, c, Vector3.RIGHT, col.darkened(0.1), tex)
-	_quad(st, d, d + up, a + up, a, Vector3.LEFT, col.darkened(0.1), tex)
-	_quad(st, c, c + up, d + up, d, Vector3.BACK, col.darkened(0.15), tex)
-	_quad(st, a, a + up, b + up, b, Vector3.FORWARD, col.darkened(0.15), tex)
+	if not skip & 1:
+		_quad(st, a + up, b + up, c + up, d + up, Vector3.UP, col, tex if top_tex < 0 else top_tex)
+	if not skip & 2:
+		_quad(st, a, d, c, b, Vector3.DOWN, col.darkened(0.3), tex)
+	if not skip & 4:
+		_quad(st, b, b + up, c + up, c, Vector3.RIGHT, col.darkened(0.1), tex)
+	if not skip & 8:
+		_quad(st, d, d + up, a + up, a, Vector3.LEFT, col.darkened(0.1), tex)
+	if not skip & 16:
+		_quad(st, c, c + up, d + up, d, Vector3.BACK, col.darkened(0.15), tex)
+	if not skip & 32:
+		_quad(st, a, a + up, b + up, b, Vector3.FORWARD, col.darkened(0.15), tex)
+
+
+const _NB := [[Vector3i.UP, 1], [Vector3i.DOWN, 2], [Vector3i.RIGHT, 4], [Vector3i.LEFT, 8], [Vector3i.BACK, 16], [Vector3i.FORWARD, 32]]
+
+
+## Welche Seiten einer Zelle an eine belegte Nachbarzelle stoßen (die sieht man nie).
+static func _hidden_sides(cells: Dictionary, c: Vector3i) -> int:
+	var m := 0
+	for nb in _NB:
+		if cells.has(c + nb[0]):
+			m |= nb[1]
+	return m
 
 
 ## Liegt der Punkt in einem See (mit Ufer) oder an einer Höhle?
 func _near_site(x: float, z: float) -> bool:
+	if road_cells.has(Vector2i(floori(x), floori(z))):
+		return true   # Karawanenstraße
 	for m in mines:
 		if m.zone.has(Vector2i(floori(x), floori(z))):
 			return true
 	for l in lakes:
-		if Vector2(x - l.center.x, z - l.center.y).length() < l.r + 4:
+		if lake_d(l, x, z) < l.r + 4:
 			return true
 	for c in caves:
 		if maxf(absf(x - c.center.x), absf(z - c.center.y)) < castle_style(c).r + 8:
@@ -2678,46 +5646,216 @@ func _near_site(x: float, z: float) -> bool:
 	for p in pitch_spots:
 		if Vector2(x - p.center.x, z - p.center.y).length() < 6:
 			return true
+	for lm in landmarks:   # Steinkreise, Brunnen, Pyramiden und Gräber bleiben frei
+		if Vector2(x - lm.center.x - 0.5, z - lm.center.y - 0.5).length() < lm.get("r", 6.0) + 1.5:
+			return true
+	if stream_cells.has(Vector2i(floori(x), floori(z))):
+		return true
 	for dg in dungeons:
 		var l := _dg_local(dg, floori(x), floori(z))
-		if l.x >= -DG_RAMP - 7 and l.x <= DG_LEN + 6 and absi(l.y) <= 11:
+		if l.x >= -DG_RAMP - 7 and l.x <= _dg_len(dg) + 6 and absi(l.y) <= _dg_hw(dg) + 7:
+			return true
+	return false
+
+
+
+const DG_GRASS_ON_TOP := true   # false = wie früher: über dem ganzen Dungeon kein Gras
+## Gras wächst bis dicht an Höhlen, Lager, Ruinen und Brunnen heran (nicht nur weit weg wie bei _near_site).
+## Was auf Erde, Pfad oder Stein steht, blendet der Grasshader ohnehin aus.
+func _grass_blocked(x: float, z: float) -> bool:
+	var c := Vector2i(floori(x), floori(z))
+	if stream_cells.has(c) or (coast_d(x, z) > HALF - SEA_BAND - 4 and h_at(c.x, c.y) <= 1):
+		return true   # Bach, Strand und Meeresgrund
+	for m in mines:
+		if m.cells.has(c) and not _mine_lid(m).has(c):
+			return true   # offener Gang (Eingang); über der Decke wächst Gras
+		if Vector2(m.start).distance_to(Vector2(c)) < 1.6:
+			return true
+	for l in lakes:
+		if lake_d(l, x, z) < l.r + 1:
+			return true
+	for cv in caves:
+		if maxf(absf(x - cv.center.x), absf(z - cv.center.y)) < castle_style(cv).r + 1:
+			return true
+	for cp in camps:
+		if maxf(absf(x - cp.center.x), absf(z - cp.center.y)) < CAMP_RING:
+			return true
+	for pt in pitch_spots:
+		if Vector2(x - pt.center.x, z - pt.center.y).length() < 4.5:
+			return true
+	for lm in landmarks:
+		if Vector2(x - lm.center.x - 0.5, z - lm.center.y - 0.5).length() < lm.get("r", 6.0) - 2.0:
+			return true
+	for dg in dungeons:
+		var l := _dg_local(dg, c.x, c.y)
+		if l.x >= -DG_RAMP - 1 and l.x <= (1 if DG_GRASS_ON_TOP else _dg_len(dg) + 1) and absi(l.y) <= _dg_hw(dg) + 1:   # über dem Gewölbe wächst Gras, nur am Treppenabgang nicht
 			return true
 	return false
 
 
 # ---------------------------------------------------------------- Seen
+## Meer rund um die Welt: Küste fällt in den letzten SEA_BAND Zellen ab, draußen Meeresgrund und
+## eine unsichtbare Grenze ein Stück vor der Küste (SEA_BORDER hinter dem Kartenrand).
+const SEA_Y := 0.85
+const SEA_BAND := 20.0   # ab hier kann Meer sein (der Strand läuft bei HALF-18 ins Wasser)
+const SEA_FLOOR := -5.0
+const SEA_BORDER := 60.0
+## Abstand zur Küste wie bei einem Quadrat, aber mit runden Ecken (Radius ISLAND_ROUND): die Insel hat keine spitzen Ecken.
+const ISLAND_ROUND := 110.0
+func coast_d(x: float, z: float) -> float:
+	var k := HALF - ISLAND_ROUND
+	var ax := absf(x)
+	var az := absf(z)
+	if ax > k and az > k:
+		return k + Vector2(ax - k, az - k).length()
+	return maxf(ax, az)
+
+
+func _make_sea() -> void:
+	var inner := HALF - SEA_BAND   # darunter liegt überall Land (>= 1), die Fläche verschwindet dort im Boden
+	var outer := HALF + 900.0      # bis zum Horizont
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_color(Color(0.0, 1.0, 0.0, 1.0))   # kein Uferschaum, keine Strömung; Kennung "Meer" für den Shader
+	var ring := func(y: float, a: float, b: float) -> void:   # Rahmen zwischen Quadrat a und b
+		for r in [[-b, -b, b, -a], [-b, a, b, b], [-b, -a, -a, a], [a, -a, b, a]]:
+			var x0: float = r[0]
+			var z0: float = r[1]
+			var x1: float = r[2]
+			var z1: float = r[3]
+			for v in [Vector3(x0, y, z0), Vector3(x1, y, z0), Vector3(x1, y, z1), Vector3(x0, y, z0), Vector3(x1, y, z1), Vector3(x0, y, z1)]:
+				st.add_vertex(v)
+	ring.call(SEA_Y, inner, outer)
+	var k := HALF - ISLAND_ROUND   # runde Inselecken: dort liegt Meer auch innerhalb von inner
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			var x0: float = minf(sx * k, sx * inner)
+			var x1: float = maxf(sx * k, sx * inner)
+			var z0: float = minf(sz * k, sz * inner)
+			var z1: float = maxf(sz * k, sz * inner)
+			for v in [Vector3(x0, SEA_Y, z0), Vector3(x1, SEA_Y, z0), Vector3(x1, SEA_Y, z1), Vector3(x0, SEA_Y, z0), Vector3(x1, SEA_Y, z1), Vector3(x0, SEA_Y, z1)]:
+				st.add_vertex(v)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = water_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	# Meeresgrund außerhalb der Karte (sandig) und die Grenze
+	var fst := SurfaceTool.new()
+	fst.begin(Mesh.PRIMITIVE_TRIANGLES)
+	fst.set_normal(Vector3.UP)
+	for r in [[-outer, -outer, outer, -HALF], [-outer, HALF, outer, outer], [-outer, -HALF, -HALF, HALF], [HALF, -HALF, outer, HALF]]:
+		for v in [Vector3(r[0], SEA_FLOOR, r[1]), Vector3(r[2], SEA_FLOOR, r[1]), Vector3(r[2], SEA_FLOOR, r[3]), Vector3(r[0], SEA_FLOOR, r[1]), Vector3(r[2], SEA_FLOOR, r[3]), Vector3(r[0], SEA_FLOOR, r[3])]:
+			fst.add_vertex(v)
+	var floor_mi := MeshInstance3D.new()
+	floor_mi.mesh = fst.commit()
+	var fm := StandardMaterial3D.new()
+	fm.albedo_color = Color(0.62, 0.56, 0.4)
+	floor_mi.material_override = fm
+	add_child(floor_mi)
+	var body := StaticBody3D.new()
+	body.name = "SeaBounds"
+	add_child(body)
+	var lim := HALF + SEA_BORDER
+	var box := func(c: Vector3, size: Vector3) -> void:
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = size
+		cs.shape = bs
+		cs.position = c
+		body.add_child(cs)
+	var span := 2.0 * lim + 4.0
+	var w := lim - HALF + 2.0   # Grund draußen: nur der Rahmen um die Karte (innen reichen Höhlen tiefer)
+	for d in [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1)]:
+		var fz := Vector3(w, 2.0, span) if d.x != 0 else Vector3(span, 2.0, w)
+		box.call(d * (HALF + w * 0.5) + Vector3(0, SEA_FLOOR - 1.0, 0), fz)
+	for d in [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1)]:   # Grenze, ein Stück draußen im Meer
+		var sz := Vector3(2.0, 80.0, span) if d.x != 0 else Vector3(span, 80.0, 2.0)
+		box.call(d * (lim + 1.0) + Vector3(0, 30.0, 0), sz)
+
+
 func _make_lakes() -> void:
 	water_mat = ShaderMaterial.new()   # Wellen, Lichtreflexe, Uferschaum (shaders/water.gdshader)
 	water_mat.shader = preload("res://shaders/water.gdshader")
+	water_mat.set_shader_parameter("world_half", float(HALF))   # Wintereis nicht in der Wüste (Biomkarte)
+	water_mat.set_shader_parameter("world_size", float(SIZE))
+	if _biome_n == 0:
+		_build_biomes()
+	water_mat.set_shader_parameter("biome_map", biome_tex)
 	for l in lakes:
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var y: float = l.h - 0.15
-		var rr := ceili(l.r)
+		var rr := ceili(l.r * LAKE_WOB) + 2
 		for z in range(floori(l.center.y) - rr, floori(l.center.y) + rr + 1):
 			for x in range(floori(l.center.x) - rr, floori(l.center.x) + rr + 1):
-				if Vector2(x + 0.5 - l.center.x, z + 0.5 - l.center.y).length() < l.r:
-					var edge := clampf((Vector2(x + 0.5 - l.center.x, z + 0.5 - l.center.y).length() - (l.r - 1.6)) / 1.6, 0.0, 1.0)
-					_quad(st, Vector3(x, y, z), Vector3(x + 1, y, z), Vector3(x + 1, y, z + 1), Vector3(x, y, z + 1), Vector3.UP, Color(edge, edge, edge))   # rot = Ufernähe (Schaum)
+				var dl := lake_d(l, x + 0.5, z + 0.5)
+				var edge := clampf((dl - (l.r - 1.6)) / 1.6, 0.0, 1.0)   # rot = Ufernähe (Schaum)
+				var sc := Vector2i(x, z)
+				if dl < l.r + 2.5 and _is_mouth(sc, l):
+					pass   # Mündung auf Seehöhe: hier zeichnet allein der See – eine Fläche, eine Uferlinie
+				elif stream_cells.has(sc):
+					continue   # Bachzelle: dort zeichnet der Bach das Wasser
+				elif dl >= l.r and _near_stream(sc):
+					continue   # Bachufer außerhalb des Sees: zeichnet der Bach (sonst doppelt, heller Zickzackrand)
+				var lc := PackedColorArray([_lake_col_at(l, x, z), _lake_col_at(l, x + 1, z), _lake_col_at(l, x + 1, z + 1), _lake_col_at(l, x, z + 1)])
+				if dl < l.r:
+					_clip_water4(st, x, z, PackedFloat32Array([-99, -99, -99, -99]), PackedFloat32Array([y, y, y, y]), Color(edge, edge, edge), lc)
+				elif dl < l.r + 2.5:
+					# Uferring: Wasserfläche genau bis zur Höhenlinie des glatten Geländes zuschneiden –
+					# die Uferlinie ist dann rund und folgt dem Hang statt den Rasterkanten
+					_clip_water4(st, x, z, cell_corners(x, z), PackedFloat32Array([y, y, y, y]), Color(edge, edge, edge), lc)
 		var mi := MeshInstance3D.new()
 		mi.mesh = st.commit()
 		mi.material_override = water_mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
-		_make_fish(l)
-		# ein paar wilde Gemüsepflanzen am Ufer
-		for i in rng.randi_range(3, 5):
-			var a := rng.randf() * TAU
-			var d: float = l.r + rng.randf_range(0.6, 2.6)
-			var cx := floori(l.center.x + cos(a) * d)
-			var cz := floori(l.center.y + sin(a) * d)
-			var crop := StaticBody3D.new()
-			crop.set_script(CropScript)
-			crop.item = CROPS[rng.randi() % CROPS.size()]
-			crop.position = Vector3(cx + 0.5, h_at(cx, cz), cz + 0.5)
-			crop.rotation.y = rng.randf() * TAU
-			add_child(crop)
-			far_cull(crop, 70.0)
+		if l.get("frozen", false):   # Eis: hell, glatt, man kann darüber laufen
+			mi.material_override = _ice_material()
+			mi.position.y = 0.1
+			var ib := StaticBody3D.new()
+			var ics := CollisionShape3D.new()
+			ics.shape = mi.mesh.create_trimesh_shape()
+			ib.add_child(ics)
+			mi.add_child(ib)
+		else:
+			_make_fish(l)
+			if biome(l.center.x, l.center.y) != BIOME_DESERT:
+				l["mi_w"] = mi   # friert im Winter zu (_freeze_lakes)
+
+
+var _ice_mat: StandardMaterial3D
+var _ice_smat: ShaderMaterial
+
+
+## Eis mit Rissen und Glitzern (shaders/ice.gdshader).
+func _ice_material() -> ShaderMaterial:
+	if _ice_smat == null:
+		_ice_smat = ShaderMaterial.new()
+		_ice_smat.shader = preload("res://shaders/ice.gdshader")
+	return _ice_smat
+
+
+## Altes Eis (ohne Shader): bleibt als Rückfall erhalten.
+func _ice_material_old() -> StandardMaterial3D:
+	if _ice_mat == null:
+		_ice_mat = StandardMaterial3D.new()
+		_ice_mat.albedo_color = Color(0.78, 0.88, 0.95)
+		_ice_mat.roughness = 0.12
+		_ice_mat.metallic_specular = 0.8
+		var nt := NoiseTexture2D.new()   # Risse und Schlieren im Eis
+		var n := FastNoiseLite.new()
+		n.noise_type = FastNoiseLite.TYPE_CELLULAR
+		n.frequency = 0.05
+		nt.noise = n
+		nt.seamless = true
+		nt.width = 256
+		nt.height = 256
+		_ice_mat.albedo_texture = nt
+		_ice_mat.uv1_triplanar = true
+		_ice_mat.uv1_world_triplanar = true
+		_ice_mat.uv1_scale = Vector3(0.15, 0.15, 0.15)
+	return _ice_mat
 
 
 func _near_ruin(x: float, z: float, r: float) -> bool:
@@ -2733,32 +5871,412 @@ const FOREST := 0.2
 const MEADOW := -0.12
 
 
+## Baummodelle aus Blender (Sapling): Eiche, Birke, Fichte, Buche je 2 Varianten. Laub mit Alpha-Maske, beidseitig.
+const TREE_NAMES := ["oak", "birch", "spruce", "beech"]
+var _tree_models := {}
+
+# ---------------------------------------------------------------- ferne Bäume als Bild (Impostor)
+## Jede Baumart wird einmal von der Seite gerendert; ab IMP_NEAR zeigt ein MultiMesh das Bild (ein Zeichenaufruf je Art)
+## statt tausender Einzelmodelle – so reichen Bäume bis zur vollen Sichtweite.
+const IMP_NEAR := 60.0
+const IMP_TEX_W := 256
+var _imp := {}       # Mesh -> {"mm": MultiMesh, "mat": ShaderMaterial, "base": Vector3}
+var _imp_t := 0.0
+var _imp_n := -1
+var _imp_age := 0.0
+
+
+func _imp_for(mesh: Mesh) -> Dictionary:
+	if _imp.has(mesh):
+		return _imp[mesh]
+	var ab := mesh.get_aabb()
+	var w := maxf(ab.size.x, ab.size.z)
+	var h := ab.size.y
+	var c := ab.get_center()
+	var vp := SubViewport.new()
+	vp.size = Vector2i(IMP_TEX_W, clampi(int(IMP_TEX_W * h / w), 64, 1024))
+	vp.transparent_bg = true
+	vp.own_world_3d = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var cam := Camera3D.new()
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	cam.size = h
+	cam.position = Vector3(c.x, c.y, ab.end.z + 5.0)
+	cam.far = ab.size.z + 20.0
+	vp.add_child(cam)
+	var sl := DirectionalLight3D.new()
+	sl.rotation = Vector3(-0.7, 0.5, 0.0)
+	sl.light_energy = 1.1
+	vp.add_child(sl)
+	var we := WorldEnvironment.new()
+	we.environment = Environment.new()
+	we.environment.background_mode = Environment.BG_CLEAR_COLOR
+	we.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	we.environment.ambient_light_color = Color(0.75, 0.8, 0.85)
+	we.environment.ambient_light_energy = 0.7
+	vp.add_child(we)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.lod_bias = 100.0   # volle Detailstufe fürs Bild
+	vp.add_child(mi)
+	add_child(vp)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(w, h)
+	quad.center_offset = Vector3(0, h / 2.0, 0)
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://shaders/tree_impostor.gdshader")
+	mat.set_shader_parameter("tex", vp.get_texture())
+	mat.set_shader_parameter("near_d", IMP_NEAR)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = quad
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mmi)
+	var d := {"mm": mm, "mat": mat, "base": Vector3(c.x, ab.position.y, c.z)}
+	_imp[mesh] = d
+	_imp_bake.call_deferred(vp, mat)
+	return d
+
+
+## Nach dem Rendern: Bild mit Mipmaps übernehmen (flimmert in der Ferne nicht), Viewport weg.
+func _imp_bake(vp: SubViewport, mat: ShaderMaterial) -> void:
+	for i in 3:
+		await get_tree().process_frame
+	var img := vp.get_texture().get_image()
+	if img and not img.is_empty():
+		img.generate_mipmaps()
+		mat.set_shader_parameter("tex", ImageTexture.create_from_image(img))
+	vp.queue_free()
+
+
+var _wake_t := 0.0
+
+
+## Schlafende Wächter (enemy.gd hält sie ganz an) wecken: Spieler in 70 m, getroffen oder alarmiert.
+func _wake_foes(delta: float) -> void:
+	_wake_t -= delta
+	if _wake_t > 0.0:
+		return
+	_wake_t = 0.4
+	var ps := players()
+	for e in get_tree().get_nodes_in_group("sleeping_foes"):
+		var wake: bool = e.alerted or e.hp != e.sleep_hp
+		for p in ps:
+			if not wake and is_instance_valid(p) and e.global_position.distance_squared_to(p.global_position) < e.SLEEP_DIST * e.SLEEP_DIST:
+				wake = true
+		if wake:
+			e.remove_from_group("sleeping_foes")
+			e.process_mode = Node.PROCESS_MODE_INHERIT
+
+
+## Bild-Bäume neu verteilen, wenn Bäume gefällt wurden oder nachwachsen (und alle 30 s für wachsende).
+func _imp_tick(delta: float) -> void:
+	_imp_t -= delta
+	if _imp_t > 0.0:
+		return
+	_imp_t = 2.0
+	var lt: float = sun.light_energy / 1.1 if sun and sun.visible else 0.15
+	for m in _imp:
+		_imp[m].mat.set_shader_parameter("light", clampf(lt, 0.15, 1.2))
+	var trees := get_tree().get_nodes_in_group("harvest_wood")
+	_imp_age += 2.0
+	if trees.size() == _imp_n and _imp_age < 30.0:
+		return
+	_imp_n = trees.size()
+	_imp_age = 0.0
+	var per := {}
+	for t in trees:
+		if not is_instance_valid(t) or t.is_queued_for_deletion() or not t.is_visible_in_tree():
+			continue
+		for ch in t.get_children():
+			if ch is MeshInstance3D and ch.has_meta("imp"):
+				if not per.has(ch.mesh):
+					per[ch.mesh] = []
+				per[ch.mesh].append(ch)
+	for m in _imp:
+		if not per.has(m) and not _imp[m].get("static", false):
+			_imp[m].mm.instance_count = 0
+	for m in per:
+		var d := _imp_for(m)
+		var list: Array = per[m]
+		d.mm.instance_count = list.size()
+		for i in list.size():
+			var tm: MeshInstance3D = list[i]
+			var gt := tm.global_transform
+			d.mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * gt.basis.get_scale().x), gt * d.base))
+			d.mm.set_instance_color(i, Color(1, 1, 1, 1.0 if tm.has_meta("snow") else 0.0))
+
+## Neue Baummodelle (vereinfacht, *_lod.glb): ersetzen Eiche, Birke und Fichte; die Buche wird zur Eiche.
+const NEW_TREES := {0: "eiche", 1: "birke", 2: "fichte", 3: "eiche"}
+const NEW_TREE_STANDIN := {0: 1, 3: 2}   # Eiche fehlt noch: Eichen werden Birken, Buchen Fichten
+const NEW_TREE_H := {0: 7.5, 1: 8.5, 2: 9.5, 3: 7.5}   # Höhe in Metern (vor der Zufallsgröße)
+
+
+func _new_tree_model(kind: int) -> Mesh:
+	var key := "new_%d" % kind
+	if _tree_models.has(key):
+		return _tree_models[key]
+	var path := "res://assets/models/baum_%s.glb" % NEW_TREES[kind]
+	if not ResourceLoader.exists(path) and NEW_TREE_STANDIN.has(kind):
+		path = "res://assets/models/baum_%s.glb" % NEW_TREES[NEW_TREE_STANDIN[kind]]
+	var lp := path.replace(".glb", "_lp.glb")   # vereinfachte Fassung (tools/make_tree_lp.py): deutlich weniger Dreiecke
+	# Fichte nicht: dezimiert sehen ihre Zweige zerfleddert aus (Godots LOD spart in der Ferne trotzdem)
+	if ResourceLoader.exists(lp) and OS.get_environment("BD_TREE_FULL") == "" and (not path.ends_with("fichte.glb") or OS.get_environment("BD_SPRUCE_LP") != ""):
+		path = lp
+	var out: Mesh = null
+	var bark_surfs := []
+	if ResourceLoader.exists(path):
+		out = _glb_mesh(path)   # unverändert lassen: Godots Detailstufen (LOD) aus dem Import bleiben erhalten
+		if out != null:
+			for i in out.get_surface_count():
+				var mat := out.surface_get_material(i) as BaseMaterial3D
+				if mat and not mat.resource_name.begins_with("Leaf") and mat.albedo_texture:   # Stamm/Äste: kachelbare Rinde (tools/make_bark.gd)
+					var bm := ShaderMaterial.new()
+					bm.shader = preload("res://shaders/tree_bark.gdshader")
+					bm.set_shader_parameter("atlas", mat.albedo_texture)
+					bm.set_shader_parameter("bark", load("res://assets/textures/bark_birch.png" if "birke" in path else "res://assets/textures/bark_spruce.png"))
+					bm.set_shader_parameter("scale", 9.0 if "birke" in path else 7.0)
+					bm.set_shader_parameter("brown_mask", not "birke" in path)
+					out.surface_set_material(i, bm)
+					bark_surfs.append(i)
+					var sm := bm.duplicate() as ShaderMaterial   # Fassung mit Schnee (Schneegebiet)
+					sm.set_shader_parameter("snow", 1.0)
+					if not _tree_snow.has(kind):
+						_tree_snow[kind] = {}
+					_tree_snow[kind][i] = sm
+					continue
+				if mat:
+					mat.roughness = 0.9
+					if mat.resource_name.begins_with("Leaf") and not "fichte" in path and mat.albedo_texture:
+						# Laub: Herbstfarben, wo der Winter hingewandert ist kahl (shaders/tree_leaf_card.gdshader)
+						var lc := ShaderMaterial.new()
+						lc.shader = preload("res://shaders/tree_leaf_card.gdshader")
+						lc.set_shader_parameter("albedo_tex", mat.albedo_texture)
+						lc.set_shader_parameter("albedo", mat.albedo_color)
+						out.surface_set_material(i, lc)
+						continue
+					if mat.resource_name.begins_with("Leaf"):   # Laubkarten: ausgestanzt, beidseitig, kein Sortieren
+						mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+						mat.alpha_scissor_threshold = 0.45
+						mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+						mat.backlight_enabled = true   # Licht scheint durch: innere Blätter und Rückseiten nicht mehr schwarz
+						mat.backlight = Color(0.22, 0.26, 0.14)
+						mat.disable_receive_shadows = false   # Kronen behalten Tiefe
+			var ab := out.get_aabb()
+			_tree_norm[kind] = {"k": NEW_TREE_H[kind] / maxf(ab.size.y, 0.01),
+				"off": Vector3(-ab.get_center().x, -ab.position.y, -ab.get_center().z)}
+			var tk := _trunk_size(out, bark_surfs, ab, _tree_norm[kind].k)
+			if tk.is_empty() and NEW_TREE_STANDIN.has(kind) and _tree_norm.has(NEW_TREE_STANDIN[kind]):   # Ersatzmodell schon geladen: dessen Stamm (gleiches Modell)
+				var src: Dictionary = _tree_norm[NEW_TREE_STANDIN[kind]]
+				var f: float = _tree_norm[kind].k / src.k
+				tk = {"trunk_r": src.get("trunk_r", 0.4) * f, "trunk_c": src.get("trunk_c", Vector2.ZERO) * f} if src.has("trunk_r") else {}
+			_tree_norm[kind].merge(tk)
+	_tree_models[key] = out
+	return out
+
+
+var _tree_snow := {}   # Art -> {Fläche: Material mit Schnee}
+
+
+## Stamm des Modells für die Hitbox: Rinde in zwei Höhenbändern (2,5–9 % und 6–22 % der Höhe), das dünnere zählt
+## (unten stört bei der Birke der Wurzelansatz, weiter oben bei der Fichte die Äste). Mitte (xz, zur Modellmitte)
+## und Halbmesser (85 % der Rindenpunkte darin), schon in Metern (mal k).
+func _trunk_size(m: Mesh, surfs: Array, ab: AABB, k: float) -> Dictionary:
+	var best := {}
+	for band in [Vector2(0.025, 0.09), Vector2(0.06, 0.22)]:
+		var pts: Array[Vector2] = []
+		for i in surfs:
+			var v: PackedVector3Array = m.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]
+			for q in v:
+				var t := (q.y - ab.position.y) / ab.size.y
+				if t > band.x and t < band.y:
+					pts.append(Vector2(q.x, q.z))
+		if pts.size() < 8:
+			continue
+		var mid := Vector2.ZERO
+		for q in pts:
+			mid += q
+		mid /= pts.size()
+		var rs: Array[float] = []
+		for q in pts:
+			rs.append(q.distance_to(mid))
+		rs.sort()
+		var r: float = rs[int(rs.size() * 0.85)] * k
+		if best.is_empty() or r < best.trunk_r:
+			best = {"trunk_r": r, "trunk_c": (mid - Vector2(ab.get_center().x, ab.get_center().z)) * k}
+	return best
+var _tree_norm := {}   # Art -> Maßstab und Versatz, damit das neue Modell mit dem Fuß auf dem Boden steht
+
+
+func _tree_model(kind: int, v: int) -> Mesh:
+	var nm := _new_tree_model(kind)
+	if nm != null:
+		return nm
+	var key := "%s_%d" % [TREE_NAMES[kind], v]
+	if _tree_models.has(key):
+		return _tree_models[key]
+	var m: Mesh = _glb_mesh("res://assets/models/tree_%s.glb" % key)
+	if m != null:
+		m = m.duplicate()
+		for i in m.get_surface_count():
+			var mat := m.surface_get_material(i) as BaseMaterial3D
+			if mat == null:
+				continue
+			mat = mat.duplicate()
+			mat.roughness = 0.9
+			if i == 1:   # Laub: eigener Shader (runde Krone, keine Kartenkanten)
+				var ab := AABB()
+				var vs: PackedVector3Array = m.surface_get_arrays(1)[Mesh.ARRAY_VERTEX]
+				if not vs.is_empty():
+					ab = AABB(vs[0], Vector3.ZERO)
+					for p in vs:
+						ab = ab.expand(p)
+				var lm := ShaderMaterial.new()
+				lm.shader = preload("res://shaders/tree_leaves.gdshader")
+				lm.set_shader_parameter("leaf_tex", mat.albedo_texture)
+				lm.set_shader_parameter("tint", mat.albedo_color)
+				lm.set_shader_parameter("crown_center", ab.get_center())
+				lm.set_shader_parameter("crown_radius", (ab.size * 0.5).max(Vector3.ONE * 0.5))
+				m.surface_set_material(i, lm)
+				continue
+			m.surface_set_material(i, mat)
+	_tree_models[key] = m
+	return m
+
+
 ## Ein fällbarer Baum (eigener Körper) auf Feld x/z.
-func spawn_tree(x: int, z: int) -> StaticBody3D:
+## Bäume: Schläge und Holz (Holz = BONUS + (HP - 1) / 2). Normal 10 Schläge = 7 Holz,
+## große alte Bäume (jeder fünfte, keine Birken) 28 Schläge = 19 Holz und fast doppelt so groß.
+const TREE_HP := 10
+const TREE_BONUS := 3
+const BIG_TREE_HP := 28
+const BIG_TREE_BONUS := 6
+const BIG_TREE_SCALE := 1.8
+
+
+## kind_override: feste Art (Setzling), growth >= 0: junger Baum, der von da an wächst.
+func spawn_tree(x: int, z: int, kind_override := -1, growth := -1.0) -> StaticBody3D:
+	tree_cells.append(Vector2i(x, z))
+	if _shroom_mesh and _hash01(x, 33, z) < SHROOM_REGROW:   # nachgewachsener Baum: manchmal Pilze am Fuß
+		spawn_shrooms.call_deferred(Vector3(x + 0.5, 0, z + 0.5))
 	var h := h_at(x, z)
+	# Baumart fest aus dem Platz (gleich bei Host und Mitspielern): Eiche, Birke, Fichte, Buche
+	var hv := absi(hash(Vector2i(x, z) * 7919))
+	var kind := hv % 4 if kind_override < 0 else kind_override
+	if kind_override < 0 and _hash01(x, 8, z) < biome_amount(x, z, BIOME_SNOW) * 1.3:
+		kind = 2   # im Schnee nur Fichten, am Übergang immer mehr
 	var th := rng.randi_range(4, 6)
+	for i in 16:   # Welt-Zufall genauso weiterzählen wie früher (alte Spielstände behalten dieselbe Welt)
+		rng.randf()
+	var trng := RandomNumberGenerator.new()
+	trng.seed = hv
+	var bark_tex := Tex.BARK
+	var bark_col := Color.WHITE
+	var leaf_col := Color.WHITE
+	var leaf_tex := Tex.LEAVES
+	# manchmal ein großer, alter Baum (nicht bei Birken): größer, mehr Schläge, mehr Holz
+	var big := kind != 1 and (hv / 16) % 5 == 0 and growth < 0.0
+	match kind:
+		1:   # Birke: schlank, weißer Stamm, helles Laub
+			th += 1
+			bark_tex = Tex.BIRCH_BARK
+			leaf_col = Color(1.0, 1.0, 0.55)
+		2:   # Fichte: hoch, dunkel, spitz
+			th += 2
+			leaf_tex = Tex.NEEDLES
+		3:   # Buche: breite runde Krone
+			leaf_col = Color(0.95, 0.85, 0.55)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var model := _tree_model(kind, (hv / 4) % 2)
+	if model != null:   # realistischer Baum (Sapling, assets/models/tree_<art>_<n>.glb); Hitbox wie beim Klötzchenbaum
+		# Größe bestimmt den Holzertrag (Fläche ~ Größe²); vom Spieler gepflanzte Bäume werden zufällig groß
+		var sz := 1.05 + float((hv / 8) % 5) * 0.07
+		if growth >= 0.0:
+			sz = 0.8 + _hash01(x, 97, z) * 0.9
+		var wf := pow(sz / 1.19, 2.0)
+		var mb := _make_harvestable(st, null, Vector3(x + 0.5, ground_min(x, z) - 0.1, z + 0.5), Vector3(1, th, 1), "wood", maxi(2, roundi((BIG_TREE_HP if big else TREE_HP) * wf)), maxi(1, roundi((BIG_TREE_BONUS if big else TREE_BONUS) * wf)))
+		for c in mb.get_children():
+			if c is MeshInstance3D:
+				mb.remove_child(c)
+				c.queue_free()
+		var tm := MeshInstance3D.new()
+		tm.mesh = model
+		tm.rotation.y = float(hv % 360) * 0.0174533
+		tm.position.y = -0.7   # Stamm reicht sicher in den Boden (auch am Hang, wo eine Ecke tiefer liegt)
+		tm.scale = Vector3.ONE * sz   # etwas größer als früher
+		if _tree_norm.has(kind) and model == _new_tree_model(kind):
+			tm.scale *= _tree_norm[kind].k
+			tm.position += tm.transform.basis * _tree_norm[kind].off
+			if _tree_snow.has(kind) and biome(x, z) == BIOME_SNOW:
+				for si in _tree_snow[kind]:
+					tm.set_surface_override_material(si, _tree_snow[kind][si])
+		tm.visibility_range_end = IMP_NEAR + 2.0   # weiter weg steht ein Bild (Impostor) statt des Modells
+		tm.set_meta("imp", true)
+		if biome(x, z) == BIOME_SNOW:
+			tm.set_meta("snow", true)
+		tm.lod_bias = 0.35   # schneller auf die vereinfachten Detailstufen (mehr FPS)
+		mb.add_child(tm)
+		if _tree_norm.has(kind) and _tree_norm[kind].has("trunk_r") and model == _new_tree_model(kind):
+			# Hitbox nur so dick wie der echte Stamm (vorher 1 × 1 m), dort, wo der Stamm steht
+			var cs: CollisionShape3D = mb.get_children().filter(func(n): return n is CollisionShape3D)[0]
+			var w: float = clampf(_tree_norm[kind].trunk_r * sz * 2.0 + 0.1, 0.3, 1.0)
+			cs.shape.size = Vector3(w, cs.shape.size.y, w)
+			var tc: Vector2 = _tree_norm[kind].trunk_c * sz
+			cs.position += Basis(Vector3.UP, tm.rotation.y) * Vector3(tc.x, 0, tc.y)
+		if big:
+			mb.scale = Vector3.ONE * BIG_TREE_SCALE
+			mb.chip_h *= BIG_TREE_SCALE
+		if growth >= 0.0:
+			mb.start_grow(growth)
+		return mb
+	var vox := {}   # Zelle -> [Farbe, Textur]; innen liegende Würfelseiten werden nicht erzeugt
 	for y in th:
-		_cube(st, Vector3(-0.5, y, -0.5), _grey(x, y, z), 1.0, Tex.BARK)
-	for ly in range(th - 2, th + 2):
+		vox[Vector3i(0, y, 0)] = [_grey(x, y, z) * bark_col, bark_tex]
+	var lo := th - 2
+	var hi := th + 2
+	if kind == 2:
+		lo = 2
+		hi = th + 2
+	elif kind == 3:
+		lo = th - 2
+		hi = th + 2
+	for ly in range(lo, hi):
 		var r := 2 if ly < th else 1
+		if kind == 1:
+			r = 1 if ly < th + 1 else 0
+		elif kind == 2:   # Kegel: unten breit, oben spitz
+			r = clampi(int((hi - ly) * 0.55), 0, 2)
+		elif kind == 3:
+			r = 3 if ly in [th - 1, th] else 2
 		for lx in range(-r, r + 1):
 			for lz in range(-r, r + 1):
-				if abs(lx) == r and abs(lz) == r and rng.randf() < 0.7:
+				if r > 0 and abs(lx) == r and abs(lz) == r and (kind != 2 or r > 1) and trng.randf() < (0.95 if kind == 3 else 0.7):
 					continue
 				if lx == 0 and lz == 0 and ly < th:
 					continue
-				_cube(st, Vector3(lx - 0.5, ly, lz - 0.5), _grey(x + lx, ly, z + lz), 1.0, Tex.LEAVES)
+				vox[Vector3i(lx, ly, lz)] = [_grey(x + lx, ly, z + lz) * leaf_col, leaf_tex]
+	for c: Vector3i in vox:
+		_cube(st, Vector3(c.x - 0.5, c.y, c.z - 0.5), vox[c][0], 1.0, vox[c][1], -1, _hidden_sides(vox, c))
 	if tree_mat == null:
 		tree_mat = _block_material().duplicate()
 		tree_mat.set_shader_parameter("sway", 1.0)
-	return _make_harvestable(st, tree_mat, Vector3(x + 0.5, h, z + 0.5), Vector3(1, th, 1), "wood", 8, 3)   # 8 Schläge, insgesamt 6 Holz
+	if not big:
+		return _make_harvestable(st, tree_mat, Vector3(x + 0.5, ground_min(x, z), z + 0.5), Vector3(1, th, 1), "wood", TREE_HP, TREE_BONUS)
+	var tb := _make_harvestable(st, tree_mat, Vector3(x + 0.5, ground_min(x, z), z + 0.5), Vector3(1, th, 1), "wood", BIG_TREE_HP, BIG_TREE_BONUS)
+	tb.scale = Vector3.ONE * BIG_TREE_SCALE
+	tb.chip_h *= BIG_TREE_SCALE
+	return tb
 
 
 # ---------------------------------------------------------------- Äcker & Setzlinge
 var farmland := {}     # Vector2i -> Ackerfeld (Node3D)
 var planted := {}      # Vector2i -> gesätes Gemüse auf diesem Acker
+var wild_picked: Array = []   # Plätze (Vector3) des schon geernteten wilden Gemüses
 var till_marks := {}   # Vector2i -> geplanter Acker eines Bauern
 const MAX_PLOTS := 40  # so viele Äcker legen Bauern höchstens an
 
@@ -2771,7 +6289,7 @@ func _ground_free(cx: int, cz: int, clearance := 0.9) -> bool:
 	if Vector2(cx + 0.5, cz + 0.5).length() < 2.5:
 		return false   # nicht am Lagerfeuer
 	var c := Vector2(cx + 0.5, cz + 0.5)
-	for g in ["harvest_wood", "harvest_stone", "harvest_iron", "harvest_copper_ore", "saplings"]:
+	for g in ["harvest_wood", "harvest_stone", "harvest_iron", "harvest_iron_ore", "harvest_copper_ore", "saplings"]:
 		for t in get_tree().get_nodes_in_group(g):
 			if g != "saplings" and t.hp <= 0:
 				continue
@@ -2788,12 +6306,31 @@ const WATER_REACH := 2.0   # so weit vom Teichufer dürfen Felder höchstens lie
 
 
 ## Index des Teichs, an dessen Ufer (bis WATER_REACH Blöcke) diese Zelle liegt, sonst -1.
+## Das Ufer richtet sich nach dem echten Wasser (Boden unter der Wasserfläche), nicht nach dem
+## Teichradius: seit dem weichen Gelände reicht das Wasser weiter hinaus als der Radius.
 func near_water(cx: int, cz: int) -> int:
 	var c := Vector2(cx + 0.5, cz + 0.5)
 	for i in lakes.size():
-		if c.distance_to(Vector2(lakes[i].center)) < lakes[i].r + WATER_REACH:
-			return i
+		var l: Dictionary = lakes[i]
+		if c.distance_to(Vector2(l.center)) > l.r + 8.0 + WATER_REACH:
+			continue
+		var surf: float = l.h - 0.15
+		if _cell_wet(cx, cz, surf):
+			return -1   # im Wasser selbst kein Feld
+		var reach := ceili(WATER_REACH)
+		for dx in range(-reach, reach + 1):
+			for dz in range(-reach, reach + 1):
+				if dx * dx + dz * dz <= WATER_REACH * WATER_REACH + 0.5 and _cell_wet(cx + dx, cz + dz, surf):
+					return i
 	return -1
+
+
+## Steht diese Zelle (teilweise) unter Wasser? (eine Ecke unter der Wasserfläche)
+func _cell_wet(x: int, z: int, surf: float) -> bool:
+	for v in cell_corners(x, z):
+		if v < surf - 0.02:
+			return true
+	return false
 
 
 ## Nächster erkundeter Teich (für Bauern ohne zugewiesenen Teich), sonst -1.
@@ -2821,19 +6358,42 @@ func _make_fish(l: Dictionary) -> void:
 	for i in rng.randi_range(3, 6):
 		var f := Node3D.new()
 		var col: Color = colors[rng.randi() % colors.size()]
-		f.add_child(_mesh_box(Vector3(0.1, 0.12, 0.34), _part_mat_plain(col), Vector3.ZERO))
-		f.add_child(_mesh_box(Vector3(0.03, 0.14, 0.1), _part_mat_plain(col.darkened(0.25)), Vector3(0, 0, -0.2)))
+		if ResourceLoader.exists("res://assets/models/fish.glb"):   # dasselbe Fischmodell wie beim Springen
+			var fm: Node3D = load("res://assets/models/fish.glb").instantiate()
+			# Modell schaut nach +Z wie der Schwimmknoten
+			f.add_child(fm)
+		else:
+			f.add_child(_mesh_box(Vector3(0.1, 0.12, 0.34), _part_mat_plain(col), Vector3.ZERO))
+			f.add_child(_mesh_box(Vector3(0.03, 0.14, 0.1), _part_mat_plain(col.darkened(0.25)), Vector3(0, 0, -0.2)))
 		add_child(f)
 		fishes.append({"node": f, "lake": l, "a": rng.randf() * TAU, "r": rng.randf_range(1.0, maxf(1.5, l.r - 1.5)),
 			"spd": rng.randf_range(0.25, 0.6) * (1 if rng.randf() < 0.5 else -1), "y": rng.randf_range(0.35, 0.8)})
 
 
 func _swim_fish(delta: float) -> void:
+	var pp: Vector3 = player.global_position if player else Vector3.INF
 	for f in fishes:
-		f.a += f.spd * delta / f.r
 		var l: Dictionary = f.lake
 		var n: Node3D = f.node
-		n.position = Vector3(l.center.x + cos(f.a) * f.r, l.h - 0.15 - f.y + sin(t * 2.0 + f.r) * 0.05, l.center.y + sin(f.a) * f.r)
+		# Spieler kommt zu nah: Fisch flitzt davon (schneller, vom Spieler weg, etwas tiefer)
+		var scare: float = f.get("scare", 0.0)
+		if pp != Vector3.INF and Vector2(n.position.x - pp.x, n.position.z - pp.z).length() < 4.5 and absf(pp.y - n.position.y) < 3.0:
+			if scare <= 0.0:
+				var away := Vector2(n.position.x - pp.x, n.position.z - pp.z)
+				var tang := Vector2(-sin(f.a), cos(f.a)) * signf(f.spd)
+				if tang.dot(away) < 0.0:
+					f.spd = -f.spd   # in die Richtung weg vom Spieler
+			scare = 2.5
+		scare = maxf(0.0, scare - delta)
+		f.scare = scare
+		var fast := 1.0 + 4.0 * minf(1.0, scare)
+		var ri: float = f.r
+		var raw := Vector2(cos(f.a), sin(f.a)) * ri
+		var shape := ri / maxf(0.01, lake_d(l, l.center.x + raw.x, l.center.y + raw.y))   # Ufer ist buchtig: im Wasser bleiben
+		ri = minf(ri, (l.r - 1.5) * shape)
+		f.a += f.spd * fast * delta / maxf(0.5, ri)
+		n.visible = not l.frozen
+		n.position = Vector3(l.center.x + cos(f.a) * ri, l.h - 0.15 - f.y - 0.35 * minf(1.0, scare) + sin(t * 2.0 + f.r) * 0.05, l.center.y + sin(f.a) * ri)
 		var tangent := Vector3(-sin(f.a), 0, cos(f.a)) * signf(f.spd)
 		n.rotation.y = atan2(tangent.x, tangent.z)
 
@@ -2849,7 +6409,7 @@ func fishing_spot(lake: int, from: Vector3, who: Node = null) -> Dictionary:
 	var l: Dictionary = lakes[lake]
 	var best := {}
 	var best_d := INF
-	var rr := ceili(l.r) + 2
+	var rr := ceili(l.r * LAKE_WOB) + 2
 	for z in range(floori(l.center.y) - rr, floori(l.center.y) + rr + 1):
 		for x in range(floori(l.center.x) - rr, floori(l.center.x) + rr + 1):
 			var c := Vector2i(x, z)
@@ -2876,7 +6436,7 @@ func fishing_spot(lake: int, from: Vector3, who: Node = null) -> Dictionary:
 func till(p: Vector3) -> bool:
 	var cx := floori(p.x)
 	var cz := floori(p.z)
-	if absf(p.y - h_at(cx, cz)) > 0.3 or not can_till(cx, cz):
+	if absf(p.y - h_at(cx, cz)) > 0.65 or not can_till(cx, cz):
 		return false
 	var cell := Vector2i(cx, cz)
 	_make_plot(cell)
@@ -2895,6 +6455,8 @@ func _make_plot(cell: Vector2i) -> void:
 		plot.add_child(_part_box(Vector3(0.92, 0.07, 0.13), Color(0.33, 0.22, 0.12), Vector3(0, 0.06, -0.36 + i * 0.24)))
 	add_child(plot)
 	farmland[cell] = plot
+	_remove_grass(cell)   # kein Gras im Beet
+	refresh_terrain_at(cx, cz)
 	preload("res://scripts/fx.gd").burst(self, plot.position + Vector3.UP * 0.2, Color(0.35, 0.24, 0.12), 8, 2.0, 0.05)
 
 
@@ -2923,9 +6485,9 @@ func next_plot_cell(lake := 0) -> Vector2i:
 			if not till_marks.has(n) and can_till(n.x, n.y) and near_water(n.x, n.y) == lake:
 				return n
 	# neues Feld am Ufer dieses Teichs
-	for i in 60:
+	for i in 160:
 		var a := randf() * TAU
-		var r := randf_range(l.r + 0.5, l.r + WATER_REACH - 0.5)
+		var r := randf_range(l.r, l.r + 7.0)   # das echte Ufer liegt irgendwo außerhalb des Radius
 		var n := Vector2i(floori(l.center.x + cos(a) * r), floori(l.center.y + sin(a) * r))
 		if not till_marks.has(n) and can_till(n.x, n.y) and near_water(n.x, n.y) == lake:
 			return n
@@ -2933,7 +6495,8 @@ func next_plot_cell(lake := 0) -> Vector2i:
 
 
 ## Gesätes Gemüse auf einen Acker setzen. Gibt false zurück, wenn der Platz nicht passt.
-func plant_crop(item: String, p: Vector3) -> bool:
+## perks: Forschungs-Bits des Pflanzers (-1 = eigene); "farming" lässt schneller wachsen.
+func plant_crop(item: String, p: Vector3, perks := -1) -> bool:
 	var cell := Vector2i(floori(p.x), floori(p.z))
 	if not farmland.has(cell) or planted.has(cell):
 		return false   # nur auf freien Äckern
@@ -2941,6 +6504,7 @@ func plant_crop(item: String, p: Vector3) -> bool:
 	crop.set_script(CropScript)
 	crop.item = item
 	crop.planted = true
+	crop.farm_perk = (Game.my_perks() if perks < 0 else perks) & Game.PERK_BITS.farming != 0
 	crop.position = Vector3(cell.x + 0.5, h_at(cell.x, cell.y) + 0.05, cell.y + 0.5)
 	crop.rotation.y = randf() * TAU
 	add_child(crop)
@@ -2949,13 +6513,25 @@ func plant_crop(item: String, p: Vector3) -> bool:
 	return true
 
 
+## Liegt Bach oder See näher als d Felder? (Bäume halten etwas Abstand zum Ufer)
+func _near_water(x: int, z: int, d: int) -> bool:
+	for l in lakes:
+		if lake_d(l, x + 0.5, z + 0.5) < l.r + d:
+			return true
+	for dx in range(-d, d + 1):
+		for dz in range(-d, d + 1):
+			if stream_cells.has(Vector2i(x + dx, z + dz)):
+				return true
+	return false
+
+
 ## Setzling pflanzen; wächst nach einer Weile zu einem Baum heran.
 ## Grasboden: keine Höhle, nicht abgegraben, kein Pechboden, nicht im Wasser.
 func is_grass(x: int, z: int) -> bool:
-	if not mine_at(x, z).is_empty() or dug.has(Vector2i(x, z)) or pitch_soil(x, z) > 0:
+	if not mine_at(x, z).is_empty() or dug.has(Vector2i(x, z)) or pitch_soil(x, z) > 0 or stream_cells.has(Vector2i(x, z)):
 		return false
 	for l in lakes:
-		if Vector2(x + 0.5 - l.center.x, z + 0.5 - l.center.y).length() < l.r + 1.0:
+		if lake_d(l, x + 0.5, z + 0.5) < l.r + 1.0:
 			return false
 	return true
 
@@ -2963,14 +6539,39 @@ func is_grass(x: int, z: int) -> bool:
 func plant_sapling(p: Vector3) -> bool:
 	var cx := floori(p.x)
 	var cz := floori(p.z)
-	if absf(p.y - h_at(cx, cz)) > 0.3 or farmland.has(Vector2i(cx, cz)) or not is_grass(cx, cz) or not _ground_free(cx, cz, 2.2):
+	if absf(p.y - h_at(cx, cz)) > 0.65 or farmland.has(Vector2i(cx, cz)) or not is_grass(cx, cz) or not _ground_free(cx, cz, 2.2):
 		return false
-	var s := StaticBody3D.new()
-	s.set_script(preload("res://scripts/sapling.gd"))
-	s.position = Vector3(cx + 0.5, h_at(cx, cz), cz + 0.5)
-	s.cell = Vector2i(cx, cz)
-	add_child(s)
+	# junger Baum einer zufälligen Art (Eiche, Birke, Fichte; fest aus dem Platz, gleich bei allen Mitspielern),
+	# der stetig wächst – und mit ihm Schläge und Holz
+	var kind := absi(hash(Vector2i(cx, cz) * 1013)) % 3
+	spawn_tree(cx, cz, kind, 0.0)
 	return true
+
+
+const GRASS_RANGE := 55.0   # Leistung: Gras und Blumen nur so weit (vorher 70 m)
+
+
+## Leistung: kleine Teile in der Ferne nicht mehr zeichnen (der Nebel verschluckt sie ohnehin).
+## Kleinkram (< 1,5 m) ab 70 m, Mittelgroßes (< 4 m) ab 120 m; Großes, Gelände und Netze mit eigener Sichtweite bleiben.
+func _apply_view_ranges() -> void:
+	var n_small := 0
+	var far_roots: Array = find_children("*", "", true, false).filter(func(n): return n.has_meta("far_view"))
+	for gi in find_children("*", "GeometryInstance3D", true, false):
+		if gi.visibility_range_end > 0.0 or (player and player.is_ancestor_of(gi)):
+			continue
+		if far_roots.any(func(r): return r == gi or r.is_ancestor_of(gi)):
+			continue   # Lagerfeuer: von weit her zu sehen
+		var ext: float = (gi.global_transform * gi.get_aabb()).size.length()
+		if ext < 1.5:
+			gi.visibility_range_end = 70.0
+			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # Leistung: Kleinkram wirft keinen Schatten (spart Schatten-Durchgänge)
+		elif ext < 4.0:
+			gi.visibility_range_end = 120.0
+		else:
+			continue
+		gi.visibility_range_end_margin = 5.0
+		n_small += 1
+	print("View distances set: ", n_small)
 
 
 func _make_trees_and_rocks() -> void:
@@ -2981,25 +6582,29 @@ func _make_trees_and_rocks() -> void:
 	var taken := {}   # Stammpositionen, damit sich Baumkronen im Wald nicht durchdringen
 	var placed := 0
 	var tries := 0
-	while placed < 2200 and tries < 90000:
+	while placed < 3200 and tries < 110000:
 		tries += 1
 		var x := rng.randi_range(-HALF + 6, HALF - 7)
 		var z := rng.randi_range(-HALF + 6, HALF - 7)
-		if Vector2(x, z).length() < CAMP_FLAT + 3 or _near_ruin(x, z, 10) or _near_site(x, z) or not is_grass(x, z):
+		if Vector2(x, z).length() < CAMP_FLAT + 3 or _near_ruin(x, z, 10) or _near_site(x, z) or not is_grass(x, z) or _near_water(x, z, 3):
 			continue
 		var v := veg_noise.get_noise_2d(x, z)
 		if rng.randf() >= (1.0 if v > FOREST else (0.0 if v < MEADOW else 0.1)):
 			continue
+		if biome_amount(x, z, BIOME_DESERT) > 0.12:
+			continue   # Wüste: keine Bäume
 		var crowded := false
+		var gap := 2.2 if v > FOREST + 0.05 else 2.9   # im Wald enger zusammen (Kronen berühren sich)
 		for dx in range(-2, 3):
 			for dz in range(-2, 3):
-				if taken.has(Vector2i(x + dx, z + dz)):
+				if taken.has(Vector2i(x + dx, z + dz)) and Vector2(dx, dz).length() < gap:
 					crowded = true
 		if crowded:
 			continue
 		taken[Vector2i(x, z)] = true
 		spawn_tree(x, z)
 		placed += 1
+	_make_cacti(taken)
 	# Felsbrocken: jeder Steinwürfel ist einzeln mit der Spitzhacke abbaubar
 	var rocks := 0
 	tries = 0
@@ -3015,17 +6620,24 @@ func _make_trees_and_rocks() -> void:
 		base.resize(rng.randi_range(2, 4))
 		for c: Vector2i in base:
 			var gh := h_at(x + c.x, z + c.y)
-			var low := _rock_cube(mat, x + c.x, gh, z + c.y, false, rng.randf() < 0.12)   # manchmal Kupfererz
+			var low := _rock_cube(mat, x + c.x, gh, z + c.y)   # Kupfer gibt es hier nur als Beifang beim Steinabbau
+			var sink := gh - ground_min(x + c.x, z + c.y)   # am Hang etwas eingegraben statt schwebend
+			low.position.y -= sink
+			low.add_to_group("field_rocks")
 			if rng.randf() < 0.45:
-				low.set_meta("above", _rock_cube(mat, x + c.x, gh + 1, z + c.y))
+				var up := _rock_cube(mat, x + c.x, gh + 1, z + c.y)
+				up.position.y -= sink
+				up.add_to_group("field_rocks")
+				low.set_meta("above", up)
 		rocks += 1
+	_rock_goal = get_tree().get_nodes_in_group("field_rocks").size()
 
 
 ## Wiesen: hohes Gras und bunte Blumen (nur Deko, MultiMesh = billig zu zeichnen).
 ## Weltrand: unsichtbare, hohe Wände – niemand fällt aus der Welt.
 func _make_border() -> void:
 	var body := StaticBody3D.new()
-	body.name = "Weltrand"
+	body.name = "Edge of the world"
 	add_child(body)
 	for i in 4:
 		var cs := CollisionShape3D.new()
@@ -3037,77 +6649,154 @@ func _make_border() -> void:
 		body.add_child(cs)
 
 
+## Blüte: sechs rundliche, leicht schalenförmig aufgebogene Blütenblätter um eine gewölbte Mitte.
+## UV.x = 1 markiert die Mitte (der Grasshader färbt sie gelb), UV.y läuft von innen (0) nach außen (1).
+func _flower_head_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const N := 6
+	const SEG := 8
+	for i in N:
+		var a := i * TAU / N
+		var out := Vector3(cos(a), 0, sin(a))
+		var side := Vector3(-out.z, 0, out.x)
+		var tilt := 0.32 if i % 2 == 0 else 0.5   # abwechselnd steiler: wirkt räumlicher
+		var ln := 0.075
+		var wd := 0.034
+		var base := out * 0.012
+		var nrm := (Vector3.UP - out * 0.35).normalized()
+		var rows := []   # je Abschnitt: [links, rechts, u]
+		for k in SEG + 1:
+			var u := float(k) / SEG
+			var w := wd * pow(sin(PI * minf(u * 0.9 + 0.1, 1.0)), 0.7) if k < SEG else 0.0   # rund, vorne zu
+			var c := base + out * ln * u
+			c.y = ln * u * tan(tilt) * 0.6 + ln * ln * u * u * 2.2   # nach außen hin aufgebogen
+			rows.append([c - side * w, c + side * w, u])
+		for k in SEG:
+			var r0: Array = rows[k]
+			var r1: Array = rows[k + 1]
+			for v in [[r0[0], r0[2]], [r0[1], r0[2]], [r1[1], r1[2]], [r0[0], r0[2]], [r1[1], r1[2]], [r1[0], r1[2]]]:
+				st.set_normal(nrm)
+				st.set_uv(Vector2(0.0, v[1]))
+				st.add_vertex(v[0])
+	# gewölbte Mitte
+	const M := 8
+	var top := Vector3(0, 0.022, 0)
+	for k in M:
+		var a0 := k * TAU / M
+		var a1 := (k + 1) * TAU / M
+		for q in [top, Vector3(cos(a0) * 0.024, 0.008, sin(a0) * 0.024), Vector3(cos(a1) * 0.024, 0.008, sin(a1) * 0.024)]:
+			st.set_normal(Vector3.UP)
+			st.set_uv(Vector2(1.0, 0.0))
+			st.add_vertex(q)
+	return st.commit()
+
+
 func _make_meadows() -> void:
-	var tufts: Array[Transform3D] = []
-	var tuft_cols: Array[Color] = []
-	var flowers: Array[Transform3D] = []
-	var flower_cols: Array[Color] = []
-	var petals := [Color(0.95, 0.9, 0.3), Color(0.95, 0.95, 0.95), Color(0.85, 0.3, 0.35), Color(0.65, 0.45, 0.9), Color(0.4, 0.6, 1.0)]
-	var tries := 0
-	while tufts.size() < 10400 and tries < 90000:
-		tries += 1
-		var px := rng.randf_range(-HALF + 3, HALF - 3)
-		var pz := rng.randf_range(-HALF + 3, HALF - 3)
-		var v := veg_noise.get_noise_2d(px, pz)
-		if v > MEADOW + 0.06 or Vector2(px, pz).length() < CAMP_FLAT + 2 or _near_ruin(px, pz, 9) or _near_site(px, pz) or pitch_soil(floori(px), floori(pz)) > 0:
-			continue
-		if water_level(px, pz) > -INF:
-			continue
-		var y := float(h_at(floori(px), floori(pz)))
-		var tr := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.7, 1.3)), Vector3(px, y, pz))
-		var gc := Vector2i(floori(px), floori(pz))
-		if not grass_at.has(gc):
-			grass_at[gc] = []
-		grass_at[gc].append(["t", tufts.size()])
-		tufts.append(tr)
-		tuft_cols.append(Color(0.3, 0.55, 0.2).lerp(Color(0.5, 0.65, 0.25), rng.randf()))
-		if rng.randf() < 0.3:
-			grass_at[gc].append(["f", flowers.size()])
-			flowers.append(tr)
-			flower_cols.append(petals[rng.randi() % petals.size()])
-	# Grasbüschel: sieben spitz zulaufende, leicht gebogene Halme verschiedener Länge
+	# Grasbüschel: elf spitz zulaufende, leicht gebogene Halme verschiedener Länge
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var brng := RandomNumberGenerator.new()
 	brng.seed = 4242   # eigene Zufallsfolge: die Welt bleibt gleich
-	for i in 7:
-		var a := i * TAU / 7.0 + brng.randf_range(-0.3, 0.3)
+	for i in 11:
+		var a := i * TAU / 11.0 + brng.randf_range(-0.3, 0.3)
 		var out := Vector3(cos(a), 0, sin(a))
 		var side := Vector3(-out.z, 0, out.x)
-		var base := out * brng.randf_range(0.02, 0.1)
-		var hgt := brng.randf_range(0.3, 0.5)
-		var lean := brng.randf_range(0.06, 0.16)
-		var w := brng.randf_range(0.035, 0.05)
+		var base := out * brng.randf_range(0.02, 0.14)
+		var hgt := brng.randf_range(0.28, 0.55)
+		var lean := brng.randf_range(0.06, 0.18)
+		var w := brng.randf_range(0.03, 0.045)
 		# zwei Abschnitte: unten breit, oben spitz, nach außen geneigt
 		var p0 := base
 		var p1 := base + out * lean * 0.4 + Vector3.UP * hgt * 0.55
 		var p2 := base + out * lean + Vector3.UP * hgt
-		var quads := [[p0 - side * w, p0 + side * w, p1 + side * w * 0.6, p1 - side * w * 0.6]]
 		st.set_normal(Vector3.UP)
-		for q in quads:
-			for v in [q[0], q[1], q[2], q[0], q[2], q[3]]:
-				st.add_vertex(v)
+		for v in [p0 - side * w, p0 + side * w, p1 + side * w * 0.6, p0 - side * w, p1 + side * w * 0.6, p1 - side * w * 0.6]:
+			st.add_vertex(v)
 		for v in [p1 - side * w * 0.6, p1 + side * w * 0.6, p2]:
 			st.add_vertex(v)
-	grass_mm["t"] = [_add_multimesh(st.commit(), tufts, tuft_cols, Vector3.ZERO, {"height": 0.45})]
+	var tuft_mesh := st.commit()
 	# Blumen: Stiel + Blüte; die Blütenfarbe kommt pro Exemplar
 	var stem := BoxMesh.new()
 	stem.size = Vector3(0.03, 0.4, 0.03)
-	var green: Array[Color] = []
-	green.resize(flowers.size())
-	green.fill(Color(0.3, 0.55, 0.2))
+	var head := _flower_head_mesh()
+	var petals := [Color(0.95, 0.9, 0.3), Color(0.95, 0.95, 0.95), Color(0.85, 0.3, 0.35), Color(0.65, 0.45, 0.9), Color(0.4, 0.6, 1.0)]
 	var up := Transform3D(Basis(), Vector3(0.12, 0, 0.05))
-	var moved: Array[Transform3D] = []
-	for t in flowers:
-		moved.append(t * up)
-	grass_mm["f"] = [_add_multimesh(stem, moved, green, Vector3(0, 0.2, 0), {"lift": 0.2, "height": 0.42})]
-	var head := BoxMesh.new()
-	head.size = Vector3(0.12, 0.06, 0.12)
-	grass_mm["f"].append(_add_multimesh(head, moved, flower_cols, Vector3(0, 0.42, 0), {"lift": 0.42, "height": 0.42, "shade": 0.0}))
+	# Dicht und großflächig, aber in Stücken mit Sichtweite: gezeichnet wird nur das Gras in der Nähe (keine FPS-Kosten
+	# für die ganze Welt). Ob an einer Stelle Gras oder Erde/Kies/Pfad liegt, entscheidet der Grasshader genau wie das Gelände.
+	var g := RandomNumberGenerator.new()
+	g.seed = world_seed + 4077   # eigene Folge: verändert die übrige Welt nicht
+	const GC := 32
+	var rock_cells := {}   # kein Gras, das durch Felsbrocken sticht
+	for r in get_tree().get_nodes_in_group("field_rocks"):
+		var rp: Vector3 = r.position
+		rock_cells[Vector2i(floori(rp.x), floori(rp.z))] = true
+	for cz in range(-HALF, HALF, GC):
+		for cx in range(-HALF, HALF, GC):
+			var tufts: Array[Transform3D] = []
+			var tcols: Array[Color] = []
+			var tcell: Array[Vector2i] = []
+			var flowers: Array[Transform3D] = []
+			var fcols: Array[Color] = []
+			var fcell: Array[Vector2i] = []
+			for z in range(cz, cz + GC):
+				for x in range(cx, cx + GC):
+					if absi(x) > HALF - 4 or absi(z) > HALF - 4:
+						continue
+					var mx := x + 0.5
+					var mz := z + 0.5
+					var v := veg_noise.get_noise_2d(mx, mz)
+					if v > FOREST + 0.1 or Vector2(mx, mz).length() < CAMP_FLAT + 1.0:
+						continue
+					var bsn := biome_amount(mx, mz, BIOME_SNOW)
+					var bsa := biome_amount(mx, mz, BIOME_DESERT)
+					if _hash01(x, 5, z) < maxf(bsn * 1.15, bsa * 1.15 - 0.01):
+						continue   # kein Gras im Schnee, in der Wüste vereinzelt; am Übergang immer lichter
+					var dens := 5 if v < MEADOW + 0.06 else (3 if v < FOREST else 1)   # Wiese dicht, offenes Land locker, Waldrand spärlich
+					if rock_cells.has(Vector2i(x, z)) or water_level(mx, mz) > -INF or _grass_blocked(mx, mz) or _near_ruin(mx, mz, 4):
+						continue
+					var tint := Color(0.3, 0.55, 0.2).lerp(Color(0.5, 0.66, 0.24), g.randf())
+					var c := Vector2i(x, z)
+					for k in dens:
+						var qx := x + g.randf()
+						var qz := z + g.randf()
+						var tr := Transform3D(Basis(Vector3.UP, g.randf() * TAU).scaled(Vector3.ONE * g.randf_range(0.75, 1.35)), Vector3(qx, top_y(qx, qz), qz))
+						tufts.append(tr)
+						tcols.append(tint.lerp(Color(0.38, 0.62, 0.18), g.randf() * 0.45))
+						tcell.append(c)
+						if g.randf() < 0.05:
+							flowers.append(tr * up)
+							fcols.append(petals[g.randi() % petals.size()])
+							fcell.append(c)
+			if tufts.is_empty():
+				continue
+			var tm := _add_multimesh(tuft_mesh, tufts, tcols, Vector3.ZERO, {"height": 0.5})
+			tm.visibility_range_end = GRASS_RANGE
+			tm.visibility_range_end_margin = 8.0
+			for i in tufts.size():
+				_grass_entry(tcell[i], tm, i)
+			if flowers.is_empty():
+				continue
+			var green: Array[Color] = []
+			green.resize(flowers.size())
+			green.fill(Color(0.3, 0.55, 0.2))
+			var sm := _add_multimesh(stem, flowers, green, Vector3(0, 0.2, 0), {"lift": 0.2, "height": 0.42})
+			var hm := _add_multimesh(head, flowers, fcols, Vector3(0, 0.42, 0), {"lift": 0.42, "height": 0.42, "shade": 0.0})
+			for m in [sm, hm]:
+				m.visibility_range_end = GRASS_RANGE
+				m.visibility_range_end_margin = 8.0
+			for i in flowers.size():
+				_grass_entry(fcell[i], sm, i)
+				_grass_entry(fcell[i], hm, i)
 
 
-var grass_at := {}   # Zelle -> [["t"|"f", Index], ...]: Grasbüschel und Blumen darauf
-var grass_mm := {}   # "t" -> [Büschel], "f" -> [Stiele, Blüten]
+func _grass_entry(c: Vector2i, mmi: MultiMeshInstance3D, i: int) -> void:
+	if not grass_at.has(c):
+		grass_at[c] = []
+	grass_at[c].append([mmi, i])
+
+
+var grass_at := {}   # Zelle -> [[MultiMesh-Knoten, Index], ...]: Grasbüschel und Blumen darauf
 var dug := {}        # Zellen, deren Grasschicht schon abgegraben ist
 var last_dig_grass := false   # letzter Spatenstich nahm Gras mit
 
@@ -3122,27 +6811,53 @@ func cut_grass(p: Vector3) -> bool:
 
 
 func _cut_grass(p: Vector3) -> bool:
+	# nur die Büschel direkt am Treffpunkt (die Wiese ist dicht: sonst verschwände die ganze Zelle mit 5 Büscheln)
 	var c := Vector2i(floori(p.x), floori(p.z))
-	if _remove_grass(c):
-		return true
-	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-		var n: Vector2i = c + d
-		if Vector2(p.x - n.x - 0.5, p.z - n.y - 0.5).length() < 0.9 and _remove_grass(n):
-			return true
-	return false
+	var hit := []   # [Abstand, Zelle, Eintrag]
+	for dz in [-1, 0, 1]:
+		for dx in [-1, 0, 1]:
+			var n: Vector2i = c + Vector2i(dx, dz)
+			if not grass_at.has(n):
+				continue
+			for g in grass_at[n]:
+				var mmi: MultiMeshInstance3D = g[0]
+				var o: Vector3 = mmi.global_transform * mmi.multimesh.get_instance_transform(g[1]).origin
+				var d := Vector2(o.x - p.x, o.z - p.z).length()
+				if d < 0.55:
+					hit.append([d, n, g])
+	if hit.is_empty():
+		return false
+	hit.sort_custom(func(a, b): return a[0] < b[0])
+	var near: float = hit[0][0]
+	for h in hit:
+		if h[0] > near + 0.25:   # der nächste Büschel und was direkt daneben steht (Blume auf dem Büschel)
+			break
+		var g: Array = h[2]
+		_hide_tuft(g[0], g[1])
+		grass_at[h[1]].erase(g)
+		if grass_at[h[1]].is_empty():
+			grass_at.erase(h[1])
+	return true
+
+
+## Büschel unsichtbar machen: an Ort und Stelle auf Null schrumpfen. (Früher weit nach unten geschoben –
+## das blähte den Rahmen des ganzen Gras-Stücks auf, und die Sichtweite blendete dann viele Quadratmeter aus.)
+func _hide_tuft(mmi: MultiMeshInstance3D, i: int) -> void:
+	var o: Vector3 = mmi.multimesh.get_instance_transform(i).origin
+	mmi.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ONE * 0.0001), o))
 
 
 func _remove_grass(c: Vector2i) -> bool:
 	if not grass_at.has(c):
 		return false
 	for g in grass_at[c]:
-		for mmi in grass_mm.get(g[0], []):
-			mmi.multimesh.set_instance_transform(g[1], Transform3D(Basis().scaled(Vector3.ONE * 0.0001), Vector3(0, -1000, 0)))
+		_hide_tuft(g[0], g[1])
 	grass_at.erase(c)
 	return true
 
 
 var grass_mats: Array = []   # Wind-Shader der Wiesen (Stärke folgt dem Wetter)
+var _grass_mat_cache := {}   # Wind-Werte -> gemeinsames Material
 
 
 ## wind: Werte für den Gras-Wind-Shader (lift/height/shade); leer = einfaches Material ohne Wiegen.
@@ -3153,12 +6868,23 @@ func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], 
 		sm.vertex_color_use_as_albedo = true
 		sm.roughness = 1.0
 		mat = sm
+	elif _grass_mat_cache.has(str(wind)):   # ein Material je Sorte, auch bei vielen Gras-Stücken
+		mat = _grass_mat_cache[str(wind)]
 	else:
 		var gm := ShaderMaterial.new()
 		gm.shader = preload("res://shaders/grass.gdshader")
 		for k in wind:
 			gm.set_shader_parameter(k, wind[k])
+		# Bodenkarten und Kachelnummern wie im Geländeshader: Gras nur, wo der Boden Gras zeigt
+		var tmat := _terrain_material()
+		for k in ["splat", "soil", "texel", "world_half", "world_size", "biome_map", "variation", "slope_dirt", "slope_rock",
+				"t_grass", "t_dirt", "t_stone", "t_gravel", "t_moss", "t_leaf", "t_path", "t_dead", "t_barren", "t_tar", "t_cave", "t_rock"]:
+			var v = tmat.get_shader_parameter(k)
+			if v != null:
+				gm.set_shader_parameter(k, v)
+		gm.set_shader_parameter("ground_check", 1.0 if tmat.get_shader_parameter("splat") != null else 0.0)
 		grass_mats.append(gm)
+		_grass_mat_cache[str(wind)] = gm
 		mat = gm
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -3186,26 +6912,73 @@ func _rock_cube(mat: Material, x: int, y: int, z: int, ore := false, copper := f
 		b = _make_harvestable(st, mat, Vector3(x + 0.5, y, z + 0.5), Vector3(1, 1, 1), "copper_ore", 5, 1)
 		b.every = 2
 	elif ore:   # 6 Schläge, insgesamt 2 Eisen
-		b = _make_harvestable(st, mat, Vector3(x + 0.5, y, z + 0.5), Vector3(1, 1, 1), "iron", 6, 1)
+		b = _make_harvestable(st, mat, Vector3(x + 0.5, y, z + 0.5), Vector3(1, 1, 1), "iron_ore", 6, 1)
 		b.every = 3
 	else:     # 4 Schläge, insgesamt 2 Stein
 		b = _make_harvestable(st, mat, Vector3(x + 0.5, y, z + 0.5), Vector3(1, 1, 1), "stone", 4, 1)
 	b.chip_h = 0.5
+	_rock_look(b, Vector3(1, 1, 1), x * 73 + y * 31 + z * 17, "copper" if copper else ("iron" if ore else "stone"), y > h_at(x, z))
 	return b
+
+
+## Felsmodell (stone_rock.glb, aus deinem Stein.glb): statt des Würfels 2–3 verschieden große, gedrehte Steine,
+## die zusammen die Hitbox füllen. Erz: Stein mit Farbstich. Ohne Modell bleibt der Würfel.
+var _rock_mesh: Mesh = null
+var _rock_mats := {}
+var _rock_tried := false
+
+func _rock_look(b: StaticBody3D, size: Vector3, seed: int, kind: String, upper := false) -> void:
+	if not _rock_tried:
+		_rock_tried = true
+		_rock_mesh = _glb_mesh("res://assets/models/stone_rock.glb")
+	if _rock_mesh == null:
+		return
+	if not _rock_mats.has(kind):
+		var m := (_rock_mesh.surface_get_material(0) as BaseMaterial3D).duplicate() as BaseMaterial3D
+		m.albedo_color = {"stone": Color(1, 1, 1), "iron": Color(1.0, 0.72, 0.58), "copper": Color(1.0, 0.78, 0.5), "cave": Color(0.78, 0.78, 0.8), "silver": Color(0.92, 0.96, 1.0)}[kind]
+		if kind == "silver":   # Silberadern glänzen
+			m.metallic = 0.7
+			m.roughness = 0.3
+		_rock_mats[kind] = m
+	for c in b.get_children():
+		if c is MeshInstance3D:
+			b.remove_child(c)
+			c.queue_free()
+	var r := RandomNumberGenerator.new()
+	r.seed = seed
+	var n := r.randi_range(3, 4)
+	var sink := 0.62 if upper else 0.18   # oberer Stein sitzt in den unteren, untere stecken im Boden
+	for i in n:
+		var mi := MeshInstance3D.new()
+		mi.mesh = _rock_mesh
+		mi.material_override = _rock_mats[kind]
+		var big := i == 0
+		# ein breiter, flacher Hauptstein und kleinere, gekippte Steine, die in ihn und in die Nachbarfelder ragen:
+		# zusammen ein Haufen statt einzelner Kugeln je Feld
+		var s := size.x * (r.randf_range(1.25, 1.5) if big else r.randf_range(0.55, 0.85))
+		var hs := size.y * (r.randf_range(0.95, 1.2) if big else r.randf_range(0.7, 1.05))   # Modell ist ~0,71 hoch
+		var off := Vector3(r.randf_range(-0.12, 0.12), 0, r.randf_range(-0.12, 0.12)) * size.x if big else Vector3(r.randf_range(-0.55, 0.55), r.randf_range(-0.2, 0.0) if upper else r.randf_range(0.0, 0.25), r.randf_range(-0.55, 0.55)) * size.x
+		var bas := Basis(Vector3.UP, r.randf() * TAU)
+		bas = Basis(Vector3(r.randf_range(-1, 1), 0, r.randf_range(-1, 1)).normalized(), r.randf_range(0.0, 0.25 if big else 0.6)) * bas
+		mi.transform = Transform3D(bas.scaled(Vector3(s, hs, s)), off - Vector3(0, sink * size.y, 0))
+		mi.visibility_range_end = FAR
+		mi.visibility_range_end_margin = 10.0
+		b.add_child(mi)
 
 
 ## Steinklumpen für den Haufen im Höhlenende: kleiner, schief liegend, dunkel wie Höhlengestein.
 func _rock_lump(mat: Material, pos: Vector3, s: float, ore: String, turn: float) -> StaticBody3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var tex := Tex.COPPER_ORE if ore == "copper" else (Tex.IRON_ORE if ore == "iron" else Tex.STONE)
+	var tex := Tex.COPPER_ORE if ore == "copper" else (Tex.IRON_ORE if ore in ["iron", "silver"] else Tex.STONE)
 	var col := Color(0.42, 0.41, 0.43) if ore == "stone" else Color(0.6, 0.58, 0.58)
 	_cube(st, Vector3(-s / 2.0, 0, -s / 2.0), col, s, tex)
-	var item := "copper_ore" if ore == "copper" else ("iron" if ore == "iron" else "stone")
-	var b := _make_harvestable(st, mat, pos, Vector3(s, s, s), item, {"copper": 5, "iron": 6}.get(ore, 4), 1)
-	b.every = {"copper": 2, "iron": 3}.get(ore, 2)
+	var item: String = {"copper": "copper_ore", "iron": "iron_ore", "silver": "silver_ore"}.get(ore, "stone")
+	var b := _make_harvestable(st, mat, pos, Vector3(s, s, s), item, {"copper": 5, "iron": 6, "silver": 7}.get(ore, 4), 1)
+	b.every = {"copper": 2, "iron": 3, "silver": 3}.get(ore, 2)
 	b.chip_h = s * 0.5
 	b.rotation = Vector3(0.12 * sin(turn), turn, 0.1 * cos(turn * 1.3))
+	_rock_look(b, Vector3(s, s, s) * 1.15, int(turn * 1000.0) + int(pos.x * 7.0), ore if ore != "stone" else "cave")
 	return b
 
 
@@ -3234,12 +7007,24 @@ func _make_harvestable(st: SurfaceTool, mat: Material, pos: Vector3, box_size: V
 
 
 # ---------------------------------------------------------------- Ruinen
+const RUIN_FLAT := 10.5   # ebener Grund um die Ruine (äußere Mauer steht bei ±7)
+
+
+## Ruinen aus den Modellen des Spielers (Ruine1/Ruine2, verkleinert) statt Blöcken; Truhe und Wächter bleiben.
+const USE_RUIN_MODELS := true
+const RUIN_MODELS := ["res://assets/models/ruin_model1.glb", "res://assets/models/ruin_model2.glb", "res://assets/models/ruin_model3.glb"]
+
+
 func _make_ruins() -> void:
 	var mat := _block_material()
-	for r in ruins:
+	for ri in ruins.size():
+		var r: Dictionary = ruins[ri]
 		var cx: int = r.center.x
 		var cz: int = r.center.y
 		var h: int = r.h
+		var dr := RandomNumberGenerator.new()   # eigener Zufall für die neuen Teile: übrige Welt bleibt gleich
+		dr.seed = world_seed + 5150 + ri * 977
+		var roofed := dr.randf() < 0.55   # Halle mit (teils eingestürztem) Dach
 		var body := StaticBody3D.new()
 		body.name = "Ruin"
 		add_child(body)
@@ -3255,9 +7040,14 @@ func _make_ruins() -> void:
 				var wh := rng.randi_range(1, 3)
 				if abs(i) == 4:
 					wh = rng.randi_range(3, 4)   # Ecktürme
+				var old_wh := wh
+				if roofed:   # Halle: Mauern tragen das Dach (Ecken ragen als Türmchen darüber)
+					wh = 5 if abs(i) == 4 else 4
 				for y in wh:
 					# alte Mauer: unten oft bemoost, sonst rissige Ziegel oder Bruchstein
-					var roll := rng.randf()   # genau ein Zufallswert je Block, wie vorher (Welt bleibt gleich)
+					var roll := rng.randf() if y < old_wh else dr.randf()   # Hauptzufall wie vorher (Welt bleibt gleich)
+					if roofed and abs(i) < 4 and ((y == 2 and posmod(i, 3) == 0) or (y == 3 and _hash01(x, y, z) < 0.3)):
+						continue   # Fensterloch / bröckelnde Mauerkrone
 					var mossy := roll < (0.55 if y == 0 else 0.25)
 					var tex := Tex.MOSSY_STONE if mossy else (Tex.CRACKED_BRICK if _hash01(x, y, z) < 0.6 else Tex.CAVE_STONE)
 					_ruin_block(st, body, Vector3(x, h + y, z), _grey(x, y, z, 0.05), tex)
@@ -3266,10 +7056,23 @@ func _make_ruins() -> void:
 			var x := cx + rng.randi_range(-3, 3)
 			var z := cz + rng.randi_range(-3, 3)
 			_cube(st, Vector3(x, h - 0.85, z), _grey(x, 0, z, 0.1), 1.0, Tex.COBBLE)   # Pflastersteine im Hof
-		var mi := MeshInstance3D.new()
-		mi.mesh = st.commit()
-		mi.material_override = mat
-		body.add_child(mi)
+		_ruin_extras(st, body, dr, cx, cz, h, roofed)
+		if USE_RUIN_MODELS:   # Blöcke wurden nur für den gleichen Weltzufall gebaut: weg damit, Modell hin
+			body.free()
+			var rm := Node3D.new()
+			rm.name = "Ruin"
+			rm.position = Vector3(cx + 0.5, h - 0.1, cz + 0.5)
+			rm.rotation.y = dr.randi_range(0, 3) * PI / 2.0
+			add_child(rm)
+			_fit_model(rm, RUIN_MODELS[ri % RUIN_MODELS.size()], Vector3(15.0, 7.0, 15.0))
+			for m: MeshInstance3D in rm.find_children("*", "MeshInstance3D", true, false):
+				m.create_trimesh_collision()
+			far_cull(rm, 160.0)
+		else:
+			var mi := MeshInstance3D.new()
+			mi.mesh = st.commit()
+			mi.material_override = mat
+			body.add_child(mi)
 		_make_chest(Vector3(cx + 0.5, h, cz + 0.5), r.loot, r.blueprint)
 		for i in r.guards.size():
 			var a: float = TAU * i / r.guards.size()
@@ -3277,6 +7080,61 @@ func _make_ruins() -> void:
 			var e = _spawn_enemy(r.guards[i], pos)
 			e.guard = true
 			e.home = Vector3(cx + 0.5, h, cz + 0.5)   # Ruinenmitte: dort wandern sie herum
+
+
+## Mehr Ruine: zerfallene Außenmauer (±7) mit Torpfeilern, Säulenstümpfe, Schutt;
+## bei einer Halle ein gestuftes Steindach mit eingebrochenem Loch und Trümmern darunter.
+func _ruin_extras(st: SurfaceTool, body: StaticBody3D, dr: RandomNumberGenerator, cx: int, cz: int, h: int, roofed: bool) -> void:
+	var stone := func(x: int, y: int, z: int) -> int:
+		var k := _hash01(x, y + 7, z)
+		return Tex.MOSSY_STONE if k < 0.35 else (Tex.CRACKED_BRICK if k < 0.75 else Tex.CAVE_STONE)
+	var gate := dr.randi_range(0, 3)   # Seite mit Tor in der Außenmauer
+	for i in range(-7, 8):
+		for side in 4:
+			var x := cx + (i if side < 2 else (-7 if side == 2 else 7))
+			var z := cz + ((-7 if side == 0 else 7) if side < 2 else i)
+			if side == gate and absi(i) <= 1:
+				continue   # Tor
+			var wh := dr.randi_range(0, 2) if dr.randf() < 0.7 else 0
+			if side == gate and absi(i) == 2:
+				wh = 3   # Torpfeiler
+			for y in wh:
+				_ruin_block(st, body, Vector3(x, h + y, z), _grey(x, y, z, 0.05), stone.call(x, y, z))
+	if roofed:
+		var hole := Vector2(dr.randf_range(-2.5, 2.5), dr.randf_range(-2.5, 2.5))   # eingestürzte Stelle
+		var hole_r := dr.randf_range(2.6, 3.6)
+		for layer in 3:   # gestuftes Dach: 9x9, 7x7, 5x5
+			var e := 4 - layer
+			for dx in range(-e, e + 1):
+				for dz in range(-e, e + 1):
+					if layer < 2 and absi(dx) < e and absi(dz) < e:
+						continue   # nur der Rand jeder Stufe, oben die Platte
+					var d := Vector2(dx, dz).distance_to(hole)
+					if d < hole_r + _hash01(cx + dx, layer, cz + dz) * 1.2:
+						continue   # Loch im Dach
+					var x := cx + dx
+					var z := cz + dz
+					var y := 4 + layer
+					_ruin_block(st, body, Vector3(x, h + y, z), _grey(x, y, z, 0.06), Tex.CRACKED_BRICK if _hash01(x, y, z) < 0.7 else Tex.MOSSY_STONE)
+		for k in 5:   # heruntergefallene Dachsteine unter dem Loch
+			var x := cx + roundi(hole.x + dr.randf_range(-1.5, 1.5))
+			var z := cz + roundi(hole.y + dr.randf_range(-1.5, 1.5))
+			if absi(x - cx) <= 3 and absi(z - cz) <= 3 and not (x == cx and z == cz):
+				_ruin_block(st, body, Vector3(x, h, z), _grey(x, 0, z, 0.08), Tex.CRACKED_BRICK)
+	else:
+		for corner in [Vector2i(-2, -2), Vector2i(2, -2), Vector2i(-2, 2), Vector2i(2, 2)]:   # Säulenstümpfe im Hof
+			var ph := dr.randi_range(1, 4)
+			for y in ph:
+				var x: int = cx + corner.x
+				var z: int = cz + corner.y
+				_ruin_block(st, body, Vector3(x, h + y, z), _grey(x, y, z, 0.04), Tex.CAVE_STONE if y < ph - 1 or ph < 3 else Tex.CRACKED_BRICK)
+	for k in 10:   # Schutt zwischen den Mauern
+		var a := dr.randf() * TAU
+		var rr := dr.randf_range(5.0, 6.2)
+		var x := cx + roundi(cos(a) * rr)
+		var z := cz + roundi(sin(a) * rr)
+		if absi(x - cx) != 7 and absi(z - cz) != 7 and absi(x - cx) != 4 and absi(z - cz) != 4:
+			_ruin_block(st, body, Vector3(x, h, z), _grey(x, 0, z, 0.08), stone.call(x, 0, z))
 
 
 ## Pechquellen bauen. Liegt eine im Wasser oder in Höhlen/Ruinen, rückt sie ein Stück weiter.
@@ -3321,6 +7179,1317 @@ func _flatten_pitch() -> void:
 
 ## Pechquellen bauen (Mulde ist schon gegraben). Die fernste hat eine bewachte Truhe
 ## mit dem Bauplan der Pechnase.
+# ---------------------------------------------------------------- Steinkreise, verlassene Brunnen, Bäche
+## Eigener Zufall (aus dem Seed), damit der übrige Weltaufbau gleich bleibt.
+var landmarks: Array = []      # {"kind": "circle"/"well", "center": Vector2i, "h": int, "looted": bool}
+var stream_cells := {}         # Bachzelle (Vector2i) -> Wasserspiegel (Blockhöhe)
+var stream_dir := {}           # Bachzelle -> Fließrichtung (Vector2, vom höheren zum tieferen See)
+const LandmarkScript := preload("res://scripts/landmark.gd")
+
+
+func _fade_light(n: Node) -> void:
+	if not n is OmniLight3D or n == fire_light:
+		return
+	var l: OmniLight3D = n
+	if l.distance_fade_enabled:
+		return
+	l.distance_fade_enabled = true
+	l.distance_fade_begin = 26.0 + l.omni_range
+	l.distance_fade_length = 8.0
+	l.shadow_enabled = false
+
+
+func _set_h(c: Vector2i, h: int) -> void:
+	if c.x < -HALF or c.x >= HALF or c.y < -HALF or c.y >= HALF:
+		return
+	heights[(c.x + HALF) + (c.y + HALF) * SIZE] = maxi(1, h)
+
+
+## Frei von Lager, Ruinen, Burgen, Feindlagern, Höhlen, Gewölben, Pechquellen und Landmarken?
+func _wild_free(c: Vector2i, margin: float) -> bool:
+	var p := Vector2(c.x + 0.5, c.y + 0.5)
+	if p.length() < CAMP_FLAT + 10.0 + margin or coast_d(p.x, p.y) > HALF - 14:
+		return false
+	if _near_ruin(p.x, p.y, 12.0 + margin):
+		return false
+	for cv in caves:
+		if maxf(absf(p.x - cv.center.x), absf(p.y - cv.center.y)) < castle_style(cv).r + 10.0 + margin:
+			return false
+	for cp in camps:
+		if maxf(absf(p.x - cp.center.x), absf(p.y - cp.center.y)) < CAMP_RING + 8.0 + margin:
+			return false
+	for m in mines:
+		for o in [Vector2i.ZERO, Vector2i(4, 0), Vector2i(-4, 0), Vector2i(0, 4), Vector2i(0, -4)]:
+			if m.zone.has(c + o):
+				return false
+		if Vector2(m.start).distance_to(p) < 10.0 + margin:
+			return false
+	for dg in dungeons:
+		if Vector2(dg.center).distance_to(p) < 30.0 + margin:
+			return false
+	for o in [Vector2i.ZERO, Vector2i(4, 0), Vector2i(-4, 0), Vector2i(0, 4), Vector2i(0, -4)]:
+		if not dungeon_cell(c.x + o.x, c.y + o.y).is_empty():
+			return false
+	for ps in pitch_spots:
+		if Vector2(ps.center).distance_to(p) < 10.0 + margin:
+			return false
+	for lm in landmarks:
+		if Vector2(lm.center).distance_to(p) < lm.get("r", 6.0) + 3.0 + margin:
+			return false
+	return true
+
+
+func _plan_landmarks() -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = world_seed + 1337
+	landmarks = []
+	for kind in ["circle", "well", "circle", "well", "well", "circle"]:
+		for attempt in 120:
+			var a := r.randf() * TAU
+			var d := r.randf_range(_sp(45.0), _sp(205.0))
+			var c := Vector2i(roundi(cos(a) * d), roundi(sin(a) * d))
+			if not _wild_free(c, 20.0):
+				continue
+			var near_lake := false
+			for l in lakes:
+				if Vector2(l.center).distance_to(Vector2(c)) < l.r + 12.0:
+					near_lake = true
+			if near_lake:
+				continue
+			var lo := 999
+			var hi := -999
+			for dx in range(-5, 6):
+				for dz in range(-5, 6):
+					var h := h_at(c.x + dx, c.y + dz)
+					lo = mini(lo, h)
+					hi = maxi(hi, h)
+			if hi - lo > 3:
+				continue   # zu steil
+			landmarks.append({"kind": kind, "center": c, "h": h_at(c.x, c.y), "looted": false})
+			break
+	# Wüste: Pyramiden und Wüstengräber (eigener Zufall, nach den übrigen Orten: der Rest der Welt bleibt gleich)
+	var dr := RandomNumberGenerator.new()
+	dr.seed = world_seed + 2468
+	for kind in ["pyramid", "tomb", "tomb", "pyramid", "tomb"]:
+		var rad := (PYR_R if ResourceLoader.exists(PYR_MODEL) else 11.0) if kind == "pyramid" else 6.5
+		for attempt in 250:
+			var c := Vector2i(roundi(dr.randf_range(-HALF + 30, HALF - 30)), roundi(dr.randf_range(SAND_LINE + 10.0, HALF - 26.0)))
+			if biome_amount(c.x, c.y, BIOME_DESERT) < 0.8 or not _wild_free(c, 14.0 + rad):
+				continue
+			if lakes.any(func(l): return Vector2(l.center).distance_to(Vector2(c)) < l.r + rad + 8.0):
+				continue
+			var lo := 999
+			var hi := -999
+			var ri := int(rad)
+			for dx in range(-ri, ri + 1, 2):
+				for dz in range(-ri, ri + 1, 2):
+					var hh := h_at(c.x + dx, c.y + dz)
+					lo = mini(lo, hh)
+					hi = maxi(hi, hh)
+			if hi - lo > (7 if kind == "pyramid" else 4):
+				continue
+			landmarks.append({"kind": kind, "center": c, "h": h_at(c.x, c.y), "looted": false, "r": rad, "face": dr.randi() % 4})
+			break
+	# ebener Platz mit sanftem Übergang
+	for lm in landmarks:
+		var c: Vector2i = lm.center
+		var h0: int = lm.h
+		var r0: float = lm.get("r", 6.0)
+		var ro := ceili(r0 + 4.0)
+		for dx in range(-ro, ro + 1):
+			for dz in range(-ro, ro + 1):
+				var rd := Vector2(dx, dz).length()
+				var n := c + Vector2i(dx, dz)
+				if rd < r0:
+					_set_h(n, h0)
+				elif rd < r0 + 4.0:
+					_set_h(n, roundi(lerpf(h0, h_at(n.x, n.y), (rd - r0) / 4.0)))
+
+
+## Bäche: jeder See ist mit seinem nächsten Nachbarn verbunden (wenn nah genug und der Weg frei ist).
+## Das Wasser fließt vom höheren See zum tieferen, folgt dem Gelände nach unten und stürzt
+## an Stufen als kleiner Wasserfall hinab. Die Ufer werden flach abgeböscht (begehbar).
+func _carve_streams() -> void:
+	stream_cells = {}
+	_mouth_cache = {}
+	stream_dir = {}
+	var pairs := []
+	for i in lakes.size():
+		var best := -1
+		var bd := 125.0
+		for j in lakes.size():
+			if j == i:
+				continue
+			var d: float = Vector2(lakes[i].center).distance_to(Vector2(lakes[j].center))
+			if d < bd:
+				bd = d
+				best = j
+		if best >= 0:
+			var pr := Vector2i(mini(i, best), maxi(i, best))
+			if not pr in pairs:
+				pairs.append(pr)
+	for pr in pairs:
+		_carve_stream(lakes[pr.x], lakes[pr.y])
+
+
+func _in_lake(c: Vector2i, grow := 0.0) -> bool:
+	for l in lakes:
+		if lake_d(l, c.x + 0.5, c.y + 0.5) < l.r + grow:
+			return true
+	return false
+
+
+func _carve_stream(a: Dictionary, b: Dictionary) -> void:
+	var hi: Dictionary = a if a.h >= b.h else b
+	var lo: Dictionary = b if hi == a else a
+	var from: Vector2 = Vector2(hi.center)
+	var to: Vector2 = Vector2(lo.center)
+	var dir := (to - from).normalized()
+	var side := Vector2(-dir.y, dir.x)
+	var p0: Vector2 = from + dir * (hi.r - 1.0)
+	var p1: Vector2 = to - dir * (lo.r - 1.0)
+	var length := p0.distance_to(p1)
+	if length < 6.0:
+		return
+	var hv := absi(hash(Vector2i(roundi(from.x * 3.0), roundi(to.y * 7.0))))
+	var amp := length * (0.05 + (hv % 5) * 0.012) * (1.0 if hv % 2 == 0 else -1.0)
+	var waves := 1.0 + float(hv % 3)
+	var order: Array = []
+	var seen := {}
+	var steps := ceili(length / 0.3)
+	var tang := {}
+	var qprev := p0
+	for k in steps + 1:
+		var t := float(k) / steps
+		var q: Vector2 = p0.lerp(p1, t) + side * sin(t * PI * waves) * amp * sin(t * PI)
+		var tg: Vector2 = (q - qprev).normalized() if k > 0 else dir
+		qprev = q
+		for dx in [-1, 0, 1]:
+			for dz in [-1, 0, 1]:
+				var c := Vector2i(floori(q.x) + dx, floori(q.y) + dz)
+				if seen.has(c) or Vector2(c.x + 0.5, c.y + 0.5).distance_to(q) > 0.95:
+					continue
+				seen[c] = true
+				order.append(c)
+				tang[c] = tg
+	var plan := {}
+	var s: int = hi.h
+	for c in order:
+		var ph := Vector2(c.x + 0.5, c.y + 0.5)
+		if ph.distance_to(from) < hi.r - 0.4 or ph.distance_to(to) < lo.r - 0.4:
+			continue   # schon im See
+		for l in lakes:
+			if l != hi and l != lo and Vector2(l.center).distance_to(ph) < l.r + 4.0:
+				return
+		if not _wild_free(c, 0.0):
+			return
+		var th := h_at(c.x, c.y)
+		if ph.distance_to(from) < hi.r + 1.0:
+			th = maxi(th, hi.h)   # Abfluss: auf Seehöhe beginnen, nicht auf dem tieferen Seegrund (sonst Wall zwischen See und Bach)
+		s = clampi(mini(s, th), lo.h, hi.h)
+		if th - s > 4 or s - th > 1:
+			return   # sehr tiefe Schlucht (bis 4 wird durchgestochen) oder Damm: lieber kein Bach – sonst fließt er sichtbar über dem Land
+		plan[c] = s
+	if plan.size() < 6:
+		return
+	for c in plan:
+		if stream_cells.has(c):
+			return   # kreuzt einen anderen Bach
+	for c in plan:
+		stream_cells[c] = plan[c]
+		stream_dir[c] = tang.get(c, dir)
+		_set_h(c, plan[c] - 1)
+	# Ufer: ein Feld daneben genau auf Wasserhöhe, weiter weg höchstens eine Stufe pro Feld
+	for c in plan:
+		var sv: int = plan[c]
+		for dx in range(-5, 6):   # breit genug, damit auch ein tiefer Durchstich flach abgeböscht ist
+			for dz in range(-5, 6):
+				var n: Vector2i = c + Vector2i(dx, dz)
+				if stream_cells.has(n) or _in_lake(n, 0.0):   # auch an der Mündung: kein Wall zwischen Bach und See
+					continue
+				var d := maxi(absi(dx), absi(dz))
+				var h := h_at(n.x, n.y)
+				var ml := _lake_zone_at(n.x + 0.5, n.y + 0.5, 4.0)
+				if not ml.is_empty() and ml.h == sv and d <= 3:
+					# Mündung: der Bach öffnet sich trichterförmig in den See – Seegrund statt eckiger Uferblöcke
+					if h > sv:
+						_set_h(n, sv)   # nur auf Wasserhöhe kappen (tiefer gibt 2-Block-Wände = eckige Treppen), nie aufschütten
+					continue
+				var top := sv - 1 + d
+				if h > top:
+					_set_h(n, top)
+				elif d == 1 and h < sv:
+					_set_h(n, sv)
+
+
+func landmark_looted(i: int, quiet := false) -> void:
+	if i < 0 or i >= landmarks.size():
+		return
+	landmarks[i].looted = true
+	if not quiet:
+		Game.add_xp("digging", 10.0)   # Wahrzeichen entdeckt und geplündert
+		net_send("lmloot", [i])
+
+
+func _make_landmarks() -> void:
+	var mat := _block_material()
+	for i in landmarks.size():
+		var lm: Dictionary = landmarks[i]
+		var c: Vector2i = lm.center
+		var h: int = lm.h
+		var body := StaticBody3D.new()
+		body.name = {"circle": "Steinkreis%d", "pyramid": "Pyramide%d", "tomb": "Wuestengrab%d"}.get(lm.kind, "Brunnen%d") % i
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var hv := absi(hash(c * 31))
+		if lm.kind in ["pyramid", "tomb"]:
+			_desert_build(st, body, lm)
+		elif lm.kind == "circle" and ResourceLoader.exists(CIRCLE_MODEL):
+			# Steinkreis (Modell Steinkreis.glb, gut 10 m breit) mit Kollision aus dem Modell; Runen auf dem Altar
+			var cm := Node3D.new()
+			cm.position = Vector3(c.x + 0.5, h, c.y + 0.5)
+			cm.rotation.y = float(hv % 360) * PI / 180.0
+			body.add_child(cm)
+			_fit_model(cm, CIRCLE_MODEL, Vector3(10.4, 4.0, 10.4))
+			var faces := PackedVector3Array()
+			var altar_top := -1000.0
+			var altar_bot := 1000.0
+			for mi in cm.find_children("*", "MeshInstance3D", true, false):
+				var t: Transform3D = cm.transform
+				var chain := []
+				var n: Node = mi
+				while n != cm:
+					chain.push_front(n)
+					n = n.get_parent()
+				for nn in chain:
+					t = t * (nn as Node3D).transform
+				for f in mi.mesh.get_faces():
+					var w: Vector3 = t * f
+					faces.append(w)
+					var d := Vector2(w.x - (c.x + 0.5), w.z - (c.y + 0.5)).length()
+					if d < 0.7:
+						altar_top = maxf(altar_top, w.y - h)
+					if d < 1.1:
+						altar_bot = minf(altar_bot, w.y)
+			# der Altar soll auf dem Boden stehen (das Modell ist unten nicht eben): ganzes Modell absenken
+			var sink := altar_bot - ground_y(c.x + 0.5, c.y + 0.5) + 0.04 if altar_bot < 999.0 else 0.0
+			if sink > 0.0:
+				cm.position.y -= sink
+				altar_top -= sink
+				for fi in faces.size():
+					faces[fi].y -= sink
+			if altar_top < 0.05:
+				altar_top = 1.0
+			var ccs := CollisionShape3D.new()
+			var cps := ConcavePolygonShape3D.new()
+			cps.set_faces(faces)
+			ccs.shape = cps
+			body.add_child(ccs)
+			var rm := StandardMaterial3D.new()
+			rm.albedo_color = Color(0.3, 0.6, 1.0)
+			rm.emission_enabled = true
+			rm.emission = Color(0.35, 0.65, 1.0)
+			rm.emission_energy_multiplier = 0.5
+			rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			for k in 4:   # Runenzeichen auf dem Altar
+				var rr := MeshInstance3D.new()
+				var bm := BoxMesh.new()
+				bm.size = Vector3(0.08, 0.01, 0.34) if k % 2 == 0 else Vector3(0.34, 0.01, 0.08)
+				rr.mesh = bm
+				rr.material_override = rm
+				rr.position = Vector3(c.x + 0.5 + (0.18 if k == 0 else (-0.18 if k == 2 else 0.0)), h + altar_top + 0.01, c.y + 0.5 + (0.18 if k == 1 else (-0.18 if k == 3 else 0.0)))
+				rr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				body.add_child(rr)
+			var lt := OmniLight3D.new()
+			lt.light_color = Color(0.45, 0.7, 1.0)
+			lt.light_energy = 0.0
+			lt.omni_range = 9.0
+			lt.position = Vector3(c.x + 0.5, h + altar_top + 0.8, c.y + 0.5)
+			lt.visible = false
+			body.add_child(lt)
+			body.set_script(LandmarkScript)
+			body.kind = "circle"
+			body.rune_mat = rm
+			body.rune_light = lt
+		elif lm.kind == "circle":   # alter Block-Steinkreis, falls das Modell fehlt
+			# acht Steinsäulen im Kreis (2-3 Blöcke, bemoost), zwei davon mit Deckstein
+			var n := 8
+			var tall := []
+			for k in n:
+				var ang := k * TAU / n + (hv % 7) * 0.1
+				var px := roundi(cos(ang) * 4.6)
+				var pz := roundi(sin(ang) * 4.6)
+				var sh := 2 + int((hv >> k) % 2)
+				if (hv >> (k + 3)) % 5 == 0:
+					sh = 1   # umgestürzt/abgebrochen
+				tall.append(sh)
+				for y in sh:
+					var tex := Tex.MOSSY_STONE if (y == sh - 1 or _hash01(c.x + px, y, c.y + pz) < 0.4) else Tex.STONE
+					_ruin_block(st, body, Vector3(c.x + px, h + y, c.y + pz), Color(0.85, 0.85, 0.82), tex)
+			# Altarstein in der Mitte (Kollision/Interaktion über den Körper des Steinkreises)
+			_ruin_block(st, body, Vector3(c.x, h, c.y), Color(0.75, 0.75, 0.78), Tex.CRACKED_BRICK)
+			var rm := StandardMaterial3D.new()
+			rm.albedo_color = Color(0.3, 0.6, 1.0)
+			rm.emission_enabled = true
+			rm.emission = Color(0.35, 0.65, 1.0)
+			rm.emission_energy_multiplier = 0.5
+			rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			for k in 4:   # Runenzeichen auf dem Altar
+				var rr := MeshInstance3D.new()
+				var bm := BoxMesh.new()
+				bm.size = Vector3(0.08, 0.01, 0.34) if k % 2 == 0 else Vector3(0.34, 0.01, 0.08)
+				rr.mesh = bm
+				rr.material_override = rm
+				rr.position = Vector3(c.x + 0.5 + (0.18 if k == 0 else (-0.18 if k == 2 else 0.0)), h + 1.006, c.y + 0.5 + (0.18 if k == 1 else (-0.18 if k == 3 else 0.0)))
+				rr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				body.add_child(rr)
+			var lt := OmniLight3D.new()
+			lt.light_color = Color(0.45, 0.7, 1.0)
+			lt.light_energy = 0.0
+			lt.omni_range = 9.0
+			lt.position = Vector3(c.x + 0.5, h + 1.8, c.y + 0.5)
+			lt.visible = false
+			body.add_child(lt)
+			body.set_script(LandmarkScript)
+			body.kind = "circle"
+			body.rune_mat = rm
+			body.rune_light = lt
+		elif ResourceLoader.exists("res://assets/models/old_well.glb"):
+			# Verlassener Brunnen (Modell, 3 x 3 Felder); fester Kasten, damit man nicht hineinfällt und ihn anklicken kann
+			var wm := Node3D.new()
+			_model_parts(wm, "res://assets/models/old_well.glb")
+			wm.position = Vector3(c.x + 0.5, h, c.y + 0.5)
+			wm.rotation.y = float(hash(c) % 4) * PI / 2
+			body.add_child(wm)
+			var wcs := CollisionShape3D.new()
+			var wbox := BoxShape3D.new()
+			wbox.size = Vector3(3, 1.3, 3)
+			wcs.shape = wbox
+			wcs.position = Vector3(c.x + 0.5, h + 0.65, c.y + 0.5)
+			body.add_child(wcs)
+			body.set_script(LandmarkScript)
+			body.kind = "well"
+		else:
+			# Brunnen: Ring aus bemoostem Mauerwerk (teils eingefallen), Pfosten, schiefes Dach
+			for o in [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(-1, 0), Vector2i(1, 0), Vector2i(-1, 1), Vector2i(0, 1), Vector2i(1, 1)]:
+				var bh := 1 if (hash(c + o) % 3 == 0) else 2
+				for y in bh:
+					_ruin_block(st, body, Vector3(c.x + o.x, h + y, c.y + o.y), Color(0.8, 0.8, 0.78), Tex.MOSSY_STONE if y == bh - 1 else Tex.COBBLE)
+			# Loch mit dunklem Wasser tief unten
+			var hole := MeshInstance3D.new()
+			var qm := QuadMesh.new()
+			qm.size = Vector2(1.0, 1.0)
+			qm.orientation = PlaneMesh.FACE_Y
+			hole.mesh = qm
+			var hm := StandardMaterial3D.new()
+			hm.albedo_color = Color(0.01, 0.015, 0.02)
+			hm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			hole.material_override = hm
+			hole.position = Vector3(c.x + 0.5, h + 0.02, c.y + 0.5)
+			body.add_child(hole)
+			var cs := CollisionShape3D.new()   # damit man nicht hineinfällt und ihn anklicken kann
+			var box := BoxShape3D.new()
+			box.size = Vector3(1, 1.0, 1)
+			cs.shape = box
+			cs.position = Vector3(c.x + 0.5, h + 0.5, c.y + 0.5)
+			body.add_child(cs)
+			var wood := Color(0.36, 0.25, 0.15)
+			body.add_child(_part_box(Vector3(0.14, 1.9, 0.14), wood, Vector3(c.x - 0.45, h + 1.95, c.y + 0.5)))
+			var post2 := _part_box(Vector3(0.14, 1.5, 0.14), wood, Vector3(c.x + 1.45, h + 1.6, c.y + 0.5))
+			post2.rotation.z = -0.25
+			body.add_child(post2)
+			var bar := _part_box(Vector3(2.1, 0.1, 0.1), wood, Vector3(c.x + 0.5, h + 2.55, c.y + 0.5))
+			bar.rotation.z = -0.12
+			body.add_child(bar)
+			var roof := _part_box(Vector3(2.4, 0.06, 1.2), Color(0.3, 0.2, 0.12), Vector3(c.x + 0.4, h + 2.85, c.y + 0.1))
+			roof.rotation = Vector3(0.55, 0, -0.18)
+			body.add_child(roof)
+			body.add_child(_part_cyl(0.015, 0.015, 1.3, Color(0.6, 0.5, 0.3), Vector3(c.x + 0.5, h + 1.9, c.y + 0.5)))
+			var bucket := _part_cyl(0.2, 0.16, 0.3, Color(0.4, 0.28, 0.15), Vector3(c.x + 2.3, h + 0.12, c.y - 0.6))
+			bucket.rotation.x = PI / 2
+			body.add_child(bucket)
+			body.set_script(LandmarkScript)
+			body.kind = "well"
+		var mi := MeshInstance3D.new()
+		mi.mesh = st.commit()
+		mi.material_override = _sand_material() if lm.kind in ["pyramid", "tomb"] else mat
+		body.add_child(mi)
+		if body.get_script():
+			body.index = i
+		add_child(body)
+		far_cull(body, (480.0 if ResourceLoader.exists(PYR_MODEL) else 220.0) if lm.kind == "pyramid" else 140.0)
+		if lm.kind == "pyramid" and not ResourceLoader.exists(PYR_MODEL):
+			mi.visibility_range_end = 150.0   # weiter weg: schlichte Stufenform (ein Zeichenaufruf, kaum Dreiecke)
+			body.add_child(_pyramid_lod(lm))
+
+
+## Steinkreise: jede Nacht um 0 Uhr schlägt der Blitz ein. Die Wächter vom Vortag vergehen, neue erscheinen.
+## Wer den Kreis freikämpft, darf den Altar einmal berühren (Belohnung oder Fluch, siehe landmark.gd).
+const CIRCLE_POOL := [["skeleton", "skeleton", "wraith"], ["skeleton", "skeleton", "wraith", "cultist"],
+	["skeleton", "wraith", "wraith", "cultist", "troll"], ["wraith", "wraith", "cultist", "cultist", "troll", "troll"]]
+
+func _circle_midnight() -> void:
+	for i in landmarks.size():
+		if landmarks[i].kind == "circle":
+			_circle_strike(i, true)
+
+
+func _circle_pos(i: int) -> Vector3:
+	var lm: Dictionary = landmarks[i]
+	return Vector3(lm.center.x + 0.5, lm.h, lm.center.y + 0.5)
+
+
+func _circle_strike(i: int, bolt: bool) -> void:
+	var pos := _circle_pos(i)
+	if bolt:
+		lightning_bolt(pos + Vector3.UP * 1.0)
+	if Net.is_client() or player == null:
+		return
+	for e in get_tree().get_nodes_in_group("circle_foes"):
+		if e.get_meta("circle", -1) == i and is_instance_valid(e) and not e.is_queued_for_deletion():
+			preload("res://scripts/fx.gd").burst(self, e.global_position + Vector3.UP, Color(0.5, 0.75, 1.0), 20, 2.5, 0.06)
+			e.remove_from_group("circle_foes")
+			e.queue_free()   # vom Blitz verbrannt
+	# Die neuen Wächter erscheinen erst, wenn jemand in die Nähe kommt (_circle_wake): spart Gegner, die keiner sieht.
+	_circle_pending[i] = CIRCLE_POOL[clampi((day_count - 1) / 4, 0, CIRCLE_POOL.size() - 1)].duplicate()
+
+
+var _circle_pending := {}   # Kreis -> Wächterarten, die noch erscheinen müssen (nur beim Host)
+var _circle_wake_t := 0.0
+const CIRCLE_WAKE_R := 60.0
+
+
+func _circle_wake(delta: float) -> void:
+	_circle_wake_t -= delta
+	if _circle_wake_t > 0.0 or _circle_pending.is_empty() or Net.is_client():
+		return
+	_circle_wake_t = 0.5
+	for i in _circle_pending.keys():
+		var pos := _circle_pos(i)
+		for p in players():
+			if p.global_position.distance_squared_to(pos) < CIRCLE_WAKE_R * CIRCLE_WAKE_R:
+				var kinds: Array = _circle_pending[i]
+				_circle_pending.erase(i)
+				for k in kinds.size():
+					var a: float = TAU * k / kinds.size() + i
+					_circle_guard(i, kinds[k], pos + Vector3(cos(a) * 3.2, 0.3, sin(a) * 3.2))
+				break
+
+
+func _circle_guard(i: int, kind: String, at: Vector3) -> void:
+	var e = _guard_at(kind, at)
+	e.add_to_group("circle_foes")
+	e.circle_mark(i)
+	e.aggro_range = 14.0
+
+
+## Wie viele Wächter des Kreises leben noch (in der Nähe des Kreises)? Beim Mitspieler: die Abbilder (Kreis kommt im Snap mit).
+func circle_foes_left(i: int) -> int:
+	var pos := _circle_pos(i)
+	var n := 0
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if is_instance_valid(e) and e.hp > 0 and e.get_meta("circle", -1) == i and e.global_position.distance_squared_to(pos) < 18.0 * 18.0:
+			n += 1
+	return n + _circle_pending.get(i, []).size()
+
+
+## Fluch: n Untote erheben sich um den Altar.
+func circle_summon(i: int, n: int) -> void:
+	if Net.is_client():
+		net_send("csum", [i, n])
+		return
+	var pos := _circle_pos(i)
+	for k in n:
+		var a := randf() * TAU
+		_circle_guard(i, "wraith" if k % 2 == 0 else "skeleton", pos + Vector3(cos(a) * 3.0, 0.3, sin(a) * 3.0))
+
+
+## Blitzschlag (nur Optik und Schaden am eigenen Spieler): gezackter Strahl aus dem Himmel, Lichtblitz, Donner.
+func lightning_bolt(at: Vector3) -> void:
+	var far: float = player.global_position.distance_to(at) if player else 0.0
+	if far > 160.0:
+		return   # niemand in Sichtweite: nichts bauen (spart Knoten, kein Krach im Lager)
+	if far > 40.0:   # aus der Ferne: dumpfer, verspäteter Donner (Schall braucht Zeit)
+		get_tree().create_timer(far / 340.0).timeout.connect(func() -> void: Sfx.ui("explosion", -14.0 - far / 20.0))
+	_scorch(at)
+	var root := Node3D.new()
+	add_child(root)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(0.85, 0.92, 1.0)
+	m.emission_enabled = true
+	m.emission = Color(0.7, 0.85, 1.0)
+	m.emission_energy_multiplier = 4.0
+	var p := at + Vector3(randf_range(-3, 3), 55.0, randf_range(-3, 3))
+	while p.y > at.y + 0.1:
+		var q := Vector3(at.x + randf_range(-1.2, 1.2) * (p.y - at.y) / 30.0, maxf(at.y, p.y - randf_range(3.0, 6.0)), at.z + randf_range(-1.2, 1.2) * (p.y - at.y) / 30.0)
+		var seg := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.18, 0.18, p.distance_to(q))
+		seg.mesh = bm
+		seg.material_override = m
+		seg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(seg)
+		seg.look_at_from_position((p + q) * 0.5, q, Vector3.RIGHT)
+		p = q
+	var lt := OmniLight3D.new()
+	lt.light_color = Color(0.7, 0.85, 1.0)
+	lt.light_energy = 8.0
+	lt.omni_range = 30.0
+	lt.position = at + Vector3.UP * 3.0
+	root.add_child(lt)
+	var tw := root.create_tween()
+	tw.tween_property(lt, "light_energy", 0.0, 0.45)
+	tw.parallel().tween_property(m, "albedo_color:a", 0.0, 0.45)
+	tw.tween_callback(root.queue_free)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	preload("res://scripts/fx.gd").burst(self, at, Color(0.6, 0.8, 1.0), 40, 4.0, 0.08)
+	Sfx.play("explosion", at, 6.0)
+	if player and far < 60.0:
+		flash = maxf(flash, 1.0 - far / 60.0)
+		get_tree().create_timer(0.7).timeout.connect(func() -> void: Sfx.play("explosion", at, -6.0, 0.25))   # Nachhall
+	if player and player.global_position.distance_to(at) < 4.0:
+		player.take_damage(25.0, at)
+
+
+## Verbrannter Boden am Einschlag: dunkler Fleck, verblasst in etwa einem halben Spieltag.
+func _scorch(at: Vector3) -> void:
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(3.2, 3.2)
+	mi.mesh = pm
+	var m := StandardMaterial3D.new()
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var gt := GradientTexture2D.new()   # runder, weicher Rand
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(0.5, 0.0)
+	gt.gradient = Gradient.new()
+	gt.gradient.set_color(0, Color(1, 1, 1, 1))
+	gt.gradient.set_color(1, Color(1, 1, 1, 0))
+	m.albedo_texture = gt
+	m.albedo_color = Color(0.05, 0.04, 0.03, 0.85)
+	m.roughness = 1.0
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = Vector3(at.x, ground_y(at.x, at.z) + 0.04, at.z)
+	mi.rotation.y = randf() * TAU
+	add_child(mi)
+	var tw := mi.create_tween()
+	tw.tween_interval(120.0)
+	tw.tween_property(m, "albedo_color:a", 0.0, 300.0)
+	tw.tween_callback(mi.queue_free)
+
+
+## Sandstein-Bauten in der Wüste. Pyramide: gestufte Hülle (innen hohl = Grabkammer), Eingang 1 x 2 an einer Seite.
+## Wüstengrab (Mastaba): flacher Kasten mit Kammer, Tür vorn, zwei Obelisken am Eingang.
+const SANDSTONE := Color(1.0, 0.92, 0.8)   # Vertexfarbe (höchstens 1); den Sandton gibt _sand_material
+var _sand_mat: ShaderMaterial
+
+## Blockmaterial, sandfarben verstärkt (Vertexfarben können nicht über 1, die graue Quadertextur braucht mehr Gelb).
+func _sand_material() -> ShaderMaterial:
+	if _sand_mat == null:
+		_sand_mat = _block_material().duplicate()
+		_sand_mat.set_shader_parameter("albedo_color", Color(1.55, 1.2, 0.72))
+	return _sand_mat
+
+## Ferne Pyramide: 8 Stufen als einfache Kästen, sandfarben, ab 150 m bis 450 m.
+func _pyramid_lod(lm: Dictionary) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c: Vector2i = lm.center
+	for k in 8:
+		var side := 2.0 * (7 - k) + 1.0
+		var bm := BoxMesh.new()
+		bm.size = Vector3(side, 1.0, side)
+		st.append_from(bm, 0, Transform3D(Basis(), Vector3(c.x + 0.5, lm.h + k + 0.5, c.y + 0.5)))
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.82, 0.68, 0.46)
+	m.roughness = 1.0
+	mi.material_override = m
+	mi.visibility_range_begin = 150.0
+	mi.visibility_range_end = 450.0
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+## Pyramide aus dem Modell (pyramid_game.glb, ~46 m breit, 25 m hoch, Tür auf +Z). Kollision aus dem groben "Col"-Netz.
+## Innen (Blöcke): Gang von der Tür bis zur Halle (15 x 15, 6 hoch, vier Säulen), links und rechts je eine Grabkammer.
+const PYR_MODEL := "res://assets/models/pyramid_game.glb"
+const PYR_R := 30.0      # Halbmesser fürs Planen (Platz frei, Boden eben – auch unter den Ecken, 32 m vom Mittelpunkt)
+const PYR_DOOR := 21     # so weit vorn (Felder) liegt die Tür
+const PYR_HALL := 7      # Halle: -7..7
+
+
+func _pyramid_model(body: StaticBody3D, lm: Dictionary, put: Callable) -> void:
+	var c: Vector2i = lm.center
+	var fw: Vector2i = _desert_frame(lm)[0]
+	var sd: Vector2i = _desert_frame(lm)[1]
+	var root: Node3D = load(PYR_MODEL).instantiate()
+	root.position = Vector3(c.x + 0.5, lm.h - 0.4, c.y + 0.5)   # etwas eingesenkt: kein Spalt unter dem Rand
+	root.rotation.y = atan2(fw.x, fw.y)
+	body.add_child(root)
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		if mi.name.begins_with("Col"):
+			var cs := CollisionShape3D.new()
+			cs.shape = mi.mesh.create_trimesh_shape()
+			cs.transform = root.transform * mi.transform
+			body.add_child(cs)
+			mi.visible = false
+		else:
+			mi.visibility_range_end = 480.0
+	var H := PYR_HALL
+	# Halle: Wände, Decke, vier Säulen
+	for v in range(-H, H + 1):
+		for u in range(-H, H + 1):
+			put.call(u, v, 6, Tex.CUT_STONE, 0.8)
+			if absi(u) == H or absi(v) == H:
+				for y in 6:
+					var door := (v == H and absi(u) <= 1 and y < 4) or (absi(u) == H and absi(v) <= 1 and y < 3)
+					if not door:
+						put.call(u, v, y, Tex.CUT_STONE if (u + v + y) % 4 else Tex.CRACKED_BRICK, 0.9)
+	for s in [-4, 4]:
+		for t in [-4, 4]:
+			for y in 6:
+				put.call(s, t, y, Tex.CUT_STONE, 0.75)
+	# Gang zur Tür: 3 breit, 2 hoch (vorn liegt die erste Stufe nur 3 m hoch); darüber bleibt das Tor des Modells
+	for v in range(H + 1, PYR_DOOR):
+		for y in 2:
+			put.call(-2, v, y, Tex.CUT_STONE, 0.85)
+			put.call(2, v, y, Tex.CUT_STONE, 0.85)
+		for u in range(-2, 3):
+			put.call(u, v, 2, Tex.CUT_STONE, 0.8)
+	# Grabkammern seitlich: 5 x 5, 3 hoch
+	for side in [-1, 1]:
+		for k in range(H + 1, H + 7):
+			for w in range(-3, 4):
+				var u: int = side * k
+				put.call(u, w, 3, Tex.CUT_STONE, 0.8)
+				if k == H + 6 or absi(w) == 3:
+					for y in 3:
+						put.call(u, w, y, Tex.CRACKED_BRICK if (k + w + y) % 3 == 0 else Tex.CUT_STONE, 0.85)
+	# Öllichter: Gang, Halle, Kammern
+	var lights := [Vector2(0, PYR_DOOR - 4), Vector2(0, H + 4), Vector2(0, -3), Vector2(0, 3), Vector2(-(H + 3), 0), Vector2(H + 3, 0)]
+	for l in lights:
+		var q: Vector2 = Vector2(c) + Vector2(0.5, 0.5) + Vector2(sd) * l.x + Vector2(fw) * l.y
+		var lt := OmniLight3D.new()
+		lt.light_color = Color(1.0, 0.65, 0.3)
+		lt.light_energy = 1.0
+		lt.omni_range = 8.0
+		lt.position = Vector3(q.x, lm.h + (1.6 if l.y > H else 2.6), q.y)
+		body.add_child(lt)
+
+
+func _desert_frame(lm: Dictionary) -> Array:
+	var f: Vector2i = [Vector2i(0, 1), Vector2i(1, 0), Vector2i(0, -1), Vector2i(-1, 0)][lm.get("face", 0)]
+	return [f, Vector2i(-f.y, f.x)]   # vorn, seitlich
+
+
+func _desert_build(st: SurfaceTool, body: StaticBody3D, lm: Dictionary) -> void:
+	var c: Vector2i = lm.center
+	var h: int = lm.h
+	var fr := _desert_frame(lm)
+	var fw: Vector2i = fr[0]
+	var sd: Vector2i = fr[1]
+	var put := func(u: int, v: int, y: int, tex: int, shade := 1.0) -> void:
+		var q: Vector2i = c + sd * u + fw * v
+		var col := SANDSTONE.darkened(0.06 * _hash01(q.x, y, q.y)) * shade
+		col.a = 1.0
+		_ruin_block(st, body, Vector3(q.x, h + y, q.y), col, tex)
+	if lm.kind == "pyramid" and ResourceLoader.exists(PYR_MODEL):
+		_pyramid_model(body, lm, put)
+	elif lm.kind == "pyramid":
+		for k in 8:
+			var hs := 7 - k
+			for u in range(-hs, hs + 1):
+				for v in range(-hs, hs + 1):
+					if maxi(absi(u), absi(v)) != hs:
+						continue   # nur die Hülle
+					if u == 0 and v == hs and k < 2:
+						continue   # Eingang
+					put.call(u, v, k, Tex.CUT_STONE if (u + v + k) % 5 else Tex.CRACKED_BRICK)
+		# Türsturz und Pfeiler am Eingang (etwas dunkler)
+		put.call(-1, 8, 0, Tex.CUT_STONE, 0.85)
+		put.call(1, 8, 0, Tex.CUT_STONE, 0.85)
+		put.call(-1, 8, 1, Tex.CUT_STONE, 0.85)
+		put.call(1, 8, 1, Tex.CUT_STONE, 0.85)
+		put.call(0, 8, 2, Tex.CUT_STONE, 0.85)
+		put.call(-1, 8, 2, Tex.CUT_STONE, 0.85)
+		put.call(1, 8, 2, Tex.CUT_STONE, 0.85)
+	else:
+		for y in 3:
+			for u in range(-3, 4):
+				for v in range(-2, 3):
+					if absi(u) != 3 and absi(v) != 2:
+						continue
+					if u == 0 and v == 2 and y < 2:
+						continue   # Tür
+					put.call(u, v, y, Tex.CUT_STONE if (u * 3 + v + y) % 4 else Tex.CRACKED_BRICK)
+		for u in range(-3, 4):   # Dach
+			for v in range(-2, 3):
+				put.call(u, v, 3, Tex.CUT_STONE, 0.95)
+		for u in range(-2, 3):
+			for v in range(-1, 2):
+				put.call(u, v, 4, Tex.CUT_STONE, 0.9)
+		for s in [-2, 2]:   # Obelisken
+			for y in 4:
+				put.call(s, 4, y, Tex.CUT_STONE if y < 3 else Tex.CRACKED_BRICK, 0.92)
+	# schwaches Öllicht in der Kammer
+	var back: Vector2i = c - fw * (4 if lm.kind == "pyramid" else 1)
+	if lm.kind == "pyramid" and ResourceLoader.exists(PYR_MODEL):
+		return   # Lichter setzt _pyramid_model
+	var lt := OmniLight3D.new()
+	lt.light_color = Color(1.0, 0.65, 0.3)
+	lt.light_energy = 0.9
+	lt.omni_range = 7.0 if lm.kind == "pyramid" else 4.0
+	lt.position = Vector3(back.x + 0.5, h + 1.6, back.y + 0.5)
+	body.add_child(lt)
+
+
+const DESERT_LOOT := {
+	"pyramid": [{"gold": 150, "iron": 10, "copper_bar": 6, "ring_swift": 1}, {"gold": 180, "iron": 12, "silver_ore": 6, "ring_strength": 1}],
+	"tomb": [{"gold": 45, "iron": 4, "feather_arrow": 12}, {"gold": 55, "copper_bar": 3, "fire_arrow": 8}, {"gold": 60, "iron": 6, "pitch": 3}],
+}
+const DESERT_GUARDS := {
+	"pyramid": ["skeleton", "skeleton", "skeleton", "wraith", "wraith", "spider", "spider", "troll"],
+	"tomb": ["skeleton", "skeleton", "spider", "wraith"],
+}
+
+const AMBUSH := ["skeleton", "skeleton", "skeleton", "spider", "spider", "spider"]
+
+
+## Hinterhalt vor dem Tor (Host): Gegner laufen hinein zur Kiste. mine = der Öffner ist dieser Spieler (gleich hinter ihm her),
+## sonst (Mitspieler hat geöffnet) suchen sie an der Kiste nach ihm.
+func chest_ambush(at: Vector3, fw: Vector3, chest_pos: Vector3, mine: bool) -> void:
+	var side := Vector3(fw.z, 0, -fw.x)
+	for i in AMBUSH.size():
+		var p := at + side * (float(i % 3) - 1.0) * 1.6 + fw * float(i / 3) * 1.6
+		var e := _guard_at(AMBUSH[i], p)
+		e.home = chest_pos
+		if mine:
+			e.alerted = true
+			e.provoked = 30.0
+	Game.announce("Skeletons and spiders are coming from outside!")
+
+
+## Truhen und Wächter der Wüstenbauten (nach dem Spieler: Wächter brauchen ihn als Ziel).
+func _make_desert_tombs() -> void:
+	var n := {"pyramid": 0, "tomb": 0}
+	for lm in landmarks:
+		if not lm.kind in ["pyramid", "tomb"]:
+			continue
+		var c: Vector2i = lm.center
+		var fw: Vector2i = _desert_frame(lm)[0]
+		var pyr: bool = lm.kind == "pyramid"
+		var back: Vector2i = c - fw * (5 if pyr else 1)
+		var loots: Array = DESERT_LOOT[lm.kind]
+		_make_chest(Vector3(back.x + 0.5, lm.h, back.y + 0.5), loots[n[lm.kind] % loots.size()], "")
+		if pyr:   # Pyramidenkiste: beim Öffnen kommen Skelette und Spinnen von draußen herein (chest_ambush)
+			var door := Vector2(c) + Vector2(0.5, 0.5) + Vector2(fw) * (PYR_DOOR + 5.0)
+			get_child(-1).set_meta("ambush", [Vector3(door.x, lm.h + 0.3, door.y), Vector3(fw.x, 0, fw.y)])
+		n[lm.kind] += 1
+		var gs: Array = DESERT_GUARDS[lm.kind]
+		for gi in gs.size():
+			var inside := gi % 3 != 2   # die meisten in der Kammer, einige draußen
+			var a := gi * 2.4
+			var p := Vector2(c) + Vector2(0.5, 0.5)
+			if inside:
+				p += Vector2(cos(a), sin(a)) * (3.5 if pyr else 1.2)
+			else:
+				p += Vector2(fw) * (((PYR_DOOR + 6.0) if pyr else 6.0) + gi * 0.3) + Vector2(cos(a), sin(a)) * 1.5
+			_guard_at(gs[gi], Vector3(p.x, lm.h + 0.3, p.y))
+
+
+## Bäche sichtbar machen: Wasserfläche je Zelle, an Stufen ein Wasserfall mit Gischt.
+const FLAT_STREAM := true   # Wasser quer eben (nur längs dem Lauf geneigt), ragt seitlich ins Ufer statt am Boden angehoben zu werden
+const STREAM_DEPTH := 0.35  # so hoch steht Bachwasser höchstens über dem Boden an einer Ecke
+
+
+## Vertexfarbe fürs Bachwasser: R = Ufernähe, G/B = Fließrichtung, A < 1 heißt "fließt" (Seen haben A = 1).
+func _flow_col(c: Vector2i) -> Color:
+	var d := Vector2.ZERO
+	if stream_dir.has(c):
+		d = stream_dir[c]
+	else:
+		for nb in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1)]:
+			if stream_dir.has(c + nb):
+				d += stream_dir[c + nb]
+		d = d.normalized()
+	return Color(0.3, d.x * 0.5 + 0.5, d.y * 0.5 + 0.5, 0.0)
+
+
+func _make_streams() -> void:
+	if stream_cells.is_empty():
+		return
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var fall := SurfaceTool.new()
+	fall.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var foams: Array = []
+	# Wasserhöhe je Gitterpunkt = Mittel der anliegenden Bachzellen: zwischen zwei Stufen fließt das Wasser
+	# schräg hinab wie das geglättete Bachbett, statt als flache Platte über die Rampe hinauszuragen.
+	var wl := func(px: int, pz: int, fallback: float) -> float:
+		var s := 0.0
+		var n := 0
+		for d in [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 0)]:
+			var q: Vector2i = Vector2i(px, pz) + d
+			if stream_cells.has(q):
+				s += stream_cells[q] - 0.15
+				n += 1
+		return s / n if n > 0 else fallback
+	# Gitterpunkt am Ufer (eine anliegende Zelle ist weder Bach noch See): dort liegt das Wasser bündig
+	# auf dem Boden, sonst sähe man an der Kante unter die Wasserfläche.
+	var depth_at := func(px: int, pz: int) -> float:
+		for d in [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 0)]:
+			var q: Vector2i = Vector2i(px, pz) + d
+			if not stream_cells.has(q) and not _in_lake(q, 0.0):
+				return 0.02
+		return STREAM_DEPTH
+	var pts := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1)]
+	# Mündung: Ecken in der Uferzone eines Sees auf gleicher Höhe nehmen genau den Seespiegel und die Seefarbe an,
+	# nach außen hin geht die Bachfarbe (Strömung) stufenlos über. Ändert w4 und gibt die Eckfarben zurück.
+	var mouth := func(c: Vector2i, w4: PackedFloat32Array, ref: float) -> Array:
+		var out := PackedColorArray()
+		var fc := _flow_col(c)
+		for k in 4:
+			var px: float = c.x + pts[k].x
+			var pz: float = c.y + pts[k].y
+			var l := _lake_zone_at(px, pz, 5.0)
+			var col := fc
+			if not l.is_empty() and absf(ref - (l.h - 0.15)) < 0.7:
+				var dl := lake_d(l, px, pz)
+				if dl < l.r + 3.5:
+					w4[k] = l.h - 0.15
+				# Ecke an einer vom See gezeichneten Zelle: genau Seefarbe, dann über zwei Felder zur Bachfarbe
+				var touch := false
+				for q in [Vector2i(px, pz), Vector2i(px - 1, pz), Vector2i(px, pz - 1), Vector2i(px - 1, pz - 1)]:
+					if _is_mouth(q, l):
+						touch = true
+				var t := 1.0 if touch else clampf(1.0 - (dl - (l.r + 2.5)) / 2.0, 0.0, 1.0)
+				col = fc.lerp(_lake_col_at(l, px, pz), t)
+			out.append(col)
+		return [w4, out]
+	var rim := {}   # Uferzelle -> niedrigster anliegender Wasserspiegel (nie Wasser über tieferem Ufer)
+	for c in stream_cells:
+		var y: float = stream_cells[c] - 0.15
+		for dz in [-1, 0, 1]:
+			for dx in [-1, 0, 1]:
+				var n: Vector2i = c + Vector2i(dx, dz)
+				if not stream_cells.has(n) and not _in_lake(n, 0.0):
+					rim[n] = minf(rim.get(n, INF), y)
+	for n in rim:
+		var ry: float = rim[n]
+		var rl := _lake_zone_at(n.x + 0.5, n.y + 0.5)
+		if not rl.is_empty() and _is_mouth(n, rl):
+			continue   # zeichnet der See
+		var rc := cell_corners(n.x, n.y)
+		# Ecke = Mittel der anliegenden Bachzellen (nicht der tiefste Spiegel ringsum): an Stufen bliebe sonst
+		# am Ufer der oberen Zelle ein Keil freiliegender Hang (graue Lücke). Höher als das Ufer geht es unten nicht.
+		var w4 := PackedFloat32Array([wl.call(n.x, n.y, ry), wl.call(n.x + 1, n.y, ry),
+			wl.call(n.x + 1, n.y + 1, ry), wl.call(n.x, n.y + 1, ry)])
+		for k in 4:   # nie als Platte über einem tiefer abfallenden Ufer schweben
+			if not FLAT_STREAM:
+				w4[k] = minf(w4[k], rc[k] + depth_at.call(n.x + pts[k].x, n.y + pts[k].y))
+		var mr: Array = mouth.call(n, w4, ry)
+		_clip_water4(st, n.x, n.y, rc, mr[0], _flow_col(n), mr[1])
+	for c in stream_cells:
+		var s: int = stream_cells[c]
+		var y := s - 0.15
+		var cl := _lake_zone_at(c.x + 0.5, c.y + 0.5)
+		var in_mouth := not cl.is_empty() and _is_mouth(c, cl)
+		var w4 := PackedFloat32Array([wl.call(c.x, c.y, y), wl.call(c.x + 1, c.y, y), wl.call(c.x + 1, c.y + 1, y), wl.call(c.x, c.y + 1, y)])
+		var bc := cell_corners(c.x, c.y)
+		for k in 4:   # an Stufen folgt das Wasser dem Bachbett hinab statt waagrecht hinauszuragen
+			if not FLAT_STREAM:
+				w4[k] = minf(w4[k], bc[k] + depth_at.call(c.x + pts[k].x, c.y + pts[k].y))
+		if not in_mouth:   # in der Mündung zeichnet der See
+			var mc: Array = mouth.call(c, w4, y)
+			var ccn := bc if not cl.is_empty() else PackedFloat32Array([-99, -99, -99, -99])
+			_clip_water4(st, c.x, c.y, ccn, mc[0], _flow_col(c), mc[1])
+		for nb in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var n: Vector2i = c + nb
+			var low := -999
+			if stream_cells.has(n):
+				low = stream_cells[n]
+			elif _in_lake(n, 0.0):
+				low = lake_h_at(n)
+			if low == -999 or s - low < 2:
+				continue   # eine Stufe überbrückt die schräge Wasserfläche; Wasserfall erst ab 2 Blöcken
+			# senkrechte Wasserwand auf der Kante zwischen c und n
+			var y0 := low - 0.15
+			var ax: Vector3
+			var bx: Vector3
+			if nb.x != 0:
+				var ex: int = c.x + (1 if nb.x > 0 else 0)
+				ax = Vector3(ex, 0, c.y)
+				bx = Vector3(ex, 0, c.y + 1)
+			else:
+				var ez: int = c.y + (1 if nb.y > 0 else 0)
+				ax = Vector3(c.x, 0, ez)
+				bx = Vector3(c.x + 1, 0, ez)
+			var outn := Vector3(nb.x, 0, nb.y)
+			_fall_quad(fall, ax + Vector3(0, y, 0), bx + Vector3(0, y, 0), bx + Vector3(0, y0, 0), ax + Vector3(0, y0, 0), outn, s - low)
+			var at := (ax + bx) * 0.5 + Vector3(0, y0 + 0.05, 0) + outn * 0.25
+			if foams.all(func(f): return f.distance_to(at) > 2.2):
+				foams.append(at)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = water_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.name = "Baeche"
+	add_child(mi)
+	var fm := fall.commit()
+	if fm.get_surface_count() > 0:
+		var fmi := MeshInstance3D.new()
+		fmi.mesh = fm
+		var sm := ShaderMaterial.new()
+		sm.shader = preload("res://shaders/waterfall.gdshader")
+		fmi.material_override = sm
+		fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fmi.name = "Wasserfaelle"
+		add_child(fmi)
+	for at in foams:
+		add_child(_spray(at))
+
+
+func lake_h_at(c: Vector2i) -> int:
+	for l in lakes:
+		if lake_d(l, c.x + 0.5, c.y + 0.5) < l.r:
+			return l.h
+	return -999
+
+
+## Ein Stück Wasserfall: UV.y läuft von oben (0) nach unten (Höhe in Blöcken), damit der Shader die Streifen fließen lässt.
+func _fall_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3, drop: float) -> void:
+	var uvs := [Vector2(0, 0), Vector2(1, 0), Vector2(1, drop), Vector2(0, drop)]
+	var pts := [a, b, c, d]
+	for idx in [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]:   # beidseitig
+		st.set_normal(n if idx < 6 else -n)
+		st.set_uv(uvs[idx])
+		st.add_vertex(pts[idx] + n * 0.02)
+
+
+## Gischt am Fuß eines Wasserfalls.
+func _spray(at: Vector3) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.position = at
+	p.amount = 14
+	p.lifetime = 1.1
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(0.5, 0.05, 0.3)
+	p.direction = Vector3.UP
+	p.spread = 35.0
+	p.initial_velocity_min = 0.4
+	p.initial_velocity_max = 1.1
+	p.gravity = Vector3(0, -1.5, 0)
+	p.scale_amount_min = 0.5
+	p.scale_amount_max = 1.0
+	var curve := Curve.new()
+	curve.add_point(Vector2(0, 0.4))
+	curve.add_point(Vector2(0.3, 1))
+	curve.add_point(Vector2(1, 0))
+	p.scale_amount_curve = curve
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.35, 0.35)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.albedo_texture = preload("res://scripts/torch_flame.gd").soft_dot()
+	m.albedo_color = Color(0.92, 0.96, 1.0, 0.55)
+	qm.material = m
+	p.mesh = qm
+	p.visibility_range_end = 70.0
+	return p
+
+
+## Schilf an Seeufern und Bächen, Seerosen auf den Seen (je See eine MultiMesh, sparsam).
+func _make_water_plants() -> void:
+	var stalk := BoxMesh.new()
+	stalk.size = Vector3(0.035, 1.0, 0.035)
+	var sm := StandardMaterial3D.new()
+	sm.albedo_color = Color(0.42, 0.55, 0.22)
+	sm.roughness = 0.9
+	stalk.material = sm
+	var head := CylinderMesh.new()
+	head.top_radius = 0.035
+	head.bottom_radius = 0.035
+	head.height = 0.17
+	head.radial_segments = 5
+	head.rings = 1
+	var hm := StandardMaterial3D.new()
+	hm.albedo_color = Color(0.36, 0.22, 0.12)
+	head.material = hm
+	var pad := CylinderMesh.new()
+	pad.top_radius = 0.26
+	pad.bottom_radius = 0.26
+	pad.height = 0.015
+	pad.radial_segments = 9
+	pad.rings = 1
+	var pm := StandardMaterial3D.new()
+	pm.albedo_color = Color(0.22, 0.45, 0.18)
+	pad.material = pm
+	var bloom := SphereMesh.new()
+	bloom.radius = 0.08
+	bloom.height = 0.1
+	bloom.radial_segments = 6
+	bloom.rings = 3
+	var bm := StandardMaterial3D.new()
+	bm.albedo_color = Color(1.0, 0.7, 0.85)
+	bm.emission_enabled = true
+	bm.emission = Color(0.4, 0.2, 0.3)
+	bloom.material = bm
+	# Modelle (Schilf.glb, Seerosen.glb): ein Rohrkolben je Halm, Blätter mit Blüte; die alten Formen bleiben als Ersatz
+	var m_s: Mesh = stalk
+	var m_h: Mesh = head
+	var m_p: Mesh = pad
+	var m_b: Mesh = bloom
+	if reed_model:
+		m_s = _glb_mesh("res://assets/models/reed.glb")
+		m_h = null
+	if ResourceLoader.exists("res://assets/models/lily.glb"):
+		m_p = _glb_mesh("res://assets/models/lily.glb")
+		m_b = null
+	var groups := []   # [Mittelpunkt, Schilf-Transforms, Kolben-Transforms, Blätter, Blüten]
+	for l in lakes:
+		var g := {"at": Vector3(l.center.x, l.h, l.center.y), "s": [], "h": [], "p": [], "b": []}
+		var rr := ceili(l.r * LAKE_WOB) + 2
+		for z in range(floori(l.center.y) - rr, floori(l.center.y) + rr + 1):
+			for x in range(floori(l.center.x) - rr, floori(l.center.x) + rr + 1):
+				var ld := lake_d(l, x + 0.5, z + 0.5)
+				var hv := _hash01(x, 7, z)
+				if ld > l.r - 1.0 and ld < l.r + 2.6 and hv < 0.5:   # Gürtel am Ufer (Halme nur auf trockenem Boden)
+					_reed_tuft(g, x, z, h_at(x, z), hv, l.h - 0.15)
+				elif ld < l.r - 2.5 and ld > 2.0 and hv > 0.93:
+					var wy: float = l.h - 0.15 + 0.012
+					for k in 1 + int(hv * 1000.0) % 3:
+						var off := Vector3(_hash01(x, k, z) - 0.5, 0, _hash01(z, k, x) - 0.5) * 0.7
+						var lsc := (0.7 + _hash01(x + k, 3, z) * 0.6) * (0.8 if m_b == null else 1.0)
+						var tr := Transform3D(Basis(Vector3.UP, hv * 40.0 + k).scaled(Vector3.ONE * lsc), Vector3(x + 0.5, wy, z + 0.5) + off)
+						g.p.append(tr)
+						if _hash01(x, k + 9, z) < 0.35:
+							g.b.append(Transform3D(Basis(), tr.origin + Vector3(0, 0.04, 0)))
+		groups.append(g)
+	# Bäche: Schilf am Rand, nicht zu dicht
+	var sg := {}
+	for c in stream_cells:
+		for nb in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var n: Vector2i = c + nb
+			if stream_cells.has(n) or _in_lake(n, 1.0):
+				continue
+			var hv := _hash01(n.x, 11, n.y)
+			if hv < 0.45:
+				var key := Vector2i(floori(n.x / 32.0), floori(n.y / 32.0))
+				if not sg.has(key):
+					sg[key] = {"at": Vector3(n.x, h_at(n.x, n.y), n.y), "s": [], "h": [], "p": [], "b": []}
+				_reed_tuft(sg[key], n.x, n.y, h_at(n.x, n.y), hv, stream_cells[c] - 0.15)
+	groups.append_array(sg.values())
+	_make_wild_crops()
+	for g in groups:
+		for pair in [[m_s, g.s], [m_h, g.h], [m_p, g.p], [m_b, g.b]]:
+			if pair[1].is_empty() or pair[0] == null:
+				continue
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = pair[0]
+			mm.instance_count = pair[1].size()
+			for k in pair[1].size():
+				mm.set_instance_transform(k, pair[1][k])
+			var mmi := MultiMeshInstance3D.new()
+			mmi.multimesh = mm
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mmi.visibility_range_end = 95.0
+			mmi.visibility_range_end_margin = 6.0
+			add_child(mmi)
+
+
+## Leuchtpilze im Wald: kleine Gruppen am Stammfuß, tagsüber blass, nachts glimmen sie bläulich.
+func _make_glow_shrooms() -> void:
+	var stem := CylinderMesh.new()
+	stem.top_radius = 0.025
+	stem.bottom_radius = 0.03
+	stem.height = 0.12
+	stem.radial_segments = 5
+	stem.rings = 1
+	var sm := StandardMaterial3D.new()
+	sm.albedo_color = Color(0.85, 0.85, 0.78)
+	stem.material = sm
+	var cap := SphereMesh.new()
+	cap.radius = 0.07
+	cap.height = 0.07
+	cap.is_hemisphere = true
+	cap.radial_segments = 7
+	cap.rings = 2
+	var cm := StandardMaterial3D.new()
+	cm.albedo_color = Color(0.55, 0.8, 0.95)
+	cm.emission_enabled = true
+	cm.emission = Color(0.3, 0.75, 1.0)
+	cm.emission_energy_multiplier = 1.6
+	cap.material = cm
+	var shroom: Mesh = null   # Modell (Pilz.glb): Hut leuchtet nachts bläulich
+	if ResourceLoader.exists("res://assets/models/glow_shroom.glb"):
+		shroom = _glb_mesh("res://assets/models/glow_shroom.glb").duplicate()
+		var gm := shroom.surface_get_material(0).duplicate() as BaseMaterial3D
+		gm.emission_enabled = true
+		gm.emission = Color(0.3, 0.75, 1.0)
+		gm.emission_energy_multiplier = 0.6
+		gm.emission_texture = gm.albedo_texture
+		shroom.surface_set_material(0, gm)
+	_shroom_mesh = shroom
+	if shroom:   # Modell da: jede Pilzgruppe ist ein Sammelgegenstand (E = ernten)
+		for t in get_tree().get_nodes_in_group("harvest_wood"):
+			var tp: Vector3 = t.global_position
+			if _hash01(floori(tp.x), 21, floori(tp.z)) <= 0.14 and veg_noise.get_noise_2d(floori(tp.x), floori(tp.z)) >= FOREST:
+				spawn_shrooms(tp)
+		return
+	var groups := {}
+	for t in get_tree().get_nodes_in_group("harvest_wood"):
+		var p: Vector3 = t.global_position
+		var x := floori(p.x)
+		var z := floori(p.z)
+		if _hash01(x, 21, z) > 0.14 or veg_noise.get_noise_2d(x, z) < FOREST:
+			continue
+		var key := Vector2i(floori(x / 32.0), floori(z / 32.0))
+		if not groups.has(key):
+			groups[key] = {"s": [], "c": []}
+		for k in 2 + int(_hash01(z, 3, x) * 3.0):
+			var a := _hash01(x, k, z) * TAU
+			var d := 0.75 + _hash01(z, k, x) * 0.5
+			var sc := 0.7 + _hash01(x + k, 5, z) * 0.7
+			var at := Vector3(p.x + cos(a) * d, ground_y(p.x + cos(a) * d, p.z + sin(a) * d), p.z + sin(a) * d)
+			var b := Basis.from_scale(Vector3.ONE * sc)
+			if shroom:   # Modell: Fuß im Ursprung, 1 m hoch -> etwa 18 cm
+				groups[key].s.append(Transform3D(Basis(Vector3.UP, a * 3.0) * Basis.from_scale(Vector3.ONE * sc * 0.18), at))
+				continue
+			groups[key].s.append(Transform3D(b, at + Vector3(0, 0.06 * sc, 0)))
+			groups[key].c.append(Transform3D(b, at + Vector3(0, 0.12 * sc, 0)))
+	for g in groups.values():
+		for pair in ([[shroom, g.s]] if shroom else [[stem, g.s], [cap, g.c]]):
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = pair[0]
+			mm.instance_count = pair[1].size()
+			for k in pair[1].size():
+				mm.set_instance_transform(k, pair[1][k])
+			var mmi := MultiMeshInstance3D.new()
+			mmi.multimesh = mm
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mmi.visibility_range_end = 60.0
+			add_child(mmi)
+
+
+var _shroom_mesh: Mesh = null
+const SHROOM_REGROW := 0.3   # so oft wachsen an einem frisch ausgewachsenen Baum Pilze
+
+
+## Pilzgruppe (2-4 Stück) am Stammfuß: ein Sammelgegenstand, E erntet alle Pilze der Gruppe.
+## Plätze aus dem Hash: beim Host und bei Mitspielern gleich.
+func spawn_shrooms(tp: Vector3) -> void:
+	if _shroom_mesh == null:
+		return
+	var x := floori(tp.x)
+	var z := floori(tp.z)
+	var n := 2 + int(_hash01(z, 3, x) * 3.0)
+	var body := StaticBody3D.new()
+	body.set_script(PickupScript)
+	body.item_id = "mushroom"
+	body.amount = n
+	body.collision_layer = 2
+	body.collision_mask = 0
+	var a0 := _hash01(x, 0, z) * TAU
+	var d0 := 0.75 + _hash01(z, 0, x) * 0.5
+	var origin := Vector3(tp.x + cos(a0) * d0, 0, tp.z + sin(a0) * d0)
+	origin.y = ground_y(origin.x, origin.z)
+	body.position = origin
+	for k in n:
+		var a := _hash01(x, k, z) * TAU
+		var d := 0.75 + _hash01(z, k, x) * 0.5
+		var sc := 0.7 + _hash01(x + k, 5, z) * 0.7
+		var at := Vector3(tp.x + cos(a) * d, 0, tp.z + sin(a) * d)
+		at.y = ground_y(at.x, at.z)
+		var mi := MeshInstance3D.new()
+		mi.mesh = _shroom_mesh
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = 60.0
+		mi.transform = Transform3D(Basis(Vector3.UP, a * 3.0) * Basis.from_scale(Vector3.ONE * sc * 0.18), at - origin)
+		body.add_child(mi)
+		var cs := CollisionShape3D.new()
+		var sph := SphereShape3D.new()
+		sph.radius = 0.25
+		cs.shape = sph
+		cs.position = at - origin + Vector3(0, 0.1, 0)
+		body.add_child(cs)
+	add_child(body)
+
+
+var reed_model := ResourceLoader.exists("res://assets/models/reed.glb")
+
+
+## Wildes Gemüse wie Schilf: einzeln und locker verstreut am Ufer von Seen und Bächen (im Schnee keins).
+## Am See beim Lager stehen sicher Weizen und Kartoffeln (Auftrag des Jungen).
+func _make_wild_crops() -> void:
+	var spots: Array[Vector2i] = []
+	var seen := {}
+	for l in lakes:
+		if l.get("frozen", false):
+			continue
+		var rr := ceili(l.r * LAKE_WOB) + 4
+		for z in range(floori(l.center.y) - rr, floori(l.center.y) + rr + 1):
+			for x in range(floori(l.center.x) - rr, floori(l.center.x) + rr + 1):
+				var ld := lake_d(l, x + 0.5, z + 0.5)
+				if ld > l.r + 0.8 and ld < l.r + 3.5 and _hash01(x, 61, z) < 0.05:
+					spots.append(Vector2i(x, z))
+	for c in stream_cells:
+		for d in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
+			var n: Vector2i = c + d
+			if not seen.has(n) and not stream_cells.has(n) and not _in_lake(n, 1.0) and _hash01(n.x, 62, n.y) < 0.03:
+				seen[n] = true
+				spots.append(n)
+	var home_wp := 0
+	for c in spots:
+		if biome_amount(c.x, c.y, BIOME_SNOW) > 0.3 or _near_ruin(c.x, c.y, 6.0) or road_cells.has(c) or absi(c.x) > HALF - 8 or absi(c.y) > HALF - 8:
+			continue
+		var at_home: bool = not lakes.is_empty() and Vector2(c).distance_to(Vector2(lakes[0].center)) < lakes[0].r + 4.0 and home_wp < 4
+		if not at_home and _hash01(c.x, 67, c.y) > 0.333:
+			continue   # nur noch ein Drittel des wilden Gemüses (die Auftragspflanzen am Lagersee bleiben)
+		var crop := StaticBody3D.new()
+		crop.set_script(CropScript)
+		crop.item = CROPS[int(_hash01(c.x, 63, c.y) * CROPS.size()) % CROPS.size()]
+		if not lakes.is_empty() and Vector2(c).distance_to(Vector2(lakes[0].center)) < lakes[0].r + 4.0 and home_wp < 4:
+			crop.item = ["wheat", "potato"][home_wp % 2]
+			home_wp += 1
+		var off := Vector2(_hash01(c.x, 64, c.y) - 0.5, _hash01(c.x, 65, c.y) - 0.5) * 0.6
+		crop.position = Vector3(c.x + 0.5 + off.x, ground_y(c.x + 0.5 + off.x, c.y + 0.5 + off.y), c.y + 0.5 + off.y)
+		crop.rotation.y = _hash01(c.x, 66, c.y) * TAU
+		add_child(crop)
+		far_cull(crop, 70.0)
+
+
+## wl: Wasserspiegel daneben – Halme stehen nur dort, wo der Boden darüber liegt (Fuß in Erde/Gras, nicht im Wasser).
+func _reed_tuft(g: Dictionary, x: int, z: int, gy: int, hv: float, wl := -INF) -> void:
+	if biome_amount(x, z, BIOME_SNOW) > 0.3:
+		return   # im Schnee wächst kein Schilf
+	var n := 3 + int(hv * 100.0) % 4
+	for k in n:
+		var ox := _hash01(x, k, z) - 0.5
+		var oz := _hash01(z, k + 5, x) - 0.5
+		var tall := 0.8 + _hash01(x + k, 2, z) * 0.7
+		var lean := Basis(Vector3(oz, 0, -ox).normalized() if absf(ox) + absf(oz) > 0.01 else Vector3.RIGHT, (_hash01(x, k + 2, z) - 0.5) * 0.35)
+		var b := lean * Basis.from_scale(Vector3(1, tall, 1))
+		var base := Vector3(x + 0.5 + ox * 0.8, gy, z + 0.5 + oz * 0.8)
+		base.y = ground_y(base.x, base.z) - 0.03   # auf der echten (schrägen) Oberfläche, Fuß knapp im Boden
+		if base.y < wl + 0.08:
+			continue
+		if reed_model:   # Modell steht mit dem Fuß im Ursprung
+			g.s.append(Transform3D(lean * Basis(Vector3.UP, hv * 50.0 + k) * Basis.from_scale(Vector3.ONE * tall * 1.1), base))
+			continue
+		g.s.append(Transform3D(b, base + lean * Vector3(0, tall * 0.5, 0)))
+		if _hash01(x, k + 7, z) < 0.45:
+			g.h.append(Transform3D(lean, base + lean * Vector3(0, tall - 0.05, 0)))
+
+
 func _make_pitch_pits() -> void:
 	var far := -1
 	var far_d := 0.0
@@ -3334,21 +8503,30 @@ func _make_pitch_pits() -> void:
 		var c: Vector2i = ps.center
 		var mid := Vector2(c.x + 0.5, c.y + 0.5)
 		var cells := []
-		for dx in range(-4, 5):
-			for dz in range(-4, 5):
-				if Vector2(c.x + dx + 0.5, c.y + dz + 0.5).distance_to(mid) < PITCH_R:
+		var rim := []
+		for dx in range(-5, 6):
+			for dz in range(-5, 6):
+				var dd := Vector2(c.x + dx + 0.5, c.y + dz + 0.5).distance_to(mid)
+				if dd < PITCH_R:
 					cells.append(Vector2i(c.x + dx, c.y + dz))
-		preload("res://scripts/pitch.gd").make_pit(self, Vector3(mid.x, ps.h, mid.y), cells, ps.h - 0.15, ps)
+				elif dd < PITCH_R + 2.5:
+					var cn := cell_corners(c.x + dx, c.y + dz)
+					# nur wo das Gelände die Oberfläche schneidet; fällt es ganz darunter weg (Hang),
+					# hinge die Fläche sonst in der Luft
+					var lowc := minf(minf(cn[0], cn[1]), minf(cn[2], cn[3]))
+					if lowc < ps.h - PITCH_SINK and lowc > ps.h - PITCH_SINK - 0.8:   # nicht weit den Hang hinab
+						rim.append(Vector2i(c.x + dx, c.y + dz))
+		preload("res://scripts/pitch.gd").make_pit(self, Vector3(mid.x, ps.h, mid.y), cells, ps.h - PITCH_SINK, ps, rim)
 		preload("res://scripts/pitch_deco.gd").decorate(self, ps, k == far)
 		if k == far:
 			var out := mid.normalized()
 			var cp := mid + out * (PITCH_R + 1.2)
-			_make_chest(Vector3(floori(cp.x) + 0.5, ps.h, floori(cp.y) + 0.5), {"pitch": 3, "gold": 25}, "pitch_nose")
+			_make_chest(Vector3(floori(cp.x) + 0.5, ground_y(floori(cp.x) + 0.5, floori(cp.y) + 0.5), floori(cp.y) + 0.5), {"pitch": 3, "gold": 25}, "pitch_nose")
 			for g in ["cultist", "wraith", "orc"]:
 				var a := rng.randf() * TAU
 				var e = _spawn_enemy(g, Vector3(mid.x + cos(a) * 5.0, ps.h + 0.3, mid.y + sin(a) * 5.0))
 				e.guard = true
-				e.home = Vector3(mid.x, ps.h, mid.y)
+				e.home = Vector3(mid.x + cos(a) * 5.0, ps.h, mid.y + sin(a) * 5.0)   # am Rand wachen, nicht in der Grube
 
 
 # ---------------------------------------------------------------- Burgen und Feindlager
@@ -3446,19 +8624,24 @@ func _guard_at(kind: String, pos: Vector3, sentry := false) -> Node:
 ## corner = [Radius, Höhe] der Ecktürme, mid = Türme mitten in den Mauern, keep = [halbe Breite, Höhe] des Bergfrieds,
 ## turrets = Ecktürmchen am Bergfried (Zusatzhöhe), inner = innerer Mauerring (0 = keiner), dark/tex = Steinfarbe und -art.
 const CASTLE_STYLES := {
-	"keep": {"name": "Wehrburg", "r": 9, "wh": 4, "thick": 2, "corner": [1, 7], "gatehouse": false, "mid": false,
+	"keep": {"name": "Fortified Castle", "r": 9, "wh": 4, "thick": 2, "corner": [1, 7], "gatehouse": false, "mid": false,
 		"keep": [3, 12], "turrets": 0, "inner": 0, "dark": 0.2, "tex": Tex.CAVE_STONE},
-	"stone": {"name": "Steinburg", "r": 12, "wh": 5, "thick": 2, "corner": [2, 9], "gatehouse": true, "mid": false,
+	"stone": {"name": "Stone Castle", "r": 12, "wh": 5, "thick": 2, "corner": [2, 9], "gatehouse": true, "mid": false,
 		"keep": [4, 16], "turrets": 0, "inner": 0, "dark": 0.1, "tex": Tex.STONE},
-	"fortress": {"name": "Festung", "r": 14, "wh": 6, "thick": 2, "corner": [3, 11], "gatehouse": true, "mid": true,
+	"fortress": {"name": "Fortress", "r": 14, "wh": 6, "thick": 2, "corner": [3, 11], "gatehouse": true, "mid": true,
 		"keep": [5, 18], "turrets": 3, "inner": 0, "dark": 0.0, "tex": Tex.STONE},
-	"royal": {"name": "Königsburg", "r": 21, "wh": 7, "thick": 3, "corner": [3, 14], "gatehouse": true, "mid": true,
+	"royal": {"name": "Royal Castle", "r": 21, "wh": 7, "thick": 3, "corner": [3, 14], "gatehouse": true, "mid": true,
 		"keep": [6, 24], "turrets": 5, "inner": 14, "dark": -0.08, "tex": Tex.STONE},
 }
 const ROYAL_YARD := ["orc", "orc", "orc", "orc", "orc", "skeleton", "skeleton", "dwarf", "dwarf", "dwarf", "spider", "spider",
 	"wolf", "wolf", "wolf", "cultist", "cultist", "wraith", "wraith", "troll", "troll", "troll"]
 const ROYAL_INNER := ["dwarf", "dwarf", "troll", "troll", "wraith", "cultist", "chief"]
 const ROYAL_HALL := ["troll", "wraith", "chief", "troll", "king"]
+
+
+## Kleinere Burgen (nicht die Königsburg): Burg-Modell des Spielers statt Blöcken (scripts/castle_model.gd).
+const USE_CASTLE_MODEL := true
+const CastleModel := preload("res://scripts/castle_model.gd")
 
 
 func castle_style(c: Dictionary) -> Dictionary:
@@ -3574,6 +8757,9 @@ func _make_caves() -> void:
 			for sx in [-1, 1]:
 				for sz in [-1, 1]:
 					tower.call(sx * KH, kcz + sz * KH, 1, KT + st.turrets)
+		if USE_CASTLE_MODEL and not royal:
+			_castle_from_model(ci, cave, st, tier, k, wpos)
+			continue
 		var blocks := {}
 		for b: Vector3i in local:
 			var w: Vector2i = to_world.call(b.x, b.z)
@@ -3695,6 +8881,67 @@ func _make_caves() -> void:
 				g.make_castle_boss()
 
 
+## Burg aus dem Modell: Mauern, Türme und Haupthaus kommen aus castle_model.glb; Wächter, Schützen,
+## Geschütze, Truhen und Licht stehen an passenden Stellen des Modells (Modell-Meter, siehe castle_model.gd).
+func _castle_from_model(ci: int, cave: Dictionary, st: Dictionary, tier: int, k: int, wpos: Callable) -> void:
+	var R: int = st.r
+	var s := (2.0 * R + 2.0) / CastleModel.BASE   # Breite wie die Block-Burg
+	var dz := R - CastleModel.FRONT_Z * s           # Torseite liegt wie bei der Block-Burg bei z = R
+	var cm := func(x: float, y: float, z: float) -> Vector3:   # Modell-Meter -> Welt
+		return wpos.call(x * s, y * s, z * s + dz)
+	var bm := _block_material()
+	var model: Node3D = CastleModel.make(CastleModel.BASE * s, bm.get_shader_parameter("atlas"), float(TILES), float(st.tex))
+	model.name = "Burg%d" % (ci + 1)
+	model.position = wpos.call(0.0, -0.05, dz)
+	model.rotation.y = -k * PI / 2.0
+	add_child(model)
+	var YY := CastleModel.YARD_Y
+	# Licht: Feuerschalen vor dem Tor, Fackeln im Hof, am Haupthaus
+	for x in [-2.6, 2.6]:
+		_torch_light(cm.call(x, 0.2, 8.0))
+	for p in [Vector2(-4, 0), Vector2(6, 0)]:
+		_torch_light(cm.call(p.x, YY + 2.5, p.y))
+	_torch_light(cm.call(-5.5, YY + 3.0, -7.0), Color(1, 0.55, 0.25), 7.0)
+	# Truhen: Schatz vor dem Haupthaus, Vorräte im Hof
+	_make_chest(cm.call(-5.5, YY, -9.5), cave.loot, cave.blueprint)
+	_make_chest(cm.call(5.5, YY, 2.0), cave.supply, "")
+	# Wächter im Hof
+	for kind in CASTLE_YARD[tier]:   # freier Hof (ohne Treppenpodest und Kisten)
+		_guard_at(kind, cm.call(rng.randf_range(-4.0, 4.0), YY + 0.3, rng.randf_range(-2.0, 1.0)))   # nicht auf der Tortreppe (z > 1,5)
+	# Schützen auf den Wehrgängen (Höhen am Modell gemessen, tests/probe_castle_spots.gd): vorn 5,6 m,
+	# hinten 5,3 m, rechts 6,0 m; links steht das Haupthaus (kein Wehrgang)
+	for p in [Vector3(-6, 5.56, 5.0), Vector3(6, 5.56, 5.0), Vector3(10.5, 6.0, 1.0), Vector3(10.5, 6.0, -6.0),
+			Vector3(3, 5.3, -10.5), Vector3(-3, 5.3, -10.5)]:
+		_guard_at("orc_archer" if p.z > -5 else "cultist", cm.call(p.x, p.y + 0.3, p.z), true)
+	# Geschütze auf den Wehrgängen (nicht auf den Kegeldächern der Türme)
+	var guns := [[-7.5, 5.56, 5.0, "ballista"], [7.5, 5.56, 5.0, "ballista"]]
+	if cave.get("style", "stone") != "keep":
+		guns.append([5.5, 5.3, -10.5, "cannon" if cave.get("style", "") == "fortress" else "ballista"])
+	for g in guns:
+		var gun := StaticBody3D.new()
+		gun.set_script(CastleGunScript)
+		gun.kind = g[3]
+		gun.castle = ci
+		gun.idx = castle_guns.size()
+		gun.position = cm.call(g[0], g[1], g[2])
+		var out: Vector3 = gun.position - cm.call(0.0, g[1], -3.0)
+		gun.rotation.y = atan2(-out.x, -out.z) if out.length() > 0.1 else 0.0
+		add_child(gun)
+		gun.setup(make_visual(g[3]))
+		far_cull(gun, 140.0)
+		castle_guns.append(gun)
+	# Vor dem Haupthaus: der Letzte ist der Burgherr
+	var hall: Array = CASTLE_HALL[tier]
+	for n in hall.size():
+		var g = _guard_at(hall[n], cm.call(-4.5, YY + 0.3, -9.0 + n * 6.0 / maxf(1, hall.size() - 1)))
+		if n == hall.size() - 1:
+			g.set_meta("castle", ci)   # Burgherr: fällt er, ist die Burg erobert
+			g.make_castle_boss()
+
+
+const USE_TENT_MODEL := true
+
+
 ## Feindlager: runde Holzpalisade mit Tor zum Lager hin, Zelte, Lagerfeuer,
 ## Wachpodest mit Schütze, viele Gegner und eine Beutetruhe.
 func _make_camps() -> void:
@@ -3710,47 +8957,68 @@ func _make_camps() -> void:
 		var R := CAMP_HALF
 		var variant := ci % 3   # 0 Jagdlager, 1 Kriegslager (achteckig), 2 Räuberlager
 		camp.variant = variant
+		# Grundriss je Lager verschieden (fest aus der Lage, im Mehrspieler überall gleich):
+		# 0 Quadrat, 1 Achteck, 2 rund, 3 schmales Rechteck, 4 Schild (hinten spitz), 5 Oval
+		var shape: int = (ci + absi(camps[0].center.x * 31 + camps[0].center.y * 17)) % 6   # je Welt anders, Lager untereinander verschieden
+		camp.shape = shape
+		var side := Vector2i(-gd.y, gd.x)
+		var inside := func(d: Vector2i) -> bool:
+			var a: int = d.x * gd.x + d.y * gd.y   # vor (+, Tor) / zurück
+			var b: int = d.x * side.x + d.y * side.y   # seitlich
+			match shape:
+				1: return maxi(absi(a), absi(b)) <= R and absi(a) + absi(b) <= 2 * R - 4
+				2: return a * a + b * b <= (R + 0.45) * (R + 0.45)
+				3: return absi(a) <= R and absi(b) <= R - 2
+				4: return absi(a) <= R and absi(b) <= R - maxf(0.0, -a - 1) * 0.9
+				5: return pow(a / (R + 0.45), 2) + pow(b / (R - 1.45), 2) <= 1.0
+			return maxi(absi(a), absi(b)) <= R
 		var ring := {}
 		for dx in range(-R, R + 1):
 			for dz in range(-R, R + 1):
-				var cheb := maxi(absi(dx), absi(dz))
-				var manh := absi(dx) + absi(dz)
-				if variant == 1:   # Ecken abgeschrägt
-					if not ((cheb == R and manh <= 2 * R - 4) or (manh == 2 * R - 4 and cheb < R)):
-						continue
-				elif cheb != R:
-					continue
 				var d := Vector2i(dx, dz)
-				var along: int = dz if gd.x != 0 else dx   # Lage entlang der Torseite
-				if (d.x * gd.x + d.y * gd.y) == R and absi(along) <= 1:
+				if not inside.call(d):
+					continue
+				var edge := false   # Rand: ein Nachbar liegt draußen
+				for n4 in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					if not inside.call(d + n4):
+						edge = true
+				if not edge:
+					continue
+				var along: int = d.x * side.x + d.y * side.y   # Lage entlang der Torseite
+				if (d.x * gd.x + d.y * gd.y) > 0 and absi(along) <= 1:
 					continue   # Tor
 				ring[cc + d] = true
+		# Türme und Geschütze nach innen schieben, bis sie frei innerhalb der Palisade stehen
+		var to_inside := func(q: Vector2i) -> Vector2i:
+			for i in R:
+				if inside.call(q - cc) and not ring.has(q):   # frei innen (gern direkt an der Palisade)
+					return q
+				var o := cc - q
+				q += Vector2i(signi(o.x), 0) if absi(o.x) >= absi(o.y) else Vector2i(0, signi(o.y))
+			return q
 		var logs := StaticBody3D.new()
 		logs.name = "Feindlager%d" % (ci + 1)
 		add_child(logs)
-		var col: Color = Game.BLUEPRINTS.palisade.color
 		for q: Vector2i in ring:
 			var arms := []
 			for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 				if ring.has(q + d):
 					arms.append(d)
 			var base := Vector3(q.x + 0.5, h, q.y + 0.5)
-			var posts := [Vector3.ZERO]
-			for d in arms:
-				posts.append(Vector3(d.x, 0, d.y) * 0.33)
-			for d in [Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:   # schräge Kanten dicht machen
+			for d in [Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:   # schräge Kanten
 				if ring.has(q + d) and not ring.has(q + Vector2i(d.x, 0)) and not ring.has(q + Vector2i(0, d.y)):
-					posts.append(Vector3(d.x, 0, d.y) * 0.25)
-					posts.append(Vector3(d.x, 0, d.y) * 0.5)
-			for pp in posts:
-				logs.add_child(_part_cyl(0.16, 0.16, 1.75, col, base + pp + Vector3(0, 0.875, 0)))
-				logs.add_child(_part_cyl(0.0, 0.16, 0.3, col.lightened(0.15), base + pp + Vector3(0, 1.9, 0)))
-			var inner := (Vector2(cc) - Vector2(q)).normalized() * 0.17
-			for d in arms:
-				var dv := Vector3(d.x, 0, d.y)
-				var size := Vector3(absf(dv.x) * 0.5 + 0.12 * absf(dv.z), 0.12, absf(dv.z) * 0.5 + 0.12 * absf(dv.x))
-				for y in [1.2, 0.5]:
-					logs.add_child(_part_box(size, col.darkened(0.3), base + dv * 0.25 + Vector3(inner.x, y, inner.y)))
+					arms.append(d)
+			# Palisadenmodell wie beim baubaren Stück: gerade Reihe ganz, sonst je Arm ein halbes
+			var cell := Node3D.new()
+			cell.position = base
+			logs.add_child(cell)
+			var inner_v := Vector2(cc) - Vector2(q)
+			var inner := Vector3(inner_v.x, 0, inner_v.y).normalized()
+			if arms.size() == 2 and arms[0] == -arms[1] and absi(arms[0].x) + absi(arms[0].y) == 1:
+				_pal_piece(cell, "palisade", Vector3(arms[0].x, 0, arms[0].y), inner)
+			else:
+				for d in arms:
+					_pal_piece(cell, "palisade_half", Vector3(d.x, 0, d.y), inner)
 			var cs := CollisionShape3D.new()
 			var box := BoxShape3D.new()
 			box.size = Vector3(1, 2, 1)
@@ -3759,52 +9027,55 @@ func _make_camps() -> void:
 			logs.add_child(cs)
 		merge_parts(logs)
 		# Bogentürme (wie der baubare) mit Ork-Schützen, die oben stehen bleiben
-		var side := Vector2i(-gd.y, gd.x)
 		var towers := [cc + gd * (R - 1) + side * 3, cc + gd * (R - 1) - side * 3]
 		if camp.guards.size() >= 11:
 			towers += [cc - gd * (R - 1) + side * (R - 1), cc - gd * (R - 1) - side * (R - 1)]
+		for ti in towers.size():
+			towers[ti] = to_inside.call(towers[ti])
 		for tq: Vector2i in towers:
 			var tw := StaticBody3D.new()
 			tw.position = Vector3(tq.x + 0.5, h, tq.y + 0.5)
-			tw.add_child(make_visual("archer_tower"))
-			var tcs := CollisionShape3D.new()
-			var tbox := BoxShape3D.new()
-			tbox.size = Vector3(1.4, 2.28, 1.4)
-			tcs.shape = tbox
-			tcs.position.y = 1.14
-			tw.add_child(tcs)
+			tw.add_child(make_visual("watchtower"))   # dein Wachturm-Modell, Plattform auf TOWER_DECK
+			for wall in [[Vector3(1, TOWER_DECK, 1), Vector3(0, TOWER_DECK / 2, 0)], [Vector3(0.08, 1.0, 1.3), Vector3(-0.6, 3.5, 0)],
+					[Vector3(0.08, 1.0, 1.3), Vector3(0.6, 3.5, 0)], [Vector3(1.3, 1.0, 0.08), Vector3(0, 3.5, -0.62)]]:
+				var tcs := CollisionShape3D.new()
+				var tbox := BoxShape3D.new()
+				tbox.size = wall[0]
+				tcs.shape = tbox
+				tcs.position = wall[1]
+				tw.add_child(tcs)
 			tw.rotation.y = atan2(float(-gd.x), float(-gd.y))   # offene Seite zur Lagermitte
 			add_child(tw)
 			merge_parts(tw)
-			_guard_at("orc_archer", Vector3(tq.x + 0.5, h + 2.35, tq.y + 0.5), true)
+			_guard_at("orc_archer", Vector3(tq.x + 0.5, h + TOWER_DECK + 0.1, tq.y + 0.5), true)
 		# Geschützpodeste an den Seitenwänden: ein Armbrustgeschütz schießt über die Palisade
 		# (große Lager zwei). Kommen hinter die Burggeschütze in castle_guns, Nummern bleiben gleich.
-		var gun_spots := [cc + side * (R - 1)]
+		var gun_spots := [to_inside.call(cc + side * (R - 1))]
 		if camp.guards.size() >= 8:
-			gun_spots.append(cc - side * (R - 1))
+			gun_spots.append(to_inside.call(cc - side * (R - 1)))
 		for gq: Vector2i in gun_spots:
 			var pod := StaticBody3D.new()
 			pod.position = Vector3(gq.x + 0.5, h, gq.y + 0.5)
-			var plank := Color(0.4, 0.28, 0.15)
-			for lx in [-0.5, 0.5]:
-				for lz in [-0.5, 0.5]:
-					pod.add_child(_part_box(Vector3(0.16, 1.9, 0.16), plank.darkened(0.25), Vector3(lx, 0.95, lz)))
-			pod.add_child(_part_box(Vector3(1.3, 0.14, 1.3), plank, Vector3(0, 1.93, 0)))
-			pod.add_child(_part_box(Vector3(1.1, 0.08, 0.08), plank.darkened(0.15), Vector3(0, 0.9, 0.5)))
-			pod.add_child(_part_box(Vector3(1.1, 0.08, 0.08), plank.darkened(0.15), Vector3(0, 0.9, -0.5)))
-			var pcs := CollisionShape3D.new()
-			var pbox := BoxShape3D.new()
-			pbox.size = Vector3(1.3, 2.0, 1.3)
-			pcs.shape = pbox
-			pcs.position.y = 1.0
-			pod.add_child(pcs)
+			# Podest aus deiner Steinmauer: 2 Felder (vorn das Geschütz, dahinter steht der Ork, der es bedient)
+			var inward := Vector3(cc.x - gq.x, 0, cc.y - gq.y).normalized().round()
+			for o: Vector3 in [Vector3.ZERO, inward]:
+				var seg := Node3D.new()
+				seg.position = o
+				_model_parts(seg, "res://assets/models/stone_wall.glb")
+				pod.add_child(seg)
+				var pcs := CollisionShape3D.new()
+				var pbox := BoxShape3D.new()
+				pbox.size = Vector3(1.0, 2.0, 1.0)
+				pcs.shape = pbox
+				pcs.position = o + Vector3.UP
+				pod.add_child(pcs)
 			add_child(pod)
 			merge_parts(pod)
 			var gun := StaticBody3D.new()
 			gun.set_script(CastleGunScript)
 			gun.kind = "ballista"
 			gun.castle = -1
-			gun.display_name = "Lager-Armbrustgeschütz"
+			gun.display_name = "Camp Crossbow Turret"
 			gun.idx = castle_guns.size()
 			gun.position = Vector3(gq.x + 0.5, h + 2.0, gq.y + 0.5)
 			var out := Vector3(gq.x - cc.x, 0, gq.y - cc.y)
@@ -3825,6 +9096,11 @@ func _make_camps() -> void:
 			var tent := Node3D.new()
 			tent.position = Vector3(p.x, h, p.y)
 			tent.rotation.y = -a + PI / 2
+			if USE_TENT_MODEL:   # Zelt-Modell des Spielers (Zelt1, verkleinert)
+				_fit_model(tent, "res://assets/models/tent.glb", Vector3(3.0, 2.6, 3.0))
+				add_child(tent)
+				far_cull(tent, 120.0)
+				continue
 			var mat := _part_mat_plain(cloth[t % cloth.size()])
 			for sgn in [-1, 1]:
 				var cloth_side := _mesh_box(Vector3(0.06, 2.0, 2.6), mat, Vector3(sgn * 0.62, 0.8, 0))
@@ -3837,12 +9113,9 @@ func _make_camps() -> void:
 		var fire := Node3D.new()
 		fire.position = Vector3(c.x, h, c.y)
 		add_child(fire)
-		var wood := _part_mat_plain(Color(0.3, 0.2, 0.1))
-		for l in 4:
-			var lg := _mesh_box(Vector3(0.9, 0.14, 0.14), wood, Vector3(0, 0.1, 0))
-			lg.rotation.y = l * PI / 4
-			fire.add_child(lg)
-		fire.add_child(_mesh_box(Vector3(0.35, 0.45, 0.35), _glow_mat(Color(1, 0.5, 0.12)), Vector3(0, 0.3, 0)))
+		fire.add_child(load("res://assets/models/campfire.glb").instantiate())   # dein Lagerfeuer-Modell
+		fire.set_meta("far_view", true)
+		_campfire_fx(fire)
 		var light := OmniLight3D.new()
 		light.light_color = Color(1, 0.55, 0.2)
 		light.light_energy = 1.8
@@ -3857,7 +9130,9 @@ func _make_camps() -> void:
 		for kind in camp.guards:
 			var a := rng.randf() * TAU
 			var r := rng.randf_range(1.5, CAMP_RING - 1.5)
-			var e = _spawn_enemy(kind, Vector3(c.x + cos(a) * r, h + 0.3, c.y + sin(a) * r))
+			var gx := c.x + cos(a) * r
+			var gz := c.y + sin(a) * r
+			var e = _spawn_enemy(kind, Vector3(gx, maxf(h, ground_y(gx, gz)) + 0.5, gz))   # auf dem echten Boden, nicht darin
 			e.guard = true
 			e.home = Vector3(c.x, h, c.y)
 
@@ -3925,29 +9200,83 @@ func _make_mine(mine: Dictionary, index: int) -> void:
 	add_child(body)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for q: Vector2i in mine.cells:
-		var ceil_y: int = h0 + mine.cells[q].y
-		if ceil_y >= h0:
-			continue   # Eingang: oben offen
-		for y in range(ceil_y, h0):
-			# oberste Schicht Gras, darunter Erde, dann rauer Stein
-			var top := Tex.GRASS_TOP if y == h0 - 1 else -1
-			var tex := Tex.GRASS_SIDE if y == h0 - 1 else (Tex.DIRT if y >= h0 - 3 else _cave_tex(q.x, y, q.y))
-			_cube(st, Vector3(q.x, y, q.y), _grey(q.x, y, q.y, 0.05 if y >= h0 - 3 else 0.25), 1.0, tex, top)
+	var top_st := SurfaceTool.new()   # Wiese über der Decke: Geländeshader wie ringsum
+	top_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Decke als glatte Fläche: jede Ecke = Mittel der Deckenhöhen der anliegenden Gangzellen (gemeinsam
+	# genutzt, also lückenlos). Keine Blockstufen mehr unter der Decke.
+	var lid := {}
+	for q: Vector2i in _mine_lid(mine):
+		lid[q] = float(h0 + mine.cells[q].y)
+	var top_c: Dictionary = mine.lid_top
+	var cpt := func(px: int, pz: int) -> float:
+		var s := 0.0
+		var n := 0
+		var inside := 0
+		for d in [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 0)]:
+			var qq: Vector2i = Vector2i(px, pz) + d
+			if mine.cells.has(qq):
+				inside += 1
+			if lid.has(qq):
+				s += lid[qq]
+				n += 1
+		# an der Felswand senkt sich die Decke: gewölbter Querschnitt
+		return s / n - (CAVE_COVE if inside < 4 else 0.0)
+	_warp_on = _cave_noise != null
+	for q: Vector2i in lid:
+		var c := [cpt.call(q.x, q.y), cpt.call(q.x + 1, q.y), cpt.call(q.x + 1, q.y + 1), cpt.call(q.x, q.y + 1)]
+		var t := [top_c[q], top_c[q + Vector2i(1, 0)], top_c[q + Vector2i(1, 1)], top_c[q + Vector2i(0, 1)]]
+		var fy := float(h0)
+		_quad(st, Vector3(q.x, c[0], q.y), Vector3(q.x, c[3], q.y + 1), Vector3(q.x + 1, c[2], q.y + 1), Vector3(q.x + 1, c[1], q.y),
+			Vector3.DOWN, Color.WHITE.darkened(0.25), Tex.CAVE_STONE)
+		_quad(top_st, Vector3(q.x, t[0], q.y), Vector3(q.x + 1, t[1], q.y), Vector3(q.x + 1, t[2], q.y + 1), Vector3(q.x, t[3], q.y + 1),
+			Vector3.UP, Color.WHITE, Tex.GRASS_TOP)
+		# Seiten nur zu Nachbarn ohne Decke (Eingang, Fels): vom Deckenrand bis zur Wiese, in Scheiben je Block
+		var nbs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+		var nrm := [Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD]
+		var ends := [[Vector2(q.x + 1, q.y), 1, Vector2(q.x + 1, q.y + 1), 2], [Vector2(q.x, q.y + 1), 3, Vector2(q.x, q.y), 0],
+			[Vector2(q.x + 1, q.y + 1), 2, Vector2(q.x, q.y + 1), 3], [Vector2(q.x, q.y), 0, Vector2(q.x + 1, q.y), 1]]
+		for k in 4:
+			if lid.has(q + nbs[k]):
+				continue
+			var e0: Vector2 = ends[k][0]
+			var e1: Vector2 = ends[k][2]
+			var b0: float = c[ends[k][1]]
+			var b1: float = c[ends[k][3]]
+			var u0: float = t[ends[k][1]]
+			var u1: float = t[ends[k][3]]
+			var hi_t := maxf(u0, u1)
+			# in gleichmäßigen Reihen vom Deckenrand bis zur Wiese (Kanten passen zur geteilten Decke, keine Risse)
+			var rows := maxi(1, ceili(hi_t - minf(b0, b1) - 0.001))
+			for ri in rows:
+				var f0 := float(ri) / rows
+				var f1 := float(ri + 1) / rows
+				var y := floori(lerpf(minf(b0, b1), hi_t, (f0 + f1) * 0.5))
+				var tex := Tex.GRASS_SIDE if y >= floori(hi_t) - 1 else (Tex.DIRT if y >= floori(hi_t) - 3 else Tex.CAVE_STONE)
+				_quad(st, Vector3(e0.x, lerpf(b0, u0, f0), e0.y), Vector3(e0.x, lerpf(b0, u0, f1), e0.y), Vector3(e1.x, lerpf(b1, u1, f1), e1.y),
+					Vector3(e1.x, lerpf(b1, u1, f0), e1.y), nrm[k], Color.WHITE.darkened(0.05 if y >= floori(hi_t) - 3 else 0.25), tex)
+		var cy: float = (c[0] + c[1] + c[2] + c[3]) / 4.0
+		var ty: float = (t[0] + t[1] + t[2] + t[3]) / 4.0
 		var cs := CollisionShape3D.new()
 		var box := BoxShape3D.new()
-		box.size = Vector3(1, h0 - ceil_y, 1)
+		box.size = Vector3(1, ty - cy, 1)
 		cs.shape = box
-		cs.position = Vector3(q.x + 0.5, (ceil_y + h0) / 2.0, q.y + 0.5)
+		cs.position = Vector3(q.x + 0.5, (cy + ty) / 2.0, q.y + 0.5)
 		body.add_child(cs)
+	_warp_on = false
 	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
+	mi.mesh = _smooth_cave_normals(st.commit())
 	mi.material_override = mat
 	body.add_child(mi)
+	var tmi := MeshInstance3D.new()
+	tmi.mesh = top_st.commit()
+	tmi.material_override = _terrain_material()
+	body.add_child(tmi)
+	# _mine_rocks(mine, body)   # Felsbrocken am Eingang: ausgeblendet (gefiel nicht)
+	# _mine_portal(mine, body)   # Höhleneingang nur noch an der Zwergenmine (_dg_entrance)
 	# Dunkel (keine Lampen). In der Halle bewachen Gegner das Erz – sie kommen nur einmal.
 	var hc: Vector2i = mine.path[-1]
 	var crew: Array = {"stone": ["skeleton", "rat", "rat"], "copper": ["skeleton", "spider", "spider", "rat"],
-		"iron": ["troll", "skeleton", "skeleton", "spider"]}.get(mine.get("ore", "stone"), ["skeleton", "rat"])
+		"iron": ["troll", "skeleton", "skeleton", "spider"], "silver": ["troll", "wraith", "wraith", "skeleton", "skeleton"]}.get(mine.get("ore", "stone"), ["skeleton", "rat"])
 	for gi in crew.size():
 		var goff := Vector2i([-1, 1, 1, -1][gi % 4], [-1, -1, 1, 1][gi % 4])
 		var g = _guard_at(crew[gi], _cell_point(mine, hc + goff) + Vector3.UP * 0.3)
@@ -3976,6 +9305,86 @@ func _make_mine(mine: Dictionary, index: int) -> void:
 		vein.set_meta("mine", index)
 
 
+## Höhleneingang natürlicher: Felsbrocken säumen den offenen Gang und rahmen die Öffnung ein,
+## so verschwinden die geraden Kanten von Decke, Fassade und Graben. Nie in Gangzellen (Weg bleibt frei).
+func _mine_rocks(mine: Dictionary, body: StaticBody3D) -> void:
+	if not _rock_tried:
+		_rock_tried = true
+		_rock_mesh = _glb_mesh("res://assets/models/stone_rock.glb")
+	if _rock_mesh == null:
+		return
+	var lid := _mine_lid(mine)
+	var path: Array = mine.path
+	var mouth := -1
+	for i in path.size():
+		if lid.has(path[i]):
+			mouth = i
+			break
+	if mouth < 1:
+		return
+	var m := (_rock_mesh.surface_get_material(0) as BaseMaterial3D).duplicate() as BaseMaterial3D
+	m.albedo_color = Color(0.8, 0.79, 0.78)
+	var r := RandomNumberGenerator.new()
+	r.seed = hash(mine.start)
+	var add := func(x: float, y: float, z: float, s: float) -> void:
+		var mi := MeshInstance3D.new()
+		mi.mesh = _rock_mesh
+		mi.material_override = m
+		var bas := Basis(Vector3.UP, r.randf() * TAU)
+		bas = Basis(Vector3(r.randf_range(-1, 1), 0, r.randf_range(-1, 1)).normalized(), r.randf_range(0.05, 0.35)) * bas
+		mi.transform = Transform3D(bas.scaled(Vector3(s, s * r.randf_range(0.75, 1.1), s)), Vector3(x, y, z))
+		mi.visibility_range_end = FAR
+		body.add_child(mi)
+		var cs := CollisionShape3D.new()
+		var sp := SphereShape3D.new()
+		sp.radius = s * 0.36
+		cs.shape = sp
+		cs.position = Vector3(x, y + s * 0.2, z)
+		body.add_child(cs)
+	for i in range(0, mini(mouth + 2, path.size())):   # entlang des offenen Gangs bis knapp hinter die Öffnung
+		var q: Vector2i = path[i]
+		var d := Vector2(path[mini(i + 2, path.size() - 1)] - path[maxi(i - 2, 0)]).normalized()
+		var sd := Vector2(-d.y, d.x)
+		for s in [-1.0, 1.0]:
+			var w := Vector2.INF
+			for dd in [2.4, 3.1, 3.8]:   # so nah wie möglich an den Gang, aber nie hinein
+				var tw: Vector2 = Vector2(q) + Vector2(0.5, 0.5) + sd * s * (dd + r.randf_range(-0.2, 0.2))
+				if not mine.cells.has(Vector2i(floori(tw.x), floori(tw.y))):
+					w = tw
+					break
+			if w == Vector2.INF:
+				continue
+			var big := r.randf_range(1.5, 2.4) if i >= mouth - 1 else r.randf_range(1.0, 1.7)
+			add.call(w.x, ground_y(w.x, w.y) - big * 0.25, w.y, big)
+	# über der Öffnung: ein großer Deckstein, zwei kleinere daneben (sitzen in der Wiese über der Decke)
+	var mq: Vector2i = path[mouth]
+	var d0 := Vector2(path[mini(mouth + 2, path.size() - 1)] - path[maxi(mouth - 2, 0)]).normalized()
+	var s0 := Vector2(-d0.y, d0.x)
+	var top: Dictionary = mine.lid_top
+	var ty: float = top.get(mq, ground_y(mq.x + 0.5, mq.y + 0.5))
+	for k in [[0.0, 2.6], [-1.4, 1.7], [1.4, 1.7]]:
+		var w: Vector2 = Vector2(mq) + Vector2(0.5, 0.5) + s0 * k[0] - d0 * 0.35   # auf der Kante über der Öffnung
+		add.call(w.x, ty - k[1] * 0.55, w.y, k[1])
+
+
+## Höhleneingang (Modell): Holzgalgen über dem Gang, wo die Decke beginnt; Vorderseite zeigt hinaus.
+func _mine_portal(mine: Dictionary, body: Node3D) -> void:
+	if not ResourceLoader.exists("res://assets/models/cave_entrance.glb"):
+		return
+	var path: Array = mine.path
+	for i in range(1, path.size()):
+		var q: Vector2i = path[i]
+		if mine.cells.has(q) and mine.cells[q].y < 0:   # erste Zelle mit Decke
+			var d := Vector2(q - path[maxi(0, i - 2)]).normalized()   # Richtung in den Gang
+			var portal := Node3D.new()
+			_model_parts(portal, "res://assets/models/cave_entrance.glb")
+			var fy: float = mine.h0 + mine.cells[q].x
+			portal.position = Vector3(q.x + 0.5 - d.x * 0.5, fy, q.y + 0.5 - d.y * 0.5)
+			portal.rotation.y = atan2(-d.x, -d.y)   # Modell-Vorderseite (+Z) zeigt hinaus
+			body.add_child(portal)
+			return
+
+
 func _part_mat_plain(col: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
@@ -4002,6 +9411,9 @@ func _ruin_block(st: SurfaceTool, body: StaticBody3D, p: Vector3, col: Color, te
 	body.add_child(cs)
 
 
+const CHEST_MODEL := "res://assets/models/Truhe_lod.glb"
+
+
 func _make_chest(pos: Vector3, loot: Dictionary, blueprint: String) -> void:
 	var chest := StaticBody3D.new()
 	chest.set_script(ChestScript)
@@ -4013,13 +9425,19 @@ func _make_chest(pos: Vector3, loot: Dictionary, blueprint: String) -> void:
 	var metal := StandardMaterial3D.new()
 	metal.albedo_color = Color(0.6, 0.5, 0.2)
 	metal.metallic = 0.6
-	chest.add_child(_mesh_box(Vector3(0.9, 0.5, 0.6), wood, Vector3(0, 0.25, 0)))
-	chest.add_child(_mesh_box(Vector3(0.92, 0.08, 0.62), metal, Vector3(0, 0.3, 0)))
-	var lid := Node3D.new()
-	lid.position = Vector3(0, 0.5, 0.3)   # Scharnier hinten
-	lid.add_child(_mesh_box(Vector3(0.9, 0.15, 0.6), wood, Vector3(0, 0.075, -0.3)))
-	chest.add_child(lid)
-	chest.lid = lid
+	if ResourceLoader.exists(CHEST_MODEL):   # Modell ist ein Stück (ohne eigenen Deckel): bleibt geschlossen
+		var body := Node3D.new()
+		body.rotation.y = PI   # Schloss nach vorn (-Z)
+		_fit_model(body, CHEST_MODEL, Vector3(0.9, 0.65, 0.6))
+		chest.add_child(body)
+	else:
+		chest.add_child(_mesh_box(Vector3(0.9, 0.5, 0.6), wood, Vector3(0, 0.25, 0)))
+		chest.add_child(_mesh_box(Vector3(0.92, 0.08, 0.62), metal, Vector3(0, 0.3, 0)))
+		var lid := Node3D.new()
+		lid.position = Vector3(0, 0.5, 0.3)   # Scharnier hinten
+		lid.add_child(_mesh_box(Vector3(0.9, 0.15, 0.6), wood, Vector3(0, 0.075, -0.3)))
+		chest.add_child(lid)
+		chest.lid = lid
 	var cs := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = Vector3(0.9, 0.65, 0.6)
@@ -4042,7 +9460,7 @@ func _mesh_box(size: Vector3, mat: Material, pos: Vector3) -> MeshInstance3D:
 # ---------------------------------------------------------------- Sammelobjekte
 # ---------------------------------------------------------------- Wild (Rehe, Hasen)
 const AnimalScript := preload("res://scripts/animal.gd")
-const ANIMAL_COUNT := 36
+const ANIMAL_COUNT := 58
 var animal_t := 0.0
 
 
@@ -4083,22 +9501,156 @@ func _make_pickups() -> void:
 	var pebble_mat := StandardMaterial3D.new()
 	pebble_mat.albedo_color = Color(0.62, 0.6, 0.56)
 	pebble_mesh.material = pebble_mat
+	# deine Modelle (assets/models/stick.glb, pebble.glb) statt Zylinder/Kugel; die alten bleiben als Ersatz
+	var sm := _glb_mesh("res://assets/models/stick.glb")
+	var pm := _glb_mesh("res://assets/models/pebble.glb")
+	_pick_meshes = {"stick": [sm if sm else stick_mesh, sm == null], "pebble": [pm if pm else pebble_mesh, false]}
 	# eigener Zufall: Stöcke/Steine liegen beim Mitspieler am selben Platz wie beim Host
 	_pick_rng.seed = world_seed + 7
 	for i in 300:
-		_spawn_pickup("stick", stick_mesh, true, 4.0, 130.0)
+		_spawn_pickup("stick", sm if sm else stick_mesh, sm == null, 4.0, 130.0)
 	for i in 230:
-		_spawn_pickup("pebble", pebble_mesh, false, 4.0, 130.0)
+		_spawn_pickup("pebble", pm if pm else pebble_mesh, false, 4.0, 130.0)
+	# im Wald liegen mehr Stöcke: unter zufälligen Bäumen
+	var trees := get_tree().get_nodes_in_group("harvest_wood")
+	if not trees.is_empty():
+		for i in 260:
+			var t: Node3D = trees[_pick_rng.randi() % trees.size()]
+			var a := _pick_rng.randf() * TAU
+			var r := _pick_rng.randf_range(1.0, 2.6)
+			var sx: float = t.position.x + cos(a) * r
+			var sz: float = t.position.z + sin(a) * r
+			if water_level(sx, sz) > -INF:
+				continue
+			_spawn_pickup("stick", sm if sm else stick_mesh, sm == null, 0, 0, Vector3(sx, ground_y(sx, sz), sz))
+
+
+# ---------------------------------------------------------------- Nachwachsen
+## Stöcke, Kieselsteine und Felsbrocken kommen langsam wieder – nur abseits von Gebäuden und
+## außer Sichtweite des Spielers. Der Host entscheidet und schickt den Platz an die Mitspieler.
+var _pick_meshes := {}
+var _pick_goal := {}      # Gegenstand -> Anzahl am Anfang (so viele höchstens wieder)
+var _rock_goal := 0
+var _regen_t := 0.0
+const REGEN_EVERY := 15.0
+const REGEN_BUILD_GAP := 8.0   # so weit weg von Gebäuden und Äckern
+
+
+func _regen_tick(delta: float) -> void:
+	if Net.is_client() or player == null:
+		return
+	_regen_t += delta
+	if _regen_t < REGEN_EVERY:
+		return
+	_regen_t = 0.0
+	var have := {}
+	for p in get_tree().get_nodes_in_group("pickups"):
+		have[p.item_id] = have.get(p.item_id, 0) + 1
+	if _pick_goal.is_empty():   # erste Runde: so viele wie beim Weltbau (samt Höhlenkieseln)
+		_pick_goal = have.duplicate()
+		return
+	for id in ["stick", "pebble"]:
+		if have.get(id, 0) < _pick_goal.get(id, 0):
+			for i in 2:   # bis zu 2 je Runde
+				var at := _regen_spot(1)
+				if at != Vector3.INF:
+					spawn_regen_pickup(id, at)
+					net_send("pickspawn", [id, at])
+	var rocks := 0
+	for r in get_tree().get_nodes_in_group("field_rocks"):
+		if r.hp > 0:
+			rocks += 1
+	if rocks + 2 <= _rock_goal:
+		var at := _regen_spot(2)
+		if at != Vector3.INF:
+			var n := randi_range(2, 4)
+			spawn_regen_rock(floori(at.x), floori(at.z), n)
+			net_send("rockspawn", [floori(at.x), floori(at.z), n])
+
+
+## Freier Platz für Nachwuchs: Gras, kein Wasser, weit genug von Gebäuden, Lager, Äckern und Spielern.
+func _regen_spot(size: int) -> Vector3:
+	var builds := get_tree().get_nodes_in_group("structures")
+	for tries in 20:
+		var a := randf() * TAU
+		var r := sqrt(randf_range(20.0 * 20.0, 130.0 * 130.0))
+		var x := cos(a) * r
+		var z := sin(a) * r
+		var cx := floori(x)
+		var cz := floori(z)
+		if not is_grass(cx, cz) or _near_water(cx, cz, 2) or _near_site(x, z) or _near_ruin(cx, cz, 9):
+			continue
+		var ok := true
+		for pl in players():
+			if Vector2(pl.global_position.x, pl.global_position.z).distance_to(Vector2(x, z)) < 25.0:
+				ok = false
+		for s in builds:
+			if ok and is_instance_valid(s) and Vector2(s.global_position.x, s.global_position.z).distance_to(Vector2(x, z)) < REGEN_BUILD_GAP:
+				ok = false
+		for f in farmland:
+			if ok and Vector2(f.x + 0.5, f.y + 0.5).distance_to(Vector2(x, z)) < REGEN_BUILD_GAP:
+				ok = false
+		if ok and size > 1:
+			for dx in range(-1, 1):
+				for dz in range(-1, 1):
+					if structures.has(Vector3i(cx + dx, h_at(cx + dx, cz + dz), cz + dz)) or not is_grass(cx + dx, cz + dz):
+						ok = false
+			if ok and not _ground_free(cx, cz, 1.6):
+				ok = false
+		if ok:
+			return Vector3(x, ground_y(x, z), z)
+	return Vector3.INF
+
+
+func spawn_regen_pickup(id: String, at: Vector3) -> void:
+	var m: Array = _pick_meshes.get(id, [])
+	if m.is_empty():
+		return
+	_spawn_pickup(id, m[0], m[1], 0, 0, at)
+
+
+func spawn_regen_rock(x: int, z: int, n: int) -> void:
+	var mat := _block_material()
+	var base := [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 0)]
+	for i in clampi(n, 1, 4):
+		var c: Vector2i = base[i]
+		var gh := h_at(x + c.x, z + c.y)
+		var low := _rock_cube(mat, x + c.x, gh, z + c.y)
+		low.position.y -= gh - ground_min(x + c.x, z + c.y)
+		low.add_to_group("field_rocks")
+
+
+## Kieselsteine liegen in den Höhlen: entlang des Gangs und in der Halle.
+func _cave_pebbles() -> void:
+	var pm := _glb_mesh("res://assets/models/pebble.glb")
+	if pm == null:
+		return
+	for m in mines:
+		for i in 22:
+			var q: Vector2i = m.path[_pick_rng.randi_range(mini(3, m.path.size() - 1), m.path.size() - 1)]
+			var p := _cell_point(m, q) + Vector3(_pick_rng.randf_range(-0.35, 0.35), 0, _pick_rng.randf_range(-0.35, 0.35))
+			_spawn_pickup("pebble", pm, false, 0, 0, p)
+
+
+## Erstes Mesh eines Modells (mit Material) für viele gleiche Kopien.
+func _glb_mesh(path: String) -> Mesh:
+	if not ResourceLoader.exists(path):
+		return null
+	var sc: Node = load(path).instantiate()
+	var found := sc.find_children("*", "MeshInstance3D", true, false)
+	var m: Mesh = found[0].mesh if not found.is_empty() else null
+	sc.free()
+	return m
 
 
 var _pick_rng := RandomNumberGenerator.new()
 
 
-func _spawn_pickup(id: String, mesh: Mesh, lying: bool, rmin: float, rmax: float) -> void:
+func _spawn_pickup(id: String, mesh: Mesh, lying: bool, rmin: float, rmax: float, at := Vector3.INF) -> void:
 	var a := _pick_rng.randf() * TAU
 	var r := sqrt(_pick_rng.randf_range(rmin * rmin, rmax * rmax))
-	var px := cos(a) * r
-	var pz := sin(a) * r
+	var px := cos(a) * r if at == Vector3.INF else at.x
+	var pz := sin(a) * r if at == Vector3.INF else at.z
 	var body = StaticBody3D.new()
 	body.set_script(PickupScript)
 	body.item_id = id
@@ -4116,7 +9668,7 @@ func _spawn_pickup(id: String, mesh: Mesh, lying: bool, rmin: float, rmax: float
 	sph.radius = 0.35
 	cs.shape = sph
 	body.add_child(cs)
-	body.position = Vector3(px, h_at(floori(px), floori(pz)) + 0.06, pz)
+	body.position = Vector3(px, (ground_y(px, pz) if at == Vector3.INF else at.y) + (0.06 if mesh is PrimitiveMesh else 0.0), pz)
 	body.rotation.y = _pick_rng.randf() * TAU
 	add_child(body)
 
@@ -4130,6 +9682,7 @@ func _make_camp() -> void:
 
 	var fire: Node3D = load("res://assets/models/campfire.glb").instantiate()
 	fire.name = "Campfire"
+	fire.set_meta("far_view", true)
 	camp.add_child(fire)
 	Sfx.loop(fire, "fire_loop", -6.0, 3.0)
 	var fire_body := StaticBody3D.new()
@@ -4149,16 +9702,17 @@ func _make_camp() -> void:
 	fire_light.position.y = 0.8
 	camp.add_child(fire_light)
 	_campfire_fx(camp)
+	# camp.add_child(_far_glow())   # ausgeblendet: Feuer wirkte aus der Ferne viel zu groß; es bleibt einfach wie es ist
 
 	# Modelle schauen nach +Z und werden zum Feuer gedreht
-	var old_man = _make_npc(camp, "Alter Mann", "res://assets/models/elder.glb", 1.0, Vector3(0, 0, -2.2), Vector3(0.9, 1.4, 0.9), 1.6)   # sitzt auf einem Baumstumpf
+	var old_man = _make_npc(camp, "Old Man", "res://assets/models/elder.glb", 1.0, Vector3(0, 0, -2.2), Vector3(0.9, 1.4, 0.9), 1.6)   # sitzt auf einem Baumstumpf
 	old_man.quests = OLD_MAN_QUESTS
-	old_man.done_text = "Ich habe dich alles gelehrt, was ich weiß. Suche in Ruinen und Höhlen, dort liegt noch mehr vergessenes Wissen."
+	old_man.done_text = "I have taught you everything I know. Search ruins and caves, more forgotten knowledge lies there."
 	old_man.summon_merchant.connect(func(_n): _spawn_merchant())
-	var boy = _make_npc(camp, "Junge", "res://assets/models/camp_boy.glb", 1.0, Vector3(2.2, 0, -1.0), Vector3(0.8, 1.0, 0.8), 1.3)   # sitzt im Schneidersitz
+	var boy = _make_npc(camp, "Boy", "res://assets/models/camp_boy.glb", 1.0, Vector3(2.2, 0, -1.0), Vector3(0.8, 1.0, 0.8), 1.3)   # sitzt im Schneidersitz
 	boy.quests = BOY_QUESTS
 	old_man.summon_scholar.connect(func(_n): spawn_scholar())
-	boy.done_text = "Mehr Aufgaben habe ich gerade nicht. Pass auf uns auf!"
+	boy.done_text = "I have no more tasks right now. Look after us!"
 
 
 ## Rand der Schutzzone: nur eine feine, helle Linie am Boden.
@@ -4183,7 +9737,7 @@ func _make_safe_zone_marker() -> void:
 			bm.material = mat
 			mi.mesh = bm
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mi.position = Vector3(p.x, h_at(cx, cz) + 0.015, p.y)
+			mi.position = Vector3(p.x, ground_y(p.x, p.y) + 0.015, p.y)
 			if absf(p.x) == e:
 				mi.rotation.y = PI / 2
 			zone.add_child(mi)
@@ -4212,7 +9766,7 @@ func castle_won(pos: Vector3) -> void:
 	if caves[best].get("style", "") == "royal":
 		_royal_won()
 	else:
-		Game.announce("Ein Rohstoffhändler zieht in die Burg")
+		Game.announce("A resource trader moves into the castle")
 
 
 ## Ziel erreicht: der Orkkönig ist besiegt. Siegesbild mit Statistik, danach geht es weiter.
@@ -4221,11 +9775,11 @@ func _royal_won() -> void:
 	if royal_done:
 		return
 	royal_done = true
-	Game.announce("Der Orkkönig ist besiegt!
-Das Land ist frei – ihr seid die neuen Herrscher!")
+	Game.announce("The Orc King is defeated!
+The land is free – you are the new rulers!")
 	Sfx.ui("victory", 0.0)
 	if player and player.hud:
-		player.hud.show_end("Sieg! Das Land ist befreit", end_stats(), func(): player.hud.close_end(), "Weiterspielen")
+		player.hud.show_end("Victory! The land is free", end_stats(), func(): player.hud.close_end(), "Keep playing")
 		player.hud.add_end_row(Net.my_name if Net.active else "Du", Game.stats)
 	Net.share_stats()
 
@@ -4257,17 +9811,22 @@ func _spawn_merchant(quiet := false) -> void:
 	var m := StaticBody3D.new()
 	m.name = "Haendler"
 	m.set_script(MerchantScript)
-	m.position = Vector3(-4.6, CAMP_H, 2.2)
-	m.rotation.y = atan2(-m.position.x, -m.position.z)   # Ladentheke zeigt zum Lagerfeuer
+	m.position = Vector3(-5.6, CAMP_H, -0.5) if MerchantScript.USE_STALL else Vector3(-1.2, CAMP_H, 2.0)   # ohne Stand: mit am Lagerfeuer
+	m.rotation.y = atan2(-m.position.x, -m.position.z)   # zum Lagerfeuer
 	add_child(m)
+	for w in get_tree().get_nodes_in_group("workers"):   # wer dort wartete, sucht sich einen anderen Platz
+		if _idle_blocked(w.idle_spot):
+			w.idle_spot = free_idle_spot()
+	if not MerchantScript.USE_STALL:
+		m.died.connect(_on_inhabitant_died)   # fällt er, ist das Spiel verloren
 	preload("res://scripts/fx.gd").burst(self, m.position + Vector3.UP, Color(0.8, 0.65, 0.4), 40, 3.0, 0.08)
 	Game.unlock_blueprint("storage")
-	for bp in ["food_storage", "oven", "fishing_rod", "cooked_fish", "cooked_meat", "copper_bar", "well", "hut"]:
+	for bp in ["farmhouse", "food_storage", "oven", "fishing_rod", "cooked_fish", "cooked_meat", "copper_bar", "iron_bar", "well", "hut"]:
 		Game.unlock_blueprint(bp)
 	if quiet:
 		return
-	Game.announce("Ein Sklavenhändler hat am Lager seinen Stand aufgebaut – er verkauft Arbeiter!
-Neue Baupläne: Werkstofflager, Lebensmittellager, Ofen, Angel, Brunnen und Hütte")
+	Game.announce("A slave trader has set up his stall at the camp – he sells workers!
+New blueprints: material storage, food storage, oven, forge, fishing rod, well and hut")
 
 
 func spawn_worker(wname: String, wstats: Dictionary, quiet := false) -> Node:
@@ -4276,7 +9835,7 @@ func spawn_worker(wname: String, wstats: Dictionary, quiet := false) -> Node:
 	w.puppet = _puppet_spawn
 	w.worker_name = wname
 	w.stats = wstats.duplicate()
-	for k in ["accuracy", "speed", "wood", "stone", "farm", "cook", "fish", "fight"]:
+	for k in ["accuracy", "speed", "wood", "stone", "farm", "cook", "fish", "fight", "craft"]:
 		if not w.stats.has(k):
 			w.stats[k] = randi_range(2, 5)
 	w.idle_spot = free_idle_spot()
@@ -4285,7 +9844,7 @@ func spawn_worker(wname: String, wstats: Dictionary, quiet := false) -> Node:
 	if not _puppet_spawn:   # Abbilder bekommen die Nummer vom Host
 		net_register(w)
 	if not quiet:
-		Game.announce("%s wartet jetzt am Lagerfeuer auf Arbeit (G)" % wname)
+		Game.announce("%s now waits at the campfire for work (G)" % wname)
 	return w
 
 
@@ -4304,8 +9863,89 @@ func free_huts(except: Node = null) -> int:
 	var huts := 0
 	for h in get_tree().get_nodes_in_group("huts"):
 		if h != except and h.hp > 0 and not h.is_queued_for_deletion():
-			huts += 1
+			huts += Game.HOUSE_BEDS.get(h.id, 1)
 	return huts - get_tree().get_nodes_in_group("workers").size()
+
+
+## Wohnhaus ausbauen: Hütte -> Wohnhaus -> Langhaus (Bewohner ziehen mit um).
+const HOUSE_NEXT := {"hut": "house", "house": "big_house"}
+
+
+## Kosten des Ausbaus: der Unterschied zum größeren Haus.
+func house_upgrade_cost(s: Node) -> Dictionary:
+	var to: String = HOUSE_NEXT.get(s.id, "")
+	if to == "":
+		return {}
+	var have: Dictionary = Game.BLUEPRINTS[s.id].cost
+	var out := {}
+	for k in Game.BLUEPRINTS[to].cost:
+		var n: int = Game.BLUEPRINTS[to].cost[k] - have.get(k, 0)
+		if n > 0:
+			out[k] = n
+	return out
+
+
+## Warum der Ausbau hier nicht passt ("" = Platz ist da). Prüft Bauwerke, Gelände, Beete, Bäume und Steine.
+func upgrade_blocker(s: Node) -> String:
+	var to: String = HOUSE_NEXT.get(s.id, "")
+	if to == "" or s.cells.is_empty():
+		return ""
+	var nm: String = Game.BLUEPRINTS[to].name.get_slice(" (", 0)
+	var n: int = BIG.get(to, 2)
+	var head := "No room to upgrade: the %s needs %d×%d tiles" % [nm, n, n]
+	var cell: Vector3i = s.cells[0]
+	var area := {}
+	var mine := {}
+	for c in s.cells:
+		mine[Vector2i(c.x, c.z)] = true
+	for c in _cells_for(to, cell):
+		var o = structures.get(c)
+		if o != null and o != s:
+			return head + " – %s is in the way." % Game.BLUEPRINTS[o.id].name.get_slice(" (", 0)
+		if c.y < h_at(c.x, c.z):
+			return head + " – the ground is too high there."
+		if farmland.has(Vector2i(c.x, c.z)) and not mine.has(Vector2i(c.x, c.z)):
+			return head + " – there is a bed there."
+		area[Vector2i(c.x, c.z)] = true
+	for g in ["harvest_wood", "harvest_stone"]:   # einmal alle Bäume/Steine durchgehen
+		for t in get_tree().get_nodes_in_group(g):
+			if t.hp > 0 and area.has(Vector2i(floori(t.global_position.x), floori(t.global_position.z))):
+				return head + (" – a tree is in the way." if g == "harvest_wood" else " – a stone is in the way.")
+	if flattens(to) and not footprint_ok(to, cell):
+		return head + " – the ground is too uneven."
+	return ""
+
+
+func upgrade_house(s: Node) -> String:
+	var to: String = HOUSE_NEXT.get(s.id, "")
+	if to == "":
+		return "The longhouse is already the biggest house."
+	if to not in Game.blueprints:
+		return "You don't know the blueprint for the %s yet." % Game.BLUEPRINTS[to].name.get_slice(" (", 0)
+	var cost := house_upgrade_cost(s)
+	if not Game.has_items(cost):
+		return "Missing for the upgrade: " + Game.cost_text(cost)
+	var cell: Vector3i = s.cells[0]
+	var block := upgrade_blocker(s)
+	if block != "":
+		return block
+	var rot := posmod(roundi(s.rotation.y / (PI / 2)), 4)
+	var residents: Array = s.hut_residents()
+	Game.remove_items(cost)
+	# altes Haus still entfernen (ohne dass Bewohner ausziehen), neues an seine Stelle
+	net_send("remove", [cell])
+	_on_structure_destroyed(s)
+	s.remove_from_group("huts")
+	s.queue_free()
+	place_structure(to, cell, rot)
+	var ns = structures.get(cell)
+	for w in residents:
+		if is_instance_valid(w):
+			w.home = ns
+	if ns:
+		ns.hut_refresh()
+		upgrade_fx(ns.global_position, float(BIG.get(to, 2)))
+	return ""
 
 
 ## Hütte abgerissen und jetzt fehlt eine: der zuletzt gekaufte Arbeiter packt und geht (nur der Host entscheidet).
@@ -4317,10 +9957,16 @@ func _hut_demolished(hut: Node) -> void:
 		if w.bought > 0 and (last == null or w.bought > last.bought):
 			last = w
 	if last:
-		last.leave_camp("%s hat keine Hütte mehr und verlässt das Lager!\nSeine Sachen liegen am Lagerfeuer." % last.worker_name)
+		last.leave_camp("%s has no hut anymore and leaves the camp!\nTheir belongings lie at the campfire." % last.worker_name)
 
 
 ## Freier Warteplatz im Halbkreis vor dem Lagerfeuer (jeder Arbeiter hat seinen eigenen).
+## Steht dort der Sklavenhändler (am Feuer)? Den Platz überspringen.
+func _idle_blocked(p: Vector3) -> bool:
+	var m := get_node_or_null("Haendler") as Node3D
+	return m != null and Vector2(p.x - m.position.x, p.z - m.position.z).length() < 1.2
+
+
 func free_idle_spot() -> Vector3:
 	var taken: Array = []
 	for w in get_tree().get_nodes_in_group("workers"):
@@ -4331,7 +9977,7 @@ func free_idle_spot() -> Vector3:
 		for i in n:
 			var a := PI * 0.3 + PI * 0.4 * i / float(n - 1)   # Bogen auf der Südseite des Feuers
 			var p := Vector3(cos(a) * r, CAMP_H, sin(a) * r)
-			var free := true
+			var free := not _idle_blocked(p)
 			for t in taken:
 				if t.distance_to(p) < 0.7:
 					free = false
@@ -4363,19 +10009,26 @@ func _make_npc(parent: Node3D, npc_name: String, scene: String, model_scale: flo
 	return npc
 
 
+const SCHOLAR_HIDDEN := true   # Gelehrter entfernt (Wunsch); false = sitzt wieder am Feuer
+
+
 ## Der Gelehrte zieht ans Lagerfeuer (nach dem Auftrag des alten Mannes nach der zweiten Welle).
 func spawn_scholar(quiet := false) -> void:
 	var camp := get_node_or_null("Camp")
-	if camp == null or camp.has_node("Gelehrter"):
+	if camp == null or camp.has_node("Scholar"):
 		return
-	var scholar = _make_npc(camp, "Gelehrter", "res://assets/models/old_man.glb", 1.15, Vector3(-2.2, 0, -1.0), Vector3(0.9, 1.4, 0.9), 1.75, ScholarScript)
+	if SCHOLAR_HIDDEN:   # kein Gelehrter mehr am Lagerfeuer; geforscht wird im Buch (K)
+		if not quiet:
+			Game.announce("Talk to the scholar to start research.")
+		return
+	var scholar = _make_npc(camp, "Scholar", "res://assets/models/old_man.glb", 1.15, Vector3(-2.2, 0, -1.0), Vector3(0.9, 1.4, 0.9), 1.75, ScholarScript)
 	_scholar_look(scholar)
 	net_send("scholar", [])
 	if quiet:
 		return
 	preload("res://scripts/fx.gd").burst(self, scholar.global_position + Vector3.UP, Color(0.5, 0.6, 1.0), 40, 3.0, 0.08)
-	Game.announce("Ein Gelehrter ist ans Lagerfeuer gekommen!
-Bring ihm Rohstoffe, dann erforscht er Neues für euch.")
+	Game.announce("A scholar has come to the campfire!
+Talk to the scholar to start research.")
 
 
 ## Gelehrter: blaue Robe, spitzer Hut, Buch unterm Arm.
@@ -4404,18 +10057,19 @@ func start_research(id: String, quiet := false) -> void:
 	if Game.research_active != "" or Game.research.has(id):
 		return
 	Game.research_active = id
-	Game.research_left = Game.RESEARCH[id].time
+	Game.research_left = Game.RESEARCH[id].time / Game.research_mult()   # Gelehrter: x1.2 schneller
+	Game.research_paid.erase(id)
 	if not quiet:
-		net_send("rstart", [id])
-	Game.notify("Der Gelehrte forscht: %s" % Game.RESEARCH[id].name)
+		net_send("rstart", [id, Game.research_left])   # gemeinsam: läuft bei allen mit (Zeit des Starters, also mit seinem Gelehrten-Bonus)
 
 
 func _research_tick(delta: float) -> void:
 	if Game.research_active == "":
 		return
-	var sch := get_node_or_null("Camp/Gelehrter")
+	var sch := get_node_or_null("Camp/Scholar")
 	if sch and not sch.is_alive():
 		return   # verwundet: Forschung ruht
+	# Forschungstisch gibt es nicht mehr: geforscht wird über das Buch des Wissens (K)
 	Game.research_left -= delta
 	if Game.research_left <= 0.0:
 		finish_research(Game.research_active)
@@ -4433,11 +10087,33 @@ func finish_research(id: String) -> void:
 		Game.research_left = 0.0
 	var r: Dictionary = Game.RESEARCH[id]
 	for bp in r.get("blueprint", []):
-		Game.unlock_blueprint(bp)
+		Game.unlock_blueprint(bp, false)   # nur für diesen Spieler
 	if id == "scouting":
 		_reveal_map()
-	Game.announce("Erforscht: %s\n%s" % [r.name, r.desc])
+	if id == "hardened_wood":   # auch die schon gebauten eigenen Holzbauten (Bauten rechnet der Host)
+		if Net.is_client():
+			net_send("hwood", [Net.my_name])
+		else:
+			harden_wood_of(Net.my_name if Net.active else "")
+	if Net.is_client():
+		net_send("rlist", [multiplayer.get_unique_id(), Game.research.keys()])   # für gemeinsame Arbeiter beim Host
+	Game.announce("Researched: %s\n%s" % [r.name, r.desc])
 	Sfx.ui("levelup", -2.0)
+
+
+## Holzbauten eines Erbauers um 15 % fester machen (einmal, Bit merkt es sich).
+func harden_wood_of(who: String) -> void:
+	var seen := {}
+	for s in structures.values():
+		if not is_instance_valid(s) or seen.has(s) or not wooden(s.id):
+			continue
+		seen[s] = true
+		var by: String = s.get_meta("by", "")
+		var mine := by == who or (by == "" and who == (Net.my_name if Net.active else ""))
+		if mine and not int(s.get_meta("rp", 0)) & Game.PERK_BITS.hardened_wood:
+			s.set_meta("rp", int(s.get_meta("rp", 0)) | Game.PERK_BITS.hardened_wood)
+			s.max_hp *= 1.15
+			s.hp *= 1.15
 
 
 func _reveal_map() -> void:
@@ -4445,9 +10121,35 @@ func _reveal_map() -> void:
 		c.found = true
 
 
+## Schein über dem Lagerfeuer, der von weit her leuchtet (nicht im Nebel, erst ab 20 m eingeblendet).
+func _far_glow() -> MeshInstance3D:
+	var q := QuadMesh.new()
+	q.size = Vector2(5.0, 5.0)
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = TorchFlame.soft_dot()
+	m.albedo_color = Color(1.0, 0.55, 0.2, 0.85)
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	m.disable_fog = true
+	q.material = m
+	var mi := MeshInstance3D.new()
+	mi.name = "FarGlow"
+	mi.mesh = q
+	mi.position.y = 1.6
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_begin = 20.0
+	mi.visibility_range_begin_margin = 10.0
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mi.set_meta("far_view", true)
+	return mi
+
+
 ## Lagerfeuer lebendiger: weiche, leuchtende Flammen, aufstiebende Funken und eine Rauchsäule.
 func _campfire_fx(camp: Node3D) -> void:
 	var flame: Node3D = TorchFlame.new()
+	flame.set_meta("far_view", true)   # Flammen, Funken, Rauch nicht in der Ferne ausblenden
 	flame.size = 2.4
 	flame.with_light = false
 	flame.tongues = true
@@ -4457,6 +10159,7 @@ func _campfire_fx(camp: Node3D) -> void:
 	# Funken: steigen hoch und tanzen im Wind
 	var sp := CPUParticles3D.new()
 	sp.name = "CampSparks"
+	sp.set_meta("far_view", true)
 	sp.amount = 16
 	sp.lifetime = 2.0
 	sp.position.y = 0.4
@@ -4491,6 +10194,7 @@ func _campfire_fx(camp: Node3D) -> void:
 	# Rauch: dünne, graue Säule, die breiter wird und verweht
 	var sk := CPUParticles3D.new()
 	sk.name = "CampSmoke"
+	sk.set_meta("far_view", true)
 	sk.amount = 14
 	sk.lifetime = 5.0
 	sk.position.y = 1.5
@@ -4548,13 +10252,20 @@ func _cells_for(id: String, cell: Vector3i) -> Array[Vector3i]:
 		cells.append(cell + Vector3i.UP * 2)
 	elif id == "rampart":
 		cells.append(cell + Vector3i.UP)
-	elif id == "hut":   # 2x2 Felder, 3 hoch
+	elif id in Game.HOUSE_BEDS:   # Hütte/Wohnhaus 2x2, Langhaus 3x3 Felder, 3 hoch
 		cells.clear()
+		var n: int = BIG[id]
 		for y in 3:
-			for dx in 2:
-				for dz in 2:
+			for dx in n:
+				for dz in n:
 					cells.append(cell + Vector3i(dx, y, dz))
-	elif id in ["storage", "ammo_depot"]:
+	elif id in RECT:
+		cells.clear()
+		for y in 2:
+			for dx in RECT[id].x:
+				for dz in RECT[id].y:
+					cells.append(cell + Vector3i(dx, y, dz))
+	elif id in ["storage", "ammo_depot", "food_storage"]:
 		cells.append(cell + Vector3i(1, 0, 0))
 		cells.append(cell + Vector3i(0, 0, 1))
 		cells.append(cell + Vector3i(1, 0, 1))
@@ -4562,6 +10273,133 @@ func _cells_for(id: String, cell: Vector3i) -> Array[Vector3i]:
 		for k in range(1, ladder_info(cell).h):
 			cells.append(cell + Vector3i.UP * k)
 	return cells
+
+
+# ---------------------------------------------------------------- Planieren (wie Age of Empires IV)
+## Raster: 1x1-Kacheln (die Blockhöhen). Gebäude mit mehr als einer Bodenkachel bekommen einen
+## ebenen Bauplatz: Der Fußabdruck wird auf die Ankerhöhe (gerundeter Mittelwert) gesetzt, ein Ring
+## von FLAT_FALLOFF Kacheln wird zur Böschung angeglichen (Kachel 1 höchstens 1 Block Abweichung,
+## Kachel 2 höchstens 2 …). Die Geländeglättung macht daraus einen weichen Hang ohne Risse.
+## Beim Abriss geht das Gelände zurück in die Ausgangsform (FLAT_REVERT).
+const FLAT_FALLOFF := 2
+const FLAT_REVERT := true
+## Erlaubter Höhenunterschied im Fußabdruck je Kantenlänge: sehr große Gebäude nur auf fast ebenem Grund.
+const FLAT_MAX_DIFF := {2: 2, 3: 1}
+var flat_claims := {}   # Vector2i -> Anzahl Gebäude, die diese Kachel planiert haben
+
+
+## Bodenkacheln eines Bauwerks (nur die unterste Lage).
+func footprint(id: String, cell: Vector3i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for c in _cells_for(id, cell):
+		if c.y == cell.y:
+			out.append(Vector2i(c.x, c.z))
+	return out
+
+
+func flattens(id: String) -> bool:
+	return id in BIG or id in RECT or id in ["storage", "ammo_depot", "food_storage"]
+
+
+## Bauhöhe für ein planierendes Gebäude: gerundeter Mittelwert des Fußabdrucks.
+func anchor_height(id: String, cell: Vector3i) -> int:
+	var fp := footprint(id, cell)
+	var sum := 0
+	for c in fp:
+		sum += h_at(c.x, c.y)
+	return roundi(float(sum) / fp.size())
+
+
+## Passt der Fußabdruck? Höhenunterschied begrenzt, keine Höhle/kein Gewölbe/kein Wasser.
+func footprint_ok(id: String, cell: Vector3i) -> bool:
+	var fp := footprint(id, cell)
+	var n := roundi(sqrt(fp.size()))
+	var lo := 9999
+	var hi := -9999
+	for c in fp:
+		var h := h_at(c.x, c.y)
+		lo = mini(lo, h)
+		hi = maxi(hi, h)
+		if _hard_cell(c.x, c.y) or water_level(c.x + 0.5, c.y + 0.5) > -INF:
+			return false
+	if hi - lo > FLAT_MAX_DIFF.get(n, 1):
+		return false
+	return absi(cell.y - lo) <= 2 and absi(cell.y - hi) <= 2
+
+
+func _flatten(s: Node, id: String, cell: Vector3i) -> void:
+	var fp := footprint(id, cell)
+	var mod := {}   # Vector2i -> Höhe vorher
+	var lo := Vector2i(999999, 999999)
+	var hi := Vector2i(-999999, -999999)
+	for c in fp:
+		lo = Vector2i(mini(lo.x, c.x), mini(lo.y, c.y))
+		hi = Vector2i(maxi(hi.x, c.x), maxi(hi.y, c.y))
+		var h := h_at(c.x, c.y)
+		if h != cell.y:
+			mod[c] = h
+			_set_h(c, cell.y)
+		_remove_grass(c)
+	# Böschung: Ring um das Rechteck, je Abstand d höchstens d Blöcke Unterschied zur Ankerhöhe
+	for z in range(lo.y - FLAT_FALLOFF, hi.y + FLAT_FALLOFF + 1):
+		for x in range(lo.x - FLAT_FALLOFF, hi.x + FLAT_FALLOFF + 1):
+			var d := maxi(maxi(lo.x - x, x - hi.x), maxi(lo.y - z, z - hi.y))
+			if d <= 0:
+				continue
+			var c := Vector2i(x, z)
+			var h := h_at(x, z)
+			if _hard_cell(x, z) or _pinned_cell(x, z, h) or water_level(x + 0.5, z + 0.5) > -INF:
+				continue
+			var nh := clampi(h, cell.y - d, cell.y + d)
+			if nh != h:
+				mod[c] = h
+				_set_h(c, nh)
+				_remove_grass(c)
+	for c in mod:
+		flat_claims[c] = flat_claims.get(c, 0) + 1
+		refresh_terrain_at(c.x, c.y)
+	s.set_meta("flat", mod)
+	s.set_meta("pad", [lo, hi])
+	_pad_splat(lo, hi, true)
+
+
+## Abriss: planierte Kacheln zurück in die Ausgangsform, sofern kein anderes Gebäude sie braucht.
+func _unflatten(s: Node) -> void:
+	var mod: Dictionary = s.get_meta("flat", {})
+	for c in mod:
+		flat_claims[c] = flat_claims.get(c, 1) - 1
+		if flat_claims[c] <= 0:
+			flat_claims.erase(c)
+			if FLAT_REVERT and not dig_log.has(c):
+				_set_h(c, mod[c])
+		refresh_terrain_at(c.x, c.y)
+	s.remove_meta("flat")
+	if s.has_meta("pad"):
+		var pd: Array = s.get_meta("pad")
+		_pad_splat(pd[0], pd[1], false)
+		s.remove_meta("pad")
+
+
+## Steinsockel unter planierten Gebäuden: reicht etwas über den Boden und tief in die Böschung.
+const SHOW_FOUNDATION := false   # Sockelplatten ausgeblendet (auf Wunsch)
+
+
+func _add_foundation(s: Node3D, id: String, cell: Vector3i) -> void:
+	var fp := footprint(id, cell)
+	var n := sqrt(float(fp.size()))
+	var mi := MeshInstance3D.new()
+	mi.name = "Foundation"
+	var bm := BoxMesh.new()
+	bm.size = Vector3(n + 0.16, 1.0, n + 0.16)
+	mi.mesh = bm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.34, 0.32, 0.3)
+	mat.roughness = 0.9
+	mi.material_override = mat
+	# Lage relativ zum Gebäude: Mitte des Fußabdrucks, Oberkante 0,12 über dem Boden
+	s.add_child(mi)
+	mi.global_position = Vector3(cell) + Vector3(n / 2.0, 0.12 - 0.5, n / 2.0)
+	mi.visible = SHOW_FOUNDATION
 
 
 # ---------------------------------------------------------------- Leitern
@@ -4607,6 +10445,9 @@ func ladder_at(p: Vector3) -> Node:
 				continue
 			if t.id == "watchtower" and Vector3(d).dot(t.global_basis.z) > 0.7 and p.y < t.global_position.y + TOWER_DECK + 0.3:
 				return t
+			# Bogen-/Armbrustturm: Leiter vorn bis zur Plattform (2,28 m)
+			if t.id in ["archer_tower", "crossbow_tower"] and Vector3(d).dot(t.global_basis.z) > 0.7 and p.y < t.global_position.y + 2.28 + 0.3:
+				return t
 			break
 	return null
 
@@ -4622,7 +10463,101 @@ func in_safe_zone(cell: Vector3i) -> bool:
 const WALLS := ["palisade", "stone_wall", "rampart", "gate"]
 
 
+## Brücke: schnappt quer über den nächsten Bach. Leeres Ergebnis = hier kein Bach.
+## Gibt Mitte (auf Uferhöhe), Drehung und Länge zurück – gleich bei allen Spielern (nur aus der Zelle).
+func bridge_span(cell: Vector3i) -> Dictionary:
+	var sc := Vector2i(-99999, 0)
+	for rr in 3:   # nächste Bachzelle (bis 2 Felder weit)
+		for dz in range(-rr, rr + 1):
+			for dx in range(-rr, rr + 1):
+				if sc.x == -99999 and stream_cells.has(Vector2i(cell.x + dx, cell.z + dz)):
+					sc = Vector2i(cell.x + dx, cell.z + dz)
+	if sc.x == -99999:
+		return {}
+	var best := {}
+	for ax in [Vector2i(1, 0), Vector2i(0, 1)]:
+		var a := 0
+		var b := 0
+		while a < 8 and stream_cells.has(sc - ax * (a + 1)):
+			a += 1
+		while b < 8 and stream_cells.has(sc + ax * (b + 1)):
+			b += 1
+		var w := a + b + 1   # Bachbreite quer zu dieser Achse
+		if best.is_empty() or w < best.w:
+			best = {"w": w, "ax": ax, "a": a, "b": b}
+	if best.w > 7:
+		return {}   # zu breit
+	var ax: Vector2i = best.ax
+	var mid: Vector2 = Vector2(sc) + Vector2(0.5, 0.5) + Vector2(ax) * (best.b - best.a) * 0.5
+	var length: float = best.w + 3.0   # je 1,5 m Auflage auf beiden Ufern
+	var e1: Vector2 = mid - Vector2(ax) * (length * 0.5 - 0.5)
+	var e2: Vector2 = mid + Vector2(ax) * (length * 0.5 - 0.5)
+	# Höhe aus beiden Ufern gemittelt: am steilen Ufer liegt ein Ende etwas im Hang, das andere bekommt Pfosten
+	var y := (ground_y(e1.x, e1.y) + ground_y(e2.x, e2.y)) * 0.5
+	return {"pos": Vector3(mid.x, y - 0.1, mid.y), "rot": 0.0 if ax.x != 0 else PI / 2, "len": length}
+
+
+var _bridge_mesh: Mesh
+
+
+func _bridge_model() -> Mesh:
+	if _bridge_mesh == null:
+		_bridge_mesh = _glb_mesh("res://assets/models/Brücke_lp.glb")   # fehlt sie, gibt es ein Brett als Ersatz
+	return _bridge_mesh
+
+
+## Brückenmodell auf Länge len (Modell liegt entlang X), Fuß auf y = 0. Mit Kollision, wenn body gegeben.
+func bridge_visual(len: float, body: StaticBody3D = null) -> Node3D:
+	var root := Node3D.new()
+	var m := _bridge_model()
+	if m == null:   # Ersatz: Brett
+		root.add_child(_part_box(Vector3(len, 0.2, 1.8), Color(0.5, 0.36, 0.2), Vector3(0, 0.3, 0)))
+		if body:
+			var bc := CollisionShape3D.new()
+			var bb := BoxShape3D.new()
+			bb.size = Vector3(len, 0.3, 1.8)
+			bc.shape = bb
+			bc.position.y = 0.25
+			body.add_child(bc)
+		return root
+	var ab := m.get_aabb()
+	var k := len / maxf(ab.size.x, 0.01)
+	var mi := MeshInstance3D.new()
+	mi.mesh = m
+	mi.scale = Vector3.ONE * k
+	mi.position = Vector3(-ab.get_center().x, -ab.position.y, -ab.get_center().z) * k
+	root.add_child(mi)
+	if body:   # begehbar: Dreiecke des Modells, schon skaliert
+		var f := m.get_faces()
+		for i in f.size():
+			f[i] = f[i] * k + mi.position
+		var sh := ConcavePolygonShape3D.new()
+		sh.backface_collision = true
+		sh.set_faces(f)
+		var bc := CollisionShape3D.new()
+		bc.shape = sh
+		body.add_child(bc)
+	return root
+
+
+## Hängt ein Brückenende über dem Boden, tragen es zwei Pfosten bis hinunter.
+func _bridge_posts(s: Node3D, span: Dictionary) -> void:
+	var b := Basis(Vector3.UP, span.rot)
+	var half: float = span.len * 0.5 - 0.35
+	var wid: float = 0.6 * span.len / 1.9 * 0.42
+	for ex in [-half, half]:
+		for ez in [-wid, wid]:
+			var w: Vector3 = span.pos + b * Vector3(ex, 0, ez)
+			var drop: float = span.pos.y + 0.35 - ground_y(w.x, w.z)
+			if drop > 0.25:
+				var post := _part_box(Vector3(0.16, drop + 0.3, 0.16), Color(0.36, 0.25, 0.15), Vector3(ex, 0.35 - (drop + 0.3) * 0.5, ez))
+				post.name = "Post"
+				s.add_child(post)
+
+
 func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
+	if id == "bridge":
+		return not bridge_span(cell).is_empty() and not structures.has(cell)
 	if id in PLOTS:   # Lager und Werkstätten: nur auf ihrem festen Platz, nur einmal
 		return cell == plot_cell(id) and not plot_built(id)
 	if in_safe_zone(cell):
@@ -4631,8 +10566,11 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
 	if not dgc.is_empty() and dgc.t != "wall" and cell.y < dgc.d.h:
 		return false   # nicht im Gewölbe bauen (Türen und Gänge bleiben frei)
 	var pc := Vector3i(floori(player_pos.x), floori(player_pos.y + 0.1), floori(player_pos.z))
+	var flat := flattens(id)
+	if flat and not footprint_ok(id, cell):
+		return false   # große Gebäude nur auf (fast) ebenem Grund
 	for c in _cells_for(id, cell):
-		if structures.has(c) or c.y < h_at(c.x, c.z):
+		if structures.has(c) or (c.y < h_at(c.x, c.z) and not (flat and c.y == cell.y)):
 			return false
 		if c == pc or c == pc + Vector3i.UP:
 			return false
@@ -4642,6 +10580,8 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
 		var under = structures.get(cell + Vector3i.DOWN)
 		if under != null and is_instance_valid(under) and under.id in WALLS:
 			return false
+	if id in ["path", "fence"] and cell.y != h_at(cell.x, cell.z):
+		return false   # Weg und Zaun nur direkt auf den Boden
 	if id in ["palisade", "spikes", "torch", "gate", "pit_trap", "storage", "ladder", "ammo_box", "pitch_bucket"]:
 		# braucht festen Boden darunter
 		var below := cell + Vector3i.DOWN
@@ -4665,16 +10605,27 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
 # ---------------------------------------------------------------- Feste Plätze im Lager
 ## Nur hier (und nur einmal) lassen sich Lager und Werkstätten bauen.
 ## cell = Ecke mit den kleinsten Koordinaten, size = Kantenlänge in Blöcken.
+## Anordnung: hinten (Norden) alle Lager nebeneinander, je 1 m Abstand: Munitionslager – Lebensmittellager –
+## Werkstofflager (je 2 x 2). Rechts (Osten) Werkbank, Ofen, Brunnen, Schmiede untereinander.
+## rot = Drehung (×90°), alle schauen zum Feuer.
 const PLOTS := {
-	"storage": {"cell": Vector2i(3, 3), "size": 2, "label": "Werkstofflager"},
-	"ammo_depot": {"cell": Vector2i(-5, -5), "size": 2, "label": "Munitionslager"},
-	"workbench": {"cell": Vector2i(4, -5), "size": 1, "label": "Werkbank"},
-	"food_storage": {"cell": Vector2i(5, 0), "size": 1, "label": "Lebensmittel"},
-	"oven": {"cell": Vector2i(5, -2), "size": 1, "label": "Ofen"},
-	"well": {"cell": Vector2i(-1, -7), "size": 1, "label": "Brunnen"},
+	"ammo_depot": {"cell": Vector2i(-5, -7), "size": 2, "label": "Ammo Depot", "rot": 0},
+	"food_storage": {"cell": Vector2i(-2, -7), "size": 2, "label": "Food Storage", "rot": 0},
+	"storage": {"cell": Vector2i(1, -7), "size": 2, "label": "Material Storage", "rot": 0},
+	"workbench": {"cell": Vector2i(5, -3), "size": 1, "label": "Workbench", "rot": 3},
+	"oven": {"cell": Vector2i(5, -1), "size": 1, "label": "Oven", "rot": 3},
+	"well": {"cell": Vector2i(5, 1), "size": 1, "label": "Well", "rot": 3},
+	"forge": {"cell": Vector2i(5, 3), "size": 1, "label": "Forge", "rot": 3},
+	"anvil": {"cell": Vector2i(5, 5), "size": 1, "label": "Anvil", "rot": 3},
+	# "research_table": {"cell": Vector2i(-6, -4), "size": 1, "label": "Forschungstisch", "rot": 1},   # ausgeblendet: Forschungstisch gibt es nicht mehr
+	# "magic_table": {"cell": Vector2i(-6, -4), "size": 1, "label": "Magietisch", "rot": 1},   # entfernt: Grafik jetzt im Opferaltar   # links vom Feuer, über dem Altar
+	"altar": {"cell": Vector2i(-6, -1), "size": 1, "label": "Sacrificial Altar", "rot": 1},   # links vom Feuer
 }
 ## Frei baubare Bauwerke, die mehr als ein Feld groß sind (Kantenlänge).
-const BIG := {"hut": 2}
+const BIG := {"hut": 2, "house": 2, "big_house": 3}
+## Rechteckige Produktionsgebäude: Felder in x und z (2 hoch). Drehen nur um 180°, die Fläche bleibt gleich.
+const RECT := {"farmhouse": Vector2i(5, 4), "sawmill": Vector2i(6, 5), "stonemason": Vector2i(4, 4), "arrow_workshop": Vector2i(5, 4), "charcoal_kiln": Vector2i(4, 4), "foundry": Vector2i(5, 4)}
+const PROD_H := {"farmhouse": 3.8, "sawmill": 4.4, "stonemason": 4.0, "arrow_workshop": 3.6, "charcoal_kiln": 2.6, "foundry": 4.6}   # höchstens so hoch (Steinmetz 4x4x4)
 var plot_labels: Array = []
 var plot_markers := {}
 
@@ -4684,6 +10635,12 @@ func plot_cell(id: String) -> Vector3i:
 	return Vector3i(c.x, h_at(c.x, c.y), c.y)
 
 
+## Holzbau? (mehr Holz als Stein in den Baukosten)
+func wooden(id: String) -> bool:
+	var c: Dictionary = Game.BLUEPRINTS.get(id, {}).get("cost", {})
+	return not Game.BLUEPRINTS.get(id, {}).has("item") and c.get("wood", 0) > c.get("stone", 0)
+
+
 func plot_built(id: String) -> bool:
 	var s = structures.get(plot_cell(id))
 	return s != null and is_instance_valid(s) and s.id == id
@@ -4691,11 +10648,43 @@ func plot_built(id: String) -> bool:
 
 ## Mitte eines Bauwerks auf dieser Zelle (2x2-Bauwerke liegen auf der Kreuzung ihrer vier Zellen).
 func structure_center(id: String, cell: Vector3i) -> Vector3:
+	if id in RECT:
+		return Vector3(cell) + Vector3(RECT[id].x / 2.0, 0, RECT[id].y / 2.0)
 	var size: int = PLOTS[id].size if id in PLOTS else BIG.get(id, 1)
 	return Vector3(cell) + Vector3(size / 2.0, 0, size / 2.0)
 
 
 ## Umriss und Beschriftung der freien Plätze: feine Linien am Boden.
+## Kastenhitbox cs durch Netz-Hitboxen aus den Modellteilen von s ersetzen (bleibt, wenn kein Modell da ist).
+func _mesh_hitbox(s: Node3D, cs: CollisionShape3D) -> void:
+	var shapes := []
+	for mi in s.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null or mi is GPUParticles3D or not mi.visible:
+			continue
+		var t := Transform3D.IDENTITY   # Lage relativ zu s (s ist noch nicht im Baum)
+		var n: Node = mi
+		while n != s and n is Node3D:
+			t = (n as Node3D).transform * t
+			n = n.get_parent()
+		shapes.append([mi.mesh.create_trimesh_shape(), t])
+	if shapes.is_empty():
+		return
+	cs.disabled = true
+	for sh in shapes:
+		var c := CollisionShape3D.new()
+		c.shape = sh[0]
+		c.transform = sh[1]
+		s.add_child(c)
+
+
+## Steht ein Bauwerk dieser Art (z. B. der Magietisch)?
+func has_structure(sid: String) -> bool:
+	for s in get_tree().get_nodes_in_group("structures"):
+		if s.get("id") == sid and not s.is_queued_for_deletion():
+			return true
+	return false
+
+
 func _make_plots() -> void:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(1.0, 0.95, 0.7, 0.5)
@@ -4761,24 +10750,61 @@ func snap_down(cell: Vector3i) -> Vector3i:
 	return c
 
 
+const FOOD_STORE_SCALE := 1.5   # Lebensmittellager anderthalbmal so groß wie das Modell
 const STORE_SLOTS := {"storage": 9, "ammo_depot": 18, "ammo_box": 4, "food_storage": 12, "pitch_bucket": 2}
 const STORAGE_LEVELS := [9, 18, 27]   # Plätze je Ausbaustufe des Werkstofflagers
 const STORAGE_UPGRADE := [{"wood": 16, "stone": 6}, {"wood": 24, "stone": 12, "iron": 4}]
-const AMMO_ITEMS := ["arrow", "stone_ball"]
+## Ausbaustufen je Lager: Plätze und Kosten für die nächste Stufe (Werkstofflager und Lebensmittellager).
+const LEVELS := {"storage": STORAGE_LEVELS, "food_storage": [12, 20, 30]}
+const UPGRADES := {"storage": STORAGE_UPGRADE, "food_storage": [{"wood": 16, "nail": 2}, {"wood": 24, "stone": 10, "nail": 4}]}
+const AMMO_ITEMS := ["arrow", "feather_arrow", "stone_ball"]
 
 
-## Werkstofflager eine Stufe ausbauen. Gibt "" oder einen Grund zurück.
+## Werkstoff- oder Lebensmittellager eine Stufe ausbauen. Gibt "" oder einen Grund zurück.
+## Ausbau: Staubwolke und aufsteigender Rauch rund ums Gebäude, Holzsplitter, Hammergeräusch.
+## Bauen: dieselbe Staub- und Rauchwolke wie beim Ausbau, passend zur Größe des Bauwerks.
+func build_fx(id: String, cell: Vector3i) -> void:
+	var size := 1.0
+	if id in RECT:
+		size = float(maxi(RECT[id].x, RECT[id].y))
+	elif id in PLOTS:
+		size = float(PLOTS[id].size)
+	elif id in BIG:
+		size = float(BIG[id])
+	var c := structure_center(id, cell)
+	c.y = float(cell.y)
+	upgrade_fx(c, size, false)
+
+
+func upgrade_fx(pos: Vector3, size: float, sound := true) -> void:
+	var fx := preload("res://scripts/fx.gd")
+	for i in 6:
+		var a := i * TAU / 6.0
+		var p := pos + Vector3(cos(a), 0.3, sin(a)) * size * 0.6
+		fx.burst(self, p, Color(0.62, 0.55, 0.45), 10, 1.6, 0.12)
+	fx.burst(self, pos + Vector3.UP * 1.2, Color(0.55, 0.38, 0.2), 24, 3.5, 0.06)
+	# aufsteigender Rauch rund ums Gebäude (bewährte Staubwolke aus fx.gd)
+	for i in int(clampf(size * 3.0, 3.0, 12.0)):
+		var a2 := randf() * TAU
+		var r := randf_range(0.2, 0.6) * size
+		fx._dust(self, pos + Vector3(cos(a2) * r, randf_range(0.3, 1.2), sin(a2) * r), Color(0.72, 0.7, 0.66, 0.6), 6, 0.9)
+	if sound:
+		Sfx.play("place", pos, 0.0)
+
+
 func upgrade_storage(s: Node) -> String:
-	if s.level >= STORAGE_LEVELS.size():
-		return "Das Lager ist schon voll ausgebaut."
-	var cost: Dictionary = STORAGE_UPGRADE[s.level - 1]
+	var lv: Array = LEVELS.get(s.id, [])
+	if s.level >= lv.size():
+		return "The camp is already fully upgraded."
+	var cost: Dictionary = UPGRADES[s.id][s.level - 1]
 	if not Game.has_items(cost):
-		return "Für den Ausbau fehlt: " + Game.cost_text(cost)
+		return "Missing for the upgrade: " + Game.cost_text(cost)
 	Game.remove_items(cost)
 	s.level += 1
-	s.inv.resize(STORAGE_LEVELS[s.level - 1])
+	s.inv.resize(lv[s.level - 1])
 	refresh_store(s)
 	net_store(s)
+	upgrade_fx(s.global_position, 2.0)
 	return ""
 
 
@@ -4796,19 +10822,10 @@ func refresh_store(s: Node) -> void:
 	var kinds: Array = s.inv.ids()
 	match s.id:
 		"storage":
-			if s.level >= 2:   # niedriger Bretterzaun hinten und an den Seiten
-				for i in 4:
-					parts.append(_part_box(Vector3(0.5, 0.5, 0.06), wood.darkened(0.1 * (i % 2)), Vector3(-0.75 + i * 0.5, 0.4, -0.95)))
-				for sx in [-0.95, 0.95]:
-					for i in 4:
-						parts.append(_part_box(Vector3(0.06, 0.5, 0.5), wood.darkened(0.1 * (i % 2)), Vector3(sx, 0.4, -0.75 + i * 0.5)))
-			if s.level >= 3:   # Pfosten und Dach
-				for px in [-0.95, 0.95]:
-					for pz in [-0.95, 0.95]:
-						parts.append(_part_box(Vector3(0.12, 2.3, 0.12), wood.darkened(0.3), Vector3(px, 1.15, pz)))
-				var roof := _part_box(Vector3(2.3, 0.08, 2.3), Color(0.55, 0.25, 0.15), Vector3(0, 2.3, 0))
-				roof.rotation.x = -0.12
-				parts.append(roof)
+			# Lagertruhe je Ausbaustufe (Modelle Stufe1–3_Lagertruhe)
+			var lm := Node3D.new()
+			_model_parts(lm, "res://assets/models/storage%d.glb" % clampi(s.level, 1, 3))
+			parts.append(lm)
 			# Stapel: je voller, desto mehr und höher
 			var spots := [Vector2(-0.55, -0.55), Vector2(0, -0.55), Vector2(0.55, -0.55), Vector2(-0.55, 0), Vector2(0, 0), Vector2(0.55, 0), Vector2(-0.55, 0.55), Vector2(0, 0.55), Vector2(0.55, 0.55)]
 			var piles := ceili(f * spots.size()) if f > 0.0 else 0
@@ -4818,15 +10835,30 @@ func refresh_store(s: Node) -> void:
 				for k in layers:
 					parts.append_array(_pile(kind, Vector3(spots[i].x, 0.15 + k * 0.32, spots[i].y)))
 		"ammo_depot":
-			for px in [-0.9, 0.9]:   # Gestell
-				parts.append(_part_box(Vector3(0.1, 1.3, 1.9), wood.darkened(0.3), Vector3(px, 0.65, 0)))
-			for y in [0.45, 0.95]:
-				parts.append(_part_box(Vector3(1.8, 0.06, 1.8), wood, Vector3(0, y, 0)))
-			var n := ceili(f * 12.0) if f > 0.0 else 0
+			# wie das Werkstofflager (Truhe Stufe 1), mit eigenem Schliff: Munitionskiste, Kugelpyramiden
+			var lm := Node3D.new()
+			_model_parts(lm, "res://assets/models/storage1.glb")
+			parts.append(lm)
+			var spots := [Vector2(-0.55, -0.55), Vector2(0, -0.55), Vector2(0.55, -0.55), Vector2(-0.55, 0), Vector2(0, 0), Vector2(0.55, 0), Vector2(-0.55, 0.55), Vector2(0, 0.55), Vector2(0.55, 0.55)]
+			var piles := ceili(f * spots.size()) if f > 0.0 else 0
+			var layers := 1 + int(f > 0.4) + int(f > 0.75)
+			for i in piles:
+				for k in layers:   # Füllstand als Kanonenkugeln (statt der eckigen Pfeil-/Warenhaufen)
+					parts.append_array(_pile("stone_ball", Vector3(spots[i].x, 0.15 + k * 0.28, spots[i].y), 1.35))
+			parts.append_array(_depot_details())
+		"food_storage" when ResourceLoader.exists("res://assets/models/food_storage1.glb"):
+			# Lebensmittellager je Ausbaustufe (Modelle Stufe_1–3_Lebensmittellager, 2 x 2): Bretterboden,
+			# Regalgestell, überdachter Stand. Säcke und Körbe stehen vorn auf dem Boden, je voller, desto mehr.
+			var fm := Node3D.new()
+			_model_parts(fm, "res://assets/models/food_storage%d.glb" % clampi(s.level, 1, 3))
+			fm.scale = Vector3.ONE * FOOD_STORE_SCALE
+			parts.append(fm)
+			var spots := [Vector2(-0.5, 0.55), Vector2(0.0, 0.6), Vector2(0.5, 0.55), Vector2(-0.6, 0.0), Vector2(0.6, 0.0), Vector2(-0.25, 0.1), Vector2(0.25, 0.1), Vector2(0.0, -0.4)]
+			var fy := (0.16 if s.level == 1 else 0.12) * FOOD_STORE_SCALE
+			var n := ceili(f * spots.size()) if f > 0.0 else 0
 			for i in n:
 				var kind: String = kinds[i % kinds.size()]
-				var p := Vector3(-0.6 + (i % 3) * 0.6, 0.12 + (i / 6) * 0.5, -0.45 + ((i / 3) % 2) * 0.9)
-				parts.append_array(_pile(kind, p))
+				parts.append_array(_pile(kind, Vector3(spots[i].x * FOOD_STORE_SCALE, fy, spots[i].y * FOOD_STORE_SCALE), 0.75 * FOOD_STORE_SCALE))
 		"food_storage":
 			var n := ceili(f * 8.0) if f > 0.0 else 0
 			for i in n:
@@ -4839,12 +10871,49 @@ func refresh_store(s: Node) -> void:
 			var n := ceili(f * 4.0) if f > 0.0 else 0
 			for i in n:
 				var kind: String = kinds[i % kinds.size()]
-				parts.append_array(_pile(kind, Vector3(-0.15 + (i % 2) * 0.3, 0.3, -0.12 + (i / 2) * 0.24), 0.6))
+				parts.append_array(_pile(kind, Vector3(-0.15 + (i % 2) * 0.3, 0.12, -0.1 + (i / 2) * 0.2), 0.6))
 	for p in parts:
 		p.set_meta("dyn", true)
 		s.add_child(p)
 	if s.has_method("_shade"):
 		s._shade()
+
+
+## Eigener Schliff des Munitionslagers aus vorhandenen Teilen: Munitionskiste, Pfeilbündel und Kugelpyramide.
+func _depot_details() -> Array:
+	var out: Array = []
+	var bx := Node3D.new()
+	if ResourceLoader.exists("res://assets/models/ammo_box.glb"):
+		_model_parts(bx, "res://assets/models/ammo_box.glb")
+	bx.position = Vector3(0.62, 0.0, 1.22)
+	bx.rotation.y = 0.25
+	bx.scale = Vector3.ONE * 0.8
+	out.append(bx)
+	# Kugelpyramiden aus deinem Kanonenkugel-Modell: rechts an der Seite und vorn links (3 + 2 + 1)
+	for base in [Vector3(1.2, 0.0, -0.5), Vector3(-0.95, 0.0, 1.1)]:
+		for row in 3:
+			for i in 3 - row:
+				out.append(_ball(base + Vector3(0, 0.1 + row * 0.16, (i + row * 0.5) * 0.2), 0.1))
+	return out
+
+
+## Eine Kanonenkugel (Modell, sonst graue Kugel) mit Halbmesser r.
+func _ball(at: Vector3, r: float) -> Node3D:
+	if ResourceLoader.exists("res://assets/models/cannonball.glb"):
+		var m: Node3D = load("res://assets/models/cannonball.glb").instantiate()
+		m.scale = Vector3.ONE * r * 2.0 / 1.9
+		m.position = at
+		return m
+	var b := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = r
+	sm.height = r * 2.0
+	sm.radial_segments = 8
+	sm.rings = 4
+	b.mesh = sm
+	b.position = at
+	_part_mat(b, Color(0.45, 0.45, 0.47))
+	return b
 
 
 ## Ein Häufchen Ware: Holzscheite, Steine, Pfeilbündel, Kugeln, Säcke oder Kisten.
@@ -4856,8 +10925,8 @@ func _pile(kind: String, p: Vector3, sc := 1.0) -> Array:
 				var lg := _part_cyl(0.07 * sc, 0.07 * sc, 0.45 * sc, Color(0.45, 0.3, 0.15), p + Vector3(-0.15 + i * 0.15, 0.07, 0) * sc)
 				lg.rotation.x = PI / 2
 				out.append(lg)
-		"stone", "pebble", "iron", "copper_ore", "dirt":
-			var col: Color = {"iron": Color(0.7, 0.5, 0.4), "copper_ore": Color(0.8, 0.5, 0.28), "dirt": Color(0.4, 0.28, 0.16)}.get(kind, Color(0.5, 0.5, 0.52))
+		"stone", "pebble", "iron", "iron_ore", "copper_ore", "dirt", "silver_ore":
+			var col: Color = {"iron": Color(0.7, 0.5, 0.4), "iron_ore": Color(0.7, 0.5, 0.4), "copper_ore": Color(0.8, 0.5, 0.28), "silver_ore": Color(0.85, 0.88, 0.93), "dirt": Color(0.4, 0.28, 0.16)}.get(kind, Color(0.5, 0.5, 0.52))
 			out.append(_part_box(Vector3(0.3, 0.22, 0.3) * sc, col, p + Vector3(0, 0.11, 0) * sc))
 			out.append(_part_box(Vector3(0.18, 0.15, 0.18) * sc, col.lightened(0.08), p + Vector3(0.05, 0.28, 0.02) * sc))
 		"arrow":
@@ -4868,21 +10937,18 @@ func _pile(kind: String, p: Vector3, sc := 1.0) -> Array:
 			out.append(_part_box(Vector3(0.22, 0.06, 0.1) * sc, Color(0.35, 0.22, 0.1), p + Vector3(0, 0.12, 0.02) * sc))
 		"stone_ball":
 			for i in 3:
-				var b := MeshInstance3D.new()
-				var sm := SphereMesh.new()
-				sm.radius = 0.1 * sc
-				sm.height = 0.2 * sc
-				sm.radial_segments = 8
-				sm.rings = 4
-				b.mesh = sm
-				b.position = p + Vector3(-0.1 + i * 0.1, 0.1, 0) * sc
-				_part_mat(b, Color(0.45, 0.45, 0.47))
-				out.append(b)
+				out.append(_ball(p + Vector3(-0.1 + i * 0.1, 0.1, 0) * sc, 0.1 * sc))
 		"fish", "cooked_fish":
 			var fc := Color(0.55, 0.6, 0.68) if kind == "fish" else Color(0.72, 0.45, 0.2)
 			for i in 2:
 				out.append(_part_box(Vector3(0.36, 0.08, 0.12) * sc, fc, p + Vector3(0, 0.05 + i * 0.08, -0.06 + i * 0.1) * sc))
 				out.append(_part_box(Vector3(0.06, 0.1, 0.12) * sc, fc.darkened(0.2), p + Vector3(-0.2, 0.05 + i * 0.08, -0.06 + i * 0.1) * sc))
+		"plank":
+			for i in 4:
+				out.append(_part_box(Vector3(0.5, 0.05, 0.14) * sc, Color(0.72, 0.55, 0.33).darkened(0.06 * (i % 2)), p + Vector3(0, 0.03 + i * 0.055, (i % 2) * 0.03) * sc))
+		"stone_brick":
+			for i in 3:
+				out.append(_part_box(Vector3(0.2, 0.13, 0.14) * sc, Color(0.62, 0.6, 0.57), p + Vector3(-0.11 + (i % 2) * 0.22, 0.065 + (i / 2) * 0.13, 0) * sc))
 		"wheat", "potato", "carrot", "seed_wheat", "seed_potato", "seed_carrot", "bread", "baked_potato":
 			out.append(_part_box(Vector3(0.3, 0.3, 0.26) * sc, Color(0.75, 0.65, 0.45), p + Vector3(0, 0.15, 0) * sc))
 			out.append(_part_box(Vector3(0.1, 0.06, 0.1) * sc, Color(0.55, 0.42, 0.25), p + Vector3(0, 0.33, 0) * sc))
@@ -4895,11 +10961,28 @@ func make_visual(id: String, ghost := false) -> Node3D:
 	var root := Node3D.new()
 	var col: Color = Game.BLUEPRINTS[id].color
 	match id:
+		"path":   # Platzhalter: vier unregelmäßige Pflastersteine, flach im Boden
+			for i in 4:
+				var sx := -0.24 + (i % 2) * 0.48
+				var sz := -0.24 + (i / 2) * 0.48
+				var shade := col.darkened(0.05 * ((i * 7) % 3)).lightened(0.04 * (i % 2))
+				var st := _part_box(Vector3(0.44 - 0.03 * (i % 2), 0.08, 0.44 - 0.02 * ((i + 1) % 2)), shade, Vector3(sx, 0.03, sz))
+				st.rotation.y = 0.05 * (i - 1.5)
+				root.add_child(st)
+			root.add_child(_part_box(Vector3(0.98, 0.03, 0.98), col.darkened(0.45), Vector3(0, 0.0, 0)))   # Fugen
+		"bridge":   # Vorschau; die gebaute Brücke bekommt ihre Länge in place_structure
+			root.add_child(bridge_visual(5.0))
+		"fence":   # Platzhalter (Vorschau): Pfosten mit zwei Querlatten
+			for p in _fence_parts(Vector2i.ZERO, [Vector2i(1, 0), Vector2i(-1, 0)]):
+				root.add_child(p)
 		"wood_block", "dirt_block":
 			root.add_child(block_cube(id, false))
 		"stone_block":
-			root.add_child(_part_box(Vector3(1, 1, 1), col, Vector3(0, 0.5, 0)))
+			root.add_child(block_cube(id, false))
 		"palisade":
+			if not ghost:
+				_model_parts(root, "res://assets/models/palisade.glb")
+				return root
 			for i in 3:
 				var x := -0.33 + i * 0.33
 				root.add_child(_part_cyl(0.16, 0.16, 1.75, col, Vector3(x, 0.875, 0)))
@@ -4907,20 +10990,14 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			root.add_child(_part_box(Vector3(1.0, 0.12, 0.12), col.darkened(0.3), Vector3(0, 1.2, 0.17)))
 			root.add_child(_part_box(Vector3(1.0, 0.12, 0.12), col.darkened(0.3), Vector3(0, 0.5, 0.17)))
 		"stone_wall":
-			# zwei Steinlagen mit versetzten Fugen, oben Zinnen
-			for y in 4:
-				var off := 0.25 if y % 2 == 0 else 0.0
-				for i in 4:
-					var x := -1.0 + off + i * 0.5
-					var x0 := maxf(x, -0.5)
-					var x1 := minf(x + 0.5, 0.5)
-					if x1 - x0 < 0.05:
-						continue
-					var shade := col.darkened(0.06 * ((i + y) % 3))
-					root.add_child(_part_box(Vector3(x1 - x0 - 0.03, 0.4, 1.0), shade, Vector3((x0 + x1) / 2, 0.2 + y * 0.42, 0)))
-			root.add_child(_part_box(Vector3(1.0, 1.7, 0.94), col.darkened(0.35), Vector3(0, 0.85, 0)))   # Mörtel dahinter
-			for i in 2:
-				root.add_child(_part_box(Vector3(0.36, 0.3, 1.0), col.lightened(0.05), Vector3(-0.27 + i * 0.54, 1.85, 0)))
+			# Steinmauer (Modell): 1 x 1 Feld, 2,3 m hoch (passt zur Leiter), oben flach
+			_model_parts(root, "res://assets/models/stone_wall.glb")
+			for mi in root.find_children("*", "MeshInstance3D", true, false):
+				mi.mesh = _flush_wall_mesh(mi.mesh)
+			_stretch_wall(root)
+		"gate" when ResourceLoader.exists("res://assets/models/gate_door.glb"):
+			# Holztor (Modell Tür.glb): Rahmen fest, Türblatt "Door" schwingt für Freunde auf (Angel links)
+			_model_parts(root, "res://assets/models/gate_door.glb")
 		"gate":
 			# zwei Pfosten, dazwischen ein Torflügel, der sich für Freunde öffnet
 			for sx in [-1, 1]:
@@ -4936,32 +11013,21 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			door.add_child(_part_box(Vector3(0.08, 0.08, 0.16), Color(0.22, 0.22, 0.24), Vector3(0.62, 0.95, 0)))   # Griff
 			root.add_child(door)
 		"storage":
-			# Stufe 1: flache 2x2-Holzfläche (Ausbau und Ware setzt refresh_store)
-			for i in 6:
-				root.add_child(_part_box(Vector3(1.95, 0.06, 0.28), col.darkened(0.06 * (i % 2)), Vector3(0, 0.12, -0.83 + i * 0.333)))
-			for pz in [-0.8, 0.0, 0.8]:
-				root.add_child(_part_box(Vector3(1.95, 0.1, 0.14), col.darkened(0.35), Vector3(0, 0.05, pz)))
-		"ammo_depot":
-			# Bodenplatte des großen Munitionslagers (Gestell und Ware setzt refresh_store)
-			root.add_child(_part_box(Vector3(1.95, 0.1, 1.95), col.darkened(0.2), Vector3(0, 0.05, 0)))
+			# Lagertruhe (Modell je Ausbaustufe setzt refresh_store); Vorschau: Stufe 1
 			if ghost:
-				for px in [-0.9, 0.9]:
-					root.add_child(_part_box(Vector3(0.1, 1.3, 1.9), col.darkened(0.3), Vector3(px, 0.65, 0)))
+				_model_parts(root, "res://assets/models/storage1.glb")
+		"ammo_depot":
+			# wie das Werkstofflager (Truhe und Details setzt refresh_store); Vorschau: Truhe mit Details
+			if ghost:
+				_model_parts(root, "res://assets/models/storage1.glb")
+				for d in _depot_details():
+					root.add_child(d)
 		"well":
-			# runder Brunnen: Steinring, Wasser, zwei Pfosten mit Dach und Eimer
-			for i in 8:
-				var a := i * TAU / 8.0
-				var b := _part_box(Vector3(0.36, 0.7, 0.16), col.darkened(0.05 * (i % 2)), Vector3(cos(a) * 0.4, 0.35, sin(a) * 0.4))
-				b.rotation.y = -a + PI / 2
-				root.add_child(b)
-			var wtr := _part_cyl(0.36, 0.36, 0.04, Color(0.2, 0.45, 0.75), Vector3(0, 0.55, 0))
-			root.add_child(wtr)
-			for sx in [-0.45, 0.45]:
-				root.add_child(_part_box(Vector3(0.08, 1.5, 0.08), Color(0.42, 0.28, 0.14), Vector3(sx, 0.95, 0)))
-			root.add_child(_part_box(Vector3(1.05, 0.06, 0.06), Color(0.42, 0.28, 0.14), Vector3(0, 1.45, 0)))
-			var rf2 := _part_box(Vector3(1.2, 0.05, 0.9), Color(0.55, 0.25, 0.15), Vector3(0, 1.72, 0))
-			root.add_child(rf2)
-			root.add_child(_part_box(Vector3(0.16, 0.18, 0.16), Color(0.45, 0.3, 0.15), Vector3(0, 1.05, 0)))
+			# Brunnen (Modell des Spielers, Brunnen.glb verkleinert; altes well.glb bleibt als Ersatz)
+			if ResourceLoader.exists("res://assets/models/well_model.glb"):
+				_fit_model(root, "res://assets/models/well_model.glb", Vector3(1.45, 2.0, 1.45))
+			else:
+				_model_parts(root, "res://assets/models/well.glb")
 		"water_barrel":
 			root.add_child(_part_cyl(0.3, 0.3, 0.85, col, Vector3(0, 0.425, 0)))
 			for y in [0.15, 0.7]:
@@ -4969,6 +11035,39 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			var surf := _part_cyl(0.27, 0.27, 0.02, Color(0.2, 0.45, 0.75), Vector3(0, 0.84, 0))
 			surf.name = "Water"
 			root.add_child(surf)
+		"forge":
+			# Schmiede: gemauerte Esse (Steinmauer-Modell) mit Glut, Kamin hinten, vorn ein Amboss
+			var hearth := Node3D.new()
+			hearth.scale = Vector3(1.0, 0.45, 1.0)
+			_model_parts(hearth, "res://assets/models/stone_wall.glb")
+			root.add_child(hearth)
+			var chimney := Node3D.new()
+			chimney.scale = Vector3(0.42, 0.9, 0.42)
+			chimney.position = Vector3(0, 0.9, -0.29)
+			_model_parts(chimney, "res://assets/models/stone_wall.glb")
+			root.add_child(chimney)
+			if not ghost:
+				var coals := _mesh_box(Vector3(0.6, 0.06, 0.45), _glow_mat(Color(1, 0.4, 0.08)), Vector3(0, 0.93, 0.12))
+				coals.name = "Coals"
+				root.add_child(coals)
+				var glow := OmniLight3D.new()
+				glow.light_color = Color(1, 0.5, 0.2)
+				glow.light_energy = 0.9
+				glow.omni_range = 3.5
+				glow.position = Vector3(0, 1.3, 0.3)
+				root.add_child(glow)
+			# Amboss steht jetzt als eigene Werkstatt daneben (id "anvil"), hier ausgeblendet:
+			# var iron := Color(0.2, 0.2, 0.22)
+			# root.add_child(_part_box(Vector3(0.22, 0.3, 0.22), Color(0.36, 0.25, 0.13), Vector3(0.28, 0.15, 0.78)))   # Holzklotz
+			# root.add_child(_part_box(Vector3(0.18, 0.12, 0.16), iron, Vector3(0.28, 0.36, 0.78)))
+			# root.add_child(_part_box(Vector3(0.42, 0.1, 0.2), iron.lightened(0.1), Vector3(0.28, 0.47, 0.78)))   # Amboss-Bahn
+			# root.add_child(_part_box(Vector3(0.14, 0.06, 0.1), iron.lightened(0.1), Vector3(0.53, 0.47, 0.78)))   # Horn
+		"anvil" when ResourceLoader.exists(ANVIL_MODEL):
+			_fit_model(root, ANVIL_MODEL, Vector3(1.0, 0.95, 1.0))
+		"anvil":   # Ersatz: Holzklotz mit Amboss
+			var iron := Color(0.2, 0.2, 0.22)
+			root.add_child(_part_box(Vector3(0.5, 0.5, 0.5), Color(0.36, 0.25, 0.13), Vector3(0, 0.25, 0)))
+			root.add_child(_part_box(Vector3(0.7, 0.2, 0.3), iron, Vector3(0, 0.6, 0)))
 		"watchtower":
 			# Holzturm (Modell) mit Leiter vorn (+Z), Plattform auf 3 m; Glocke an einem Galgen in der hinteren Ecke
 			_model_parts(root, "res://assets/models/watchtower.glb")
@@ -4977,6 +11076,13 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			var bell := _part_cyl(0.07, 0.17, 0.24, Color(0.6, 0.43, 0.17), Vector3(-0.1, 4.44, -0.5))
 			bell.name = "Bell"
 			root.add_child(bell)
+		"food_storage" when ResourceLoader.exists("res://assets/models/food_storage1.glb"):
+			# Lebensmittellager (Modell je Ausbaustufe setzt refresh_store); Vorschau: Stufe 1
+			if ghost:
+				var gm := Node3D.new()
+				_model_parts(gm, "res://assets/models/food_storage1.glb")
+				gm.scale = Vector3.ONE * FOOD_STORE_SCALE
+				root.add_child(gm)
 		"food_storage":
 			# Vorratsregal: Rückwand, zwei Böden, Pfosten, kleines Dach (Ware setzt refresh_store)
 			root.add_child(_part_box(Vector3(0.96, 1.5, 0.06), col.darkened(0.2), Vector3(0, 0.75, -0.27)))
@@ -5002,6 +11108,9 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			for sx in [-0.27, 0.27]:
 				root.add_child(_part_box(Vector3(0.04, 0.14, 0.04), Color(0.25, 0.25, 0.27), Vector3(sx, 0.55, 0)))
 			root.add_child(_part_box(Vector3(0.58, 0.035, 0.035), Color(0.25, 0.25, 0.27), Vector3(0, 0.63, 0)))
+		"ammo_box" when ResourceLoader.exists("res://assets/models/ammo_box.glb"):
+			# offene Kiste (Modell Kleine_Munitionskiste.glb, 0,75 m lang)
+			_model_parts(root, "res://assets/models/ammo_box.glb")
 		"ammo_box":
 			# offene Kiste
 			root.add_child(_part_box(Vector3(0.7, 0.06, 0.6), col.darkened(0.2), Vector3(0, 0.03, 0)))
@@ -5046,84 +11155,102 @@ func make_visual(id: String, ghost := false) -> Node3D:
 				pb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # kleine Steinchen: kein Schatten,
 				pb.visibility_range_end = 22.0                                   # und nur aus der Nähe sichtbar
 				root.add_child(pb)
+		"farmhouse" when ResourceLoader.exists(FARM_MODEL):   # eigenes Modell, sobald es da ist
+			_fit_model(root, FARM_MODEL, Vector3(RECT.farmhouse.x, PROD_H.farmhouse, RECT.farmhouse.y))
+		"farmhouse":   # Platzhalter: Holzhütte auf die Grundfläche gezogen, davor Heuballen
+			_fit_model(root, "res://assets/models/hut.glb", Vector3(RECT.farmhouse.x - 1.4, PROD_H.farmhouse, RECT.farmhouse.y - 0.6))
+			for k in 2:
+				root.add_child(_part_cyl(0.42, 0.42, 0.7, Color(0.85, 0.72, 0.35), Vector3(2.0 * (1 if k == 0 else -1) * 0.95, 0.35, 1.5)))
+		"sawmill" when ResourceLoader.exists(PROD_MODELS.sawmill):
+			_fit_model(root, PROD_MODELS.sawmill, Vector3(RECT.sawmill.x, PROD_H.sawmill, RECT.sawmill.y))
+		"arrow_workshop" when ResourceLoader.exists(_arrow_shop_model()):
+			_fit_model(root, _arrow_shop_model(), Vector3(RECT.arrow_workshop.x, PROD_H.arrow_workshop, RECT.arrow_workshop.y))
+		"arrow_workshop":   # Ersatz: Sägewerk-Form, falls das Modell fehlt
+			_sawmill_parts(root, col)
+		"stonemason" when ResourceLoader.exists(PROD_MODELS.stonemason):
+			_fit_model(root, PROD_MODELS.stonemason, Vector3(RECT.stonemason.x, PROD_H.stonemason, RECT.stonemason.y))
+		"sawmill":   # Ersatz, falls das Modell fehlt
+			_sawmill_parts(root, col)
+		"charcoal_kiln" when ResourceLoader.exists(PROD_MODELS.charcoal_kiln):
+			_fit_model(root, PROD_MODELS.charcoal_kiln, Vector3(RECT.charcoal_kiln.x, PROD_H.charcoal_kiln, RECT.charcoal_kiln.y), Vector2(1.87, 1.87))
+			if not ghost:   # Rauch steigt aus dem Rauchloch oben am Meiler (höchster Punkt des Modells)
+				_kiln_smoke(root, (root.get_child(-1) as Node3D).transform * KILN_TOP)
+		"foundry" when ResourceLoader.exists(PROD_MODELS.foundry):
+			_fit_model(root, PROD_MODELS.foundry, Vector3(RECT.foundry.x, PROD_H.foundry, RECT.foundry.y), Vector2(1.88, 1.88))
+		"charcoal_kiln":   # Ersatz, falls das Modell fehlt
+			_kiln_parts(root, col)
+		"foundry":
+			_foundry_parts(root, col)
+		"stonemason":   # Ersatzform (für 3x3 gebaut) auf die Grundfläche strecken
+			var hold := Node3D.new()
+			hold.scale = Vector3.ONE * (RECT.stonemason.x / 3.0)
+			root.add_child(hold)
+			_stonemason_parts(hold, col)
 		"workbench":
 			_model_parts(root, "res://assets/models/workbench.glb")
+		"magic_table":
+			_magic_table_parts(root, ghost)
+		"altar":
+			_magic_table_parts(root, ghost)   # Opferaltar mit der Grafik des (entfernten) Magietischs: Kristall mit Leuchten
+		"altar_old":
+			# Opferaltar: gestufter Steinsockel, Opferplatte mit Rinne, schwebender violetter Kristall
+			var dark := col.darkened(0.25)
+			root.add_child(_part_box(Vector3(0.96, 0.2, 0.96), dark, Vector3(0, 0.1, 0)))
+			root.add_child(_part_box(Vector3(0.74, 0.55, 0.74), col, Vector3(0, 0.47, 0)))
+			root.add_child(_part_box(Vector3(0.92, 0.12, 0.92), col.lightened(0.1), Vector3(0, 0.8, 0)))
+			root.add_child(_part_box(Vector3(0.6, 0.03, 0.6), Color(0.3, 0.08, 0.1), Vector3(0, 0.875, 0)))
+			for k in 4:   # Kerzen an den Ecken
+				var cp := Vector3(0.38 * (1 if k % 2 == 0 else -1), 0.0, 0.38 * (1 if k < 2 else -1))
+				root.add_child(_part_cyl(0.035, 0.035, 0.14, Color(0.93, 0.9, 0.8), cp + Vector3(0, 0.93, 0)))
+				if not ghost:
+					root.add_child(_mesh_box(Vector3(0.025, 0.045, 0.025), _glow_mat(Color(1, 0.72, 0.3)), cp + Vector3(0, 1.03, 0)))
+			var gem := _mesh_box(Vector3(0.16, 0.26, 0.16), _glow_mat(Color(0.65, 0.3, 1.0)), Vector3(0, 1.25, 0))
+			gem.rotation = Vector3(0.6, 0.8, 0.0)
+			gem.name = "AltarGem"
+			root.add_child(gem)
+			if not ghost:
+				var al := OmniLight3D.new()
+				al.light_color = Color(0.7, 0.4, 1.0)
+				al.omni_range = 4.0
+				al.light_energy = 1.2
+				al.position = Vector3(0, 1.25, 0)
+				root.add_child(al)
+		"research_table":
+			# Werkbank als Pult: aufgeschlagenes Buch, Schriftrollen, Kerze und Globus
+			_model_parts(root, "res://assets/models/workbench.glb")
+			var top := 0.91
+			root.add_child(_part_box(Vector3(0.36, 0.04, 0.26), Color(0.92, 0.88, 0.76), Vector3(-0.12, top + 0.02, 0.05)))
+			root.add_child(_part_box(Vector3(0.38, 0.03, 0.28), Color(0.45, 0.12, 0.1), Vector3(-0.12, top, 0.05)))
+			root.add_child(_part_box(Vector3(0.28, 0.06, 0.06), Color(0.85, 0.8, 0.62), Vector3(0.22, top + 0.03, -0.12)))
+			root.add_child(_part_cyl(0.03, 0.03, 0.12, Color(0.95, 0.93, 0.85), Vector3(0.3, top + 0.06, 0.15)))
+			if not ghost:
+				var fl := _mesh_box(Vector3(0.03, 0.05, 0.03), _glow_mat(Color(1, 0.75, 0.3)), Vector3(0.3, top + 0.15, 0.15))
+				root.add_child(fl)
+			var globe := _part_cyl(0.11, 0.11, 0.2, Color(0.25, 0.45, 0.6), Vector3(0.05, top + 0.12, -0.18))
+			root.add_child(globe)
 		"ballista":
-			# Dreibein-Sockel und drehbarer Kopf mit großer Armbrust
-			root.add_child(_part_box(Vector3(0.9, 0.15, 0.9), col.darkened(0.3), Vector3(0, 0.075, 0)))
-			root.add_child(_part_cyl(0.1, 0.14, 0.9, col, Vector3(0, 0.55, 0)))
-			var head := Node3D.new()
-			head.name = "Head"
-			head.position = Vector3(0, 1.05, 0)
-			head.add_child(_part_box(Vector3(0.16, 0.14, 1.3), col, Vector3(0, 0, 0)))            # Schaft
-			for sx in [-1, 1]:
-				var arm := _part_box(Vector3(0.75, 0.07, 0.09), Color(0.35, 0.25, 0.12), Vector3(sx * 0.36, 0.02, -0.52))
-				arm.rotation.y = sx * 0.35
-				head.add_child(arm)
-			head.add_child(_part_box(Vector3(1.25, 0.02, 0.02), Color(0.9, 0.88, 0.8), Vector3(0, 0.03, -0.3)))   # Sehne
-			var bbolt := _part_box(Vector3(0.05, 0.05, 0.9), Color(0.55, 0.55, 0.58), Vector3(0, 0.1, -0.2))   # Bolzen
-			bbolt.name = "Bolt"
-			head.add_child(bbolt)
-			head.add_child(_part_box(Vector3(0.2, 0.2, 0.2), Color(0.5, 0.5, 0.52), Vector3(0, -0.05, 0.4)))      # Kurbel
-			root.add_child(head)
+			# Armbrust (Modell der Armbruststation) auf ihrem Fuß, steht auf dem Boden
+			_crossbow_parts(root, Vector3.ZERO)
 		"archer_tower":
-			# niedriger Holzturm: Schütze steht knapp über den Palisaden und schießt mit dem Bogen
-			for px in [-0.42, 0.42]:
-				for pz in [-0.42, 0.42]:
-					root.add_child(_part_box(Vector3(0.14, 2.2, 0.14), col.darkened(0.25), Vector3(px, 1.1, pz)))
-			for side in [0, 1]:
-				var brace := _part_box(Vector3(1.0, 0.08, 0.08), col.darkened(0.4), Vector3(0, 1.1, -0.42 if side == 0 else 0.42))
-				brace.rotation.z = 0.6 if side == 0 else -0.6
-				root.add_child(brace)
-			root.add_child(_part_box(Vector3(1.4, 0.12, 1.4), col, Vector3(0, 2.22, 0)))
-			for i in 4:
-				if i == 2:
-					continue   # hinten offen
-				for k in 4:   # Brüstung aus Brettern
-					var plank := _part_box(Vector3(0.3, 0.55, 0.06), col.darkened(0.08 * (k % 2)), Vector3(-0.51 + k * 0.34, 2.55, -0.67))
-					plank.position = plank.position.rotated(Vector3.UP, i * PI / 2)
-					plank.rotation.y = i * PI / 2
-					root.add_child(plank)
+			# dein Wachturm-Modell, niedriger (Plattform auf 2,28 m): Schütze steht knapp über den Palisaden
+			_low_tower(root)
 			var ahead := Node3D.new()
 			ahead.name = "Head"
 			ahead.position = Vector3(0, 3.6, 0)
 			root.add_child(ahead)
 		"rampart":
-			# dicke Wehrmauer: Steinlagen mit versetzten Fugen; Zinnen setzt _rebuild_rampart
-			for y in 4:
-				var off := 0.25 if y % 2 == 0 else 0.0
-				for i in 4:
-					var x := -1.0 + off + i * 0.5
-					var x0 := maxf(x, -0.5)
-					var x1 := minf(x + 0.5, 0.5)
-					if x1 - x0 < 0.05:
-						continue
-					var shade := col.darkened(0.06 * ((i + y) % 3))
-					root.add_child(_part_box(Vector3(x1 - x0 - 0.03, 0.47, 1.0), shade, Vector3((x0 + x1) / 2, 0.25 + y * 0.5, 0)))
-					root.add_child(_part_box(Vector3(1.0, 0.47, x1 - x0 - 0.03), shade.darkened(0.04), Vector3(0, 0.25 + y * 0.5, (x0 + x1) / 2)))
-			root.add_child(_part_box(Vector3(0.97, 2.0, 0.97), col.darkened(0.35), Vector3(0, 1.0, 0)))   # Mörtel
-			root.add_child(_part_box(Vector3(1.0, 0.06, 1.0), col.lightened(0.08), Vector3(0, 1.98, 0)))   # Wehrgang
+			# dicke Wehrmauer: Mauerblock (Modell der Steinmauer), Zinnen setzt _rebuild_rampart
+			_model_parts(root, "res://assets/models/stone_wall.glb")
+			for mi in root.find_children("*", "MeshInstance3D", true, false):
+				mi.mesh = _flush_wall_mesh(mi.mesh)
+			_stretch_wall(root)
 			if ghost:
 				_rampart_merlons(root, [Vector3i(0, 0, -1), Vector3i(0, 0, 1)], col)
 		"ladder":
 			_ladder_parts(root, 3, col)
 		"crossbow_tower":
-			# vier Pfosten, Plattform mit Geländer, oben eine Armbrust (so hoch wie der Bogenturm)
-			for px in [-0.42, 0.42]:
-				for pz in [-0.42, 0.42]:
-					root.add_child(_part_box(Vector3(0.14, 2.2, 0.14), col.darkened(0.25), Vector3(px, 1.1, pz)))
-			for hy in [1.1]:
-				for side in [0, 1]:
-					var brace := _part_box(Vector3(1.0, 0.08, 0.08), col.darkened(0.4), Vector3(0, hy, -0.42 if side == 0 else 0.42))
-					brace.rotation.z = 0.5 if side == 0 else -0.5
-					root.add_child(brace)
-			root.add_child(_part_box(Vector3(1.5, 0.12, 1.5), col, Vector3(0, 2.22, 0)))
-			for i in 4:
-				var rail := _part_box(Vector3(1.5, 0.5, 0.08), col.darkened(0.2), Vector3(0, 2.51, 0))
-				rail.position += Vector3(0, 0, -0.71).rotated(Vector3.UP, i * PI / 2)
-				rail.rotation.y = i * PI / 2
-				if i != 2:   # hinten offen: dort steht der Schütze
-					root.add_child(rail)
+			# dein Wachturm-Modell, niedriger (Plattform auf 2,28 m), oben die Armbrust
+			_low_tower(root)
 			_crossbow_parts(root, Vector3(0, 2.28, -0.1))   # Armbrust (Modell) auf der Plattform
 		"catapult", "cannon":
 			# Modell mit beweglichen Teilen: Kanone kippt das Rohr ("Head"), Katapult dreht "Head" und schwingt "Head/Arm"
@@ -5158,6 +11285,12 @@ func make_visual(id: String, ghost := false) -> Node3D:
 		"hut":
 			# Holzhütte (Modell, 2x2 Felder, für einen Arbeiter): Tür vorn (+Z)
 			_model_parts(root, "res://assets/models/hut.glb")
+		"house", "big_house":
+			# Platzhalter, bis die eigenen Modelle da sind: Hütte größer gezogen
+			var hs := Node3D.new()
+			hs.scale = Vector3(1.0, 1.3, 1.0) if id == "house" else Vector3(1.5, 1.4, 1.5)
+			root.add_child(hs)
+			_model_parts(hs, "res://assets/models/hut.glb")
 	if ghost:
 		for c in root.find_children("*", "MeshInstance3D", true, false):
 			var m := StandardMaterial3D.new()
@@ -5169,6 +11302,139 @@ func make_visual(id: String, ghost := false) -> Node3D:
 
 
 ## Teile eines Modells (GLB) direkt unter root hängen; eigene Materialkopien, damit Schaden sie abdunkeln kann.
+const WALL_TOP := 2.3   # Steinmauer/Wehrmauer: Krone auf Leiterhöhe (2 Felder + 0,3 m)
+
+
+## Mauermodell (2 m) auf WALL_TOP strecken.
+## Steinmauer-Modell: der gemauerte Teil ist nur 0,93 x 0,97 breit (die Abdeckplatte oben 1 x 1) – nebeneinander
+## blieb ein Spalt. Unterhalb der Platte auf volle Feldbreite weiten (einmal je Netz, gemerkt).
+var _flush_cache := {}
+
+
+func _flush_wall_mesh(src: Mesh) -> Mesh:
+	if _flush_cache.has(src):
+		return _flush_cache[src]
+	var out := ArrayMesh.new()
+	for s in src.get_surface_count():
+		var arr: Array = src.surface_get_arrays(s)
+		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		for i in v.size():
+			if v[i].y < 1.6:   # Platte (1,6 .. 2,0) ist schon 1 breit
+				v[i] = Vector3(v[i].x * 0.505 / 0.464, v[i].y, v[i].z * 0.505 / 0.483)
+		arr[Mesh.ARRAY_VERTEX] = v
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		out.surface_set_material(s, src.surface_get_material(s))
+	_flush_cache[src] = out
+	return out
+
+
+func _stretch_wall(root: Node3D) -> void:
+	for c in root.get_children():
+		if c is Node3D:
+			c.position.y *= WALL_TOP / 2.0
+			c.scale.y *= WALL_TOP / 2.0
+
+
+const CIRCLE_MODEL := "res://assets/models/Steinkreis.glb"
+# Steinmetz.glb ist jetzt die Figur des Steinmetz-Arbeiters: die Werkstatt braucht ein eigenes Modell
+# (bis dahin die eingebaute Ersatzform)
+## Pfeilmanufaktur: vereinfachte Fassung (_lod) bevorzugen, das Original hat 450 000 Dreiecke.
+func _arrow_shop_model() -> String:
+	const LOD := "res://assets/models/Pfeilmanufaktur_lod.glb"
+	return LOD if ResourceLoader.exists(LOD) else "res://assets/models/Pfeilmanufaktur.glb"
+
+
+const FARM_MODEL := "res://assets/models/Bauernhof.glb"   # noch nicht vorhanden: bis dahin der Platzhalter
+const PROD_MODELS := {"sawmill": "res://assets/models/Sägewerk.glb", "stonemason": "res://assets/models/Steinmetzhaus_lod.glb",   # vereinfacht (Original 320 000 Dreiecke)
+	"charcoal_kiln": "res://assets/models/Köhlerei_lod.glb", "foundry": "res://assets/models/Gieserei_lod.glb"}   # ohne Bodenplatte (tools/cut_ground_plates.py)
+const ANVIL_MODEL := "res://assets/models/Amboss_lod.glb"
+const KILN_TOP := Vector3(-0.159, 0.41, -0.102)   # Rauchloch im Köhlerei-Modell (Modellkoordinaten)
+
+
+## Köhlerei: Rauchsäule über dem Meiler. Sie qualmt nur, solange ein Köhler dort steht und arbeitet
+## (geprüft an Beruf, Nähe und Stillstand, darum auch bei Mitspielern ohne eigene Nachricht).
+func _kiln_smoke(root: Node3D, at: Vector3) -> void:
+	var smoke := CPUParticles3D.new()
+	smoke.name = "KilnSmoke"
+	smoke.amount = 18
+	smoke.lifetime = 5.0
+	smoke.position = at
+	smoke.direction = Vector3.UP
+	smoke.spread = 10.0
+	smoke.gravity = Vector3(0.12, 0.3, 0)
+	smoke.initial_velocity_min = 0.35
+	smoke.initial_velocity_max = 0.6
+	smoke.scale_amount_min = 1.0
+	smoke.scale_amount_max = 2.0
+	var sm := QuadMesh.new()
+	sm.size = Vector2(0.9, 0.9)
+	var smat := StandardMaterial3D.new()   # weiche runde Flocken wie beim Lagerfeuer
+	smat.albedo_texture = TorchFlame.soft_dot()
+	smat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	smat.vertex_color_use_as_albedo = true
+	sm.material = smat
+	smoke.mesh = sm
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.25, 1.0])
+	grad.colors = PackedColorArray([Color(0.38, 0.36, 0.35, 0.0), Color(0.36, 0.35, 0.34, 0.4), Color(0.62, 0.62, 0.64, 0.0)])
+	smoke.color_ramp = grad
+	# läuft immer und schon fertig aufgestiegen (sonst schwarze Scheibe am Rauchloch, wie beim Lagerfeuer);
+	# an und aus nur über die Deckkraft, weich überblendet
+	smoke.preprocess = smoke.lifetime
+	smat.albedo_color.a = 0.0
+	smoke.visible = false
+	smoke.set_meta("on", false)
+	root.add_child(smoke)
+	var tick := Timer.new()
+	tick.wait_time = 1.0
+	tick.autostart = true
+	tick.timeout.connect(func():
+		var here := smoke.global_position
+		var on: bool = smoke.get_tree().get_nodes_in_group("workers").any(func(w):
+			return w.job == "coal" and w.hp > 0 and Vector2(w.global_position.x - here.x, w.global_position.z - here.z).length() < 4.0 \
+				and (w._p_speed < 0.4 if w.puppet else w.velocity.length() < 0.2))
+		if on == smoke.get_meta("on"):
+			return
+		smoke.set_meta("on", on)
+		smoke.visible = true
+		var tw := smoke.create_tween()
+		tw.tween_property(smat, "albedo_color:a", 1.0 if on else 0.0, 2.5)
+		if not on:
+			tw.tween_callback(func(): smoke.visible = smoke.get_meta("on")))
+	smoke.add_child(tick)
+
+
+## Modell auf eine Grundfläche einpassen: Breite/Tiefe füllen (Seitenverhältnis bleibt, höchstens 'size.y' hoch),
+## mittig auf den Boden gestellt.
+func _fit_model(root: Node3D, path: String, size: Vector3, keep := Vector2.ZERO) -> void:
+	var holder := Node3D.new()
+	root.add_child(holder)
+	_model_parts(holder, path)
+	var bb := AABB()
+	var first := true
+	for mi in holder.find_children("*", "MeshInstance3D", true, false):
+		var t := Transform3D()
+		var n: Node = mi
+		while n != holder:
+			t = (n as Node3D).transform * t
+			n = n.get_parent()
+		var b: AABB = t * mi.get_aabb()
+		bb = b if first else bb.merge(b)
+		first = false
+	if first:
+		return
+	var k := minf(minf(size.x / bb.size.x, size.z / bb.size.z), size.y / bb.size.y)
+	var c := bb.get_center()
+	if keep != Vector2.ZERO:   # Maße vor dem Wegschneiden der Bodenplatte: gleiche Größe, Mitte im Ursprung
+		k = minf(minf(size.x / keep.x, size.z / keep.y), size.y / bb.size.y)
+		c = Vector3.ZERO
+	holder.scale = Vector3.ONE * k
+	holder.position = Vector3(-c.x * k, -bb.position.y * k, -c.z * k)
+
+
 func _model_parts(root: Node3D, path: String) -> void:
 	var scene: Node3D = load(path).instantiate()
 	var hd := scene.find_child("Head", true, false)
@@ -5191,6 +11457,170 @@ func _model_parts(root: Node3D, path: String) -> void:
 		mi.set_meta("base", Color.WHITE)
 
 
+## Magietisch (assets/models/Magietisch.glb, ein Netz): Kristall wird herausgelöst und schwebt, leuchtet und
+## sprüht Funken; die Kerzen an den Ecken brennen. Die Aufteilung wird einmal berechnet.
+static var _mt := {}
+const MT_SCALE := 0.74   # Modell ist 1,3 breit -> knapp ein Feld
+
+
+func _magic_table_split() -> void:
+	var src: Node3D = load("res://assets/models/Magietisch.glb").instantiate()
+	var mi: MeshInstance3D = src.find_children("*", "MeshInstance3D", true, false)[0]
+	var am := mi.mesh as ArrayMesh
+	var arr := am.surface_get_arrays(0)
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(vs.size()))
+	var body := PackedInt32Array()
+	var crys := PackedInt32Array()
+	for t in range(0, idx.size(), 3):
+		var a := vs[idx[t]]
+		var b := vs[idx[t + 1]]
+		var c := vs[idx[t + 2]]
+		if minf(a.y, minf(b.y, c.y)) > 0.48 and maxf(absf(a.x), maxf(absf(b.x), absf(c.x))) < 0.16 and maxf(absf(a.z), maxf(absf(b.z), absf(c.z))) < 0.16:
+			crys.append_array([idx[t], idx[t + 1], idx[t + 2]])
+		else:
+			body.append_array([idx[t], idx[t + 1], idx[t + 2]])
+	var flames := {}   # Kerzendocht je Ecke: höchster Punkt außen
+	for v in vs:
+		if v.y > 0.3 and v.y < 0.5 and maxf(absf(v.x), absf(v.z)) > 0.35:
+			var q := Vector2i(signi(int(signf(v.x))), signi(int(signf(v.z))))
+			if not flames.has(q) or v.y > flames[q].y:
+				flames[q] = v
+	var mat := am.surface_get_material(0)
+	for part in [["body", body], ["crystal", crys]]:
+		var a2 := arr.duplicate()
+		a2[Mesh.ARRAY_INDEX] = part[1]
+		var m := ArrayMesh.new()
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a2)
+		m.surface_set_material(0, mat)
+		_mt[part[0]] = m
+	_mt.flames = flames.values()
+	_mt.mat = mat
+	src.free()
+
+
+func _magic_table_parts(root: Node3D, ghost: bool) -> void:
+	if _mt.is_empty():
+		_magic_table_split()
+	var lift := 0.951 * MT_SCALE   # Modellmitte liegt in halber Höhe
+	var body := MeshInstance3D.new()
+	body.mesh = _mt.body
+	body.scale = Vector3.ONE * MT_SCALE
+	body.position.y = lift
+	body.material_override = _mt.mat.duplicate() if _mt.mat else StandardMaterial3D.new()
+	body.set_meta("base", Color.WHITE)
+	root.add_child(body)
+	var cen := Vector3(0, 0.72, 0)   # Kristallmitte im Modell
+	var holder := Node3D.new()   # schwebt und dreht sich (scripts/magic_crystal.gd)
+	holder.position = Vector3(0, lift, 0) + cen * MT_SCALE
+	root.add_child(holder)
+	var crys := MeshInstance3D.new()
+	crys.mesh = _mt.crystal
+	crys.scale = Vector3.ONE * MT_SCALE
+	crys.position = -cen * MT_SCALE
+	var cm: StandardMaterial3D = (_mt.mat.duplicate() if _mt.mat is StandardMaterial3D else StandardMaterial3D.new())
+	cm.emission_enabled = true
+	cm.emission = Color(0.75, 0.45, 1.0)
+	cm.emission_energy_multiplier = 1.2
+	crys.material_override = cm
+	crys.set_meta("base", Color.WHITE)
+	holder.add_child(crys)
+	if ghost:
+		return
+	holder.set_script(preload("res://scripts/magic_crystal.gd"))
+	holder.set("mat", cm)
+	# Schein um den Kristall (weiche violette Scheibe, immer zur Kamera)
+	var gt := GradientTexture2D.new()
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(1.0, 0.5)
+	var gr := Gradient.new()
+	gr.set_color(0, Color(1, 1, 1, 1))
+	gr.set_color(1, Color(1, 1, 1, 0))
+	gt.gradient = gr
+	var halo := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(1.1, 1.1)
+	halo.mesh = qm
+	var hm := StandardMaterial3D.new()
+	hm.albedo_texture = gt
+	hm.albedo_color = Color(0.7, 0.45, 1.0, 0.55)
+	hm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	hm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	hm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	hm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	hm.no_depth_test = false
+	halo.material_override = hm
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holder.add_child(halo)
+	holder.set("halo", hm)
+	var light := OmniLight3D.new()
+	light.light_color = Color(0.72, 0.45, 1.0)
+	light.light_energy = 1.3
+	light.omni_range = 4.0
+	holder.add_child(light)
+	holder.set("light", light)
+	# Funken: kleine helle Punkte, die langsam um den Kristall aufsteigen
+	root.add_child(_mt_particles(holder.position, 26, 2.6, Color(0.95, 0.85, 1.0), 0.025, 0.32, 0.0))
+	# Schleier: violette Schwaden, die um den Kristall kreisen und nach oben ziehen
+	root.add_child(_mt_particles(holder.position + Vector3(0, -0.25, 0), 34, 2.2, Color(0.7, 0.4, 1.0, 0.5), 0.07, 0.22, 2.5))
+	for f in _mt.flames:   # Kerzenflammen
+		var fp: Vector3 = f * MT_SCALE + Vector3(0, lift + 0.04, 0)
+		var fl := _mesh_box(Vector3(0.022, 0.05, 0.022), _glow_mat(Color(1, 0.75, 0.35)), fp)
+		fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(fl)
+
+
+func _mt_particles(at: Vector3, n: int, life: float, col: Color, size: float, radius: float, swirl: float) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.position = at
+	p.amount = n
+	p.lifetime = life
+	p.preprocess = life
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING if swirl > 0.0 else CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = radius
+	p.emission_ring_axis = Vector3.UP
+	p.emission_ring_radius = radius
+	p.emission_ring_inner_radius = radius * 0.6
+	p.emission_ring_height = 0.05
+	p.direction = Vector3.UP
+	p.spread = 25.0
+	p.initial_velocity_min = 0.05
+	p.initial_velocity_max = 0.18
+	p.gravity = Vector3(0, 0.12, 0)
+	p.tangential_accel_min = swirl
+	p.tangential_accel_max = swirl * 1.3
+	p.radial_accel_min = -swirl * 0.25
+	p.radial_accel_max = -swirl * 0.15
+	p.scale_amount_min = 0.6
+	p.scale_amount_max = 1.2
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(col, 0.0))
+	ramp.add_point(0.25, col)
+	ramp.set_color(ramp.get_point_count() - 1, Color(col, 0.0))
+	p.color_ramp = ramp
+	var qm := QuadMesh.new()
+	qm.size = Vector2(size, size)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.vertex_color_use_as_albedo = true
+	var gt := GradientTexture2D.new()
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(1.0, 0.5)
+	var gr := Gradient.new()
+	gr.set_color(0, Color.WHITE)
+	gr.set_color(1, Color(1, 1, 1, 0))
+	gt.gradient = gr
+	m.albedo_texture = gt
+	qm.material = m
+	p.mesh = qm
+	return p
+
+
 ## Armbrust aus assets/models/crossbow.glb: Fuß starr, "Head" dreht und kippt beim Zielen;
 ## dazu der Bolzen ("Bolt") in der Führung oben auf dem Schaft.
 func _crossbow_parts(root: Node3D, at: Vector3) -> void:
@@ -5207,7 +11637,140 @@ func _crossbow_parts(root: Node3D, at: Vector3) -> void:
 func tint_ghost(ghost: Node3D, ok: bool) -> void:
 	var c := Color(0.3, 1, 0.4, 0.4) if ok else Color(1, 0.25, 0.2, 0.4)
 	for m in ghost.find_children("*", "MeshInstance3D", true, false):
-		m.material_override.albedo_color = c
+		if m.name != "DoorArrow":   # Türpfeil bleibt gelb
+			m.material_override.albedo_color = c
+
+
+## Sägewerk 4 x 3 Felder, 2 m hoch: offener Schuppen mit Bretterboden und Pultdach, Sägetisch mit
+## Kreissägeblatt und Stamm, Bretterstapel und Holzstämme am Rand.
+## Köhlerei (4x4): rauchender Kohlenmeiler aus Erde, daneben ein Holzstapel und ein Pultdach für den Köhler.
+func _kiln_parts(root: Node3D, col: Color) -> void:
+	var earth := Color(0.3, 0.24, 0.18)
+	root.add_child(_part_box(Vector3(3.8, 0.08, 3.8), col.darkened(0.2), Vector3(0, 0.04, 0)))
+	for i in 5:   # Meiler: gestapelte, nach oben schmaler werdende Erdringe
+		var r := 1.25 - i * 0.24
+		var c := _part_cyl(r - 0.12, r, 0.36, earth.darkened(0.06 * (i % 2)), Vector3(-0.4, 0.26 + i * 0.34, -0.3))
+		c.mesh.radial_segments = 10
+		root.add_child(c)
+	root.add_child(_part_cyl(0.12, 0.16, 0.3, Color(0.12, 0.1, 0.09), Vector3(-0.4, 1.95, -0.3)))   # Rauchloch
+	var wood := Color(0.45, 0.3, 0.15)
+	for row in 3:   # Holzstapel
+		for j in 4 - row:
+			var lg := _part_cyl(0.13, 0.13, 1.3, wood.lightened(0.05 * ((row + j) % 2)), Vector3(1.35, 0.15 + row * 0.24, -1.2 + j * 0.27 + row * 0.13))
+			lg.rotation.z = PI / 2
+			lg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(lg)
+	for p in [Vector3(0.75, 0, 0.9), Vector3(1.75, 0, 0.9), Vector3(0.75, 0, 1.7), Vector3(1.75, 0, 1.7)]:   # Pultdach
+		root.add_child(_part_box(Vector3(0.12, 2.0 if p.z < 1.0 else 1.5, 0.12), wood.darkened(0.2), p + Vector3(0, 1.0 if p.z < 1.0 else 0.75, 0)))
+	var roof := _part_box(Vector3(1.3, 0.08, 1.1), Color(0.5, 0.42, 0.28), Vector3(1.25, 1.78, 1.3))
+	roof.rotation.x = -0.45
+	root.add_child(roof)
+
+
+## Gießerei (5x4): gemauerter Schmelzofen mit hohem Schlot und Glut, offener Gussplatz mit Formen.
+func _foundry_parts(root: Node3D, col: Color) -> void:
+	var brick := Color(0.55, 0.36, 0.28)
+	var stone := col
+	root.add_child(_part_box(Vector3(4.8, 0.12, 3.8), stone.darkened(0.25), Vector3(0, 0.06, 0)))
+	root.add_child(_part_box(Vector3(1.8, 1.8, 1.8), brick, Vector3(-1.3, 1.0, -0.8)))   # Ofen
+	root.add_child(_part_box(Vector3(0.9, 0.7, 0.12), Color(1.0, 0.45, 0.1), Vector3(-1.3, 0.55, 0.12)))   # Glut im Ofenloch
+	root.add_child(_part_cyl(0.42, 0.55, 2.6, brick.darkened(0.15), Vector3(-1.3, 3.2, -0.8)))   # Schlot
+	var glow := OmniLight3D.new()
+	glow.light_color = Color(1, 0.5, 0.2)
+	glow.light_energy = 1.2
+	glow.omni_range = 4.0
+	glow.position = Vector3(-1.3, 0.7, 0.6)
+	root.add_child(glow)
+	for p in [Vector3(0.3, 0, -1.6), Vector3(2.2, 0, -1.6), Vector3(0.3, 0, 1.6), Vector3(2.2, 0, 1.6)]:   # Dach über dem Gussplatz
+		root.add_child(_part_box(Vector3(0.18, 2.6, 0.18), Color(0.42, 0.29, 0.16), p + Vector3(0, 1.3, 0)))
+	root.add_child(_part_box(Vector3(2.4, 0.12, 3.6), Color(0.38, 0.36, 0.36), Vector3(1.25, 2.66, 0)))
+	for i in 3:   # Gussformen mit Barren
+		root.add_child(_part_box(Vector3(0.6, 0.16, 0.35), Color(0.25, 0.24, 0.24), Vector3(1.25, 0.2, -0.9 + i * 0.9)))
+		root.add_child(_part_box(Vector3(0.45, 0.06, 0.22), [Color(0.6, 0.6, 0.65), Color(0.78, 0.48, 0.25), Color(0.85, 0.85, 0.9)][i], Vector3(1.25, 0.3, -0.9 + i * 0.9)))
+	root.add_child(_part_box(Vector3(0.7, 0.5, 0.7), Color(0.3, 0.3, 0.32), Vector3(0.2, 0.37, 1.2)))   # Amboss-Block
+
+
+func _sawmill_parts(root: Node3D, col: Color) -> void:
+	var dark := col.darkened(0.3)
+	var bark := Color(0.42, 0.29, 0.16)
+	var cut := Color(0.84, 0.68, 0.45)
+	root.add_child(_part_box(Vector3(3.9, 0.1, 2.9), col.darkened(0.15), Vector3(0, 0.05, 0)))
+	for i in 7:   # Bretterfugen
+		root.add_child(_part_box(Vector3(0.03, 0.11, 2.9), dark, Vector3(-1.65 + i * 0.55, 0.055, 0)))
+	for px in [-1.85, 1.85]:
+		root.add_child(_part_box(Vector3(0.16, 2.0, 0.16), dark, Vector3(px, 1.0, -1.35)))
+		root.add_child(_part_box(Vector3(0.16, 1.7, 0.16), dark, Vector3(px, 0.85, 1.35)))
+	var roof := _part_box(Vector3(4.15, 0.08, 3.25), col.darkened(0.05), Vector3(0, 1.9, 0))
+	roof.rotation.x = 0.1   # Pultdach: hinten höher
+	root.add_child(roof)
+	for i in 6:
+		var rb := _part_box(Vector3(0.05, 0.1, 3.25), dark, Vector3(-1.75 + i * 0.7, 1.95, 0))
+		rb.rotation.x = 0.1
+		root.add_child(rb)
+	# Sägetisch
+	root.add_child(_part_box(Vector3(2.6, 0.1, 0.75), col.lightened(0.05), Vector3(-0.2, 0.8, 0.1)))
+	for lx in [-1.35, 0.95]:
+		for lz in [-0.2, 0.4]:
+			root.add_child(_part_box(Vector3(0.1, 0.75, 0.1), dark, Vector3(lx, 0.42, lz)))
+	var blade := _part_cyl(0.36, 0.36, 0.03, Color(0.72, 0.74, 0.78), Vector3(0.35, 0.92, 0.1))
+	blade.rotation.x = PI / 2
+	root.add_child(blade)
+	root.add_child(_part_cyl(0.07, 0.07, 0.1, Color(0.25, 0.25, 0.27), Vector3(0.35, 0.92, 0.1)))
+	var lg := _part_cyl(0.18, 0.18, 1.2, bark, Vector3(-0.75, 1.03, 0.1))
+	lg.rotation.z = PI / 2
+	root.add_child(lg)
+	var end := _part_cyl(0.17, 0.17, 0.02, cut, Vector3(-0.14, 1.03, 0.1))
+	end.rotation.z = PI / 2
+	root.add_child(end)
+	# Bretterstapel vorn rechts
+	for i in 6:
+		root.add_child(_part_box(Vector3(1.3, 0.05, 0.28), cut.darkened(0.06 * (i % 2)), Vector3(1.15, 0.13 + i * 0.055, 0.95 - (i % 2) * 0.02)))
+		root.add_child(_part_box(Vector3(1.3, 0.05, 0.28), cut.darkened(0.04 * ((i + 1) % 2)), Vector3(1.15, 0.13 + i * 0.055, 0.62)))
+	# Stämme hinten
+	for i in 3:
+		var t := _part_cyl(0.17, 0.17, 1.6, bark, Vector3(-0.9 + (i % 2) * 0.17, 0.27 + (i / 2) * 0.29, -1.05 + (i % 2) * 0.34 - (i / 2) * 0.17))
+		t.rotation.z = PI / 2
+		root.add_child(t)
+	root.add_child(_part_box(Vector3(0.05, 0.3, 0.05), Color(0.6, 0.6, 0.62), Vector3(1.3, 1.15, -1.3)))   # Säge an der Wand
+	root.add_child(_part_box(Vector3(0.7, 0.12, 0.02), Color(0.72, 0.74, 0.78), Vector3(1.3, 1.0, -1.3)))
+
+
+## Steinmetz 3 x 3 Felder, 2 m hoch: Steinplattenboden, Pultdach auf vier Pfosten, großer Arbeitsstein mit
+## halb behauenem Block, Hammer und Meißel, Haufen roher Steine und ein sauberer Stapel Steinblöcke.
+func _stonemason_parts(root: Node3D, col: Color) -> void:
+	var wood := Color(0.42, 0.29, 0.15)
+	var stone := Color(0.66, 0.63, 0.58)   # warmes Grau (unter dem Dach sonst bläulich)
+	for ix in 3:
+		for iz in 3:
+			root.add_child(_part_box(Vector3(0.95, 0.1, 0.95), stone.darkened(0.08 + 0.05 * ((ix + iz) % 2)), Vector3(-1.0 + ix, 0.05, -1.0 + iz)))
+	for px in [-1.35, 1.35]:
+		root.add_child(_part_box(Vector3(0.15, 2.0, 0.15), wood, Vector3(px, 1.0, -1.35)))
+		root.add_child(_part_box(Vector3(0.15, 1.7, 0.15), wood, Vector3(px, 0.85, 1.35)))
+	var roof := _part_box(Vector3(3.1, 0.08, 3.2), wood.lightened(0.08), Vector3(0, 1.9, 0))
+	roof.rotation.x = 0.1
+	root.add_child(roof)
+	# Arbeitsstein mit Werkstück
+	root.add_child(_part_box(Vector3(0.95, 0.75, 0.75), stone.darkened(0.15), Vector3(0, 0.47, 0.1)))
+	root.add_child(_part_box(Vector3(0.45, 0.3, 0.4), stone.lightened(0.12), Vector3(0.05, 1.0, 0.1)))
+	root.add_child(_part_box(Vector3(0.22, 0.14, 0.4), stone.lightened(0.05), Vector3(-0.28, 0.92, 0.1)))   # abgeschlagene Kante
+	var ch := _part_box(Vector3(0.03, 0.03, 0.26), Color(0.7, 0.72, 0.75), Vector3(0.38, 0.88, 0.32))   # Meißel
+	ch.rotation.y = 0.5
+	root.add_child(ch)
+	var mh := _part_box(Vector3(0.04, 0.04, 0.32), wood.lightened(0.2), Vector3(-0.3, 0.87, 0.42))   # Hammer
+	mh.rotation.y = -0.4
+	root.add_child(mh)
+	root.add_child(_part_box(Vector3(0.18, 0.1, 0.1), Color(0.35, 0.35, 0.37), Vector3(-0.37, 0.88, 0.56)))
+	# rohe Steine hinten links
+	for i in 5:
+		var r := _part_box(Vector3(0.38, 0.28, 0.34) * (1.0 - i * 0.08), stone.darkened(0.2 + 0.04 * i), Vector3(-0.9 + (i % 3) * 0.35, 0.24 + (i / 3) * 0.24, -0.95 + (i % 2) * 0.2))
+		r.rotation.y = i * 0.7
+		root.add_child(r)
+	# gestapelte Steinblöcke vorn rechts
+	for y in 3:
+		for i in 3 - y:
+			root.add_child(_part_box(Vector3(0.36, 0.22, 0.26), stone.lightened(0.15 - 0.03 * i), Vector3(0.75 + i * 0.38 + y * 0.19, 0.22 + y * 0.23, 0.95)))
+	for i in 2:
+		root.add_child(_part_box(Vector3(0.36, 0.22, 0.26), stone.lightened(0.1), Vector3(0.95 + i * 0.38, 0.22, 0.65)))
 
 
 func _part_box(size: Vector3, col: Color, pos: Vector3) -> MeshInstance3D:
@@ -5242,31 +11805,60 @@ func _part_mat(mi: MeshInstance3D, col: Color) -> void:
 
 
 ## rot: Drehung in 90°-Schritten (R-Taste), -1 = automatisch quer zum Spieler.
-func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
-	if id == "hut" and rot < 0 and player:   # Tür zeigt zum Bauenden
+## perks: Forschungs-Bits des Erbauers (Game.PERK_BITS, -1 = eigene), by: sein Name (für spätere Forschung).
+func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "") -> void:
+	if id in Game.HOUSE_BEDS and rot < 0 and player:   # Tür zeigt zum Bauenden
 		var dh: Vector3 = player.global_position - structure_center(id, cell)
 		rot = posmod(roundi(atan2(dh.x, dh.z) / (PI / 2)), 4)
-	net_send("place", [id, cell, rot])
+	if perks < 0:
+		perks = Game.my_perks()
+		by = Net.my_name if Net.active else ""
+	net_send("place", [id, cell, rot, perks, by])
+	if id in Game.HOUSE_BEDS or id in WALLS:
+		_paths_dirty = true   # Hauswege neu legen (um Mauern herum, durch Tore)
 	var bp: Dictionary = Game.BLUEPRINTS[id]
 	var s = StaticBody3D.new()
 	s.set_script(BallistaScript if id in BallistaScript.WEAPONS else StructureScript)
 	s.id = id
-	var hp_mult := 1.5 if Game.has_research("masonry") and bp.cost.get("stone", 0) > bp.cost.get("wood", 0) else 1.0
+	s.set_meta("rp", perks)   # Forschung des Erbauers: Mauerwerk, Gehärtetes Holz, Spitze Bolzen
+	s.set_meta("by", by)
+	var hp_mult := 1.2 if perks & Game.PERK_BITS.masonry and bp.cost.get("stone", 0) > bp.cost.get("wood", 0) else 1.0
+	if perks & Game.PERK_BITS.hardened_wood and wooden(id):
+		hp_mult = 1.15
 	s.hp = bp.hp * hp_mult
 	s.max_hp = bp.hp * hp_mult
 	s.position = structure_center(id, cell)
+	var under = structures.get(cell + Vector3i.DOWN)
+	if under != null and is_instance_valid(under) and under.id in ["stone_wall", "rampart"]:
+		s.position.y += WALL_TOP - 2.0   # Mauerkrone liegt 0,3 m über dem Raster
+	if id == "spikes" and cell.y == h_at(cell.x, cell.z):
+		s.position.y = ground_y(cell.x + 0.5, cell.z + 0.5) - 0.05   # auf dem glatten Hang
+	if id in ["path", "fence"]:
+		s.position.y = ground_y(cell.x + 0.5, cell.z + 0.5) - 0.02   # auf dem glatten Hang
+	if id == "path":
+		_remove_grass(Vector2i(cell.x, cell.z))   # kein Gras durchs Pflaster
 	var vis := make_visual(id)
 	for c in vis.get_children():
 		vis.remove_child(c)
 		s.add_child(c)
 	vis.free()
+	if id == "bridge":   # quer über den Bach, Modell und Kollision passend lang
+		var span := bridge_span(cell)
+		if not span.is_empty():
+			s.position = span.pos
+			s.set_meta("bridge_rot", span.rot)
+			s.add_child(bridge_visual(span.len, s))
+			_bridge_posts(s, span)
 	var cs := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	match id:
+		"bridge":
+			box.size = Vector3(0.3, 0.3, 0.3)
+			cs.disabled = true   # Kollision kommt vom Modell
 		"palisade":
 			box.size = Vector3(1, 2, 0.5)
 		"stone_wall":
-			box.size = Vector3(1, 2, 1)
+			box.size = Vector3(1, WALL_TOP, 1)
 		"storage":
 			box.size = Vector3(1, 1.4, 1)
 		"gate":
@@ -5277,17 +11869,17 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		"crossbow_tower", "archer_tower":
 			box.size = Vector3(1.0, 2.28, 1.0)
 		"rampart":
-			box.size = Vector3(1, 2, 1)
+			box.size = Vector3(1, WALL_TOP, 1)
 		"storage":
 			box.size = Vector3(2, 0.3, 2)
 		"ammo_depot":
-			box.size = Vector3(2, 1.3, 2)
+			box.size = Vector3(2, 0.3, 2)   # wie das Werkstofflager
 		"ammo_box":
-			box.size = Vector3(0.75, 0.5, 0.65)
+			box.size = Vector3(0.75, 0.4, 0.56)
 		"pitch_bucket":
 			box.size = Vector3(0.6, 0.55, 0.6)
 		"food_storage":
-			box.size = Vector3(1, 1.6, 0.6)
+			box.size = Vector3(2, 0.3, 2)
 		"well":
 			box.size = Vector3(1, 1.0, 1)
 		"water_barrel":
@@ -5296,8 +11888,21 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 			box.size = Vector3(1, 3.0, 1)
 		"oven":
 			box.size = Vector3(1, 1.3, 1)
-		"hut":
-			box.size = Vector3(1.92, 3.2, 1.92)
+		"forge":
+			box.size = Vector3(1, 0.95, 1)
+		"anvil":
+			box.size = Vector3(1, 0.9, 1)
+		"research_table":
+			box.size = Vector3(1, 0.9, 1)
+		"altar":
+			box.size = Vector3(1, 1.0, 1)
+		"magic_table":
+			box.size = Vector3(0.95, 1.0, 0.95)
+		"hut", "house", "big_house":
+			var bn: float = BIG[id] - 0.08
+			box.size = Vector3(bn, 3.2, bn)
+		"farmhouse", "sawmill", "stonemason", "arrow_workshop", "charcoal_kiln", "foundry":
+			box.size = Vector3(RECT[id].x - 0.1, PROD_H[id] - 0.4, RECT[id].y - 0.1)
 		"ladder":
 			box.size = Vector3(0.9, 1.0, 0.25)
 			s.collision_layer = 2   # man geht hindurch; klettern übernimmt der Spieler selbst
@@ -5309,11 +11914,19 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		"spikes", "torch", "pit_trap":
 			box.size = Vector3(0.9, 0.8, 0.9)
 			s.collision_layer = 2   # nicht im Weg, aber abreißbar
+		"path":
+			box.size = Vector3(0.98, 0.12, 0.98)
+			s.collision_layer = 2   # man läuft darüber, abreißbar
+		"fence":
+			box.size = Vector3(1.0, 2.2, 1.0)   # so hoch, dass kein Schaf drüberspringt
+			s.collision_layer = FENCE_LAYER   # nur Tiere stoßen dagegen, Menschen steigen drüber
 		_:
 			box.size = Vector3.ONE
 	cs.shape = box
 	cs.position.y = box.size.y / 2
 	s.add_child(cs)
+	if id in RECT:   # Werkstätten: Hitbox genau nach dem Modell statt eines Kastens über die ganze Grundfläche
+		_mesh_hitbox(s, cs)
 	if id == "watchtower":   # Brüstung oben: links, rechts, hinten zu; vorn (Leiterseite, +Z) offen
 		for wall in [[Vector3(0.08, 1.0, 1.3), Vector3(-0.6, 3.5, 0)], [Vector3(0.08, 1.0, 1.3), Vector3(0.6, 3.5, 0)], [Vector3(1.3, 1.0, 0.08), Vector3(0, 3.5, -0.62)]]:
 			var wcs := CollisionShape3D.new()
@@ -5322,10 +11935,26 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 			wcs.shape = wb
 			wcs.position = wall[1]
 			s.add_child(wcs)
-	if rot >= 0:
-		s.rotation.y = rot * PI / 2
-	elif id in ["palisade", "gate"]:
-		# Palisade/Tor quer zur Blickrichtung des Spielers stellen
+	if rot >= 4 and id in ["stone_wall", "rampart"]:
+		# schräge Mauer (wie schräge Palisaden): Stück um 45° gedreht und auf die Diagonale gestreckt
+		s.set_meta("diag", rot)
+		s.rotation.y = -PI / 4 if rot % 2 == 0 else PI / 4
+		for ch in s.get_children():
+			if ch is CollisionShape3D and ch.shape is BoxShape3D:
+				ch.shape = ch.shape.duplicate()
+				ch.shape.size.x *= 1.414
+			elif ch is Node3D:
+				ch.position.x *= 1.414
+				ch.scale.x *= 1.414
+	elif rot >= 0:
+		s.rotation.y = (rot % 2) * PI if id in RECT else rot * PI / 2   # Rechteck: nur 0° oder 180°
+	if id in PLOTS:   # feste Plätze: immer zum Lagerfeuer gedreht
+		s.rotation.y = PLOTS[id].get("rot", 0) * PI / 2
+	if s.has_meta("bridge_rot"):
+		s.rotation.y = s.get_meta("bridge_rot")
+	elif id in ["palisade", "gate"] and rot < 0:
+		# ohne Vorgabe: Palisade/Tor quer zur Blickrichtung des Spielers stellen
+		# (mit Vorgabe nie: sonst dreht jeder Spieler die Stücke anders, je nachdem wo er steht)
 		var d: Vector3 = player.global_position - s.position
 		if absf(d.x) > absf(d.z):
 			s.rotation.y = PI / 2
@@ -5355,7 +11984,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		s.add_to_group("watchtowers")
 	if id == "dirt_block":
 		s.add_to_group("dirt_blocks")
-	if id == "hut":
+	if id in Game.HOUSE_BEDS:
 		s.add_to_group("huts")
 		var zz := Label3D.new()
 		zz.name = "Zzz"
@@ -5406,6 +12035,10 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		s.add_child(win)
 	if id == "pitch_nose":
 		s.set_meta("pitch", 2)   # die Baukosten-Ladung steckt schon drin
+	if id == "farmhouse":
+		s.add_to_group("farmhouses")   # Bauer und Jäger brauchen einen Bauernhof
+	elif id in RECT:
+		s.add_to_group("prod_sites")
 	if id == "oven":
 		s.add_to_group("ovens")
 		var fire := OmniLight3D.new()
@@ -5429,12 +12062,13 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		s.inv = Inv.new(STORE_SLOTS[id])
 		s.add_to_group({"storage": "storages", "ammo_depot": "ammo_depots", "ammo_box": "ammo_boxes", "food_storage": "food_storages", "pitch_bucket": "pitch_buckets"}[id])
 		if id == "food_storage":
-			s.inv.allowed = Game.FOOD_ITEMS
+			s.inv.allowed = Game.FOOD_ITEMS + ["seed_wheat", "seed_potato", "seed_carrot"]   # Saatgut holt der Bauer hier
 		elif id == "pitch_bucket":
 			s.inv.allowed = ["pitch"]
 		elif id != "storage":
 			s.inv.allowed = AMMO_ITEMS
 		s.inv.changed.connect(refresh_store.bind(s))
+		s.inv.changed.connect(_store_dirty.bind(s))   # Mehrspieler: jede Änderung (auch von Arbeitern) an alle
 	if id == "pitch_bucket":
 		var nz := nose_next_to(cell)
 		if nz:
@@ -5466,14 +12100,21 @@ func place_structure(id: String, cell: Vector3i, rot := -1) -> void:
 		s.add_to_group("ladders")
 	for c in s.cells:
 		structures[c] = s
+	if flattens(id):
+		_flatten(s, id, cell)
+	_terrain_cells_changed(s.cells)
 	s.destroyed.connect(_on_structure_destroyed)
 	add_child(s)
+	if flattens(id):
+		_add_foundation(s, id, cell)
 	if id in STORE_SLOTS:
 		refresh_store(s)
 	if id == "ladder":
 		s.set_meta("dir", ladder_info(cell).dir)
 	if id == "palisade":
 		_refresh_palisades(cell)
+	elif id == "fence":
+		_refresh_fences(cell)
 	else:
 		merge_parts(s)
 	_refresh_ramparts(cell)
@@ -5603,14 +12244,84 @@ func _rebuild_palisade(s: Node) -> void:
 	else:
 		arms = own.duplicate()
 		if arms.is_empty():
-			# freies Ende wird zur Ecke: eigener Arm zeigt zum Spieler
-			var to_player: float = (player.global_position - s.global_position).dot(Vector3(ax)) if player else 1.0
+			# freies Ende wird zur Ecke: eigener Arm zeigt zum Lager (bei allen Spielern gleich)
+			var to_player: float = (Vector3.ZERO - s.global_position).dot(Vector3(ax))
 			arms = [ax if to_player >= 0 else -ax]
 		arms += side
 	for ch in s.get_children():
-		if ch is MeshInstance3D or ch is CollisionShape3D:
+		if ch is MeshInstance3D or ch is CollisionShape3D or ch.has_meta("pal"):
 			s.remove_child(ch)
 			ch.queue_free()
+	# Modell (assets/models/palisade.glb): gerade Reihe ein ganzes Stück, sonst je Arm ein halbes
+	var perp := Vector3(-ax.z, 0, ax.x).normalized() if axis >= 2 else Vector3(absi(ax.z), 0, absi(ax.x))
+	var inner := perp * float(s.get_meta("inner", 1))
+	if not side.is_empty():
+		inner = Vector3(side[0]).normalized()
+	if side.is_empty() and axis < 2:
+		_pal_piece(s, "palisade", Vector3(ax), inner)
+	else:
+		for d in arms:
+			_pal_piece(s, "palisade_half", Vector3(d), inner)
+	_pal_hitbox(s, arms)
+	if c.y == h_at(c.x, c.z):
+		# am Hang: Pfähle folgen der Steigung (Scherung), statt in 1-m-Stufen zu springen
+		var sl := pal_slope(c, axis)
+		s.position.y = sl[0] - 0.08
+		for ch in s.get_children():
+			if ch.has_meta("pal"):
+				ch.transform = Transform3D(sl[1], Vector3.ZERO) * ch.transform
+
+
+## Palisade auf glattem Gelände: Enden der Reihe liegen auf dem Boden an den Zellkanten, dazwischen gerade.
+## Gibt [Höhe der Mitte, Scherung] zurück; Nachbarn teilen die Kantenhöhe, die Reihe läuft lückenlos.
+func pal_slope(c: Vector3i, axis: int) -> Array:
+	var a: Vector2
+	var b: Vector2
+	match axis:
+		0:
+			a = Vector2(c.x, c.z + 0.5); b = Vector2(c.x + 1, c.z + 0.5)
+		1:
+			a = Vector2(c.x + 0.5, c.z); b = Vector2(c.x + 0.5, c.z + 1)
+		2:
+			a = Vector2(c.x, c.z); b = Vector2(c.x + 1, c.z + 1)
+		_:
+			a = Vector2(c.x, c.z + 1); b = Vector2(c.x + 1, c.z)
+	var ya := ground_y(a.x, a.y)
+	var yb := ground_y(b.x, b.y)
+	var dv := b - a
+	var g := dv * clampf(yb - ya, -1.5, 1.5) / dv.length_squared()
+	return [(ya + yb) * 0.5, Basis(Vector3(1, g.x, 0), Vector3.UP, Vector3(0, g.y, 1))]
+
+
+## Wachturm-Modell auf Plattformhöhe 2,28 m gestaucht (Bogen- und Armbrustturm). Leiter vorn (+Z).
+func _low_tower(root: Node3D) -> void:
+	var t := Node3D.new()
+	t.scale = Vector3(1.0, 2.28 / TOWER_DECK, 1.0)
+	_model_parts(t, "res://assets/models/watchtower.glb")
+	root.add_child(t)
+
+
+## Ein Palisadenstück aus dem Modell, längs dv ausgerichtet (schräg: gestreckt bis in die Zellecke).
+## Latten (Modellseite +Z) zeigen zur Innenseite. Schräg: nicht gestreckt, sondern bis in die Zellecke verschoben.
+func _pal_piece(s: Node3D, file: String, dv: Vector3, inner: Vector3) -> void:
+	var holder := Node3D.new()
+	holder.set_meta("pal", true)
+	_model_parts(holder, "res://assets/models/%s.glb" % file)
+	var dn := dv.normalized()
+	holder.rotation.y = atan2(-dn.z, dn.x)
+	var rail_side := Vector3(sin(holder.rotation.y), 0, cos(holder.rotation.y))
+	if rail_side.dot(inner) < -0.01:
+		holder.scale.z = -1.0
+	if dv.length() > 1.2:
+		holder.position = dn * 0.207
+	s.add_child(holder)
+
+
+func _pal_hitbox(s: Node3D, arms: Array) -> void:
+	_pal_hitbox_only(s, arms)
+
+
+func _pal_old_posts(s: Node3D, c: Vector3i, axis: int, ax: Vector3i, arms: Array, side: Array) -> void:
 	var col: Color = Game.BLUEPRINTS.palisade.color
 	var k := clampf(s.hp / s.max_hp, 0.35, 1.0)
 	var posts := [Vector3.ZERO]
@@ -5643,6 +12354,9 @@ func _rebuild_palisade(s: Node) -> void:
 		if ch is MeshInstance3D and ch.material_override is StandardMaterial3D:
 			var base: Color = ch.get_meta("base", ch.material_override.albedo_color)
 			ch.material_override.albedo_color = Color(base.r * k, base.g * k, base.b * k)
+
+
+func _pal_hitbox_only(s: Node3D, arms: Array) -> void:
 	# Hitbox: Mitte plus ein Kasten je Arm (schräge Arme gedreht bis in die Zellecke)
 	var cs0 := CollisionShape3D.new()
 	var box0 := BoxShape3D.new()
@@ -5675,7 +12389,7 @@ func near_structure(sid: String, pos: Vector3, dist := 5.0) -> bool:
 
 
 func remove_structure(s: Node) -> void:
-	if s.id == "hut":
+	if s.id in Game.HOUSE_BEDS:
 		_hut_demolished(s)
 	if not s.cells.is_empty():
 		net_send("remove", [s.cells[0]])
@@ -5684,15 +12398,81 @@ func remove_structure(s: Node) -> void:
 
 
 func _on_structure_destroyed(s: Node) -> void:
+	if Net.active and not Net.is_client() and not net_quiet and not s.cells.is_empty():
+		net_send("shp", [[[s.cells[0], 0.0]]])   # von Gegnern zerstört: bei allen weg
 	for c in s.cells:
 		if structures.get(c) == s:
 			structures.erase(c)
+	if s.has_meta("flat"):
+		_unflatten(s)
+	_terrain_cells_changed(s.cells)
+	if s.id in Game.HOUSE_BEDS or s.id in WALLS:
+		_paths_dirty = true
 	if s.id == "palisade":
 		_refresh_palisades(s.cells[0])
-	if s.id in ["rampart", "ladder"]:
+	if s.id == "fence":
+		_refresh_fences(s.cells[0], s)
+	if s.id in ["rampart", "ladder", "stone_wall"]:
 		_refresh_ramparts(s.cells[0])
 	nav_cache.clear()
 	enemy_nav.clear()
+
+
+# ---------------------------------------------------------------- Tierzaun
+const FENCE_LAYER := 64   # eigene Kollisionsebene: nur Tiere stoßen gegen Zäune
+
+
+func fence_at(x: int, z: int) -> bool:
+	var n = structures.get(Vector3i(x, h_at(x, z), z))
+	return n != null and is_instance_valid(n) and n.id == "fence"
+
+
+## Liegt der Punkt auf einem Pflasterweg?
+func on_path(p: Vector3) -> bool:
+	var x := floori(p.x)
+	var z := floori(p.z)
+	var n = structures.get(Vector3i(x, h_at(x, z), z))
+	return n != null and is_instance_valid(n) and n.id == "path"
+
+
+## Teile eines Zaunfelds: Pfosten in der Mitte, Latten zu jedem Nachbarzaun (Platzhalter-Grafik).
+func _fence_parts(_cell: Vector2i, arms: Array) -> Array:
+	var col: Color = Game.BLUEPRINTS.fence.color
+	var out := [_part_box(Vector3(0.13, 1.05, 0.13), col.darkened(0.15), Vector3(0, 0.52, 0))]
+	out.append(_part_box(Vector3(0.17, 0.05, 0.17), col.darkened(0.3), Vector3(0, 1.07, 0)))
+	if arms.is_empty():
+		arms = [Vector2i(1, 0), Vector2i(-1, 0)]
+	for a in arms:
+		for h in [0.4, 0.82]:
+			var rail := _part_box(Vector3(0.5, 0.08, 0.05) if a.y == 0 else Vector3(0.05, 0.08, 0.5), col.lightened(0.08), Vector3(a.x * 0.25, h, a.y * 0.25))
+			out.append(rail)
+	return out
+
+
+## Zaun an cell und seine Nachbarn neu zeichnen (Latten verbinden sich mit Nachbarzäunen).
+func _refresh_fences(cell: Vector3i, gone: Node = null) -> void:
+	var c2 := Vector2i(cell.x, cell.z)
+	for d in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var q: Vector2i = c2 + d
+		var n = structures.get(Vector3i(q.x, h_at(q.x, q.y), q.y))
+		if n == null or not is_instance_valid(n) or n.id != "fence" or n == gone:
+			continue
+		for ch in n.get_children():
+			if ch is MeshInstance3D:
+				n.remove_child(ch)
+				ch.queue_free()
+		var arms := []
+		for a in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var m = structures.get(Vector3i(q.x + a.x, h_at(q.x + a.x, q.y + a.y), q.y + a.y))
+			if m != null and is_instance_valid(m) and m.id in ["fence", "gate"] and m != gone:
+				arms.append(a)
+		var rot: float = n.rotation.y
+		for p in _fence_parts(q, arms):
+			if rot != 0.0:   # Latten in Weltrichtung, unabhängig von der Drehung beim Bauen
+				p.position = p.position.rotated(Vector3.UP, -rot)
+				p.rotation.y -= rot
+			n.add_child(p)
+		merge_parts(n)
 
 
 # ---------------------------------------------------------------- Wehrmauer
@@ -5706,6 +12486,15 @@ func _rampart_near(c: Vector3i) -> Node:
 	for k in [0, -1, 1]:
 		if _is_rampart(c + Vector3i.UP * k):
 			return structures[c + Vector3i.UP * k]
+	return null
+
+
+## Steinmauer oder Wehrmauer in der Nachbarsäule (Fuß höchstens 1 Block versetzt), sonst null.
+func _wall_near(c: Vector3i) -> Node:
+	for k in [0, -1, 1]:
+		var n = structures.get(c + Vector3i.UP * k)
+		if n != null and is_instance_valid(n) and n.id in ["rampart", "stone_wall"] and n.cells[0] == c + Vector3i.UP * k:
+			return n
 	return null
 
 
@@ -5732,26 +12521,33 @@ func _rebuild_rampart(s: Node) -> void:
 			s.remove_child(ch)
 			ch.queue_free()
 	var open := []
-	for d in PAL_DIRS:
-		if _rampart_near(s.cells[0] + d) == null and not _ladder_below(s.cells[0] + d):
-			open.append(d)   # an einer Leiter bleibt die Brüstung offen (Durchstieg)
-	_rampart_merlons(s, open, Game.BLUEPRINTS.rampart.color)
+	if s.has_meta("diag"):   # schräges Stück: Zinnen nur an den beiden Längsseiten
+		open = [Vector3i(0, 0, -1), Vector3i(0, 0, 1)]
+	else:
+		for d in PAL_DIRS:
+			if _wall_near(s.cells[0] + d) == null and not _ladder_below(s.cells[0] + d):
+				open.append(d)   # an einer Leiter oder anschließenden Mauer bleibt die Brüstung offen
+	_rampart_merlons(s, open, Game.BLUEPRINTS.rampart.color, 1.414 if s.has_meta("diag") else 1.0)
 	s._shade()
 
 
-func _rampart_merlons(root: Node3D, open: Array, col: Color) -> void:
+func _rampart_merlons(root: Node3D, open: Array, col: Color, stretch := 1.0) -> void:
 	for d in open:
 		var dv := Vector3(d)
-		var along := Vector3(absf(dv.z), 0, absf(dv.x))
+		var along := Vector3(absf(dv.z), 0, absf(dv.x)) * stretch
 		var edge := dv * 0.4
 		# niedrige Brüstung über die ganze Kante, darauf zwei Zinnen an den Ecken
-		var parts := [[along * 1.0 + Vector3(0, 0.35, 0) + Vector3(absf(dv.x), 0, absf(dv.z)) * 0.2, edge + Vector3(0, 2.17, 0)]]
+		var parts := [[along * 1.0 + Vector3(0, 0.35, 0) + Vector3(absf(dv.x), 0, absf(dv.z)) * 0.2, edge + Vector3(0, WALL_TOP + 0.17, 0)]]
 		for e in [-0.35, 0.35]:
-			parts.append([along * 0.3 + Vector3(0, 0.45, 0) + Vector3(absf(dv.x), 0, absf(dv.z)) * 0.2, edge + along * e + Vector3(0, 2.57, 0)])
+			parts.append([along * 0.3 + Vector3(0, 0.45, 0) + Vector3(absf(dv.x), 0, absf(dv.z)) * 0.2, edge + along * e + Vector3(0, WALL_TOP + 0.57, 0)])
+		var zm := Node3D.new()   # Zinnenkranz (Modell der Steinmauer mit Zinnen) auf dieser Kante
+		_model_parts(zm, "res://assets/models/rampart_merlon.glb")
+		zm.rotation.y = atan2(dv.x, dv.z)
+		zm.position.y = WALL_TOP
+		zm.scale = Vector3(stretch, 2.5, 1.0)
+		zm.set_meta("merlon", true)
+		root.add_child(zm)
 		for pt in parts:
-			var mi := _part_box(pt[0], col.lightened(0.04), pt[1])
-			mi.set_meta("merlon", true)
-			root.add_child(mi)
 			if root is StaticBody3D:
 				var cs := CollisionShape3D.new()
 				var box := BoxShape3D.new()
@@ -5777,6 +12573,8 @@ func _spawn_enemy(kind: String, pos: Vector3) -> Node:
 	e.set_script(EnemyScript)
 	e.setup(kind, player)
 	e.position = pos
+	if not _puppet_spawn:   # Stufe nach Entfernung vom Lager: weiter draußen stärkere Gegner
+		e.set_level(mini(5, 1 + int(Vector2(pos.x, pos.z).length() / 80.0)) + (1 if randf() < 0.35 else 0))
 	add_child(e)
 	far_cull(e, 140.0 if kind in ["chief", "dark_knight", "troll", "king"] else 110.0)
 	if Net.is_client() and not _puppet_spawn:
@@ -5801,7 +12599,7 @@ func _edge_pos(angle: float) -> Vector3:
 	var r := rng.randf_range(100.0, 112.0)   # weit genug weg: man hat kurz Zeit, sich zu orientieren
 	var x := cos(angle) * r
 	var z := sin(angle) * r
-	return Vector3(x, h_at(floori(x), floori(z)) + 0.5, z)
+	return Vector3(x, ground_y(x, z) + 0.5, z)
 
 
 var _plot_tick := 0.0
@@ -5815,6 +12613,23 @@ func _update_plot_markers() -> void:
 
 func _process(delta: float) -> void:
 	t += delta
+	_prints_fade(delta)
+	_imp_tick(delta)
+	_wake_foes(delta)
+	_caravan_tick(delta)
+	_ruts_tick(delta)
+	_circle_wake(delta)
+	_group_xp_tick(delta)
+	_terrain_live = true
+	_grid_tick()
+	_wear_tick(delta)
+	_net_sync(delta)
+	if _paths_dirty:   # Hauswege gleich nach dem Bauen/Abreißen neu legen, nicht erst beim Lagertakt
+		_paths_wait -= delta
+		if _paths_wait <= 0.0:
+			_paths_wait = 0.3
+			rebuild_house_paths()
+	_regen_tick(delta)
 	# alle paar Minuten still speichern (nur Host / allein, nicht in Tests)
 	_check_camp_level(delta)
 	if Game.camp_name == "":
@@ -5840,7 +12655,23 @@ func _process(delta: float) -> void:
 	_advance_time(delta)
 	_update_weather(delta)
 	if int(t * 2.0) != int((t - delta) * 2.0):   # Musik passend zur Lage (halbe Sekunde reicht)
-		Sfx.set_mood("boss" if _boss_fight() else ("battle" if wave_alive > 0 else ("night" if is_night else "day")))
+		var fighting := wave_alive > 0 or (Net.is_client() and _wave_on_remote)   # Mitspieler: Welle zählt nur der Host
+		if Net.hosting and fighting != _wave_on_sent:
+			_wave_on_sent = fighting
+			net_send("wavemus", [fighting])
+		wave_peak = maxi(wave_peak, wave_alive)
+		if wave_alive <= 0:
+			wave_peak = 0
+			_wave_hold_t = 0.0
+			_wave_hold_said = false
+		var holding := wave_alive > 0 and hour > 5.98 and hour < 6.0
+		if Net.hosting and holding != _wave_hold_sent:   # Mitspieler: Uhr ebenfalls anhalten
+			_wave_hold_sent = holding
+			net_send("whold", [holding])
+		if Net.hosting and Game.wave_text != _wtext_sent:   # Wellen-Ansage ("Heute Nacht: ...") auch beim Mitspieler
+			_wtext_sent = Game.wave_text
+			net_send("wtext", [Game.wave_text])
+		Sfx.set_mood("boss" if _boss_fight() else ("battle" if fighting else ("night" if is_night else "day")))
 	_update_waves(delta)
 	_swim_fish(delta)
 	animal_t -= delta
@@ -5856,14 +12687,13 @@ func _process(delta: float) -> void:
 
 
 func _make_clouds() -> void:
-	cloud_mat = StandardMaterial3D.new()
-	cloud_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	cloud_mat.vertex_color_use_as_albedo = true
-	cloud_mat.disable_fog = true
-	cloud_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	cloud_mat = StandardMaterial3D.new()   # hält nur die Farbe (Tag/Nacht/Wetter), gezeichnet wird mit cloud.gdshader
+	cloud_shader = ShaderMaterial.new()
+	cloud_shader.shader = preload("res://shaders/cloud.gdshader")
+	cloud_shader.set_shader_parameter("puff", _cloud_puff_tex())
 	var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 	for i in 110:
-		# Wolke wächst Zelle für Zelle zu einem zusammenhängenden Haufen
+		# Wolke wächst Zelle für Zelle zu einem zusammenhängenden Haufen, jede Zelle wird zu weichen Bauschen
 		var cells := {Vector2i.ZERO: true}
 		var want := rng.randi_range(4, 16)
 		while cells.size() < want:
@@ -5873,42 +12703,72 @@ func _make_clouds() -> void:
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var s := CLOUD_CELL
-		var hgt := 2.0
+		var puffs := []
 		for k: Vector2i in cells:
-			var a := Vector3(k.x * s, 0, k.y * s)
-			var b := a + Vector3(s, 0, 0)
-			var c := a + Vector3(s, 0, s)
-			var d := a + Vector3(0, 0, s)
-			var up := Vector3(0, hgt, 0)
-			_quad(st, a + up, b + up, c + up, d + up, Vector3.UP, Color.WHITE)
-			_quad(st, a, d, c, b, Vector3.DOWN, Color(0.8, 0.82, 0.86))
-			# Seiten nur am Rand des Haufens
-			if not cells.has(k + Vector2i(1, 0)):
-				_quad(st, b, b + up, c + up, c, Vector3.RIGHT, Color(0.92, 0.93, 0.95))
-			if not cells.has(k + Vector2i(-1, 0)):
-				_quad(st, d, d + up, a + up, a, Vector3.LEFT, Color(0.92, 0.93, 0.95))
-			if not cells.has(k + Vector2i(0, 1)):
-				_quad(st, c, c + up, d + up, d, Vector3.BACK, Color(0.88, 0.89, 0.92))
-			if not cells.has(k + Vector2i(0, -1)):
-				_quad(st, a, a + up, b + up, b, Vector3.FORWARD, Color(0.88, 0.89, 0.92))
+			var inner := 0
+			for d in dirs:
+				if cells.has(k + d):
+					inner += 1
+			for j in 3:
+				var r := s * rng.randf_range(0.9, 1.5)
+				var y := rng.randf_range(0.0, 1.2 + inner * 0.5)   # mitten im Haufen höher getürmt
+				puffs.append([Vector3((k.x + rng.randf()) * s, y + r * 0.4, (k.y + rng.randf()) * s), r])
+		puffs.sort_custom(func(a, b): return a[0].y < b[0].y)
+		for pf in puffs:
+			var c: Vector3 = pf[0]
+			var r: float = pf[1]
+			var shade := clampf(0.78 + c.y * 0.06, 0.78, 1.0)   # unten grauer, oben weiß
+			var col := Color(shade, shade, shade * 1.02 + 0.02)
+			var corners := [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]
+			for t in [0, 1, 2, 0, 2, 3]:
+				var o: Vector2 = corners[t]
+				st.set_color(col)
+				st.set_uv(o * 0.5 + Vector2(0.5, 0.5))
+				st.set_uv2(o * r)
+				st.add_vertex(c)
 		var mi := MeshInstance3D.new()
 		mi.mesh = st.commit()
-		mi.material_override = cloud_mat
+		mi.material_override = cloud_shader
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.custom_aabb = AABB(Vector3(-20, -10, -20), Vector3(40 + 16 * s, 30, 40 + 16 * s))
 		mi.position = Vector3(rng.randf_range(-CLOUD_LIMIT, CLOUD_LIMIT), CLOUD_H + rng.randi_range(0, 2) * 2.0, rng.randf_range(-CLOUD_LIMIT, CLOUD_LIMIT))
 		add_child(mi)
 		clouds.append(mi)
 
 
+## Bausch: runder, weicher Fleck mit wolkigem Rand (Rauschen), einmal erzeugt.
+func _cloud_puff_tex() -> ImageTexture:
+	var n := FastNoiseLite.new()
+	n.seed = 7
+	n.frequency = 0.09
+	n.fractal_octaves = 4
+	var S := 96
+	var img := Image.create(S, S, true, Image.FORMAT_RGBA8)
+	for y in S:
+		for x in S:
+			var d := Vector2(x + 0.5 - S / 2.0, y + 0.5 - S / 2.0).length() / (S / 2.0)
+			var nz := n.get_noise_2d(x, y) * 0.5 + 0.5
+			var a := clampf((1.0 - d) * 1.6 + (nz - 0.5) * 0.9, 0.0, 1.0)
+			a = a * a * (3.0 - 2.0 * a)
+			img.set_pixel(x, y, Color(nz, nz, nz, a * 0.85))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
 func _update_waves(delta: float) -> void:
-	if game_over or not Game.has_axe or Net.is_client():
+	if Net.is_client():
+		return   # Mitspieler: Ansage kommt vom Host ("wtext")
+	if game_over or not Game.has_axe:
 		Game.set_wave_text("")
 		return
 	if Game.waves_done < 1:   # vor der ersten Welle (am ersten Tag) bleibt es ruhig
 		Game.set_wave_text("")
 		return
+	# abends (18-24 Uhr) ansagen, welche Sippen heute Nacht kommen
+	var ahead := "" if hour < 18.0 else "Tonight: " + " + ".join(wave_themes(wave + 1).map(func(t): return TROOP_SHORT[t]))
 	if not is_night:   # tagsüber ist Ruhe (außer bei Wellen)
-		Game.set_wave_text("")
+		_dawn_retreat(delta)
+		Game.set_wave_text(ahead)
 		return
 	if Game.rule("roam") <= 0.0:   # Spielregel: keine Streuner
 		Game.set_wave_text("")
@@ -5927,12 +12787,34 @@ func _update_waves(delta: float) -> void:
 				if is_night:
 					pool += ["wolf", "wolf", "wraith"]
 				var kind: String = pool[rng.randi() % pool.size()]
-				# Wölfe kommen im Rudel zu dritt
-				for j in (3 if kind == "wolf" else 1):
+				# Wölfe: in der ersten Nacht einzeln, danach zu zweit, ab Welle 4 im Rudel zu dritt
+				for j in ((1 if wave <= 1 else (2 if wave < 4 else 3)) if kind == "wolf" else 1):
 					var e = _spawn_enemy(kind, _edge_pos(a + rng.randf_range(-0.2, 0.2)))
+					e.set_level(wave_level())   # Streuner: Stufe nach Nacht, nicht nach Entfernung
 					e.killed.connect(func(_e): trickle_alive -= 1)
 					trickle_alive += 1
-	Game.set_wave_text("")   # keine Anzeige, wie viele Gegner kommen
+					trickle_foes.append(e)
+	Game.set_wave_text(ahead)   # keine Anzeige, wie viele Gegner kommen – nur welche Sippen
+
+
+## Bei Tag: übrig gebliebene Streuner verziehen sich (außer Sicht der Spieler), statt tagsüber anzugreifen.
+func _dawn_retreat(delta: float) -> void:
+	_dawn_t -= delta
+	if _dawn_t > 0.0 or trickle_foes.is_empty():
+		return
+	_dawn_t = 3.0
+	for e in trickle_foes.duplicate():
+		if not is_instance_valid(e) or e.hp <= 0:
+			trickle_foes.erase(e)
+			continue
+		var near := false
+		for pl in players():
+			if pl.global_position.distance_to(e.global_position) < 30.0:
+				near = true
+		if not near:
+			trickle_foes.erase(e)
+			trickle_alive -= 1
+			e.queue_free()
 
 
 ## Gegner der Welle n: die Zusammensetzung wächst mit jeder Welle.
@@ -5940,13 +12822,14 @@ func _update_waves(delta: float) -> void:
 ## Häuptling mit großem Heer. Danach wächst die Welle nach Formel weiter.
 const WAVE_PLAN := [
 	{"orc": 4, "rat": 2},
-	{"orc": 5, "rat": 2, "wolf": 3, "skeleton": 2, "orc_archer": 2, "cultist": 1, "ladder": 1},
-	{"orc": 6, "dwarf": 2, "skeleton": 3, "spider": 2, "orc_archer": 2, "cultist": 2, "wolf": 3, "ram": 1, "ladder": 2},
-	{"orc": 7, "dwarf": 3, "skeleton": 3, "spider": 2, "orc_archer": 3, "cultist": 2, "wolf": 4, "wraith": 2, "troll": 1, "ram": 1, "ladder": 2},
-	{"orc": 10, "dwarf": 4, "skeleton": 4, "spider": 3, "orc_archer": 4, "cultist": 3, "wolf": 6, "wraith": 2, "troll": 2, "ram": 2, "ladder": 3, "chief": 1},
+	{"orc": 4, "rat": 2, "wolf": 2, "skeleton": 1, "orc_archer": 1, "ladder": 1},   # zweite Nacht: deutlich leichter
+	# ab der dritten Nacht einfacher (vorher 25 / 31 / 45 Gegner, jetzt 15 / 20 / 27)
+	{"orc": 5, "skeleton": 2, "spider": 1, "orc_archer": 2, "wolf": 3, "ram": 1, "ladder": 1},
+	{"orc": 6, "dwarf": 1, "skeleton": 2, "spider": 2, "orc_archer": 2, "cultist": 1, "wolf": 3, "wraith": 1, "ram": 1, "ladder": 1},
+	{"orc": 7, "dwarf": 2, "skeleton": 3, "spider": 2, "orc_archer": 2, "cultist": 2, "wolf": 3, "wraith": 1, "troll": 1, "ram": 1, "ladder": 2, "chief": 1},
 ]
 ## Verstärkung, die bei Häuptlingswellen nachrückt (aus einer anderen Richtung).
-const REINFORCE := {"wolf": 4, "orc_archer": 3, "troll": 1, "ram": 1, "cultist": 2}
+const REINFORCE := {"wolf": 3, "orc_archer": 2, "troll": 1, "cultist": 1}
 const REINFORCE_DELAY := 50.0
 
 
@@ -5955,7 +12838,7 @@ func _wave_kinds(n: int) -> Array:
 	var kinds := _wave_kinds_base(n)
 	var foot := kinds.filter(func(k): return k not in ["chief", "dark_knight", "ram", "ladder"])
 	# Spielregel Gegneranzahl: das Fußvolk wächst oder schrumpft (Häuptling, Rammböcke, Leiterträger bleiben)
-	var grow := 1.0 if n <= 1 else (1.2 if n == 2 else 1.4)   # die ersten Wellen sind gnädiger
+	var grow := 1.0 if n <= 1 else (0.8 if n == 2 else (1.0 if n <= 5 else 0.55))   # ab Welle 6 nur gut die Hälfte der Formel: wächst gleichmäßig weiter, ohne Sprung nach Welle 5
 	var want := roundi(foot.size() * grow * Game.rule("count"))
 	var extra := want - foot.size()
 	if extra >= 0:
@@ -5992,6 +12875,8 @@ func _wave_kinds_base(n: int) -> Array:
 		kinds.append("spider")
 	for i in int((n - 1) / 3.0):
 		kinds.append("wraith")
+	for i in int((n - 1) / 4.0):
+		kinds.append("witch")
 	for i in int((n - 2) / 2.0):
 		kinds.append("troll")
 	for i in int((n - 1) / 2.0):
@@ -6008,17 +12893,45 @@ func _wave_kinds_base(n: int) -> Array:
 	return kinds
 
 
-## Wellengegner sind zäher als normal: Welle 1 normal, Welle 2 +10 %, dann +25 %, ab Welle 4 je Welle noch +10 %.
+## Wellengegner sind zäher als normal: Welle 1 normal, Welle 2 +10 %, dann +15 %, danach je Welle nur noch +5 %
+## (Anzahl, Leben und Stufe steigen zusammen – jedes einzeln flach, damit es nicht ausufert).
 func wave_hp_mult(n: int) -> float:
 	if n <= 1:
 		return 1.0
 	if n == 2:
 		return 1.1
-	return 1.25 + 0.1 * maxi(0, n - 3)
+	return 1.15 + 0.05 * maxi(0, n - 3)
+
+
+## Sippen der Wellentrupps: [id, Ansage, Gegnerarten]
+const TROOP_SHORT := {"wild": "Wild Wave", "orc": "Orc Wave", "mountain": "Mountain Wave", "undead": "Undead Wave", "frost": "Frost Wave", "desert": "Desert Wave"}   # Ansage
+const TROOP_THEMES := [
+	["wild", "The Wild Horde (wolves, rats, spiders)", ["wolf", "rat", "spider"]],
+	["orc", "The Orc Troop", ["orc", "orc_archer", "ladder", "ram", "chief"]],
+	["mountain", "The Mountain Folk (dwarves and trolls)", ["dwarf", "troll"]],
+	["undead", "The Army of the Dead (skeletons, ghosts, witches, cultists)", ["skeleton", "skeleton_small", "wraith", "witch", "cultist", "dark_knight"]],
+	["frost", "The Frost Pack (ice wolves)", ["ice_wolf"]],   # nur wenn der Schnee übers Lager hinausreicht
+	["desert", "The Desert Brood (scorpions)", ["scorpion"]],   # nur wenn die Wüste übers Lager hinausreicht
+]
+
+
+func troop_theme(k: String) -> String:
+	for th in TROOP_THEMES:
+		if k in th[2]:
+			return th[0]
+	return "orc"
+
+
+## Stufe eines Wellengegners: alle zwei Wellen eine höher, manche eine Stufe drüber.
+## Stufe der Nacht-Gegner (Wellen und Streuner): erste Nacht nur Stufe 1, dann +1 je Nacht.
+## Der Tag wechselt erst um 6 Uhr, also ist Nacht N die Nacht von Tag N.
+func wave_level(_n := 0) -> int:
+	var lv := 1 + int(maxi(0, day_count - 1) * 0.6) if day_count <= 3 else 2 + int((day_count - 3) * 0.4)   # ab Nacht 3 langsamer: etwa +1 alle 2,5 Nächte
+	return lv + (1 if lv >= 4 and randf() < 0.2 else 0)
 
 
 ## Schwerpunkt-Gegner ab Welle 6 (reihum, damit die Wellen verschieden sind).
-const WAVE_FOCUS := ["skeleton", "wolf", "spider", "wraith", "dwarf", "troll", "cultist", "orc_archer"]
+const WAVE_FOCUS := ["skeleton", "wolf", "spider", "wraith", "dwarf", "troll", "cultist", "orc_archer", "witch"]
 
 
 func _wave_focus(n: int) -> String:
@@ -6026,55 +12939,164 @@ func _wave_focus(n: int) -> String:
 
 
 ## Wellen heißen nach ihrem gefährlichsten Gegner (statt Welle 1, 2, ...).
-const WAVE_NAMES := [["dark_knight", "Ritterwelle"], ["chief", "Häuptlingswelle"], ["troll", "Trollwelle"], ["wraith", "Geisterwelle"],
-	["spider", "Spinnenwelle"], ["dwarf", "Zwergenwelle"], ["wolf", "Wolfswelle"], ["orc", "Orkwelle"]]
+const WAVE_NAMES := [["dark_knight", "Knight Wave"], ["chief", "Chieftain Wave"], ["troll", "Troll Wave"], ["wraith", "Ghost Wave"],
+	["spider", "Spider Wave"], ["dwarf", "Dwarf Wave"], ["wolf", "Wolf Wave"], ["orc", "Orc Wave"]]
 
-const FOCUS_NAMES := {"skeleton": "Skelettwelle", "wolf": "Wolfswelle", "spider": "Spinnenwelle", "wraith": "Geisterwelle",
-	"dwarf": "Zwergenwelle", "troll": "Trollwelle", "cultist": "Kultistenwelle", "orc_archer": "Bogenschützenwelle"}
+const FOCUS_NAMES := {"skeleton": "Skeleton Wave", "wolf": "Wolf Wave", "spider": "Spider Wave", "wraith": "Ghost Wave",
+	"dwarf": "Dwarf Wave", "troll": "Troll Wave", "cultist": "Cultist Wave", "orc_archer": "Archer Wave", "witch": "Witch Wave"}
 
 
 func wave_name(n: int) -> String:
+	var th := wave_themes(n)
+	if th.size() == 1 and th[0] in ["frost", "desert"]:
+		return "Ice Wolf Wave" if th[0] == "frost" else "Scorpion Wave"
 	if n > 5 and n % 5 != 0:
 		return FOCUS_NAMES[_wave_focus(n)]
 	var kinds := _wave_kinds(n)
 	for wn in WAVE_NAMES:
 		if wn[0] in kinds:
 			return wn[1]
-	return "Welle"
+	return "Wave"
+
+
+## Sippen je Welle: anfangs eine Sippe pro Nacht (reihum), ab Welle 5 zwei zusammen, ab 9 drei, ab 13 alle.
+const WAVE_THEME_ORDER := ["orc", "wild", "undead", "mountain"]
+const WAVE_THEME_SUB := {"orc": ["orc", "orc", "orc_archer"], "wild": ["wolf", "rat", "wolf", "spider"],
+	"undead": ["skeleton", "skeleton", "cultist"], "mountain": ["dwarf", ""], "frost": ["ice_wolf"], "desert": ["scorpion"]}   # Ersatz für Gegner anderer Sippen ("" = fällt weg: Zwerge sind zäh)
+
+
+func wave_themes(n: int) -> Array:
+	var c := 1 if n <= 4 else (2 if n <= 8 else (3 if n <= 12 else 4))
+	var out := []
+	for i in c:
+		out.append(WAVE_THEME_ORDER[(n - 1 + i) % 4])
+	if n % 5 == 0 and not "orc" in out:   # Häuptling führt immer Orks an
+		out[out.size() - 1] = "orc"
+	if n % 10 == 0 and not "undead" in out:   # Schwarzer Ritter: Totenheer
+		out[0] = "undead"
+	var bt := camp_season_theme()
+	if bt != "":   # Schnee/Wüste reicht übers Lager hinaus: ein Trupp (bei einer Sippe die ganze Welle) kommt von dort
+		for i in range(out.size() - 1, -1, -1):
+			if not ((n % 5 == 0 and out[i] == "orc") or (n % 10 == 0 and out[i] == "undead")):
+				out[i] = bt
+				break
+	return out
+
+
+## "frost" / "desert", wenn Schnee bzw. Wüste ein Stück über das Lager hinaus vorgedrungen sind, sonst "".
+const SEASON_WAVE_R := 22.0   # so weit rings um die Lagermitte muss alles bedeckt sein
+func camp_season_theme() -> String:
+	for kt in [[BIOME_SNOW, "frost"], [BIOME_DESERT, "desert"]]:
+		var all := season_amount(0.0, 0.0, kt[0]) >= 0.5
+		for i in 8:
+			var a := TAU * i / 8.0
+			if all and season_amount(cos(a) * SEASON_WAVE_R, sin(a) * SEASON_WAVE_R, kt[0]) < 0.5:
+				all = false
+		if all:
+			return kt[1]
+	return ""
+
+
+## Gegner fremder Sippen durch leichte Gegner der Sippen dieser Welle ersetzen (Anzahl bleibt).
+func _theme_wave(n: int, kinds: Array) -> Array:
+	var th := wave_themes(n)
+	var out := []
+	var i := 0
+	for k in kinds:
+		if k in ["ram", "ladder", "chief", "dark_knight"] or troop_theme(k) in th:
+			out.append(k)
+		else:
+			var sub: Array = WAVE_THEME_SUB[th[i % th.size()]]
+			var r: String = sub[(i / th.size()) % sub.size()]
+			if r != "":
+				out.append(r)
+			i += 1
+	# gleichmäßige Kurve statt Sprüngen beim Themenwechsel (z. B. Welle 4 -> 5): Fußvolk auf Sollzahl bringen
+	var want := roundi((6.0 + 3.2 * (n - 1) + 0.12 * (n - 1) * (n - 1)) * Game.rule("count"))
+	var foot := out.filter(func(k): return k not in ["ram", "ladder", "chief", "dark_knight"])
+	var fixed := out.size() - foot.size()
+	foot.shuffle()   # gleichmäßig über alle Trupps kürzen/auffüllen
+	while foot.size() + fixed > want and foot.size() > 1:
+		foot.pop_back()
+	var base := foot.size()
+	while foot.size() + fixed < want and base > 0:
+		foot.append(foot[foot.size() % base])
+	return out.filter(func(k): return k in ["ram", "ladder", "chief", "dark_knight"]) + foot
 
 
 func _start_wave() -> void:
 	wave += 1
-	var kinds := _wave_kinds(wave)
+	var kinds := _theme_wave(wave, _wave_kinds(wave))
 	var boss := wave % 5 == 0
-	Game.announce("Mitternacht! Die %s greift das Lager an!%s" % [wave_name(wave), "
-Ein ORK-HÄUPTLING führt sie an!" if boss else ""])
-	Sfx.ui("horn", -2.0)
 	var a0 := next_angle()
 	next_wave_angle = -1.0
 	Game.wave_dir = Vector3.INF
-	# Taktik: ab Welle 3 aus zwei, ab Welle 6 aus drei Richtungen; jede Gruppe sammelt sich erst
-	var groups := 1 if wave < 3 else (2 if wave < 6 else 3)
+	net_send("wdir", [Vector3.INF])
+	# Etappen: die Welle kommt in Trupps nacheinander, jeder aus einer anderen Richtung –
+	# jeder Trupp ist eine Sippe: Wilde Horde, Ork-Trupp, Bergvolk, Totenheer
+	for i in range(kinds.size() - 1, 0, -1):   # mischen (Welt-Zufall: beim Host)
+		var j := rng.randi_range(0, i)
+		var t = kinds[i]
+		kinds[i] = kinds[j]
+		kinds[j] = t
+	var groups := {}
+	var wth := wave_themes(wave)
+	for k in kinds:
+		var th := troop_theme(k)
+		if k in ["ram", "ladder"] and not th in wth:
+			th = wth[0]
+		if not groups.has(th):
+			groups[th] = []
+		groups[th].append(k)
+	var troops := []
+	var names := []
+	for th in TROOP_THEMES:
+		if groups.has(th[0]):
+			var g: Array = groups[th[0]]
+			var foot := g.filter(func(k): return k not in ["chief", "dark_knight", "ram", "ladder"])
+			var keep := maxi(1, roundi(foot.size() * 0.85))   # dafür insgesamt etwas weniger
+			for i in foot.size() - keep:
+				g.erase(foot[i])
+			troops.append(g)
+			names.append(TROOP_SHORT[th[0]])
+	# kleine Trupps (unter 3) laufen beim größten Trupp mit
+	var big := 0
+	for i in troops.size():
+		if troops[i].size() > troops[big].size():
+			big = i
+	for i in range(troops.size() - 1, -1, -1):
+		if i != big and troops[i].size() < 3 and troops.size() > 1:
+			troops[big] += troops[i]
+			troops.remove_at(i)
+			names.remove_at(i)
+			if i < big:
+				big -= 1
+	# Anführer kommen mit dem letzten Trupp
+	for i in troops.size():
+		if troops[i].any(func(k): return k in ["chief", "dark_knight"]) and i != troops.size() - 1:
+			troops.append(troops.pop_at(i))
+			names.append(names.pop_at(i))
+			break
+	var stages := troops.size()
 	var angles := [a0]
-	for g in range(1, groups):
-		angles.append(a0 + (TAU / groups) * g + rng.randf_range(-0.3, 0.3))
-	var until := Time.get_ticks_msec() / 1000.0 + 32.0
-	var gi := 0
-	for kind in kinds:
-		var ga: float = angles[gi % groups]
-		gi += 1
-		var e = _wave_spawn(kind, _edge_pos(ga + rng.randf_range(-0.35, 0.35)))
-		if e and not STATS_RAM.has(kind):
-			var rp := Vector3(cos(ga) * 52.0 + rng.randf_range(-5, 5), 0, sin(ga) * 52.0 + rng.randf_range(-5, 5))
-			rp.y = h_at(floori(rp.x), floori(rp.z)) + 0.5
-			e.rally = rp
-			e.rally_until = until
-	if groups > 1:
-		var names := []
-		for ga in angles:
-			var dg := fposmod(rad_to_deg(atan2(cos(ga), -sin(ga))), 360.0)
-			names.append(DIR_NAMES[int(round(dg / 45.0)) % 8])
-		Game.announce("Sie kommen aus %s!" % " und ".join(PackedStringArray(names)))
+	for si in range(1, stages):   # rundum verteilt, nacheinander möglichst von gegenüber
+		var idx: int = [0, 2, 1, 3][si] if stages == 4 else si
+		angles.append(a0 + TAU * idx / stages + rng.randf_range(-0.35, 0.35))
+	announce_all(" + ".join(names) if names.size() > 1 else names[0], "horn", -2.0)   # Mitternacht: z. B. "Ork-Welle" oder "Ork-Welle + Wilde Welle"
+	var wv := wave
+	for si in stages:
+		var troop: Array = troops[si]
+		var ga: float = angles[si]
+		if si == 0:
+			_spawn_troop(troop, ga)
+			continue
+		wave_alive += troop.size()   # schon mitzählen, damit die Welle nicht vorher als besiegt gilt
+		get_tree().create_timer(STAGE_DELAY * si).timeout.connect(func():
+			wave_alive -= troop.size()
+			if game_over or wave != wv or wave_paid >= wv:   # Welle schon vorbei (6 Uhr): kein Nachzügler-Trupp
+				return
+			announce_all(names[si], "horn", -2.0)   # nächster Trupp: nur der Name
+			_spawn_troop(troop, ga))
 	if boss:   # Häuptlingswelle: Verstärkung fällt später von der Seite ein
 		var a1 := a0 + (PI * 0.6 if rng.randf() < 0.5 else -PI * 0.6)
 		var n := 0
@@ -6083,11 +13105,9 @@ Ein ORK-HÄUPTLING führt sie an!" if boss else ""])
 		wave_alive += n   # schon mitzählen, damit die Welle nicht vorher als besiegt gilt
 		var w := wave
 		get_tree().create_timer(REINFORCE_DELAY).timeout.connect(func():
-			if game_over or wave != w:
+			if game_over or wave != w or wave_paid >= w:
 				return
-			var deg := fposmod(rad_to_deg(atan2(cos(a1), -sin(a1))), 360.0)
-			Game.announce("Verstärkung! Wölfe, Trolle und ein Rammbock\nfallen aus dem %s ein!" % DIR_NAMES[int(round(deg / 45.0)) % 8])
-			Sfx.ui("horn", 0.0)
+			announce_all("Reinforcements", "horn", 0.0)
 			for k in REINFORCE:
 				for i in REINFORCE[k]:
 					wave_alive -= 1
@@ -6095,6 +13115,19 @@ Ein ORK-HÄUPTLING führt sie an!" if boss else ""])
 
 
 const STATS_RAM := {"ram": true}
+const STAGE_DELAY := 45.0   # Sekunden zwischen den Trupps einer Welle
+
+
+## Ein Trupp einer Welle: kommt am Rand an, sammelt sich kurz und greift dann an.
+func _spawn_troop(troop: Array, ga: float) -> void:
+	var until := Time.get_ticks_msec() / 1000.0 + 18.0
+	for kind in troop:
+		var e = _wave_spawn(kind, _edge_pos(ga + rng.randf_range(-0.35, 0.35)))
+		if e and not STATS_RAM.has(kind):
+			var rp := Vector3(cos(ga) * 52.0 + rng.randf_range(-5, 5), 0, sin(ga) * 52.0 + rng.randf_range(-5, 5))
+			rp.y = ground_y(rp.x, rp.z) + 0.5
+			e.rally = rp
+			e.rally_until = until
 
 
 ## Bossmusik: ein lebender Boss in der Nähe, der kämpft (Welle oder aufgeweckter Burgherr).
@@ -6110,10 +13143,8 @@ func _boss_fight() -> bool:
 
 func _wave_spawn(kind: String, pos: Vector3) -> Node:
 	var e = _spawn_enemy(kind, pos)
-	var m := wave_hp_mult(wave)
-	if m > 1.0:
-		e.hp *= m
-		e.set_meta("max_hp", e.hp)
+	e.set_level(wave_level(wave))
+	e.add_to_group("wave_foes")   # um 6 Uhr wird übrig Gebliebenes weggeräumt (clear_wave_foes)
 	e.killed.connect(_on_wave_enemy_killed)
 	wave_alive += 1
 	return e
@@ -6126,22 +13157,24 @@ func next_angle() -> float:
 	return next_wave_angle
 
 
-const DIR_NAMES := ["Norden", "Nordosten", "Osten", "Südosten", "Süden", "Südwesten", "Westen", "Nordwesten"]
+const DIR_NAMES := ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"]
 
 
 ## Wachturm: zwei Stunden vor Mitternacht läutet die Glocke und verrät die Richtung.
 func _ring_bell() -> void:
+	if Net.is_client():
+		return   # Ansage und Richtung kommen vom Host (announce, wdir)
 	var towers := get_tree().get_nodes_in_group("watchtowers")
 	if towers.is_empty():
 		return
 	var a := next_angle()
 	var p := Vector3(cos(a), 0, sin(a)) * 105.0
 	Game.wave_dir = p
+	net_send("wdir", [p])
 	var deg := fposmod(rad_to_deg(atan2(p.x, -p.z)), 360.0)
 	var dn: String = DIR_NAMES[int(round(deg / 45.0)) % 8]
-	Game.announce("Die Glocke läutet!
-Die %s kommt um Mitternacht aus dem %s." % [wave_name(wave + 1), dn])
-	Sfx.ui("bell", -4.0)
+	announce_all("The bell tolls!
+The %s comes at midnight from the %s." % [wave_name(wave + 1), dn], "bell", -4.0)
 	for t in towers:
 		var b: Node3D = t.get_node_or_null("Bell")
 		if b:
@@ -6151,15 +13184,46 @@ Die %s kommt um Mitternacht aus dem %s." % [wave_name(wave + 1), dn])
 			tw.tween_property(b, "rotation:z", 0.0, 0.18)
 
 
+## Große Meldung mit Klang bei allen Spielern (Wellen entscheidet der Host).
+func announce_all(text: String, snd := "", vol := 0.0) -> void:
+	Game.announce(text)
+	if snd != "":
+		Sfx.ui(snd, vol)
+	net_send("announce", [text, snd, vol])
+
+
+## Um 6 Uhr: alle noch lebenden Wellengegner entfernen (bleiben sonst oft irgendwo hängen).
+## Sie zählen als abgewehrt, damit die Welle abgeschlossen wird.
+func clear_wave_foes() -> int:
+	var n := 0
+	for e in get_tree().get_nodes_in_group("wave_foes"):
+		if is_instance_valid(e) and not e.is_queued_for_deletion() and e.hp > 0:
+			e.remove_from_group("wave_foes")
+			e.queue_free()
+			n += 1
+	wave_alive = 0
+	_pay_wave()   # wer die Nacht übersteht, bekommt die Belohnung – falls noch nicht ausgezahlt
+	return n
+
+
+var wave_paid := 0   # bis zu welcher Welle die Belohnung schon ausgezahlt ist (nur einmal je Welle)
+
+
 func _on_wave_enemy_killed(_e: Node) -> void:
 	wave_alive -= 1
-	if wave_alive <= 0 and not game_over:
-		var gold := roundi((40 + wave * 2) * Game.rule("gold"))   # Wellenlohn: zusammen mit den Abschüssen etwa 50–120 Gold je Nacht
+	if wave_alive <= 0:
+		_pay_wave()
+
+
+## Wellenbelohnung (einmal je Welle): wenn alle besiegt sind oder spätestens um 6 Uhr.
+func _pay_wave() -> void:
+	if wave_paid < wave and not game_over:
+		wave_paid = wave
+		var gold := roundi((60 + wave * 3) * Game.rule("gold"))   # Wellenlohn (Tage sind 1,5x so lang: Lohn 1,5x): mit Abschüssen etwa 75–180 Gold je Nacht
 		if not Net.is_client():   # nur einmal auszahlen (vom Host) – in die gemeinsame Kasse, egal wie viele mitspielen
 			Game.add_money(gold)
 		Game.waves_done = maxi(Game.waves_done, wave)
-		Sfx.ui("victory", -3.0)
-		Game.announce("%s abgewehrt! +%d Gold" % [wave_name(wave), gold])
+		announce_all("%s repelled! +%d gold" % [wave_name(wave), gold], "victory", -3.0)
 
 
 ## Fällt auch nur ein Bewohner, ist das Spiel verloren.
@@ -6174,20 +13238,19 @@ func _on_inhabitant_died(npc: Node) -> void:
 
 ## Werte für die Übersicht am Spielende (gemeinsam für alle Spieler).
 func end_stats() -> Dictionary:
-	return {"Tage überlebt": day_count, "Wellen abgewehrt": Game.waves_done, "Gegner besiegt": kill_count,
-		"Burgen erobert": castles_won.size(), "Arbeiter": get_tree().get_nodes_in_group("workers").size(), "Gold": Game.money}
+	return {"Days survived": day_count, "Waves repelled": Game.waves_done, "Enemies defeated": kill_count,
+		"Castles conquered": castles_won.size(), "Workers": get_tree().get_nodes_in_group("workers").size(), "Gold": Game.money}
 
 
 func _show_end(who: String, ws: Dictionary) -> void:
 	game_over = true
-	Game.announce("%s ist gefallen!\nDas Lager ist verloren..." % who)
+	Game.announce("%s has fallen!\nThe camp is lost..." % who)
 	if player and player.hud:
-		player.hud.show_end("Das Lager ist verloren", ws, _end_continue)
+		player.hud.show_end("The camp is lost", ws, _end_continue)
 		player.hud.add_end_row(Net.my_name if Net.active else "Du", Game.stats)
-		# gleich zuschauen; die Übersicht kommt mit Enter
+		# Übersicht gleich zeigen; „Zuschauen“ blendet sie aus, Enter holt sie wieder
 		player.game_ended = true
 		player.start_spectating(-1.0, false)
-		player.hud.toggle_end()
 	Net.share_stats()
 
 
@@ -6195,7 +13258,7 @@ func _end_continue() -> void:
 	Game.reset()
 	if Net.active:   # Mehrspieler: alle zurück ins Hauptmenü
 		Net.leave()
-		Net.leave_reason = "Das Lager ist verloren."
+		Net.leave_reason = "The camp is lost."
 		get_tree().change_scene_to_file("res://menu.tscn")
 		return
 	get_tree().reload_current_scene()
@@ -6211,12 +13274,46 @@ const DG_ROOM := 9           # Raumlänge (u) – Breite ist immer 9 (v -4..4)
 const DG_ROOMS := 4
 const DG_RAMP := 9           # Treppe: u -9..-1
 const DG_LEN := DG_ROOMS * (DG_ROOM + 1) - 1   # letzte Wandreihe (u = 39)
+## Maße je Art: hw = halbe Raumbreite, rl = Raumlänge, depth = Bodentiefe. Die Zwergenmine ist weitläufiger
+## (breiter, länger, höher, mit Nischen in den Wänden).
+const DG_DIM := {"temple": {"hw": 4, "rl": 9, "depth": 6}, "dwarf": {"hw": 7, "rl": 13, "depth": 8}}
+
+
+func _dg_hw(d: Dictionary) -> int:
+	return DG_DIM[d.kind].hw
+
+
+func _dg_rl(d: Dictionary) -> int:
+	return DG_DIM[d.kind].rl
+
+
+func _dg_len(d: Dictionary) -> int:
+	return DG_ROOMS * (_dg_rl(d) + 1) - 1
+
+
+func _dg_depth(d: Dictionary) -> int:
+	return DG_DIM[d.kind].depth
+
+
+## Mine: Lavagraben im dritten Raum (Zellen um die Raummitte).
+func _dg_lava(d: Dictionary, u: int, v: int) -> bool:
+	var rl := _dg_rl(d)
+	if d.kind != "dwarf" or v == 0 or u / (rl + 1) != 2:
+		return false
+	var c := (rl - 1) / 2
+	return absi(u % (rl + 1) - c) <= 1
 const DG_INFO := {
-	"temple": {"name": "Kultistentempel", "floor": Tex.COBBLE, "keys": ["key_t1", "key_t2", "key_t3"], "flame": Color(0.7, 0.3, 1.0)},
-	"dwarf": {"name": "Zwergenmine", "floor": Tex.GRAVEL, "keys": ["key_d1", "key_d2", "key_d3"], "flame": Color(1.0, 0.6, 0.25)},
+	"temple": {"name": "Cultist Temple", "floor": Tex.COBBLE, "keys": ["key_t1", "key_t2", "key_t3"], "flame": Color(0.7, 0.3, 1.0)},
+	"dwarf": {"name": "Dwarven Mine", "floor": Tex.GRAVEL, "keys": ["key_d1", "key_d2", "key_d3"], "flame": Color(1.0, 0.6, 0.25)},
 }
 var dungeons: Array = []
 var dungeon_doors: Array = []   # Reihenfolge gleich bei allen Spielern (Mehrspieler, Spielstand)
+
+
+## Höhle mit sicherem Abstand zum Meer (die Küste beginnt etwa 40 Felder vor dem Rand).
+const SEA_KEEP := 50
+func _mine_inland(m: Dictionary) -> bool:
+	return m.cells.keys().all(func(q): return maxi(absi(q.x), absi(q.y)) < HALF - SEA_KEEP)
 
 
 ## Plätze suchen (eigener Zufall: die übrige Welt bleibt bei gleichem Seed gleich).
@@ -6224,31 +13321,40 @@ func _plan_dungeons() -> void:
 	var dr := RandomNumberGenerator.new()
 	dr.seed = world_seed + 4111
 	for kind in ["dwarf", "temple"]:
-		var ring := Vector2(95.0, 150.0) if kind == "dwarf" else Vector2(125.0, 185.0)
+		var ring := Vector2(_sp(140.0), _sp(190.0)) if kind == "dwarf" else Vector2(_sp(125.0), _sp(185.0))
 		var best := {}
-		for t in 300:
+		for t in 600:
 			var a := dr.randf() * TAU
+			if kind == "dwarf":   # Zwergenmine nur ganz unten auf der Karte (Süden, flaches Gelände); erst später überall
+				a = PI / 2.0 + dr.randf_range(-0.45, 0.45) if t < 400 else a
+			elif t >= 600:
+				break
 			var r := dr.randf_range(ring.x, ring.y)
 			var p := Vector2(cos(a), sin(a)) * r
+			if kind == "temple":   # Kultistentempel nur ganz unten auf der Karte (Süden), mit Abstand zum Meer
+				p = Vector2(dr.randf_range(-HALF + 90.0, HALF - 90.0), dr.randf_range(HALF - 125.0, HALF - 95.0))
 			# Eingang zeigt zum Lager, die Räume reichen nach außen
 			var fwd := Vector2i(signi(roundi(p.x)), 0) if absf(p.x) >= absf(p.y) else Vector2i(0, signi(roundi(p.y)))
 			var origin := Vector2i(roundi(p.x), roundi(p.y))
 			var d := {"kind": kind, "origin": origin, "fwd": fwd, "side": Vector2i(-fwd.y, fwd.x), "name": DG_INFO[kind].name}
-			var mid := Vector2(origin + fwd * 15)
-			if mid.length() > HALF - 30 or Vector2(origin).length() < 80.0:
+			var mid := Vector2(origin + fwd * (_dg_len(d) / 2 - 4))
+			var far := Vector2(origin + fwd * _dg_len(d)) + Vector2(d.side) * 10.0
+			if coast_d(far.x, far.y) > HALF - SEA_KEEP or coast_d(origin.x, origin.y) > HALF - SEA_KEEP:
+				continue   # sicherer Abstand zum Meer
+			if (mid.length() > HALF - 30 and kind != "temple") or Vector2(origin).length() < _sp(80.0):
 				continue
 			if _dg_clear(d, mid):
 				best = d
 				break
 		if not best.is_empty():
-			best.center = best.origin + best.fwd * 15   # für Karte und Abstände
+			best.center = best.origin + best.fwd * (_dg_len(best) / 2 - 4)   # für Karte und Abstände
 			dungeons.append(best)
 
 
 func _dg_clear(d: Dictionary, mid: Vector2) -> bool:
 	for o in ruins + caves + camps + lakes + dungeons:
 		var extra: float = castle_style(o).r + 12.0 if o in caves else (CAMP_RING + 8.0 if o in camps else (o.get("r", 0.0) + 10.0 if o in lakes else 14.0))
-		if Vector2(o.center).distance_to(mid) < 26.0 + extra:
+		if Vector2(o.center).distance_to(mid) < 26.0 + (_dg_len(d) - DG_LEN) * 0.5 + extra:
 			return false
 	for m in mines:
 		if Vector2(m.start).distance_to(mid) < 60.0:
@@ -6270,13 +13376,21 @@ func _dg_pos(d: Dictionary, u: float, v: float, y: float) -> Vector3:
 	return Vector3(d.origin.x + 0.5 + d.fwd.x * u + d.side.x * v, y, d.origin.y + 0.5 + d.fwd.y * u + d.side.y * v)
 
 
-func _dg_type(u: int, v: int) -> String:
+func _dg_type(d: Dictionary, u: int, v: int) -> String:
 	if u >= -DG_RAMP and u <= -1 and absi(v) <= 1:
 		return "ramp"
-	if u < 0 or u >= DG_LEN or absi(v) > 4:
+	var hw := _dg_hw(d)
+	var rl := _dg_rl(d)
+	if u < 0 or u >= _dg_len(d) or absi(v) > hw + 1:
 		return ""
-	if u % (DG_ROOM + 1) == DG_ROOM:
+	var lu := u % (rl + 1)
+	if lu == rl:
 		return "door" if absi(v) <= 1 else ""
+	if absi(v) == hw + 1:
+		# Mine: Nischen in den Felswänden (nicht an Fackeln, Balken und Lavagraben)
+		if d.kind == "dwarf" and lu in [2, 3, 4, 8, 9, 10] and _hash01(u, v * 7, d.origin.x + d.origin.y * 3) < 0.55:
+			return "room"
+		return ""
 	return "room"
 
 
@@ -6284,9 +13398,9 @@ func _dg_type(u: int, v: int) -> String:
 func dungeon_cell(x: int, z: int) -> Dictionary:
 	for d in dungeons:
 		var l := _dg_local(d, x, z)
-		if l.x < -DG_RAMP - 1 or l.x > DG_LEN or absi(l.y) > 5:
+		if l.x < -DG_RAMP - 1 or l.x > _dg_len(d) or absi(l.y) > _dg_hw(d) + 2:
 			continue
-		var t := _dg_type(l.x, l.y)
+		var t := _dg_type(d, l.x, l.y)
 		return {"d": d, "t": t if t != "" else "wall", "u": l.x, "v": l.y}
 	return {}
 
@@ -6300,21 +13414,34 @@ func in_dungeon(p: Vector3) -> Dictionary:
 
 
 ## Gelände: Räume und Treppe ausgehoben, drumherum eben auf Eingangshöhe.
+## Höhe der Oberfläche für die Karte: über Höhlengängen und Dungeonräumen zählt das Gelände darüber,
+## nicht der Gang darunter (sonst zeichnet die Karte die Gänge nach).
+func map_surface_h(x: int, z: int) -> int:
+	var m := mine_at(x, z)
+	if not m.is_empty():
+		return m.h0 + roundi(m.get("hill", {}).get(Vector2i(x, z), 0.0))
+	for d in dungeons:
+		var l := _dg_local(d, x, z)
+		if l.x >= -DG_RAMP - 1 and l.x <= _dg_len(d) and absi(l.y) <= _dg_hw(d) + 2:
+			return d.h
+	return h_at(x, z)
+
+
 func _dungeon_height(x: int, z: int, h: float) -> float:
 	for d in dungeons:
 		var l := _dg_local(d, x, z)
-		var du := maxi(maxi(-DG_RAMP - 1 - l.x, l.x - DG_LEN), 0)
-		var dv := maxi(absi(l.y) - 5, 0)
+		var du := maxi(maxi(-DG_RAMP - 1 - l.x, l.x - _dg_len(d)), 0)
+		var dv := maxi(absi(l.y) - _dg_hw(d) - 2, 0)
 		var dist := Vector2(du, dv).length()
 		if dist > 10.0:
 			continue
-		var t := _dg_type(l.x, l.y)
+		var t := _dg_type(d, l.x, l.y)
 		if t == "room" or t == "door":
-			if d.kind == "dwarf" and l.x >= 23 and l.x <= 25 and l.y != 0:
-				return d.h - DG_DEPTH - 1   # Lavagraben
-			return d.h - DG_DEPTH
+			if _dg_lava(d, l.x, l.y):
+				return d.h - _dg_depth(d) - 1   # Lavagraben
+			return d.h - _dg_depth(d)
 		if t == "ramp":
-			return d.h - roundi((l.x + DG_RAMP + 1) * DG_DEPTH / float(DG_RAMP + 1))
+			return d.h - roundi((l.x + DG_RAMP + 1) * _dg_depth(d) / float(DG_RAMP + 1))
 		if dist <= 3.0:
 			return d.h
 		return lerpf(d.h, h, (dist - 3.0) / 7.0)
@@ -6325,7 +13452,7 @@ func _dungeon_height(x: int, z: int, h: float) -> float:
 func _dg_wall_tex(d: Dictionary, x: int, y: int, z: int) -> int:
 	var k := _hash01(x, y, z)
 	if d.kind == "temple":
-		if y <= d.h - DG_DEPTH or k < 0.18:
+		if y <= d.h - _dg_depth(d) or k < 0.18:
 			return Tex.MOSSY_STONE
 		return Tex.CRACKED_BRICK
 	if k < 0.07:
@@ -6362,9 +13489,10 @@ func _dg_roof(d: Dictionary) -> void:
 	var top: float = d.h
 	var low: float = d.h - 2
 	var ceil_tex: int = Tex.CRACKED_BRICK if d.kind == "temple" else Tex.CAVE_STONE
-	for u in range(0, DG_LEN):
-		for v in range(-4, 5):
-			var t := _dg_type(u, v)
+	var hw := _dg_hw(d)
+	for u in range(0, _dg_len(d)):
+		for v in range(-hw - 1, hw + 2):
+			var t := _dg_type(d, u, v)
 			if t != "room" and t != "door":
 				continue
 			var a := _dg_pos(d, u - 0.5, v - 0.5, 0)
@@ -6390,7 +13518,7 @@ func _dg_roof(d: Dictionary) -> void:
 
 
 func _dg_floor(d: Dictionary) -> float:
-	return d.h - DG_DEPTH
+	return d.h - _dg_depth(d)
 
 
 ## Wandfackel an der Seitenwand (v = ±4.4), Flamme in der Farbe des Dungeons.
@@ -6426,39 +13554,69 @@ func _dg_entrance(d: Dictionary) -> void:
 			_dg_part(d, Vector3(0.3, 1.0, 0.3), stone.darkened(0.3), u0 - 1.2, sv * 1.6, top + 0.5)
 		_dg_part(d, Vector3(5.6, 0.7, 1.3), stone.darkened(0.1), u0, 0.0, top + 4.6, false)
 		# Obelisken an den Ecken über dem Gewölbe
-		for corner in [Vector2(2, -5.5), Vector2(2, 5.5), Vector2(DG_LEN - 1, -5.5), Vector2(DG_LEN - 1, 5.5)]:
+		for corner in [Vector2(2, -5.5), Vector2(2, 5.5), Vector2(_dg_len(d) - 1, -5.5), Vector2(_dg_len(d) - 1, 5.5)]:
 			_dg_part(d, Vector3(0.8, 3.5, 0.8), Color(0.18, 0.16, 0.2), corner.x, corner.y, top + 1.75)
 			_dg_glow(d, Vector3(0.3, 0.3, 0.3), Color(0.7, 0.3, 1.0), corner.x, corner.y, top + 3.7)
 	else:
 		var wood := Color(0.38, 0.26, 0.14)
+		var cave := ResourceLoader.exists("res://assets/models/cave_entrance.glb")
+		if cave:   # Höhleneingang (Rückwand entfernt) über dem Treppenabgang
+			var portal := Node3D.new()
+			portal.name = "MinePortal"
+			_model_parts(portal, "res://assets/models/cave_entrance.glb")
+			portal.position = _dg_pos(d, u0 + 0.5, 0.0, top)
+			portal.rotation.y = atan2(-d.fwd.x, -d.fwd.y)   # Vorderseite (+Z) zeigt hinaus
+			portal.scale = Vector3.ONE * 1.5
+			add_child(portal)
+			# beidseitig sichtbar (Mauern sind hinten offen) und begehbare Kollision am Modell
+			var body := StaticBody3D.new()
+			portal.add_child(body)
+			for mi in portal.find_children("*", "MeshInstance3D", true, false):
+				for s in mi.mesh.get_surface_count():
+					var mat = mi.get_active_material(s)
+					if mat is BaseMaterial3D:
+						mat = mat.duplicate()
+						mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+						mi.set_surface_override_material(s, mat)
+				var shape: ConcavePolygonShape3D = mi.mesh.create_trimesh_shape()
+				shape.backface_collision = true
+				var cs := CollisionShape3D.new()
+				cs.shape = shape
+				body.add_child(cs)
+				cs.global_transform = mi.global_transform
 		for sv in [-1.7, 1.7]:
-			_dg_part(d, Vector3(0.35, 3.4, 0.35), wood, u0, sv, top + 1.7)
+			if not cave:
+				_dg_part(d, Vector3(0.35, 3.4, 0.35), wood, u0, sv, top + 1.7)
 			_dg_part(d, Vector3(0.35, 3.4, 0.35), wood, -1.0, sv, _dg_floor(d) + 1.7)
-		_dg_part(d, Vector3(4.2, 0.45, 0.45), wood.darkened(0.15), u0, 0.0, top + 3.4, false)
-		# Lore mit Erz neben dem Eingang
+		if not cave:
+			_dg_part(d, Vector3(4.2, 0.45, 0.45), wood.darkened(0.15), u0, 0.0, top + 3.4, false)
+		# Lore mit Erz neben dem Eingang (alte Klötze, nur ohne Höhleneingang-Modell)
 		var cart_u := u0 - 1.5
-		_dg_part(d, Vector3(1.4, 0.7, 0.9), Color(0.3, 0.3, 0.32), cart_u, 3.2, top + 0.6)
-		_dg_part(d, Vector3(1.2, 0.3, 0.7), Color(0.45, 0.35, 0.3), cart_u, 3.2, top + 1.0)
-		for wu in [-0.45, 0.45]:
-			for wv in [-0.5, 0.5]:
-				_dg_part(d, Vector3(0.3, 0.3, 0.1), Color(0.15, 0.15, 0.15), cart_u + wu, 3.2 + wv, top + 0.2)
-		for k in 5:
+		for k in (0 if cave else 1):
+			_dg_part(d, Vector3(1.4, 0.7, 0.9), Color(0.3, 0.3, 0.32), cart_u, 3.2, top + 0.6)
+			_dg_part(d, Vector3(1.2, 0.3, 0.7), Color(0.45, 0.35, 0.3), cart_u, 3.2, top + 1.0)
+			for wu in [-0.45, 0.45]:
+				for wv in [-0.5, 0.5]:
+					_dg_part(d, Vector3(0.3, 0.3, 0.1), Color(0.15, 0.15, 0.15), cart_u + wu, 3.2 + wv, top + 0.2)
+		for k in (0 if cave else 5):
 			_dg_part(d, Vector3(0.5, 0.4, 0.5), Color(0.4, 0.38, 0.36).lerp(Color(0.6, 0.4, 0.25), float(k % 2)), u0 - 1.0 + k * 0.4, -3.3 + (k % 2) * 0.5, top + 0.2 + (k % 3) * 0.15)
 		_torch_light(_dg_pos(d, u0, -1.7, top + 3.0), DG_INFO[d.kind].flame, 8.0)
 		_torch_light(_dg_pos(d, u0, 1.7, top + 3.0), DG_INFO[d.kind].flame, 8.0)
 	# Treppe hinab: Fackeln an den Wänden
 	for sv in [-1.45, 1.45]:
-		_torch_light(_dg_pos(d, -5.0, sv, d.h - 3 + 1.6), DG_INFO[d.kind].flame, 8.0)
+		_torch_light(_dg_pos(d, -5.0, sv, d.h - _dg_depth(d) / 2 + 1.6), DG_INFO[d.kind].flame, 8.0)
 
 
 ## Ein Raum: Einrichtung, Fackeln, Gegner, Schlüssel bzw. Boss.
 func _dg_room(d: Dictionary, r: int) -> void:
-	var u0 := r * (DG_ROOM + 1)       # erste Zelle des Raums
-	var um := u0 + 4.0                # Mitte
+	var rl := _dg_rl(d)
+	var hw := _dg_hw(d)
+	var u0 := r * (rl + 1)            # erste Zelle des Raums
+	var um := u0 + (rl - 1) / 2       # Mitte
 	var f := _dg_floor(d)
-	for tu in [u0 + 1.0, u0 + 7.0]:
-		_dg_torch(d, tu, -4.35)
-		_dg_torch(d, tu, 4.35)
+	for tu in ([u0 + 1.0, um, u0 + rl - 2.0] if d.kind == "dwarf" else [u0 + 1.0, u0 + rl - 2.0]):
+		_dg_torch(d, tu, -hw - 0.35, 2.3 if d.kind == "temple" else 3.0)
+		_dg_torch(d, tu, hw + 0.35, 2.3 if d.kind == "temple" else 3.0)
 	var keys: Array = DG_INFO[d.kind].keys
 	if d.kind == "temple":
 		_dg_temple_room(d, r, u0, um, f)
@@ -6471,14 +13629,14 @@ func _dg_room(d: Dictionary, r: int) -> void:
 	}
 	var crew: Array = crews[d.kind][r]
 	for i in crew.size():
-		var g = _guard_at(crew[i], _dg_pos(d, u0 + 2.0 + (i % 3) * 2.5, -2.5 + (i % 2) * 5.0, f + 0.3))
+		var g = _guard_at(crew[i], _dg_pos(d, u0 + 2.0 + (i % 3) * (rl - 4) / 2.0, (hw - 1.5) * (-1 + (i % 2) * 2), f + 0.3))
 		g.home = _dg_pos(d, um, 0, f)
 		g.aggro_range = 9.0
 		g.set_meta("dungeon", d.idx)
 	# Schlüssel: Raum 1 und 3 trägt ein Anführer, Raum 2 liegt er in einer Truhe
 	if r == 0 or r == 2:
 		var lead_kind := "cultist" if d.kind == "temple" else "dwarf"
-		var title := ("Torwächter" if r == 0 else "Ritualmeister") if d.kind == "temple" else ("Vorarbeiter" if r == 0 else "Schmiedemeister")
+		var title := ("Gatekeeper" if r == 0 else "Ritual Master") if d.kind == "temple" else ("Foreman" if r == 0 else "Master Smith")
 		var lead = _guard_at(lead_kind, _dg_pos(d, um + 2.0, 0, f + 0.3))
 		lead.home = _dg_pos(d, um, 0, f)
 		lead.aggro_range = 9.0
@@ -6486,7 +13644,7 @@ func _dg_room(d: Dictionary, r: int) -> void:
 		lead.make_dungeon_boss(title, 3.0, 1.3, 1.15, false)
 		lead.set_meta("drops", {keys[r]: 1, "gold": 6})
 	elif r == 1:
-		_make_chest(_dg_pos(d, u0 + 7.6, 3.4, f), {keys[1]: 1, "gold": 10}, "")
+		_make_chest(_dg_pos(d, u0 + rl - 1.4, hw - 0.6, f), {keys[1]: 1, "gold": 10}, "")
 	else:   # letzter Raum: Boss und Schatz
 		var boss_kind := "wraith" if d.kind == "temple" else "dwarf"
 		var boss = _guard_at(boss_kind, _dg_pos(d, um + 1.0, 0, f + 0.3))
@@ -6494,14 +13652,14 @@ func _dg_room(d: Dictionary, r: int) -> void:
 		boss.aggro_range = 12.0
 		boss.set_meta("dungeon", d.idx)
 		if d.kind == "temple":
-			boss.make_dungeon_boss("Hohepriester", 12.0, 2.0, 1.5)
+			boss.make_dungeon_boss("High Priest", 12.0, 2.0, 1.5)
 			boss.set_meta("drops", {"ring_life": 1})
 		else:
-			boss.make_dungeon_boss("Zwergenkönig", 12.0, 2.0, 1.7)
+			boss.make_dungeon_boss("Dwarf King", 12.0, 2.0, 1.7)
 			boss.set_meta("drops", {"ring_strength": 1})
 		boss.set_meta("dungeon_boss", d.idx)
 		var loot := {"gold": 90, "iron": 14, "copper_bar": 8} if d.kind == "temple" else {"gold": 90, "iron": 24, "copper_bar": 12, "stone": 30}
-		_make_chest(_dg_pos(d, u0 + DG_ROOM - 1.0, 3.0, f), loot, "")
+		_make_chest(_dg_pos(d, u0 + rl - 1.0, hw - 1.0, f), loot, "")
 
 
 func _dg_temple_room(d: Dictionary, r: int, u0: int, um: float, f: float) -> void:
@@ -6512,9 +13670,9 @@ func _dg_temple_room(d: Dictionary, r: int, u0: int, um: float, f: float) -> voi
 			_dg_part(d, Vector3(0.7, 4.0, 0.7), stone, pu, pv, f + 2.0)
 			_dg_part(d, Vector3(0.95, 0.3, 0.95), stone.darkened(0.25), pu, pv, f + 0.15)
 	# violetter Teppich in der Mitte
-	_dg_part(d, Vector3(DG_ROOM - 0.4, 0.04, 2.0), Color(0.32, 0.08, 0.4), um, 0, f + 0.02)
-	_dg_part(d, Vector3(DG_ROOM - 0.4, 0.05, 0.15), Color(0.75, 0.6, 0.25), um, -1.0, f + 0.03)
-	_dg_part(d, Vector3(DG_ROOM - 0.4, 0.05, 0.15), Color(0.75, 0.6, 0.25), um, 1.0, f + 0.03)
+	_dg_part(d, Vector3(_dg_rl(d) - 0.4, 0.04, 2.0), Color(0.32, 0.08, 0.4), um, 0, f + 0.02)
+	_dg_part(d, Vector3(_dg_rl(d) - 0.4, 0.05, 0.15), Color(0.75, 0.6, 0.25), um, -1.0, f + 0.03)
+	_dg_part(d, Vector3(_dg_rl(d) - 0.4, 0.05, 0.15), Color(0.75, 0.6, 0.25), um, 1.0, f + 0.03)
 	match r:
 		1:   # Gruft: Sarkophage
 			for su in [u0 + 2.5, u0 + 5.5]:
@@ -6530,14 +13688,14 @@ func _dg_temple_room(d: Dictionary, r: int, u0: int, um: float, f: float) -> voi
 				_dg_part(d, Vector3(0.12, 0.35, 0.12), Color(0.9, 0.85, 0.7), um + cos(a) * 2.8, sin(a) * 2.8, f + 0.18)
 				_dg_glow(d, Vector3(0.06, 0.1, 0.06), Color(1, 0.7, 0.3), um + cos(a) * 2.8, sin(a) * 2.8, f + 0.42)
 		3:   # Altarraum: Altar mit Kristall, Feuerschalen
-			_dg_part(d, Vector3(1.4, 1.0, 3.0), stone.lightened(0.05), u0 + DG_ROOM - 2.2, 0, f + 0.5)
-			_dg_part(d, Vector3(1.6, 0.15, 3.2), Color(0.32, 0.08, 0.4), u0 + DG_ROOM - 2.2, 0, f + 1.05)
-			_dg_glow(d, Vector3(0.35, 0.8, 0.35), Color(0.75, 0.3, 1.0), u0 + DG_ROOM - 2.2, 0, f + 1.55)
+			_dg_part(d, Vector3(1.4, 1.0, 3.0), stone.lightened(0.05), u0 + _dg_rl(d) - 2.2, 0, f + 0.5)
+			_dg_part(d, Vector3(1.6, 0.15, 3.2), Color(0.32, 0.08, 0.4), u0 + _dg_rl(d) - 2.2, 0, f + 1.05)
+			_dg_glow(d, Vector3(0.35, 0.8, 0.35), Color(0.75, 0.3, 1.0), u0 + _dg_rl(d) - 2.2, 0, f + 1.55)
 			var lt := OmniLight3D.new()
 			lt.light_color = Color(0.7, 0.3, 1.0)
 			lt.light_energy = 2.0
 			lt.omni_range = 7.0
-			lt.position = _dg_pos(d, u0 + DG_ROOM - 2.2, 0, f + 2.0)
+			lt.position = _dg_pos(d, u0 + _dg_rl(d) - 2.2, 0, f + 2.0)
 			add_child(lt)
 			for bv in [-2.5, 2.5]:
 				_dg_part(d, Vector3(0.25, 1.1, 0.25), Color(0.2, 0.2, 0.2), u0 + 2.0, bv, f + 0.55)
@@ -6546,21 +13704,24 @@ func _dg_temple_room(d: Dictionary, r: int, u0: int, um: float, f: float) -> voi
 
 func _dg_mine_room(d: Dictionary, r: int, u0: int, um: float, f: float) -> void:
 	var wood := Color(0.36, 0.24, 0.12)
+	var rl := _dg_rl(d)
+	var hw := _dg_hw(d)
+	var ch := float(_dg_depth(d) - 2)   # Raumhöhe
 	# Stützbalken: Pfosten an den Wänden, Querbalken unter der Decke
-	for bu in [u0 + 0.6, u0 + 4.0, u0 + 7.4]:
-		for bv in [-4.25, 4.25]:
-			_dg_part(d, Vector3(0.3, 4.0, 0.3), wood, bu, bv, f + 2.0)
-		_dg_part(d, Vector3(8.8, 0.35, 0.35), wood.darkened(0.15), bu, 0, f + 3.8, false)
+	for bu in [u0 + 0.6, um, u0 + rl - 1.6]:
+		for bv in [-hw - 0.25, hw + 0.25]:
+			_dg_part(d, Vector3(0.3, ch, 0.3), wood, bu, bv, f + ch * 0.5)
+		_dg_part(d, Vector3(hw * 2 + 0.8, 0.35, 0.35), wood.darkened(0.15), bu, 0, f + ch - 0.2, false)
 	# Gleise in der Mitte mit Schwellen
 	for rv in [-0.45, 0.45]:
-		_dg_part(d, Vector3(DG_ROOM, 0.06, 0.07), Color(0.45, 0.42, 0.4), um, rv, f + 0.1)
-	for k in 9:
+		_dg_part(d, Vector3(rl, 0.06, 0.07), Color(0.45, 0.42, 0.4), um, rv, f + 0.1)
+	for k in rl:
 		_dg_part(d, Vector3(0.22, 0.06, 1.3), wood.darkened(0.3), u0 + 0.5 + k, 0, f + 0.04)
 	# Erzadern zum Abbauen an den Wänden
-	for k in 3:
-		var side := -4 if k % 2 == 0 else 4
+	for k in 5:
+		var side := -hw if k % 2 == 0 else hw
 		var cell := _dg_pos(d, u0 + 1.5 + k * 2.5, side, f)
-		_rock_cube(_block_material(), floori(cell.x), roundi(f), floori(cell.z), true, k == 1)
+		_rock_cube(_block_material(), floori(cell.x), roundi(f), floori(cell.z), true, k % 2 == 1)
 	match r:
 		1:   # Lore mit Erz, darin der Schlüssel liegt in der Truhe daneben
 			_dg_part(d, Vector3(1.4, 0.7, 0.9), Color(0.3, 0.3, 0.32), um, 0, f + 0.45)
@@ -6568,9 +13729,9 @@ func _dg_mine_room(d: Dictionary, r: int, u0: int, um: float, f: float) -> void:
 		2:   # Lavagraben quer durch den Raum, schmale Brücke in der Mitte
 			var lava_mat := ShaderMaterial.new()
 			lava_mat.shader = preload("res://shaders/lava.gdshader")
-			_dg_part(d, Vector3(3.0, 0.12, 1.0), wood, u0 + 4.0, 0, f + 0.06)   # Brücke
+			_dg_part(d, Vector3(3.0, 0.12, 1.0), wood, um, 0, f + 0.06)   # Brücke
 			for sv in [-1, 1]:
-				var lm := _mesh_box(Vector3(3.0, 0.1, 4.0) if d.fwd.x != 0 else Vector3(4.0, 0.1, 3.0), lava_mat, _dg_pos(d, u0 + 4.0, sv * 2.5, f - 0.55))
+				var lm := _mesh_box(Vector3(3.0, 0.1, hw) if d.fwd.x != 0 else Vector3(hw, 0.1, 3.0), lava_mat, _dg_pos(d, um, sv * (hw + 1) * 0.5, f - 0.55))
 				lm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				add_child(lm)
 			var area := Area3D.new()
@@ -6578,25 +13739,25 @@ func _dg_mine_room(d: Dictionary, r: int, u0: int, um: float, f: float) -> void:
 			for sv in [-1, 1]:
 				var cs := CollisionShape3D.new()
 				var bx := BoxShape3D.new()
-				bx.size = Vector3(2.9, 1.4, 3.8) if d.fwd.x != 0 else Vector3(3.8, 1.4, 2.9)
+				bx.size = Vector3(2.9, 1.4, hw - 0.2) if d.fwd.x != 0 else Vector3(hw - 0.2, 1.4, 2.9)
 				cs.shape = bx
-				cs.position = _dg_pos(d, u0 + 4.0, sv * 2.5, f - 0.2)
+				cs.position = _dg_pos(d, um, sv * (hw + 1) * 0.5, f - 0.2)
 				area.add_child(cs)
 			add_child(area)
 			var lt := OmniLight3D.new()
 			lt.light_color = Color(1, 0.4, 0.1)
 			lt.light_energy = 2.2
 			lt.omni_range = 8.0
-			lt.position = _dg_pos(d, u0 + 4.0, 0, f + 1.0)
+			lt.position = _dg_pos(d, um, 0, f + 1.0)
 			add_child(lt)
 		3:   # Schatzhalle: Goldhaufen
 			for k in 6:
-				_dg_part(d, Vector3(0.45, 0.25, 0.45), Color(0.95, 0.78, 0.25), u0 + DG_ROOM - 2.0 + (k % 3) * 0.4, -1.4 + (k / 3) * 2.8, f + 0.12)
+				_dg_part(d, Vector3(0.45, 0.25, 0.45), Color(0.95, 0.78, 0.25), u0 + _dg_rl(d) - 2.0 + (k % 3) * 0.4, -1.4 + (k / 3) * 2.8, f + 0.12)
 
 
 ## Verschlossene Tür zwischen Raum r und r+1: schweres Gitter (Tempel: dunkles Eisen mit Runen, Mine: Holz mit Eisenbändern).
 func _dg_door(d: Dictionary, r: int) -> void:
-	var u := r * (DG_ROOM + 1) + DG_ROOM
+	var u := r * (_dg_rl(d) + 1) + _dg_rl(d)
 	var f := _dg_floor(d)
 	var door := StaticBody3D.new()
 	door.set_script(preload("res://scripts/dungeon_door.gd"))
@@ -6636,7 +13797,7 @@ func dungeon_boss_down(i: int) -> void:
 	if i < 0 or i >= dungeons.size():
 		return
 	dungeons[i].cleared = true
-	Game.announce("%s ist bezwungen! Der Schatz gehört euch." % dungeons[i].name)
+	Game.announce("%s is defeated! The treasure is yours." % dungeons[i].name)
 	Sfx.ui("levelup", 0.0)
 
 

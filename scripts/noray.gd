@@ -63,8 +63,8 @@ func register() -> Error:
 
 
 ## Eigene Adresse von außen anmelden über einen schon offenen Spiel-Anschluss (ENet des Hosts).
-func register_enet(enet: ENetConnection) -> void:
-	for i in 20:
+func register_enet(enet: ENetConnection, times := 20) -> void:
+	for i in times:
 		if pid == "" or enet == null:
 			return
 		enet.socket_send(address, REGISTRAR_PORT, pid.to_utf8_buffer())
@@ -72,9 +72,11 @@ func register_enet(enet: ENetConnection) -> void:
 
 
 ## Eigene Adresse anmelden über einen neuen UDP-Anschluss; gibt dessen Port zurück (-1 = ging nicht).
-func register_udp() -> int:
+## local_port: denselben Anschluss noch einmal anmelden (Router-Weg auffrischen), 0 = neuen nehmen.
+func register_udp(local_port := 0) -> int:
 	var udp := PacketPeerUDP.new()
-	udp.bind(0)
+	if udp.bind(local_port) != OK:
+		return -1
 	udp.set_dest_address(address, REGISTRAR_PORT)
 	var port := -1
 	var t := 0.0

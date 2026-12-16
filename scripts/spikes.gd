@@ -4,9 +4,9 @@ extends RefCounted
 ## bricht Pfähle ab (sichtbar in Stufen), nach einigen Opfern zerfallen sie ganz.
 
 const FxLib := preload("res://scripts/fx.gd")
-const USES := 6           # so viele Gegner halten baubare Spitzpfähle aus
-const HIT := 18.0         # Stich beim Hineinlaufen
-const BLEED := 4.0        # Schaden pro Sekunde, solange man drinsteht
+const USES := 3           # so viele Gegner halten baubare Spitzpfähle aus (nach 3 kaputt)
+const HIT := 13.0         # Stich beim Hineinlaufen (etwas abgeschwächt)
+const BLEED := 3.0        # Schaden pro Sekunde, solange man drinsteht
 const WOOD := Color(0.5, 0.35, 0.18)
 
 
@@ -69,7 +69,7 @@ static func update_phase(root: Node3D, frac: float) -> void:
 static func strike(trap: Node3D, victim: Node3D) -> void:
 	if victim.has_method("take_damage"):
 		if victim.is_in_group("player"):
-			victim.take_damage(HIT * 0.6, trap.global_position)
+			victim.take_damage(HIT * 0.6)   # kein Rückstoß mehr, nur Stich und Bremsen
 		elif victim.is_in_group("enemies"):
 			victim.take_damage(HIT, true)
 		else:

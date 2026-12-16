@@ -11,6 +11,9 @@ extends Node3D
 
 var light: OmniLight3D
 var _seed := 0.0
+var _check := 0.0
+var _awake := true
+const SLEEP_DIST := 70.0   # weiter weg: Teilchen und Flackern ruhen (Teilchen rechnet sonst jede Fackel auf der CPU)
 
 
 func _ready() -> void:
@@ -23,11 +26,26 @@ func _ready() -> void:
 		light.light_energy = light_energy
 		light.omni_range = light_range
 		light.position.y = 0.25 * size
+		light.distance_fade_enabled = true   # weit weg: Licht aus (spart Grafikleistung)
+		light.distance_fade_begin = 55.0
+		light.distance_fade_length = 15.0
 		add_child(light)
 
 
-func _process(_delta: float) -> void:
-	if light == null:
+func _process(delta: float) -> void:
+	_check -= delta
+	if _check <= 0.0:
+		_check = 0.4 + randf() * 0.2
+		var cam := get_viewport().get_camera_3d()
+		var near := cam == null or cam.global_position.distance_to(global_position) < SLEEP_DIST
+		if near != _awake:
+			_awake = near
+			for c in get_children():
+				if c is CPUParticles3D:
+					c.emitting = near
+					c.visible = near
+					c.process_mode = Node.PROCESS_MODE_INHERIT if near else Node.PROCESS_MODE_DISABLED
+	if light == null or not _awake:
 		return
 	var t := Time.get_ticks_msec() / 1000.0 + _seed
 	# Flackern aus drei Schwingungen: ruhig mit gelegentlichem Zucken

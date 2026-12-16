@@ -17,6 +17,35 @@ def px(x, y):
     return ((x - 300) / PX, 0.5 - (y - 300) / PX)
 
 
+HEAD_KEEP = 0      # > 0: so viele Punkte bleiben für den Kopf (oberstes HEAD_FRAC der Höhe), der Rest bekommt target_verts
+HEAD_FRAC = 0.14
+
+
+def _decimate_head(ob, body_verts, head_verts):
+    """Kopf und Körper getrennt verkleinern (Auswahl im Bearbeitungsmodus)."""
+    me = ob.data
+    zs = [v.co.z for v in me.vertices]
+    cut = max(zs) - (max(zs) - min(zs)) * HEAD_FRAC
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_mode(type='FACE')
+    for head, budget in [(True, head_verts), (False, body_verts)]:
+        bm = bmesh.from_edit_mesh(me)
+        n = 0
+        for v in bm.verts:
+            v.select = False
+        for e in bm.edges:
+            e.select = False
+        for f in bm.faces:
+            f.select = all(v.co.z > cut for v in f.verts) == head
+        bm.select_flush_mode()
+        n = sum(1 for v in bm.verts if v.select)
+        bmesh.update_edit_mesh(me)
+        if n > budget:
+            bpy.ops.mesh.decimate(ratio=budget / n)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    print("HEAD_DEC", ob.name, "verts", len(me.vertices))
+
+
 def prep(src_name, name, height, target_verts, rot_z=0.0, keep=None, center_x=False):
     """Kopie des Originals: verschweißen, verkleinern, auf height skalieren, in eigene Szene."""
     src = bpy.data.objects[src_name]
@@ -37,9 +66,12 @@ def prep(src_name, name, height, target_verts, rot_z=0.0, keep=None, center_x=Fa
         o.select_set(False)
     bpy.context.view_layer.objects.active = ob
     ob.select_set(True)
-    m = ob.modifiers.new("Dec", "DECIMATE")
-    m.ratio = min(1.0, target_verts / len(me.vertices))
-    bpy.ops.object.modifier_apply(modifier="Dec")
+    if HEAD_KEEP > 0:   # Menschen: Kopf mit eigenem Punktebudget, sonst wird das Gesicht grob und eckig
+        _decimate_head(ob, target_verts, HEAD_KEEP)
+    else:
+        m = ob.modifiers.new("Dec", "DECIMATE")
+        m.ratio = min(1.0, target_verts / len(me.vertices))
+        bpy.ops.object.modifier_apply(modifier="Dec")
     me = ob.data
     me.name = name + "_mesh"
     me.transform(Matrix.Rotation(rot_z, 4, 'Z'))

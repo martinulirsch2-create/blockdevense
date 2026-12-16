@@ -12,7 +12,7 @@ const CFG := "user://net.cfg"
 
 var active := false        # läuft gerade ein Mehrspieler-Spiel?
 var hosting := false
-var my_name := "Spieler"
+var my_name := "Players"
 var last_ip := "127.0.0.1"
 var names := {}            # Peer-ID -> Name (beim Host alle, beim Mitspieler nur er selbst)
 var leave_reason := ""     # wird im Hauptmenü angezeigt
@@ -29,6 +29,8 @@ var code := ""             # Host: Code für Mitspieler
 var _join_code := ""       # Mitspieler: gesuchter Code
 var _join_try := ""        # "", "nat" (direkt) oder "relay" (Weiterleitung)
 var _client_port := -1
+var _relay_tries := 0      # Weiterleitung: zweiter Versuch, wenn der erste nicht durchkommt
+var version := ""          # Fingerabdruck dieses Spielstands (Skripte + Shader); muss bei allen gleich sein
 
 
 func _ready() -> void:
@@ -46,6 +48,20 @@ func _ready() -> void:
 	add_child(noray)
 	noray.connect_nat.connect(_on_noray_nat)
 	noray.connect_relay.connect(_on_noray_relay)
+	version = _calc_version() if OS.get_environment("BD_FAKE_VER") == "" else OS.get_environment("BD_FAKE_VER")   # Test: andere Version vortäuschen
+
+
+## Kurzer Fingerabdruck aller Skripte und Shader: zwei verschiedene Zips haben (fast sicher) verschiedene.
+func _calc_version() -> String:
+	var parts := PackedStringArray()
+	for dir in ["res://scripts", "res://shaders"]:
+		var files := Array(DirAccess.get_files_at(dir))
+		files.sort()
+		for f in files:
+			if f.ends_with(".gd") or f.ends_with(".gdshader") or f.ends_with(".gdshaderinc"):
+				# Zeilenenden vereinheitlichen (Git/Zip können CRLF und LF mischen)
+				parts.append(f + ":" + FileAccess.get_file_as_string(dir + "/" + f).replace("", "").md5_text())
+	return "".join(parts).md5_text().left(6)
 
 
 func remember() -> void:
@@ -63,9 +79,10 @@ func is_client() -> bool:
 func host() -> bool:
 	leave()
 	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_server(PORT, MAX_PLAYERS - 1)
+	var port := OS.get_environment("BD_PORT").to_int() if OS.get_environment("BD_PORT") != "" else PORT   # Tests: eigener Port
+	var err := peer.create_server(port, MAX_PLAYERS - 1)
 	if err != OK:
-		status.emit("Hosten geht nicht (Port %d belegt?)" % PORT)
+		status.emit("Hosting failed (port %d in use?)" % PORT)
 		return false
 	multiplayer.multiplayer_peer = peer
 	active = true
@@ -81,7 +98,7 @@ func host() -> bool:
 func _noray_host() -> void:
 	if await noray.connect_server() != OK or await noray.register() != OK:
 		if hosting:
-			Game.notify("Vermittlung nicht erreichbar – Beitritt nur über IP-Adresse")
+			Game.notify("Matchmaking unreachable – joining only via IP address")
 		return
 	if not hosting:
 		noray.disconnect_server()
@@ -90,7 +107,27 @@ func _noray_host() -> void:
 	var mp := multiplayer.multiplayer_peer as ENetMultiplayerPeer
 	if mp:
 		noray.register_enet(mp.host)
-	Game.notify("Spiel-Code für Freunde: %s (Pausenmenü: kopieren)" % code)
+	Game.notify("Game code for friends: %s (pause menu: copy)" % code)
+	_noray_keepalive(code)
+
+
+## Host: Adresse alle paar Sekunden neu anmelden. Ohne Verkehr gibt der Router den Weg nach
+## 30–120 s wieder frei, dann fänden später beitretende Mitspieler weder direkt noch über die
+## Weiterleitung hin ("Keine Verbindung ...").
+func _noray_keepalive(c: String) -> void:
+	while hosting and code == c and noray.is_up():
+		await get_tree().create_timer(10.0).timeout
+		var mp := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+		if not hosting or code != c or mp == null or mp.host == null:
+			return
+		noray.register_enet(mp.host, 3)
+	# Vermittlung verloren (Internet weg, Server neu gestartet): der alte Code gilt nicht mehr – neuen holen
+	if hosting and code == c:
+		code = ""
+		Game.notify("Game code %s has expired – getting a new one ..." % c)
+		await get_tree().create_timer(5.0).timeout
+		if hosting and code == "":
+			_noray_host()
 
 
 func _on_noray_nat(addr: String, port: int) -> void:
@@ -100,7 +137,7 @@ func _on_noray_nat(addr: String, port: int) -> void:
 			noray.punch_enet(mp.host, addr, port)
 	elif _join_try == "nat":
 		_join_try = "nat_punch"
-		status.emit("Verbinde direkt ...")
+		status.emit("Connecting directly ...")
 		if await noray.punch_udp(_client_port, addr, port):
 			_enet_client(addr, port)
 		else:
@@ -114,9 +151,10 @@ func _on_noray_relay(addr: String, port: int) -> void:
 			noray.punch_enet(mp.host, addr, port)
 	elif _join_try == "relay":
 		_join_try = "relay_wait"
-		status.emit("Verbinde über Weiterleitung ...")
-		await noray.punch_udp(_client_port, addr, port, 1.0)
+		status.emit("Connecting via relay ...")
+		await noray.punch_udp(_client_port, addr, port, 2.5)   # Host braucht einen Moment, bis sein Weg offen ist
 		_enet_client(addr, port)
+		_watch(_join_code, "relay_wait", 15.0)   # nie ewig warten: kommt nichts durch, zweiter Versuch bzw. Meldung
 
 
 ## Ein Spiel-Code (keine IP)?
@@ -129,15 +167,16 @@ func is_code(t: String) -> bool:
 func _join_noray(c: String) -> void:
 	_join_code = c
 	_join_try = "start"
-	status.emit("Suche Spiel %s ..." % c)
+	_relay_tries = 0
+	status.emit("Looking for game %s ..." % c)
 	if await noray.connect_server() != OK or await noray.register() != OK:
 		_join_try = ""
-		status.emit("Vermittlung nicht erreichbar – Internet da?")
+		status.emit("Matchmaking unreachable – is the internet on?")
 		return
 	_client_port = await noray.register_udp()
 	if _client_port < 0 or _join_code != c:
 		_join_try = ""
-		status.emit("Anmeldung bei der Vermittlung ging nicht.")
+		status.emit("Registering with matchmaking failed.")
 		return
 	if OS.get_environment("BD_FORCE_RELAY") != "":   # Test: gleich die Weiterleitung nehmen
 		_try_relay()
@@ -145,15 +184,42 @@ func _join_noray(c: String) -> void:
 	_join_try = "nat"
 	noray.ask_nat(c)
 	await get_tree().create_timer(10.0).timeout
-	if _join_code == c and _join_try == "nat":   # keine Antwort: falscher Code oder Host weg
-		_join_try = ""
-		status.emit("Kein Spiel mit Code %s gefunden." % c)
+	if _join_code == c and _join_try == "nat":   # keine direkte Antwort: noch die Weiterleitung versuchen
+		_try_relay()
+		await get_tree().create_timer(10.0).timeout
+		if _join_code == c and _join_try == "relay":   # auch da nichts: falscher Code oder Host weg
+			_join_try = ""
+			status.emit("No game with code %s found – check the code, the host must be in the game." % c)
 
 
 func _try_relay() -> void:
+	_relay_tries += 1
 	_join_try = "relay"
-	status.emit("Direkt geht nicht – versuche Weiterleitung ...")
-	noray.ask_relay(_join_code)
+	status.emit("Direct connection failed – trying relay ...")
+	var c := _join_code
+	# eigenen Anschluss frisch anmelden: der Weg durch den Router kann inzwischen verfallen sein
+	var p: int = await noray.register_udp(_client_port)
+	if _join_code != c or _join_try != "relay":
+		return
+	if p > 0:
+		_client_port = p
+	noray.ask_relay(c)
+	_watch(c, "relay", 12.0)   # Vermittlung antwortet nicht mit einer Weiterleitung
+
+
+## Hängt der Beitritt nach t Sekunden noch im selben Schritt: wie ein Fehlschlag behandeln.
+func _watch(c: String, step: String, t: float) -> void:
+	var tries := _relay_tries
+	await get_tree().create_timer(t).timeout
+	if _join_code != c or _join_try != step or _relay_tries != tries:
+		return
+	if step == "relay" and _relay_tries < 2:
+		_try_relay()
+	elif step == "relay":
+		leave()
+		status.emit("Game %s does not answer – is it still running at the host? Check the code (host's pause menu), then try again." % c)
+	else:
+		_on_failed()
 
 
 func _enet_client(addr: String, port: int) -> void:
@@ -163,7 +229,7 @@ func _enet_client(addr: String, port: int) -> void:
 		if _join_try == "nat_punch":
 			_try_relay()
 		else:
-			status.emit("Verbindung geht nicht: %s" % error_string(err))
+			status.emit("Connection failed: %s" % error_string(err))
 		return
 	multiplayer.multiplayer_peer = peer
 	active = true
@@ -178,14 +244,14 @@ func join(ip: String) -> void:
 		_join_noray(last_ip)
 		return
 	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_client(last_ip, PORT)
+	var err := peer.create_client(last_ip, OS.get_environment("BD_PORT").to_int() if OS.get_environment("BD_PORT") != "" else PORT)   # Tests: eigener Port
 	if err != OK:
-		status.emit("Verbindung geht nicht: %s" % error_string(err))
+		status.emit("Connection failed: %s" % error_string(err))
 		return
 	multiplayer.multiplayer_peer = peer
 	active = true
 	hosting = false
-	status.emit("Verbinde mit %s ..." % last_ip)
+	status.emit("Connecting to %s ..." % last_ip)
 
 
 func leave() -> void:
@@ -257,9 +323,7 @@ func _patient(id: int) -> void:
 
 
 func _on_peer_connected(id: int) -> void:
-	_patient(id)
-	if hosting:
-		_send_world.call_deferred(id)
+	_patient(id)   # die Welt bekommt der Mitspieler erst nach hello() mit passender Version
 
 
 func _send_world(id: int) -> void:
@@ -272,9 +336,13 @@ func _send_world(id: int) -> void:
 	receive_world.rpc_id(id, packed, bytes.size())
 
 
+var team_research := {}   # Peer -> erforschte ids der Mitspieler (für gemeinsame Arbeiter, Game.team_has)
+
+
 func _on_peer_disconnected(id: int) -> void:
+	team_research.erase(id)
 	if names.has(id):
-		Game.notify("%s hat das Spiel verlassen." % names[id])
+		Game.notify("%s left the game." % names[id])
 		names.erase(id)
 		if hosting:
 			set_names.rpc(names)
@@ -285,14 +353,32 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 @rpc("any_peer", "reliable")
-func hello(n: String) -> void:
+func hello(n: String, ver := "") -> void:
 	if not hosting:
 		return
 	var id := multiplayer.get_remote_sender_id()
-	names[id] = n.strip_edges().left(20) if n.strip_edges() != "" else "Spieler %d" % names.size()
-	Game.announce("%s ist beigetreten!" % names[id])
+	if ver != version:
+		wrong_version.rpc_id(id, version)
+		Game.notify("%s has a different game version (%s instead of %s) – both need the same zip." % [n.strip_edges().left(20), ver if ver != "" else "alt", version])
+		get_tree().create_timer(1.0).timeout.connect(func():
+			var mp := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+			if mp and mp.get_peer(id):
+				mp.get_peer(id).peer_disconnect_later())
+		return
+	_send_world(id)
+	names[id] = n.strip_edges().left(20) if n.strip_edges() != "" else "Player %d" % names.size()
+	Game.announce("%s joined!" % names[id])
 	Sfx.ui("levelup", -6.0)
 	set_names.rpc(names)
+
+
+## Host an Mitspieler: Version passt nicht – nicht in die Welt, verständliche Meldung im Menü.
+@rpc("authority", "reliable")
+func wrong_version(host_ver: String) -> void:
+	_wrong_ver = host_ver
+
+
+var _wrong_ver := ""
 
 
 ## Namen aller Spieler (vom Host an alle).
@@ -300,7 +386,7 @@ func hello(n: String) -> void:
 func set_names(all: Dictionary) -> void:
 	for id in all:
 		if not names.has(id) and id != multiplayer.get_unique_id() and not names.is_empty():
-			Game.notify("%s ist dabei." % all[id])
+			Game.notify("%s is here." % all[id])
 	names = all
 	for r in remotes.values():
 		if is_instance_valid(r):
@@ -367,6 +453,14 @@ func hurt(amount: float, from: Vector3) -> void:
 		w.player.take_damage(amount, from)
 
 
+## Ein Schattengeist hat diesen Mitspieler beim Host berührt: Kälte trifft nur ihn.
+@rpc("authority", "reliable")
+func chill() -> void:
+	var w := _world()
+	if w and w.player:
+		w.player.chill()
+
+
 # ---------------------------------------------------------------- Gemeinsames Gold, Gegenstände
 ## Gold gehört allen: jede Änderung geht an die anderen (der Host leitet weiter).
 func share_gold(amount: int) -> void:
@@ -395,13 +489,22 @@ func give(id: String, n: int) -> void:
 	Game.notify("+%d %s" % [n, Game.item_name(id)])
 
 
+# ---------------------------------------------------------------- Hinterhalt
+## Ein Mitspieler hat die Pyramidenkiste geöffnet: der Host lässt die Gegner kommen.
+@rpc("any_peer", "reliable")
+func ambush(at: Vector3, fw: Vector3, chest_pos: Vector3) -> void:
+	var w := _world()
+	if w and hosting:
+		w.chest_ambush(at, fw, chest_pos, false)
+
+
 # ---------------------------------------------------------------- Aufhelfen
 ## Ein Mitspieler hilft uns auf, während wir niedergeschlagen sind.
 @rpc("any_peer", "reliable")
 func revive() -> void:
 	var w := _world()
 	if w and w.player:
-		w.player.revive(names.get(multiplayer.get_remote_sender_id(), "Ein Mitspieler"))
+		w.player.revive(names.get(multiplayer.get_remote_sender_id(), "A teammate"))
 
 
 # ---------------------------------------------------------------- Spielstände der Mitspieler
@@ -474,11 +577,11 @@ func _send_state(delta: float) -> void:
 	if w == null or w.player == null or (not hosting and Game.load_pending):
 		return
 	var p: Node3D = w.player
-	player_state.rpc(p.global_position, p.rotation.y + PI, Game.selected_item(), p.swing_n, p.hp)
+	player_state.rpc(p.global_position, p.rotation.y + PI, Game.selected_item(), p.swing_n, p.hp, Game.player_class)
 
 
 @rpc("any_peer", "unreliable_ordered")
-func player_state(pos: Vector3, rot: float, held: String, swings: int, life: float) -> void:
+func player_state(pos: Vector3, rot: float, held: String, swings: int, life: float, cls := "") -> void:
 	var id := multiplayer.get_remote_sender_id()
 	var w := _world()
 	if w == null or id == multiplayer.get_unique_id():
@@ -491,6 +594,7 @@ func player_state(pos: Vector3, rot: float, held: String, swings: int, life: flo
 		r.setup(id)
 		remotes[id] = r
 	r.apply(pos, rot, held, swings, life)
+	r.set_class(cls)
 
 
 # ---------------------------------------------------------------- Welt-Ereignisse
@@ -514,23 +618,38 @@ func _on_connected() -> void:
 		_join_try = ""
 		noray.disconnect_server()
 	_patient(1)
-	status.emit("Verbunden – lade die Welt ...")
-	hello.rpc_id(1, my_name)
+	status.emit("Connected – loading the world ...")
+	_wrong_ver = ""
+	hello.rpc_id(1, my_name, version)
 
 
 func _on_failed() -> void:
-	if _join_try == "nat_punch":   # direkt hat nicht geklappt: Weiterleitung
+	if _join_try == "nat_punch" or (_join_try == "relay_wait" and _relay_tries < 2):
+		# direkt hat nicht geklappt bzw. erste Weiterleitung nicht: (nochmal) Weiterleitung
 		multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 		active = false
+		if _join_try == "relay_wait":
+			status.emit("Relay is stuck – second attempt ...")
 		_try_relay()
 		return
+	if _join_try == "relay_wait":
+		var c := _join_code
+		leave()
+		status.emit("No connection to game %s. Turn off VPN and allow the game in the Windows firewall (both of you), then try again." % c)
+		return
 	leave()
-	status.emit("Keine Verbindung zu %s. Läuft dort ein gehostetes Spiel?" % last_ip)
+	status.emit("No connection to %s. Is a hosted game running there?" % last_ip)
 
 
 func _on_server_gone() -> void:
+	var wv := _wrong_ver
 	leave()
-	leave_reason = "Die Verbindung zum Host wurde getrennt."
+	leave_reason = "The connection to the host was lost."
+	if wv != "":
+		leave_reason = "Different game version: host has %s, you have %s. You both need the same zip." % [wv, version]
+		status.emit(leave_reason)
+		leave_reason = ""
+		return
 	get_tree().paused = false
 	get_tree().change_scene_to_file("res://menu.tscn")
 
@@ -539,7 +658,7 @@ func _on_server_gone() -> void:
 func receive_world(packed: PackedByteArray, size: int) -> void:
 	var d = bytes_to_var(packed.decompress(size, FileAccess.COMPRESSION_ZSTD))
 	if not d is Dictionary:
-		status.emit("Die Welt kam beschädigt an.")
+		status.emit("The world arrived damaged.")
 		leave()
 		return
 	Game.reset()

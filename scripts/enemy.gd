@@ -13,20 +13,28 @@ const AnimUtil := preload("res://scripts/anim_util.gd")
 const FxLib := preload("res://scripts/fx.gd")
 const STATS := {
 	"orc": {"hp": 60.0, "speed": 3.2, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Ork"},
-	"dwarf": {"hp": 100.0, "speed": 2.4, "damage": 12.0, "height": 1.65, "radius": 0.45, "scale": 1.1, "scene": "res://assets/models/dwarf.glb", "name": "Zwerg"},
-	"cultist": {"hp": 45.0, "speed": 2.6, "damage": 9.0, "height": 1.9, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/cultist.glb", "name": "Kultist", "ranged": true, "blood": Color(0.4, 0.02, 0.05)},
-	"orc_archer": {"hp": 50.0, "speed": 3.0, "damage": 10.0, "height": 1.7, "radius": 0.45, "scale": 1.0, "scene": "res://assets/models/orc_archer.glb", "name": "Ork-Bogenschütze", "ranged": true, "range": 18.0},
-	"skeleton": {"hp": 75.0, "speed": 2.9, "damage": 11.0, "height": 1.85, "radius": 0.4, "scale": 1.05, "scene": "res://assets/models/skeleton.glb", "name": "Skelettkrieger", "blood": Color(0.8, 0.77, 0.65)},
-	"troll": {"hp": 260.0, "speed": 2.1, "damage": 24.0, "height": 2.8, "radius": 0.7, "scale": 1.0, "scene": "res://assets/models/troll.glb", "name": "Höhlentroll", "reach": 2.3, "heavy": true, "blood": Color(0.25, 0.3, 0.15)},
-	"wolf": {"hp": 35.0, "speed": 6.2, "damage": 7.0, "height": 1.1, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/wolf.glb", "name": "Schattenwolf", "reach": 1.6},
-	"spider": {"hp": 55.0, "speed": 4.2, "damage": 8.0, "height": 1.0, "radius": 0.5, "scale": 1.0, "scene": "res://assets/models/spider.glb", "name": "Riesenspinne", "reach": 1.8, "blood": Color(0.35, 0.5, 0.1)},
-	"wraith": {"hp": 70.0, "speed": 3.4, "damage": 10.0, "height": 2.2, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/wraith.glb", "name": "Schattengeist", "reach": 1.9, "blood": Color(0.5, 0.95, 0.85)},
-	"king": {"hp": 6000.0, "speed": 2.0, "damage": 42.0, "height": 5.4, "radius": 1.2, "scale": 1.95, "scene": "res://assets/models/orc_chief.glb", "name": "Orkkönig", "reach": 3.6, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
-	"chief": {"hp": 1500.0, "speed": 1.8, "damage": 32.0, "height": 4.2, "radius": 1.0, "scale": 1.5, "scene": "res://assets/models/orc_chief.glb", "name": "Ork-Häuptling", "reach": 3.0, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
-	"dark_knight": {"hp": 1100.0, "speed": 2.7, "damage": 28.0, "height": 2.6, "radius": 0.6, "scale": 1.05, "scene": "res://assets/models/dark_knight.glb", "name": "Schwarzer Ritter", "reach": 2.6, "heavy": true, "boss": true, "blood": Color(0.3, 0.02, 0.02)},
-	"ram": {"hp": 140.0, "speed": 2.4, "damage": 22.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Rammbock", "ram": true, "reach": 2.7},
-	"ladder": {"hp": 70.0, "speed": 3.0, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Ork-Leiterträger", "ladder": true},
-	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.55, "radius": 0.25, "scale": 0.7, "scene": "res://assets/models/rat.glb", "name": "Riesenratte", "reach": 1.3},
+	"dwarf": {"hp": 100.0, "speed": 2.4, "damage": 12.0, "height": 1.65, "radius": 0.45, "scale": 1.1, "scene": "res://assets/models/dwarf.glb", "name": "Dwarf"},
+	"cultist": {"hp": 45.0, "speed": 2.6, "damage": 9.0, "height": 1.9, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/cultist.glb", "name": "Cultist", "ranged": true, "blood": Color(0.4, 0.02, 0.05)},
+	"orc_archer": {"hp": 50.0, "speed": 3.0, "damage": 10.0, "height": 1.7, "radius": 0.45, "scale": 1.0, "scene": "res://assets/models/orc_archer.glb", "name": "Orc Archer", "ranged": true, "range": 18.0},
+	"skeleton": {"hp": 75.0, "speed": 2.9, "damage": 11.0, "height": 1.85, "radius": 0.4, "scale": 1.05, "scene": "res://assets/models/skeleton.glb", "name": "Skeleton Warrior", "blood": Color(0.8, 0.77, 0.65)},
+	"troll": {"hp": 260.0, "speed": 2.1, "damage": 24.0, "height": 2.8, "radius": 0.7, "scale": 1.0, "scene": "res://assets/models/troll.glb", "name": "Cave Troll", "reach": 2.3, "heavy": true, "blood": Color(0.25, 0.3, 0.15)},
+	"wolf": {"hp": 35.0, "speed": 6.2, "damage": 7.0, "height": 1.1, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/wolf.glb", "name": "Shadow Wolf", "reach": 1.6},
+	# Biom-Wellen: Eiswolf (Schnee) und Wüstenskorpion (Wüste) – Modelle von Wolf und Spinne, umgefärbt und größer.
+	# base = verhält sich wie diese Art; tint = Färbung; shape = Maßstab je Achse (Skorpion flach und breit)
+	"ice_wolf": {"hp": 48.0, "speed": 6.4, "damage": 9.0, "height": 1.3, "radius": 0.45, "scale": 1.2, "scene": "res://assets/models/wolf.glb", "name": "Ice Wolf", "reach": 1.8,
+		"base": "wolf", "tint": Color(0.86, 0.9, 0.97), "tint_flat": true, "chill": true, "blood": Color(0.55, 0.75, 0.95)},
+	"scorpion": {"hp": 75.0, "speed": 4.0, "damage": 10.0, "height": 1.1, "radius": 0.6, "scale": 1.35, "scene": "res://assets/models/spider.glb", "name": "Desert Scorpion", "reach": 2.1,
+		"base": "spider", "tint": Color(1.9, 1.35, 0.7), "shape": Vector3(1.15, 0.7, 1.35), "blood": Color(0.55, 0.45, 0.15)},
+	"spider": {"hp": 55.0, "speed": 4.2, "damage": 8.0, "height": 1.0, "radius": 0.5, "scale": 1.0, "scene": "res://assets/models/spider.glb", "name": "Giant Spider", "reach": 1.8, "blood": Color(0.35, 0.5, 0.1)},
+	"wraith": {"hp": 70.0, "speed": 3.4, "damage": 10.0, "height": 2.2, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/wraith.glb", "name": "Wraith", "reach": 1.9, "blood": Color(0.5, 0.95, 0.85)},
+	"king": {"hp": 6000.0, "speed": 2.0, "damage": 42.0, "height": 5.4, "radius": 1.2, "scale": 1.95, "scene": "res://assets/models/orc_chief.glb", "name": "Orc King", "reach": 3.6, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
+	"chief": {"hp": 1500.0, "speed": 1.8, "damage": 32.0, "height": 4.2, "radius": 1.0, "scale": 1.5, "scene": "res://assets/models/orc_chief.glb", "name": "Orc Chieftain", "reach": 3.0, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
+	"dark_knight": {"hp": 1100.0, "speed": 2.7, "damage": 28.0, "height": 2.6, "radius": 0.6, "scale": 1.05, "scene": "res://assets/models/dark_knight.glb", "name": "Black Knight", "reach": 2.6, "heavy": true, "boss": true, "blood": Color(0.3, 0.02, 0.02)},
+	"ram": {"hp": 140.0, "speed": 2.4, "damage": 22.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Battering Ram", "ram": true, "reach": 2.7},
+	"ladder": {"hp": 70.0, "speed": 3.0, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Orc Ladder Carrier", "ladder": true},
+	"witch": {"hp": 80.0, "speed": 2.5, "damage": 9.0, "height": 1.9, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/witch.glb", "name": "Witch", "ranged": true, "range": 15.0, "blood": Color(0.3, 0.05, 0.35)},
+	"skeleton_small": {"hp": 24.0, "speed": 3.6, "damage": 4.0, "height": 1.2, "radius": 0.3, "scale": 0.66, "scene": "res://assets/models/skeleton_small.glb", "name": "Bone Wight", "reach": 1.3, "blood": Color(0.8, 0.77, 0.65)},
+	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.55, "radius": 0.25, "scale": 0.7, "scene": "res://assets/models/rat.glb", "name": "Giant Rat", "reach": 1.3},
 }
 const CAST_RANGE := 12.0       # Kultisten zaubern aus dieser Entfernung
 const SLOW := 0.8             # alle Gegner etwas gemächlicher als in STATS
@@ -44,6 +52,9 @@ const SKELETON_PARTS := [      # Knochen, in die ein Skelett zerfällt: [Knochen
 ]
 
 var kind := "orc"
+var base_kind := "orc"   # Verhalten wie diese Art (Eiswolf -> wolf, Skorpion -> spider)
+var level := 1          # Stufe: mehr Leben (+15 % je Stufe) und Schaden (+6 % je Stufe)
+var lv_label: Label3D
 var hp := 60.0
 var speed := 3.0
 var slowed := 0.0   # >0: steckt in einer Fallgrube fest (langsamer)
@@ -124,30 +135,43 @@ var climb_t := 0.0
 
 
 func setup(k: String, the_player: Node3D) -> void:
+	floor_max_angle = deg_to_rad(56.0)   # glattes Gelände: Rampen bis ~55° begehbar
 	kind = k
+	base_kind = STATS[k].get("base", k)
 	player = the_player
 	var s: Dictionary = STATS[k]
 	hp = s.hp * Game.rule("hp")   # Spielregeln: Gegnerleben und -schaden
 	speed = s.speed * SLOW * randf_range(0.9, 1.1)
 	damage = s.damage * Game.rule("dmg")
-	if k == "wolf" and randf() < 0.4:   # Wolfsrudel kündigt sich an
+	if base_kind == "wolf" and randf() < 0.4:   # Wolfsrudel kündigt sich an
 		Sfx.get_tree().create_timer(randf_range(0.5, 4.0)).timeout.connect(func(): if is_instance_valid(self) and hp > 0: Sfx.play("howl", global_position + Vector3.UP, 0.0, 0.1, 2.0))
 	if s.get("ram", false):
 		_make_ram(s)
 	else:
 		model = load(s.scene).instantiate()
-		model.scale = Vector3.ONE * s.scale
+		model.scale = Vector3.ONE * s.scale * s.get("shape", Vector3.ONE)
 		add_child(model)
-		anim = AnimUtil.setup(model, "archer" if k == "orc_archer" else "melee")   # neu berechnete Bewegungen
+		if s.has("tint"):
+			_tint(model, s.tint, s.get("tint_flat", false))
+		anim = AnimUtil.setup(model, "archer" if k == "orc_archer" else ("melee_old" if k.begins_with("skeleton") else "melee"))   # neu berechnete Bewegungen
 	if kind == "orc":
 		_give_club(model)
 	if kind == "king":
 		_give_crown(s)
+	if kind == "witch" and s.scene.ends_with("/cultist.glb"):
+		_dress_witch(s)   # nur noch Notlösung: witch.glb ist das eigene Hexen-Modell
+	if kind == "skeleton_small" and STATS[kind].scene.ends_with("/skeleton.glb"):
+		_strip_shield()   # nur noch Notlösung: skeleton_small.glb hat keinen Schild mehr (in Blender abgetrennt)
 	if s.get("ladder", false):
 		_take_ladder()
+	for gi in find_children("*", "GeometryInstance3D", true, false):   # weit weg nicht zeichnen (Nebel)
+		if gi.visibility_range_end <= 0.0:
+			gi.visibility_range_end = 130.0 if kind not in ["dark_knight", "king", "troll", "ram"] else 170.0
+			gi.visibility_range_end_margin = 5.0
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
-	cap.radius = s.radius
+	# Körper etwas schmaler als das Modell: normale Gegner passen sicher durch 1 Feld breite Lücken
+	cap.radius = minf(s.radius, 0.42) if s.radius <= 0.5 else s.radius
 	cap.height = s.height
 	cs.shape = cap
 	cs.position.y = s.height / 2
@@ -161,7 +185,9 @@ func setup(k: String, the_player: Node3D) -> void:
 	label.outline_size = 8
 	label.modulate = Color(1, 0.5, 0.4)
 	label.position.y = s.height + 0.25
+	label.visible = false   # keine Namensschilder über Gegnern
 	add_child(label)
+	_make_hp_bar(s.height + 0.3)
 	_update_label()
 	add_to_group("enemies")
 	set_meta("max_hp", hp)
@@ -239,7 +265,17 @@ func _apply_cloak() -> void:
 		m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED if see_through else BaseMaterial3D.SPECULAR_SCHLICK_GGX   # kein Glanz, sonst schimmert er hell
 	for mi in cloak_meshes:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if cloak_alpha < 0.5 else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	label.visible = cloak_alpha > 0.5
+	# Lebensleiste, Stufe und Name verblassen mit dem Geist
+	if hp_bar:
+		for c in hp_bar.get_children():
+			if c is MeshInstance3D and c.material_override:
+				c.material_override.albedo_color.a = cloak_alpha * (0.85 if c.material_override.render_priority == 10 else 1.0)
+			elif c is Label3D:
+				c.modulate.a = cloak_alpha
+				c.outline_modulate.a = cloak_alpha
+	if label:
+		label.modulate.a = cloak_alpha
+		label.outline_modulate.a = cloak_alpha
 
 
 ## Orkkönig: goldene Krone auf dem Kopf.
@@ -273,6 +309,156 @@ func _give_crown(s: Dictionary) -> void:
 		crown.add_child(spike)
 
 
+## Hexe: spitzer Hut, grünlich-violettes Gewand.
+func _dress_witch(s: Dictionary) -> void:
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var m = mi.mesh.surface_get_material(0)
+		if m is BaseMaterial3D:
+			var mm: BaseMaterial3D = m.duplicate()
+			mm.albedo_color = Color(0.55, 0.85, 0.55)
+			mi.material_override = mm
+	var dark := StandardMaterial3D.new()
+	dark.albedo_color = Color(0.12, 0.06, 0.16)
+	dark.roughness = 0.9
+	var hat := Node3D.new()
+	hat.position = Vector3(0, s.height - 0.3, 0.04)
+	add_child(hat)
+	var brim := MeshInstance3D.new()
+	var bc := CylinderMesh.new()
+	bc.top_radius = 0.36
+	bc.bottom_radius = 0.38
+	bc.height = 0.03
+	bc.radial_segments = 12
+	bc.material = dark
+	brim.mesh = bc
+	hat.add_child(brim)
+	var cone := MeshInstance3D.new()
+	var cc := CylinderMesh.new()
+	cc.top_radius = 0.0
+	cc.bottom_radius = 0.2
+	cc.height = 0.55
+	cc.radial_segments = 10
+	cc.material = dark
+	cone.mesh = cc
+	cone.position = Vector3(0, 0.28, -0.03)
+	cone.rotation.x = -0.25   # Spitze knickt nach hinten
+	hat.add_child(cone)
+	var band := MeshInstance3D.new()
+	var bnd := CylinderMesh.new()
+	bnd.top_radius = 0.185
+	bnd.bottom_radius = 0.2
+	bnd.height = 0.06
+	bnd.radial_segments = 10
+	var bm := StandardMaterial3D.new()
+	bm.albedo_color = Color(0.5, 0.2, 0.65)
+	bm.emission_enabled = true
+	bm.emission = Color(0.3, 0.05, 0.4)
+	bnd.material = bm
+	band.mesh = bnd
+	band.position.y = 0.05
+	hat.add_child(band)
+
+
+## Knochenwicht: das Skelettmodell ohne Schild (Schild samt linkem Unterarm ausgeblendet,
+## dafür ein schlichter Knochen als Unterarm).
+static var _no_shield_mesh: Mesh = null
+
+
+func _strip_shield() -> void:
+	var mi: MeshInstance3D = model.find_children("*", "MeshInstance3D", true, false)[0]
+	if _no_shield_mesh == null:
+		# Schild = flache Scheibe am linken Unterarm: Ebene durch die Unterarm-Punkte suchen,
+		# alles in dieser Ebene innerhalb des Scheibenrands fällt weg (der Arm dahinter bleibt)
+		var src: Mesh = mi.mesh
+		var a: Array = src.surface_get_arrays(0)
+		var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+		var bones: PackedInt32Array = a[Mesh.ARRAY_BONES]
+		var w: PackedFloat32Array = a[Mesh.ARRAY_WEIGHTS]
+		var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX]
+		var arm := []
+		for i in mi.skin.get_bind_count():
+			if mi.skin.get_bind_name(i) in ["forearm.L", "hand.L"]:
+				arm.append(i)
+		var per := bones.size() / maxi(1, v.size())
+		var on_arm := PackedByteArray()
+		on_arm.resize(v.size())
+		var pts := []
+		var cen := Vector3.ZERO
+		for i in v.size():
+			var fw := 0.0
+			for j in per:
+				if bones[i * per + j] in arm:
+					fw += w[i * per + j]
+			if fw > 0.3:
+				on_arm[i] = 1
+				pts.append(v[i])
+				cen += v[i]
+		cen /= maxf(1.0, pts.size())
+		var n := Vector3.UP
+		var best := INF
+		for aa in range(0, 180, 6):
+			for bb in range(0, 180, 6):
+				var cn := Vector3(sin(deg_to_rad(aa)) * cos(deg_to_rad(bb)), cos(deg_to_rad(aa)), sin(deg_to_rad(aa)) * sin(deg_to_rad(bb)))
+				var sum := 0.0
+				for k in range(0, pts.size(), 4):
+					sum += absf((pts[k] - cen).dot(cn))
+				if sum < best:
+					best = sum
+					n = cn
+		var drop := PackedByteArray()
+		drop.resize(v.size())
+		for i in v.size():
+			if on_arm[i] == 1:
+				var pd := (v[i] - cen).dot(n)
+				drop[i] = 1 if pd > -0.07 and ((v[i] - cen) - n * pd).length() < 0.46 else 0
+		var keep := PackedInt32Array()
+		for t in range(0, idx.size(), 3):
+			if drop[idx[t]] == 0 and drop[idx[t + 1]] == 0 and drop[idx[t + 2]] == 0:
+				keep.append(idx[t])
+				keep.append(idx[t + 1])
+				keep.append(idx[t + 2])
+		a[Mesh.ARRAY_INDEX] = keep
+		var am := ArrayMesh.new()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		am.surface_set_material(0, src.surface_get_material(0))
+		_no_shield_mesh = am
+	mi.mesh = _no_shield_mesh
+
+
+## Hexe (angriffslustig): ruft alle paar Sekunden kleine Skelette aus dem Boden, höchstens 6 zugleich.
+var _summon_t := 3.0
+var _minions: Array = []
+
+
+func _witch_tick(delta: float) -> void:
+	_summon_t -= delta
+	if _summon_t > 0.0 or hp <= 0:
+		return
+	_summon_t = randf_range(8.0, 11.0)
+	_minions = _minions.filter(func(m): return is_instance_valid(m) and m.hp > 0)
+	if _minions.size() >= 6:
+		return
+	var world := get_parent()
+	if world == null or not world.has_method("_spawn_enemy"):
+		return
+	AnimUtil.once(anim, "cast" if anim and anim.has_animation("cast") else "attack")
+	act_n += 1
+	act_anim = "cast" if anim and anim.has_animation("cast") else "attack"
+	Sfx.play("magic", global_position + Vector3.UP * 1.5, -2.0, 0.1, 0.5)
+	for i in mini(2, 6 - _minions.size()):
+		var a := randf() * TAU
+		var pos := global_position + Vector3(cos(a) * 2.0, 0.0, sin(a) * 2.0)
+		if world.has_method("h_at"):
+			pos.y = maxf(pos.y, float(world.h_at(floori(pos.x), floori(pos.z)))) + 0.3
+		var e: Node = world._wave_spawn("skeleton_small", pos) if not guard and int(world.get("wave_alive")) > 0 else world._spawn_enemy("skeleton_small", pos)
+		if e:
+			e.alerted = true
+			_keep_home(e, world)
+			e.set_level(level)
+			_minions.append(e)
+			FxLib.burst(world, pos + Vector3.UP * 0.3, Color(0.45, 0.9, 0.4), 18, 2.5, 0.06)
+
+
 ## Burgherr einer Burg: größer, viel mehr Leben, Lebensbalken oben am Bildschirm.
 func make_castle_boss() -> void:
 	if not STATS[kind].get("boss", false):
@@ -281,7 +467,7 @@ func make_castle_boss() -> void:
 		set_meta("max_hp", hp)
 		if model:
 			model.scale *= 1.35
-	set_meta("boss_name", STATS[kind].name if kind == "king" else "Burgherr: " + STATS[kind].name)
+	set_meta("boss_name", STATS[kind].name if kind == "king" else "Castle Lord: " + STATS[kind].name)
 	add_to_group("bosses")
 	_update_label()
 
@@ -300,9 +486,99 @@ func make_dungeon_boss(title: String, hp_mult: float, dmg_mult: float, size_mult
 	_update_label()
 
 
+## Lebensbalken über dem Kopf: nur sichtbar, wenn der Spieler nah dran ist.
+const BAR_W := 0.8
+const BAR_RANGE := 14.0
+var hp_bar: Node3D
+var _bar_mesh: QuadMesh
+var _bar_t := 0
+
+
+func _bar_mat(col: Color, prio: int) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	m.billboard_keep_scale = true
+	m.albedo_color = col
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.no_depth_test = false   # von Blöcken verdeckt (nicht durch Wände sichtbar)
+	m.render_priority = prio
+	m.fixed_size = false
+	return m
+
+
+func _make_hp_bar(y: float) -> void:
+	hp_bar = Node3D.new()
+	hp_bar.name = "HpBar"
+	hp_bar.position.y = y
+	hp_bar.visible = false
+	var bg := MeshInstance3D.new()
+	var bq := QuadMesh.new()
+	bq.size = Vector2(BAR_W + 0.06, 0.12)
+	bg.mesh = bq
+	bg.material_override = _bar_mat(Color(0.05, 0.03, 0.02, 0.85), 10)
+	bg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hp_bar.add_child(bg)
+	var fill := MeshInstance3D.new()
+	_bar_mesh = QuadMesh.new()
+	_bar_mesh.size = Vector2(BAR_W, 0.07)
+	fill.mesh = _bar_mesh
+	fill.material_override = _bar_mat(Color(0.85, 0.12, 0.1), 11)
+	fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hp_bar.add_child(fill)
+	add_child(hp_bar)
+	lv_label = Label3D.new()
+	lv_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lv_label.font_size = 36
+	lv_label.pixel_size = 0.004
+	lv_label.outline_size = 8
+	lv_label.no_depth_test = false
+	lv_label.render_priority = 12
+	lv_label.modulate = Color(1, 0.85, 0.45)
+	lv_label.position = Vector3(-BAR_W * 0.5 - 0.2, 0, 0)
+	lv_label.text = "Lv 1"
+	hp_bar.add_child(lv_label)
+
+
+## Stufe setzen: Leben und Schaden wachsen mit (auch das schon verlorene Leben bleibt im Verhältnis).
+func set_level(lv: int) -> void:
+	lv = clampi(lv, 1, 30)
+	var hk := (1.0 + 0.15 * (lv - 1)) / (1.0 + 0.15 * (level - 1))
+	var dk := (1.0 + 0.06 * (lv - 1)) / (1.0 + 0.06 * (level - 1))
+	level = lv
+	hp *= hk
+	damage *= dk
+	set_meta("max_hp", float(get_meta("max_hp", hp)) * hk)
+	if lv_label:
+		lv_label.text = "Lv %d" % lv
+	_update_label()
+
+
+func _update_bar() -> void:
+	if _bar_mesh == null:
+		return
+	var frac := clampf(hp / maxf(float(get_meta("max_hp", STATS[kind].hp)), 1.0), 0.0, 1.0)
+	_bar_mesh.size.x = maxf(BAR_W * frac, 0.001)
+	_bar_mesh.center_offset.x = -BAR_W * 0.5 * (1.0 - frac)   # füllt sich von links
+
+
+## Alle paar Bilder: Balken zeigen, wenn der eigene Spieler nah ist (und der Gegner lebt).
+func _bar_tick() -> void:
+	_bar_t += 1
+	if hp_bar == null or _bar_t % 8 != 0:
+		return
+	var p = player if player and is_instance_valid(player) else null
+	var show := p != null and hp > 0 and visible and global_position.distance_squared_to(p.global_position) < BAR_RANGE * BAR_RANGE
+	if show != hp_bar.visible:
+		hp_bar.visible = show
+		if show:
+			_update_bar()
+
+
 func _update_label() -> void:
-	var title := str(get_meta("title", ("Burgherr " if has_meta("castle") else "") + STATS[kind].name))
-	label.text = "%s%s ♥ %d" % [title, " (Wut!)" if enraged else "", maxi(0, ceili(hp))]
+	_update_bar()
+	var title := str(get_meta("title", ("Castle Lord " if has_meta("castle") else "") + STATS[kind].name))
+	label.text = "%s%s ♥ %d" % [title, " (Rage!)" if enraged else "", maxi(0, ceili(hp))]
 	if enraged:
 		label.modulate = Color(1, 0.35, 0.25)
 
@@ -338,8 +614,8 @@ func _boss_phase_fx() -> void:
 	Sfx.play("roar", global_position + Vector3.UP * 2.0, 4.0, 0.0, 0.5)
 	FxLib.burst(self, global_position + Vector3.UP * 1.8, Color(1, 0.25, 0.05), 50, 6.0, 0.1)
 	if boss_phase == 2:
-		_damage_number(0, global_position + Vector3.UP * 3.0, "WUT!")
-		Game.notify("%s wird wütend!" % _boss_title())
+		_damage_number(0, global_position + Vector3.UP * 3.0, "RAGE!")
+		Game.notify("%s becomes enraged!" % _boss_title())
 		if get_node_or_null("BossGlow") == null:
 			var glow := OmniLight3D.new()
 			glow.name = "BossGlow"
@@ -349,8 +625,8 @@ func _boss_phase_fx() -> void:
 			glow.position.y = 2.0
 			add_child(glow)
 	elif boss_phase == 3:
-		_damage_number(0, global_position + Vector3.UP * 3.0, "VERSTÄRKUNG!")
-		Game.notify("%s ruft Verstärkung!" % _boss_title())
+		_damage_number(0, global_position + Vector3.UP * 3.0, "REINFORCEMENTS!")
+		Game.notify("%s calls for reinforcements!" % _boss_title())
 	_update_label()
 
 
@@ -366,7 +642,17 @@ func _boss_summon() -> void:
 		var e: Node = world._wave_spawn(kinds[i], pos) if not guard and int(world.get("wave_alive")) > 0 else world._spawn_enemy(kinds[i], pos)
 		if e:
 			e.alerted = true
+			_keep_home(e, world)
 			FxLib.burst(e, pos + Vector3.UP, Color(0.3, 0.05, 0.05), 20, 3.0, 0.08)
+
+
+## Beschworene Helfer außerhalb einer Welle bleiben beim Beschwörer (wachen dort), statt
+## nach dem Davonlaufen des Spielers quer durchs Land zum Fort zu ziehen.
+func _keep_home(e: Node, world: Node) -> void:
+	if not guard and int(world.get("wave_alive")) > 0:
+		return
+	e.guard = true
+	e.home = home if guard else global_position
 
 
 ## Phase 2+: stampft alle paar Sekunden, wenn Spieler nah sind (Schaden + Wegstoßen).
@@ -392,7 +678,7 @@ func _slam() -> void:
 	AnimUtil.once(anim, "attack")
 	act_n += 1
 	act_anim = "attack"
-	_damage_number(0, global_position + Vector3.UP * 3.0, "STAMPF!")
+	_damage_number(0, global_position + Vector3.UP * 3.0, "STOMP!")
 	await get_tree().create_timer(0.45).timeout
 	if hp <= 0 or not is_inside_tree():
 		return
@@ -433,7 +719,7 @@ func _check_rage() -> void:
 	if anim:
 		anim.speed_scale = 1.3
 	FxLib.burst(self, global_position + Vector3.UP * 1.6, Color(1, 0.2, 0.1), 30, 4.0, 0.08)
-	_damage_number(0, global_position + Vector3.UP * 2.2, "WUT!")
+	_damage_number(0, global_position + Vector3.UP * 2.2, "RAGE!")
 	# rot glühende Augen / Aura
 	var glow := OmniLight3D.new()
 	glow.light_color = Color(1, 0.15, 0.05)
@@ -460,7 +746,17 @@ func _near_player() -> Node3D:
 	return best
 
 
+## Wer oben auf einem Bogenturm steht, ist nicht direkt erreichbar: erst muss der Turm fallen.
 func _pick_target() -> Node3D:
+	var t := _pick_target_raw()
+	if t != null and not t.is_in_group("structures"):
+		var m = t.get("manning")
+		if m != null and is_instance_valid(m) and m.get("id") == "archer_tower" and m.hp > 0:
+			return m
+	return t
+
+
+func _pick_target_raw() -> Node3D:
 	var me := _near_player()
 	var pd := me.global_position.distance_to(global_position) if me else INF
 	if guard:
@@ -486,20 +782,36 @@ func _pick_target() -> Node3D:
 	# Bewohner zuerst. Den Spieler nur, wenn er angreift oder direkt im Weg steht.
 	if provoked > 0.0 and provoker and is_instance_valid(provoker):
 		return provoker
-	if provoked > 0.0 or pd < 2.0:
+	# Spieler in der Nähe wird bemerkt (Ratten und Wölfe wittern ihn früher)
+	var notice := 8.0 if base_kind in ["rat", "wolf"] else 6.0
+	if provoked > 0.0 or (pd < notice and absf(me.global_position.y - global_position.y) < 3.0):
+		_tgt = me
+		_tgt_until = Time.get_ticks_msec() / 1000.0 + 3.0
 		return me
+	var now := Time.get_ticks_msec() / 1000.0
+	# Am gewählten Ziel dranbleiben (sonst rennt er zwischen zwei Bewohnern hin und her)
+	if _tgt != null and is_instance_valid(_tgt) and _tgt != me and now < _tgt_until and _tgt.has_method("is_alive") 			and _tgt.is_alive() and _tgt.get("sleeping") != 1:
+		return _tgt
 	var best: Node3D = null
 	var best_d := INF
 	for n in get_tree().get_nodes_in_group("inhabitants") + get_tree().get_nodes_in_group("workers"):
 		if n.is_alive() and n.get("sleeping") != 1:   # in der Hütte Schlafende sieht er nicht
 			var d := global_position.distance_to(n.global_position)
+			if n == _tgt:
+				d *= 0.7   # bisheriges Ziel bevorzugen
 			if d < best_d:
 				best_d = d
 				best = n
-	return best if best else player
+	_tgt = best if best else player
+	_tgt_until = now + 6.0
+	return _tgt
 
 
 var _asleep := false
+const SLEEP_DIST := 50.0   # Leistung: unbemerkte Wächter ruhen ab 50 m (vorher 70; sie bemerken einen erst ab höchstens 20 m)
+var sleep_hp := 0.0
+var _tgt: Node3D = null   # zuletzt gewähltes Ziel (nicht ständig wechseln)
+var _tgt_until := 0.0
 var _step_t := 0.0   # Rüstungsschritte des Schwarzen Ritters
 
 
@@ -522,16 +834,30 @@ func _regroup(delta: float, target: Node3D) -> Vector3:
 
 
 func _physics_process(delta: float) -> void:
+	_bar_tick()
 	if puppet:
+		if hp <= 0:   # Host meldet 0 Leben, die Todesmeldung kam aber nicht an: trotzdem umfallen
+			remote_die()
+			return
 		_puppet(delta)
+		return
+	if hp <= 0:   # auf 0 gesetzt, ohne über take_damage zu sterben (z. B. Kreiswächter): jetzt richtig fallen
+		hp = 0.001
+		take_damage(1.0, true)
 		return
 	if boss_phase >= 2 and hp > 0:
 		_boss_tick(delta)
 	var near := _near_player() if guard and not alerted else player
-	if guard and not alerted and is_instance_valid(near) and global_position.distance_squared_to(near.global_position) > 4900.0:
+	if guard and not alerted and is_instance_valid(near) and global_position.distance_squared_to(near.global_position) > SLEEP_DIST * SLEEP_DIST:
 		if not _asleep and anim:   # Wächter weit weg und unbemerkt: ruhen, auch die Animation (spart viel Rechenzeit)
 			_asleep = true
 			anim.pause()
+		# ganz aus und nur alle ~0.4 s wieder nachsehen (Hunderte Burgwächter kosteten sonst jedes Bild)
+		# ganz anhalten (bleibt aber treffbar); die Welt weckt ihn (world._wake_foes), wenn jemand kommt oder er getroffen wird
+		sleep_hp = hp
+		disable_mode = CollisionObject3D.DISABLE_MODE_KEEP_ACTIVE
+		process_mode = Node.PROCESS_MODE_DISABLED
+		add_to_group("sleeping_foes")
 		return
 	if _asleep:
 		_asleep = false
@@ -574,6 +900,8 @@ func _physics_process(delta: float) -> void:
 	var td := INF   # Abstand zum Ziel (nicht zum nächsten Wegpunkt)
 	if target:
 		td = Vector2(target.global_position.x - global_position.x, target.global_position.z - global_position.z).length()
+	if kind == "witch" and target and td < 24.0:
+		_witch_tick(delta)
 	if not (guard and target == null) and not sentry:
 		var follow := _path_goal(delta, target, reach)
 		if follow != Vector3.INF:   # Wegpunkt um (oder durch) Mauern
@@ -654,6 +982,10 @@ func _physics_process(delta: float) -> void:
 					push += dv / l * (0.9 - l)
 		velocity.x += push.x * 3.0
 		velocity.z += push.z * 3.0
+		# brennendes Pech meiden: um die Lache herum statt hindurch
+		var avoid := _pitch_avoid(Vector3(velocity.x, 0, velocity.z))
+		velocity.x += avoid.x * walk_speed
+		velocity.z += avoid.z * walk_speed
 		if unstick_t > 0.0:
 			unstick_t -= delta
 			velocity.x += unstick.x * walk_speed
@@ -663,20 +995,31 @@ func _physics_process(delta: float) -> void:
 	var real := get_real_velocity()
 	if moving and Vector2(real.x, real.z).length() < walk_speed * 0.3:
 		stuck_t += delta
-		if stuck_t > 0.8 and blocker == null and unstick_t <= 0.0:   # seitlich ausweichen
-			unstick = global_transform.basis.x * (1.0 if randf() < 0.5 else -1.0)
-			unstick_t = 0.6
-		if stuck_t > 1.5:   # Weg passt nicht mehr: neu planen
+		if stuck_t > 0.6 and blocker == null and unstick_t <= 0.0:   # zur wirklich freien Seite ausweichen
+			unstick = _free_side(goal)
+			unstick_t = 0.7
+		if stuck_t > 1.2 and path_t > 0.3:   # Weg passt nicht mehr: gleich neu planen
 			path_t = 0.0
 	else:
 		stuck_t = 0.0
 	blocker = null
+	var on_foe := false   # steht auf einem anderen Gegner oder läuft gegen einen
 	for i in get_slide_collision_count():
-		var c := get_slide_collision(i).get_collider()
+		var col := get_slide_collision(i)
+		var c := col.get_collider()
+		if c and c != self and c.is_in_group("enemies"):
+			on_foe = true
+			if col.get_normal().y > 0.3:   # obendrauf: seitlich herunterrutschen, nicht stapeln
+				var off: Vector3 = global_position - (c as Node3D).global_position
+				off.y = 0.0
+				if off.length() < 0.05:
+					off = Vector3(randf() - 0.5, 0, randf() - 0.5)
+				global_position += off.normalized() * 0.12
+				velocity.y = minf(velocity.y, 0.0)
 		# Mit Plan nur das Bauwerk auf dem Weg zerschlagen (oder wenn er festhängt)
 		if c and c.is_in_group("structures") and (path_pts.is_empty() or c == wall_goal or stuck_t > 1.5):
 			blocker = c
-	if moving and blocker == null and is_on_wall() and is_on_floor() and _can_jump_over():
+	if moving and blocker == null and not on_foe and is_on_wall() and is_on_floor() and _can_jump_over():
 		velocity.y = 8.0
 	var strafing := kind == "orc_archer" and Vector2(velocity.x, velocity.z).length() > 0.3 and not moving
 	if not strafing:
@@ -688,12 +1031,58 @@ func _physics_process(delta: float) -> void:
 		_loop("strafe_l" if strafe > 0.0 else "strafe_r")
 	else:
 		_loop("idle")
+	if global_position.y < -70 and guard and home != Vector3.ZERO and home.y > -60:   # Wache durch den Boden gefallen: zurück ins Lager statt verschwinden
+		global_position = home + Vector3.UP * 1.0
+		velocity = Vector3.ZERO
+		return
 	if global_position.y < -70:   # aus der Welt gefallen: zählt als besiegt (sonst endet die Welle nie)
 		set_physics_process(false)
 		if hp > 0:
 			hp = 0.0
 			killed.emit(self)
 		queue_free()
+
+
+## Ausweichrichtung, wenn er festhängt: eine Seite (oder schräg zurück), die wirklich frei ist,
+## bevorzugt die, die näher zum Ziel führt.
+func _free_side(goal: Vector3) -> Vector3:
+	var right := global_transform.basis.x
+	right.y = 0
+	right = right.normalized()
+	var back := -global_transform.basis.z
+	back.y = 0
+	back = back.normalized()
+	var to_goal := goal - global_position
+	to_goal.y = 0
+	to_goal = to_goal.normalized()
+	var best := Vector3.ZERO
+	var best_s := -INF
+	for cand: Vector3 in [right, -right, (right + back).normalized(), (-right + back).normalized(), back]:
+		if test_move(global_transform, cand * 0.7):
+			continue
+		var sc := cand.dot(to_goal) + randf() * 0.2
+		if sc > best_s:
+			best_s = sc
+			best = cand
+	return best if best != Vector3.ZERO else right * (1.0 if randf() < 0.5 else -1.0)
+
+
+## Schub weg von brennenden Pechlachen in der Nähe (seitlich herum, nicht nur zurück).
+func _pitch_avoid(vel: Vector3) -> Vector3:
+	var out := Vector3.ZERO
+	for p in get_tree().get_nodes_in_group("pitch_puddles"):
+		var dv: Vector3 = global_position - p.global_position
+		dv.y = 0
+		var r: float = p.radius + 1.0
+		var l := dv.length()
+		if l >= r or l < 0.01:
+			continue
+		var away := dv / l
+		var side := Vector3(-away.z, 0, away.x)
+		if side.dot(vel) < 0.0:
+			side = -side
+		out += (away * 0.6 + side * 0.8) * (1.0 - l / r) * 1.6
+	return out
 
 
 ## Springen lohnt nur, wenn es 1,25 m höher (Sprunghöhe) nach vorne frei ist.
@@ -720,9 +1109,20 @@ func _wander(delta: float) -> Vector3:
 
 
 func _new_wander_goal() -> void:
-	var a := randf() * TAU
-	var r := sqrt(randf()) * WANDER_RADIUS
-	wander_goal = home + Vector3(cos(a) * r, 0, sin(a) * r)
+	var np = get_parent().get("nav_pitch")
+	for i in 12:   # nicht ins Pech wandern
+		var a := randf() * TAU
+		var r := sqrt(randf()) * WANDER_RADIUS
+		wander_goal = home + Vector3(cos(a) * r, 0, sin(a) * r)
+		if not np is Dictionary:
+			break
+		var ok := true
+		for t in [0.25, 0.5, 0.75, 1.0]:   # auch der gerade Weg dorthin führt nicht hindurch
+			var q: Vector3 = global_position.lerp(wander_goal, t)
+			if np.has(Vector2i(floori(q.x), floori(q.z))):
+				ok = false
+		if ok:
+			break
 	wander_wait = 0.0
 	wander_time = 0.0
 
@@ -747,7 +1147,16 @@ func _cast(target: Node3D) -> void:
 		return
 	var from := global_position + Vector3.UP * 1.4 + global_transform.basis.z * 0.6
 	var to := target.global_position + Vector3.UP * 1.1
-	_orb(from, to, Color(0.65, 0.15, 1.0))
+	if not _clear_shot(from, to, target):
+		return
+	_orb(from, to, Color(0.35, 1.0, 0.3) if kind == "witch" else Color(0.65, 0.15, 1.0))
+
+
+## Freie Schussbahn? (Gelände, Mauern, Zinnen auf Ebene 1; das Ziel selbst zählt nicht als Hindernis)
+func _clear_shot(from: Vector3, to: Vector3, target: Node) -> bool:
+	var q := PhysicsRayQueryParameters3D.create(from, to, 1, [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return hit.is_empty() or hit.collider == target or hit.collider.is_in_group("player") or hit.collider.is_in_group("workers") or hit.collider.is_in_group("inhabitants")
 
 
 ## Ork-Bogenschütze: Bogen heben, Sehne ziehen, Pfeil loslassen (passend zur Animation).
@@ -759,6 +1168,8 @@ func _shoot_arrow(target: Node3D) -> void:
 	var fwd := global_transform.basis.z
 	var from := global_position + Vector3.UP * 1.0 + fwd * 0.7
 	var to := target.global_position + Vector3.UP * 1.1
+	if not _clear_shot(from, to, target):
+		return   # Mauer oder Zinne im Weg: nicht hindurchschießen
 	to += Vector3(randf_range(-0.4, 0.4), randf_range(-0.2, 0.3), randf_range(-0.4, 0.4))   # nicht jeder Pfeil sitzt
 	var p := Area3D.new()
 	p.set_script(preload("res://scripts/projectile.gd"))
@@ -854,8 +1265,8 @@ func _shatter() -> void:
 ## Kopfgeld: so viel Gold bringt ein besiegter Gegner.
 ## Gold je Abschuss im Mittel (0.4 = in 4 von 10 Fällen 1 Gold). Abgestimmt mit dem Wellenlohn:
 ## Kills + Wellen + Raubzüge bringen etwa 1–2 Arbeiter alle 2 Tage.
-const BOUNTY := {"ladder": 0.4, "rat": 0.3, "wolf": 0.4, "orc": 0.4, "orc_archer": 0.5, "skeleton": 0.5, "cultist": 1.0, "spider": 0.5, "dwarf": 1.0, "wraith": 1.0, "ram": 2.0, "troll": 3.0, "chief": 25.0, "dark_knight": 40.0, "king": 150.0}
-const VOICE := {"ladder": "grunt", "orc": "grunt", "orc_archer": "grunt", "dwarf": "grunt", "chief": "roar", "dark_knight": "knight", "king": "roar", "troll": "roar", "wolf": "growl", "spider": "hiss", "rat": "squeak", "wraith": "whisper", "skeleton": "bones"}
+const BOUNTY := {"ice_wolf": 0.6, "scorpion": 0.7, "ladder": 0.4, "rat": 0.3, "wolf": 0.4, "orc": 0.4, "orc_archer": 0.5, "skeleton": 0.5, "cultist": 1.0, "spider": 0.5, "dwarf": 1.0, "wraith": 1.0, "witch": 2.0, "skeleton_small": 0.1, "ram": 2.0, "troll": 3.0, "chief": 25.0, "dark_knight": 40.0, "king": 150.0}
+const VOICE := {"ladder": "grunt", "orc": "grunt", "orc_archer": "grunt", "dwarf": "grunt", "chief": "roar", "dark_knight": "knight", "king": "roar", "troll": "roar", "wolf": "growl", "spider": "hiss", "rat": "squeak", "wraith": "whisper", "skeleton": "bones", "skeleton_small": "bones", "witch": "whisper"}
 
 
 ## Stimme beim Angriff (nicht jedes Mal, damit es nicht nervt).
@@ -864,8 +1275,8 @@ func _shooting() -> bool:
 
 
 func _voice(chance := 0.5) -> void:
-	if VOICE.has(kind) and randf() < chance:
-		Sfx.play(VOICE[kind], global_position + Vector3.UP, -4.0, 0.12, 0.6)
+	if VOICE.has(base_kind) and randf() < chance:
+		Sfx.play(VOICE[base_kind], global_position + Vector3.UP, -4.0, 0.12, 0.6)
 
 
 func _attack(target: Node) -> void:
@@ -886,27 +1297,43 @@ func _attack(target: Node) -> void:
 				if kind == "troll":   # Keulenschlag schleudert weit weg
 					target.knock *= 1.8
 					target.shake = maxf(target.shake, 0.6)
-				elif kind == "wraith":   # eisige Berührung raubt Ausdauer
-					target._use_stamina(60.0)
-					target.regen_wait = 4.0   # Kälte: Ausdauer erholt sich erst später
-					Game.notify("Eisige Kälte – deine Ausdauer schwindet!")
+				elif kind == "wraith":   # eisige Berührung raubt Ausdauer – nur dem Getroffenen (Mitspieler: übers Netz)
+					target.chill()
 			else:
 				target.take_damage(damage)
-			if kind == "spider":
+			if base_kind == "spider":
 				_poison(target)
+			if STATS[kind].get("chill", false) and target.has_method("chill"):   # Eiswolf: Biss lähmt wie Kälte
+				target.chill()
+
+
+## Umfärben (Eiswolf weiß, Skorpion sandfarben): Farbe mit der Textur multipliziert, Werte über 1 hellen auf.
+func _tint(root: Node, c: Color, flat := false) -> void:
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		for si in mi.mesh.get_surface_count():
+			var m = mi.get_active_material(si)
+			if m is BaseMaterial3D:
+				m = m.duplicate()
+				if flat:   # dunkle Textur lässt sich nicht aufhellen: einfarbig, Form kommt aus Normalen und Licht
+					m.albedo_texture = null
+					m.albedo_color = c
+				else:
+					m.albedo_color = Color(m.albedo_color.r * c.r, m.albedo_color.g * c.g, m.albedo_color.b * c.b, m.albedo_color.a)
+				mi.set_surface_override_material(si, m)
 
 
 ## Spinnengift: 4 Sekunden lang 2 Schaden pro Sekunde (ohne Rückstoß).
 func _poison(target: Node) -> void:
 	if target.is_in_group("player"):
-		Game.notify("Du bist vergiftet!")
+		Game.notify("You are poisoned!")
+		target.set_meta("poison_until", Time.get_ticks_msec() / 1000.0 + 4.0)   # Effektanzeige
 	for i in 4:
 		await get_tree().create_timer(1.0).timeout
 		if not is_instance_valid(target):
 			return
 		if target.has_method("is_alive") and not target.is_alive():
 			return
-		target.take_damage(2.0)
+		target.take_damage(2.0 * (maxf(0.1, 1.0 - Game.ts("elem_prot")) if target.is_in_group("player") else 1.0))
 		FxLib.burst(target, target.global_position + Vector3.UP * 1.2, Color(0.4, 0.8, 0.1), 6, 1.5, 0.05)
 
 
@@ -921,7 +1348,7 @@ func take_damage(amount: float, trap := false) -> void:
 	_check_rage()
 	_check_boss_phase()
 	# schwer verwundet: manche ziehen sich kurz zurück (nicht Bosse, Wächter und Rammböcke)
-	if hp > 0 and not _retreated and not guard and amount >= 1.0 and hp < float(get_meta("max_hp", STATS[kind].hp)) * 0.25 			and kind not in ["chief", "dark_knight", "troll", "ram", "rat", "wolf"] and randf() < 0.4:
+	if hp > 0 and not _retreated and not guard and amount >= 1.0 and hp < float(get_meta("max_hp", STATS[kind].hp)) * 0.25 			and base_kind not in ["chief", "dark_knight", "troll", "ram", "rat", "wolf"] and randf() < 0.4:
 		_retreated = true
 		retreat_t = 5.0
 		rally = Vector3.INF
@@ -946,7 +1373,7 @@ func take_damage(amount: float, trap := false) -> void:
 		var push := (global_position - hitter.global_position)
 		push.y = 0
 		var force := 3.0 + minf(amount, 30.0) * 0.15
-		if kind == "rat" or kind == "wolf":
+		if base_kind == "rat" or base_kind == "wolf":
 			force *= 1.6
 		elif STATS[kind].get("heavy", false):
 			force *= 0.25   # ein Troll lässt sich kaum wegstoßen
@@ -978,7 +1405,7 @@ func take_damage(amount: float, trap := false) -> void:
 			get_parent().drop_items(global_position + Vector3.UP * 0.8, get_meta("drops"))
 			for id in get_meta("drops"):
 				if str(id).begins_with("key_"):
-					Game.announce("%s ist zu Boden gefallen!" % Game.item_name(id))
+					Game.announce("%s has dropped!" % Game.item_name(id))
 		if has_meta("dungeon_boss") and get_parent().has_method("dungeon_boss_down"):
 			get_parent().dungeon_boss_down.call_deferred(get_meta("dungeon_boss"))
 		if has_meta("mine") and get_parent().has_method("mine_guard_down"):
@@ -993,22 +1420,22 @@ func take_damage(amount: float, trap := false) -> void:
 
 func _drop_ring(id: String) -> void:
 	get_parent().drop_items(global_position + Vector3.UP * 0.8, {id: 1})
-	Game.announce("Ein %s ist zu Boden gefallen!\n%s – aufheben und im Inventar (Tab) an einen Ringplatz ziehen" % [Game.item_name(id), Game.RINGS[id].desc])
+	Game.announce("A %s has dropped!\n%s – pick it up and drag it to a ring slot in the inventory (Tab)" % [Game.item_name(id), Game.RINGS[id].desc])
 	FxLib.burst(get_parent(), global_position + Vector3.UP * 1.5, Color(1, 0.85, 0.3), 30, 4.0, 0.07)
 
 
 ## Umfallen und verschwinden (auch beim Abbild, wenn der Host meldet: gefallen).
 func _death_fx() -> void:
 	if true:
-		if kind == "skeleton":
+		if kind in ["skeleton", "skeleton_small"]:
 			Sfx.play("bones", global_position + Vector3.UP, 0.0)
-		elif kind in ["wolf", "rat", "spider", "wraith"]:
-			Sfx.play(VOICE[kind], global_position + Vector3.UP, 0.0, 0.25, 0.0)
+		elif base_kind in ["wolf", "rat", "spider", "wraith"]:
+			Sfx.play(VOICE[base_kind], global_position + Vector3.UP, 0.0, 0.25, 0.0)
 		else:
 			Sfx.play("die", global_position + Vector3.UP, -2.0, 0.1 if kind != "troll" and kind != "chief" else 0.0, 0.1)
 		if anim:
 			anim.stop()
-		if kind == "skeleton":
+		if kind in ["skeleton", "skeleton_small"]:
 			_shatter()
 			model.hide()
 			label.hide()
@@ -1026,7 +1453,42 @@ func _death_fx() -> void:
 # ---------------------------------------------------------------- Mehrspieler-Abbild
 ## Zustand für Mitspieler: [id, Art, Platz, Drehung, Leben, Angriffe, Angriffsart, Burgherr, trägt Leiter, Tarnung, Wut]
 func snap() -> Array:
-	return [net_id, kind, global_position, rotation.y, hp, act_n, act_anim, has_meta("castle"), carried != null, cloak_alpha, enraged, boss_phase]
+	return [net_id, kind, global_position, rotation.y, hp, act_n, act_anim, has_meta("castle"), carried != null, cloak_alpha, enraged, boss_phase, level, get_meta("circle", -1)]
+
+
+## Wächter eines Steinkreises: Kreis merken und blau glühende Augen (unterscheidet sie von normalen Gegnern).
+func circle_mark(i: int) -> void:
+	set_meta("circle", i)
+	if has_node("CircleEyes"):
+		return
+	var s: Dictionary = STATS[kind]
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(0.55, 0.85, 1.0)
+	var eyes := Node3D.new()
+	eyes.name = "CircleEyes"
+	eyes.position = Vector3(0, s.height * 0.86, minf(s.radius, 0.5) * 0.55)
+	add_child(eyes)
+	for side in [-1.0, 1.0]:
+		var e := MeshInstance3D.new()
+		var sp := SphereMesh.new()
+		sp.radius = 0.045 * maxf(s.height / 1.8, 0.8)
+		sp.height = sp.radius * 2.0
+		sp.radial_segments = 6
+		sp.rings = 3
+		e.mesh = sp
+		e.material_override = m
+		e.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		e.position.x = side * 0.08 * maxf(s.height / 1.8, 0.8)
+		eyes.add_child(e)
+	var lt := OmniLight3D.new()
+	lt.light_color = Color(0.5, 0.8, 1.0)
+	lt.light_energy = 0.8
+	lt.omni_range = 2.2
+	lt.distance_fade_enabled = true
+	lt.distance_fade_begin = 25.0
+	lt.distance_fade_length = 10.0
+	eyes.add_child(lt)
 
 
 func puppet_start(s: Array) -> void:
@@ -1037,12 +1499,18 @@ func puppet_start(s: Array) -> void:
 	_p_pos = s[2]
 	_p_rot = s[3]
 	act_n = s[5]
+	if s.size() > 12:
+		set_level(int(s[12]))
+	if s.size() > 13 and int(s[13]) >= 0:
+		circle_mark(int(s[13]))
 	if s[7]:
 		set_meta("castle", -1)
 		make_castle_boss()
 
 
 func puppet_apply(s: Array) -> void:
+	if hp <= 0 and not is_physics_processing():
+		return   # fällt schon um: ein verspätetes Paket holt ihn nicht zurück
 	_p_pos = s[2]
 	_p_rot = s[3]
 	_p_seen = 0.0
@@ -1085,7 +1553,7 @@ func _puppet(delta: float) -> void:
 		else:
 			_loop("walk" if _p_speed > 0.4 else "idle", clampf(_p_speed / maxf(speed, 0.5), 0.6, 1.6) if _p_speed > 0.4 else 1.0)
 	# lange keine Nachricht und weit weg: Abbild weg (kommt wieder, wenn man näher kommt)
-	if _p_seen > 4.0 and player and global_position.distance_to(player.global_position) > 110.0:
+	if _p_seen > 4.0 and player and global_position.distance_to(player.global_position) > 130.0:   # Abstand zur Sendegrenze (115 m): kein ständiges Neu-Anlegen
 		queue_free()
 
 
@@ -1107,6 +1575,8 @@ func remote_die() -> void:
 	hp = 0
 	set_physics_process(false)
 	collision_layer = 0
+	_update_label()
+	FxLib.burst(self, global_position + Vector3.UP * STATS[kind].height * 0.6, STATS[kind].get("blood", Color(0.45, 0.03, 0.02)), 40, 5.0)
 	killed.emit(self)
 	_death_fx()
 
@@ -1264,7 +1734,7 @@ func _break_ram(tip: Vector3) -> void:
 		piece.apply_torque_impulse(Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.3)
 		get_tree().create_timer(10.0).timeout.connect(piece.queue_free)
 	FxLib.burst(world, tip, Color(0.62, 0.48, 0.3), 30, 5.0, 0.07)
-	_damage_number(0, tip + Vector3.UP, "KRACH!")
+	_damage_number(0, tip + Vector3.UP, "CRASH!")
 	# Träger werden zu normalen Orks mit Keulen. Der Rammbock zählt als Gegner, bis beide tot sind.
 	ram_left = 2
 	for i in 2:
@@ -1306,7 +1776,7 @@ func _path_goal(delta: float, target: Node3D, reach: float) -> Vector3:
 		path_walls.clear()
 		if flat > reach + 1.0:
 			var bc := 0.0 if carried else speed * 1.2 / maxf(damage, 1.0)   # Leiterträger: Mauern sind kein Hindernis
-			var r: Dictionary = w.enemy_path(global_position, target.global_position, maxf(reach - 0.3, 0.8), bc)
+			var r: Dictionary = w.enemy_path(global_position, target.global_position, maxf(reach - 0.3, 0.8), bc, STATS[kind].radius > 0.5)
 			path_pts = r.pts
 			path_walls = r.walls
 	wall_goal = null

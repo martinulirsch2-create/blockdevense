@@ -42,7 +42,9 @@ const FLIP := {"sword": true}
 const MATERIALS := {
 	"stone": [Color(0.36, 0.35, 0.32), 0.0, 1.0],
 	"wood": [Color(0.55, 0.38, 0.2), 0.0, 0.85],
+	"pebble": [Color(0.5, 0.48, 0.43), 0.0, 1.0],   # Faustkeil: heller Kiesel
 	"iron": [Color(0.76, 0.79, 0.86), 0.5, 0.35],
+	"silver": [Color(0.95, 0.97, 1.0), 0.8, 0.18],
 }
 const GRIP := {"axe": Color(0.52, 0.35, 0.18), "pickaxe": Color(0.5, 0.34, 0.18), "sword": Color(0.36, 0.22, 0.12)}
 

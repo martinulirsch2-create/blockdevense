@@ -1,11 +1,13 @@
 extends StaticBody3D
 ## Gebautes Bauwerk (Block, Mauer, Palisade, Tor, Fallen, Fackel).
-## Gegner können es zerschlagen, der Spieler kann es mit Rechtsklick abreißen
+## Gegner können es zerschlagen, der Spieler kann es abreißen (X gedrückt halten)
 ## und beschädigte Bauwerke mit E reparieren.
 
 signal destroyed(s: Node)
 
 const Spikes := preload("res://scripts/spikes.gd")
+const WorkerScript := preload("res://scripts/worker.gd")
+const AnimUtil := preload("res://scripts/anim_util.gd")
 
 var id := ""
 var hp := 50.0
@@ -20,12 +22,16 @@ var level := 1        # Werkstofflager: Ausbaustufe 1-3
 var ammo_box: Node = null   # Geschütz: angedockte Munitionskiste
 
 
+const ARROW_KIND_NAMES := {"auto": "Automatic (feather arrows when you have feathers)", "arrow": "Pebble Arrows", "feather_arrow": "Feather Arrows", "fire_arrow": "Fire arrows (with pitch)"}
+
 func _ready() -> void:
 	add_to_group("structures")
 	door = get_node_or_null("Door")
 
 
 func _physics_process(delta: float) -> void:
+	if id == "altar":
+		_altar_tick(delta)
 	if id == "oven":   # Feuer glimmt aus, wenn der Koch nicht nachlegt
 		var fire := get_node_or_null("OvenFire")
 		if fire and fire.light_energy > 0.0:
@@ -78,30 +84,135 @@ func repair_cost() -> Dictionary:
 	return out
 
 
+## Am Brunnen: mit leerem Eimer und ohne Durst schöpft man Wasser statt zu trinken.
+func _fill_bucket_wanted() -> bool:
+	return Game.count("bucket") > 0 and Game.thirst >= 90.0
+
+
 func get_prompt() -> String:
 	if inv != null:
-		return "[E] %s öffnen  (%d %% voll)" % [Game.BLUEPRINTS[id].name.get_slice(" (", 0), int(inv.fill() * 100.0)]
+		return "[E] Open %s  (%d %% full)" % [Game.BLUEPRINTS[id].name.get_slice(" (", 0), int(inv.fill() * 100.0)]
 	if id == "oven":
-		return "[E] Am Ofen kochen / schmelzen"
+		return "[E] Cook / smelt at the oven"
 	if id == "well":
-		return "[E] Wasser trinken"
-	if id == "hut":
-		var who := hut_residents().map(func(w): return w.worker_name + (" (schläft)" if w.sleeping == 1 else ""))
-		var t := "Hütte: %s%s" % ["bewohnt" if who.size() > 0 else "frei", (" – " + ", ".join(PackedStringArray(who))) if not who.is_empty() else ""]
+		return "[E] Fill bucket with water" if _fill_bucket_wanted() else "[E] Drink water"
+	if id in Game.HOUSE_BEDS:
+		var who := hut_residents().map(func(w): return w.worker_name + (" (sleeping)" if w.sleeping == 1 else ""))
+		var t := "%s (%d/%d): %s%s" % [Game.BLUEPRINTS[id].name.get_slice(" (", 0), who.size(), Game.HOUSE_BEDS[id], "occupied" if who.size() > 0 else "frei", (" – " + ", ".join(PackedStringArray(who))) if not who.is_empty() else ""]
 		if hp < max_hp - 0.5:
 			t += "
-[E] Reparieren (%d %%) – %s" % [int(hp / max_hp * 100.0), Game.cost_text(repair_cost())]
+[E] Repair (%d %%) – %s" % [int(hp / max_hp * 100.0), Game.cost_text(repair_cost())]
+		elif get_parent().HOUSE_NEXT.has(id) and get_parent().HOUSE_NEXT[id] in Game.blueprints:
+			var to: String = get_parent().HOUSE_NEXT[id]
+			var block: String = get_parent().upgrade_blocker(self)
+			if block != "":
+				return t + "
+" + block
+			t += "
+[E] Upgrade to %s – %s" % [Game.BLUEPRINTS[to].name.get_slice(" (", 0), Game.cost_text(get_parent().house_upgrade_cost(self))]
 		return t
 	if id == "water_barrel":
-		return "[E] Trinken (Fass: %d/%d)" % [get_meta("water", 0), BARREL_MAX]
+		if Game.count("water_bucket") > 0 and get_meta("water", 0) <= BARREL_MAX - 4:
+			return "[E] Pour water bucket into the barrel (barrel: %d/%d)" % [get_meta("water", 0), BARREL_MAX]
+		return "[E] Drink (barrel: %d/%d)" % [get_meta("water", 0), BARREL_MAX]
 	if id == "pitch_nose":
 		var b := _pitch_bucket()
-		return "[E] Pech einfüllen  (Pechnase: %d/%d%s)" % [get_meta("pitch", 0), NOSE_MAX, ("  · Eimer: %d" % b.inv.count("pitch")) if b else ""]
+		return "[E] Fill in pitch  (pitch nose: %d/%d%s)" % [get_meta("pitch", 0), NOSE_MAX, ("  · bucket: %d" % b.inv.count("pitch")) if b else ""]
+	if id == "forge":
+		return "[E] Use forge" + ("  (damaged %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
+	if id == "anvil":
+		return "[E] Forge at the anvil" + ("  (damaged %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
+	if id in WorkerScript.RECIPES:
+		return "[E] %s: %s · production and inventory" % [Game.BLUEPRINTS[id].name, WorkerScript.recipe_of(self)[1]] + ("  (damaged %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
+	if id == "altar":
+		var it := Game.selected_item()
+		var n := Game.count(it) if it != "" else 0
+		return "[E] Sacrificial altar  ·  mana %d/%d  ·  staffs %d/%d" % [altar_mana(), altar_cap(), altar_wands().size(), ALTAR_SLOTS]
+		# Elemente sieht man erst, wenn man so etwas schon einmal geopfert hat
+		var what := "? (never sacrificed)"
+		if Game.sacrificed.has(it):
+			what = Game.elements_text(Game.item_elements(it, n))
+		return "[E] Sacrifice: %d× %s → %s\nYou have: %s" % [n, Game.item_name(it), what, Game.elements_text(Game.elements, false)]
+	if id == "magic_table":
+		return "[E] Magic table: research magic" + ("  (damaged %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
+	if id == "research_table":
+		return "[E] Research" + ("  (damaged %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
 	if id == "workbench":
-		return "[E] Werkbank benutzen" + ("  (beschädigt %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
+		return "[E] Use workbench" + ("  (damaged %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
 	if hp >= max_hp - 0.5:
 		return ""
-	return "[E] Reparieren (%d %%) – %s" % [int(hp / max_hp * 100.0), Game.cost_text(repair_cost())]
+	return "[E] Repair (%d %%) – %s" % [int(hp / max_hp * 100.0), Game.cost_text(repair_cost())]
+
+
+## Opfer am Altar: je Element ein eigener Effekt, umso größer, je mehr davon das Opfer gebracht hat.
+## Feuer: Flammensäule, Wasser: Fontäne, die herabregnet, Luft: weiter Wirbel nach oben, Erde: Brocken, die zur Seite fallen.
+func _element_fx(got: Dictionary) -> void:
+	var top := global_position + Vector3.UP * 0.95
+	var best := ""
+	for e in Game.ELEMENTS:
+		var n := int(got.get(e, 0))
+		if n <= 0:
+			continue
+		if best == "" or n > int(got[best]):
+			best = e
+		var k := clampf(log(1.0 + n) / log(60.0), 0.15, 1.0)   # 1 Punkt klein, ab ~60 volle Größe
+		var col: Color = Game.ELEMENT_COLORS[e]
+		var p2 := preload("res://scripts/fireball.gd")._particles(int(15 + 80 * k), 1.0 + 0.8 * k, 0.14 + 0.2 * k, [Color(col, 0.75), Color(col.darkened(0.3), 0.45), Color(col.r, col.g, col.b, 0.0)], e in ["fire", "air"])   # nur Feuer/Luft leuchten
+		p2.one_shot = true
+		p2.explosiveness = 0.7
+		match e:
+			"fire":
+				p2.direction = Vector3.UP
+				p2.spread = 12.0
+				p2.initial_velocity_min = 2.0 + 3.0 * k
+				p2.initial_velocity_max = 4.0 + 5.0 * k
+				p2.gravity = Vector3.UP * 1.5
+			"water":
+				p2.direction = Vector3.UP
+				p2.spread = 20.0
+				p2.initial_velocity_min = 3.0 + 3.0 * k
+				p2.initial_velocity_max = 5.0 + 4.0 * k
+				p2.gravity = Vector3.DOWN * 9.0
+			"air":
+				p2.direction = Vector3.UP
+				p2.spread = 70.0
+				p2.initial_velocity_min = 1.0 + 1.5 * k
+				p2.initial_velocity_max = 2.0 + 3.0 * k
+				p2.gravity = Vector3.UP * 0.8
+				p2.tangential_accel_min = 4.0   # Wirbel
+				p2.tangential_accel_max = 8.0
+			"earth":
+				p2.direction = Vector3.UP
+				p2.spread = 60.0
+				p2.initial_velocity_min = 2.0 + 2.0 * k
+				p2.initial_velocity_max = 3.0 + 3.0 * k
+				p2.gravity = Vector3.DOWN * 12.0
+		get_tree().current_scene.add_child(p2)
+		p2.global_position = top
+		p2.emitting = true
+		get_tree().create_timer(3.0).timeout.connect(p2.queue_free)
+	# Licht in der Farbe des stärksten Elements, heller bei großen Opfern
+	if best != "":
+		var l := OmniLight3D.new()
+		l.light_color = Game.ELEMENT_COLORS[best]
+		l.omni_range = 4.0 + 4.0 * clampf(log(1.0 + int(got[best])) / log(60.0), 0.0, 1.0)
+		l.light_energy = 3.0
+		get_tree().current_scene.add_child(l)
+		l.global_position = top + Vector3.UP * 0.5
+		var tw := l.create_tween()
+		tw.tween_property(l, "light_energy", 0.0, 1.2)
+		tw.tween_callback(l.queue_free)
+		Sfx.play({"fire": "explosion", "water": "splash", "air": "magic", "earth": "mine"}[best], top, -8.0, 0.1, 0.05)
+
+
+## Produktionsart einstellen (aus dem Gebäudefenster); Meta "akind" für alle Wirtschaftsgebäude.
+func set_mode(k: String) -> void:
+	if get_meta("akind", "") == k:
+		return
+	set_meta("akind", k)
+	Net.send("akind", [cells[0], k])
+	Game.say("%s: %s" % [Game.BLUEPRINTS[id].name, Game.item_name(k)])
+	Sfx.ui("ui_click")
 
 
 func interact(p: Node) -> void:
@@ -117,38 +228,216 @@ func interact(p: Node) -> void:
 		if p.get("hud"):
 			p.hud.open_oven()
 		return
+	if id == "forge":
+		if p.get("hud"):
+			p.hud.open_forge()
+		return
+	if id == "anvil":
+		if p.get("hud"):
+			p.hud.open_anvil()
+		return
+	if id == "research_table":
+		if p.get("hud"):
+			p.hud.open_research(self)
+		return
+	if id == "magic_table":   # öffnet das Buch beim Reiter Magie
+		if p.get("hud"):
+			p.hud.open_book("magic")
+		return
+	if id == "altar":   # Opfer: der ganze Stapel in der Hand wird zu Forschungspunkten
+		if p.get("hud"):   # E öffnet immer das Altar-Menü: Stäbe laden, opfern, Magie-Forschung
+			p.hud.open_altar(self)
+		return   # früher: Stapel in der Hand direkt mit E opfern – jetzt im Altar-Menü (altar_sacrifice)
+	if id in WorkerScript.RECIPES:   # Fenster: Produktionsart und Inventar
+		if p.get("hud"):
+			p.hud.open_building(self)
+		return
 	if id == "well":
+		if _fill_bucket_wanted():
+			Game.swap_item("bucket", "water_bucket")   # gleicher Hotbarplatz, das Symbol wird zum vollen Eimer
+			Sfx.play("splash", global_position, -6.0)
+			return
 		p._drink()
 		return
 	if id == "pitch_nose" and (hp >= max_hp - 0.5 or get_meta("pitch", 0) < NOSE_MAX and Game.count("pitch") > 0):
 		var n := mini(NOSE_MAX - int(get_meta("pitch", 0)), Game.count("pitch"))
 		if n <= 0:
-			Game.notify("Die Pechnase ist voll." if get_meta("pitch", 0) >= NOSE_MAX else "Kein Pech dabei")
+			Game.notify("The pitch nose is full." if get_meta("pitch", 0) >= NOSE_MAX else "No pitch with you")
 			return
 		Game.remove_items({"pitch": n})
 		set_meta("pitch", get_meta("pitch", 0) + n)
 		Net.send("meta", [cells[0], "pitch", get_meta("pitch")])
 		Sfx.play("pitch_pour", global_position, -6.0)
-		Game.notify("%d Pech eingefüllt (%d/%d)" % [n, get_meta("pitch"), NOSE_MAX])
+		Game.notify("%d pitch filled in (%d/%d)" % [n, get_meta("pitch"), NOSE_MAX])
 		return
 	if id == "water_barrel":
+		if Game.count("water_bucket") > 0 and get_meta("water", 0) <= BARREL_MAX - 4:   # Wassereimer dabei: auffüllen
+			set_barrel(get_meta("water", 0) + 4)
+			Game.swap_item("water_bucket", "bucket")
+			Net.send("meta", [cells[0], "water", get_meta("water")])
+			Sfx.play("splash", global_position, -6.0)
+			Game.notify("Water poured into the barrel (%d/%d)" % [get_meta("water"), BARREL_MAX])
+			return
 		if get_meta("water", 0) <= 0:
-			Game.notify("Fass leer")
+			Game.notify("Barrel empty")
 		elif p._drink():
 			set_barrel(get_meta("water", 0) - 1)
 			Net.send("meta", [cells[0], "water", get_meta("water")])
 		return
 	if hp >= max_hp - 0.5:
+		if id in Game.HOUSE_BEDS and get_parent().HOUSE_NEXT.has(id) and get_parent().HOUSE_NEXT[id] in Game.blueprints:
+			var err: String = get_parent().upgrade_house(self)
+			if err != "":
+				Game.notify(err)
 		return
 	var cost := repair_cost()
 	if not Game.has_items(cost):
-		Game.notify("Zum Reparieren fehlt: " + Game.cost_text(cost))
+		Game.notify("Missing for the repair: " + Game.cost_text(cost))
 		return
 	Game.remove_items(cost)
 	hp = max_hp
 	_shade()
 	Net.send("hp", [cells[0], hp])
-	Game.notify("%s repariert" % Game.BLUEPRINTS[id].name)
+	Game.notify("%s repaired" % Game.BLUEPRINTS[id].name)
+
+
+## Opferaltar: Manavorrat (Kapazität), der sich langsam wieder füllt, und Fächer für Zauberstäbe, die daraus geladen werden.
+const ALTAR_MANA_MAX := 100.0
+const ALTAR_REGEN := 0.08      # Mana je Sekunde (leer -> voll in gut 20 Minuten)
+const ALTAR_CHARGE := 1.5      # so viel Mana je Sekunde fließt in einen eingelegten Stab
+const CHARGES_PER_MANA := 4.0  # 1 Mana lädt 4 Ladungspunkte
+const ALTAR_SLOTS := 3
+var _altar_vis := 0.0
+
+
+func altar_mana() -> float:
+	return float(get_meta("amana", altar_cap() * 0.5))
+
+
+## Kapazität des Altars (Talentbaum: "sacrificial altar capacity").
+func altar_cap() -> float:
+	return ALTAR_MANA_MAX * (1.0 + Game.ts("altar_cap"))
+
+
+## Eingelegte Stäbe: [[id, Abnutzung], ...] (ältere Stände: ein Stab in "wand"/"wand_wear").
+func altar_wands() -> Array:
+	if not has_meta("wands"):
+		var w: String = get_meta("wand", "")
+		set_meta("wands", [[w, float(get_meta("wand_wear", 0.0))]] if w != "" else [])
+	return get_meta("wands")
+
+
+## Ladung eines eingelegten Stabs 0..1.
+func slot_charge(i: int) -> float:
+	var s: Array = altar_wands()[i]
+	return 1.0 - float(s[1]) / Game.max_wear(s[0])
+
+
+func _altar_tick(delta: float) -> void:
+	var k := (1.0 + Game.ts("altar_charge")) * (1.3 if Game.player_class == "magier" else 1.0)   # Talentbaum / Magier: lädt schneller
+	var m := minf(altar_cap(), altar_mana() + ALTAR_REGEN * k * delta)
+	for s in altar_wands():   # der Reihe nach laden
+		var wear := float(s[1])
+		if wear > 0.0 and m > 0.0:
+			var t := minf(ALTAR_CHARGE * k * delta, minf(m, wear / CHARGES_PER_MANA))
+			m -= t
+			s[1] = maxf(0.0, wear - t * CHARGES_PER_MANA)
+			break
+	set_meta("amana", m)
+	_altar_vis -= delta
+	if _altar_vis <= 0.0:
+		_altar_vis = 0.3
+		_altar_visual()
+
+
+## Schild über dem Altar (Manaleiste) und der erste eingelegte Stab.
+func _altar_visual() -> void:
+	var lbl := get_node_or_null("AltarMana") as Label3D
+	if lbl == null:
+		lbl = Label3D.new()
+		lbl.name = "AltarMana"
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.font_size = 40
+		lbl.pixel_size = 0.004
+		lbl.outline_size = 10
+		lbl.modulate = Color(0.6, 0.8, 1.0)
+		lbl.position = Vector3(0, 2.1, 0)
+		lbl.no_depth_test = false
+		add_child(lbl)
+	var f := altar_mana() / altar_cap()
+	var bars := roundi(f * 16.0)
+	var ws := altar_wands()
+	var t := "Mana [%s%s] %d" % ["|".repeat(bars), ".".repeat(16 - bars), altar_mana()]
+	for i in ws.size():
+		t += "\n%s %d %%" % [Game.item_name(ws[i][0]), roundi(slot_charge(i) * 100.0)]
+	lbl.text = t
+	var w: String = ws[0][0] if ws.size() > 0 else ""
+	var model := get_node_or_null("AltarWand") as Node3D
+	if model and model.get_meta("wid", "") != w:
+		model.queue_free()
+		model = null
+	if model == null and w != "":
+		model = AnimUtil.wand_model({"wand_arcane": 1, "wand_frost": 2, "wand_fire": 3}.get(w, 1))
+		model.name = "AltarWand"
+		model.set_meta("wid", w)
+		model.scale *= 0.7
+		model.rotation = Vector3(0, 0.4, PI / 2)   # liegt quer auf der Opferplatte
+		model.position = Vector3(0, 1.08, 0)
+		add_child(model)
+
+
+## Stab aus dem Inventar in ein freies Fach legen.
+func altar_put(it: String) -> bool:
+	if altar_wands().size() >= ALTAR_SLOTS or Game.count(it) <= 0:
+		return false
+	altar_wands().append([it, float(Game.wear.get(it, 0))])
+	Game.remove_items({it: 1})
+	if Game.count(it) <= 0:
+		Game.wear.erase(it)
+	_altar_sync()
+	Sfx.play("magic", global_position + Vector3.UP, -6.0)
+	Game.notify("%s lies in the altar and recharges with its mana" % Game.item_name(it))
+	return true
+
+
+## Stab aus Fach i herausnehmen.
+func altar_take(i: int) -> void:
+	var ws := altar_wands()
+	if i < 0 or i >= ws.size():
+		return
+	var w: String = ws[i][0]
+	var ch := slot_charge(i)
+	if Game.count(w) <= 0:
+		Game.wear[w] = float(ws[i][1])
+	Game.add_item(w, 1)
+	Game.quick_to_hotbar(w)
+	Game.notify("%s taken out (charge %d %%)" % [Game.item_name(w), roundi(ch * 100.0)])
+	ws.remove_at(i)
+	_altar_sync()
+	Game.hotbar_changed.emit()
+
+
+## Ganzen Stapel opfern (Altar-Menü): Elemente, dazu ein wenig Altar-Mana.
+func altar_sacrifice(id: String) -> Dictionary:
+	var got := Game.sacrifice(id, Game.count(id))
+	if got.is_empty():
+		return got
+	var sum := 0
+	for e in got:
+		sum += int(got[e])
+	var plus := minf(sum * 0.04, 6.0)
+	set_meta("amana", minf(altar_cap(), altar_mana() + plus))
+	_altar_sync()
+	Game.notify("+%s  ·  +%.2f altar mana" % [Game.elements_text(got), plus])
+	Sfx.play("magic", global_position + Vector3.UP, -2.0)
+	_element_fx(got)
+	return got
+
+
+func _altar_sync() -> void:
+	Net.send("meta", [cells[0], "amana", altar_mana()])
+	Net.send("meta", [cells[0], "wands", altar_wands()])
+	_altar_visual()
 
 
 const BARREL_MAX := 10

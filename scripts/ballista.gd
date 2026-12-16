@@ -11,17 +11,17 @@ extends "res://scripts/structure.gd"
 ## splash: Flächenschaden-Radius · seat_h: Höhe des Schützenplatzes · yaw_only: Kopf kippt nicht
 const WEAPONS := {
 	"ballista": {"range": 26.0, "spread": 2.5, "cd": 1.4, "damage": 45.0, "speed": 48.0, "gravity": 0.0, "splash": 0.0,
-		"radius": 0.1, "color": Color(0.35, 0.25, 0.15), "seat_h": 0.0, "seat_back": 1.1, "yaw_only": false, "name": "Armbrustgeschütz"},
+		"radius": 0.1, "color": Color(0.35, 0.25, 0.15), "seat_h": 0.0, "seat_back": 1.1, "yaw_only": false, "name": "Crossbow Turret"},
 	"crossbow_tower": {"range": 32.0, "spread": 3.0, "cd": 0.75, "damage": 28.0, "speed": 55.0, "gravity": 0.0, "splash": 0.0,
-		"radius": 0.07, "color": Color(0.35, 0.25, 0.15), "seat_h": 2.28, "seat_back": 0.55, "yaw_only": false, "name": "Armbrustturm"},
+		"radius": 0.07, "color": Color(0.35, 0.25, 0.15), "seat_h": 2.28, "seat_back": 0.55, "yaw_only": false, "name": "Crossbow Tower"},
 	"wall_crossbow": {"range": 30.0, "spread": 3.0, "cd": 0.85, "damage": 30.0, "speed": 55.0, "gravity": 0.0, "splash": 0.0,
-		"radius": 0.07, "color": Color(0.35, 0.25, 0.15), "seat_h": 0.02, "seat_back": 0.45, "yaw_only": false, "name": "Armbruststation"},
+		"radius": 0.07, "color": Color(0.35, 0.25, 0.15), "seat_h": 0.02, "seat_back": 0.45, "yaw_only": false, "name": "Crossbow Station"},
 	"archer_tower": {"range": 28.0, "spread": 3.5, "cd": 1.2, "damage": 22.0, "speed": 45.0, "gravity": 0.0, "splash": 0.0,
-		"radius": 0.06, "color": Color(0.35, 0.25, 0.15), "seat_h": 2.28, "seat_back": 0.25, "yaw_only": false, "name": "Bogenturm"},
+		"radius": 0.06, "color": Color(0.35, 0.25, 0.15), "seat_h": 2.28, "seat_back": 0.25, "yaw_only": false, "name": "Bow Tower"},
 	"catapult": {"range": 38.0, "spread": 4.0, "cd": 4.5, "damage": 70.0, "speed": 28.0, "gravity": 20.0, "splash": 3.5,
-		"radius": 0.32, "color": Color(0.5, 0.48, 0.45), "seat_h": 0.0, "seat_back": 1.6, "yaw_only": true, "name": "Katapult"},
+		"radius": 0.32, "color": Color(0.5, 0.48, 0.45), "seat_h": 0.0, "seat_back": 1.6, "yaw_only": true, "name": "Catapult"},
 	"cannon": {"range": 32.0, "spread": 3.0, "cd": 3.0, "damage": 90.0, "speed": 62.0, "gravity": 6.0, "splash": 2.2,
-		"radius": 0.18, "color": Color(0.12, 0.12, 0.13), "seat_h": 0.0, "seat_back": 1.3, "yaw_only": false, "name": "Kanone"},
+		"radius": 0.18, "color": Color(0.12, 0.12, 0.13), "seat_h": 0.0, "seat_back": 1.3, "yaw_only": false, "name": "Cannon"},
 }
 
 const AMMO := {"ballista": "arrow", "crossbow_tower": "arrow", "wall_crossbow": "arrow", "archer_tower": "arrow", "catapult": "stone_ball", "cannon": "stone_ball"}
@@ -46,7 +46,7 @@ func _ready() -> void:
 	head = get_node_or_null("Head")
 	if head:
 		bolt = head.get_node_or_null("Bolt")
-	_aim_away.call_deferred()
+	_aim.call_deferred(-global_basis.z)   # schaut, wie es gebaut wurde (nach außen nur, wenn ein Arbeiter es bedient)
 
 
 ## Ruhestellung: vom Lagerfeuer weg nach außen zielen.
@@ -58,7 +58,23 @@ func _aim_away() -> void:
 
 
 func ammo_id() -> String:
-	return AMMO.get(id, "arrow")
+	var base: String = AMMO.get(id, "arrow")
+	if base != "arrow":
+		return base
+	# Pfeilgeschütze: Federpfeile zuerst; ist die Kiste leer, das holen, was im Munitionslager liegt
+	var b := _box()
+	if b:
+		if b.inv.count("feather_arrow") > 0:
+			return "feather_arrow"
+		if b.inv.count("arrow") > 0:
+			return "arrow"
+	for d in get_tree().get_nodes_in_group("ammo_depots"):
+		if d.inv.count("feather_arrow") > 0:
+			return "feather_arrow"
+	return "arrow"
+
+
+var _fletched := false   # letzter Schuss war ein Federpfeil (mehr Schaden)
 
 
 func _box() -> Node:
@@ -77,21 +93,23 @@ func ammo_count() -> int:
 
 
 func get_prompt() -> String:
-	var ammo := ("Kiste: %d %s" % [box_count(), Game.item_name(ammo_id())]) if _box() else "keine Munitionskiste"
+	var ammo := ("Crate: %d %s" % [box_count(), Game.item_name(ammo_id())]) if _box() else "no ammo crate"
 	if id == "archer_tower":   # Spieler schießen hier mit dem eigenen Bogen, Arbeiter mit den Turmpfeilen
 		if operator == null:
-			return "[E] Auf den Bogenturm (mit deinem Bogen schießen)  ·  Turm: %s" % ammo
+			return "Bow Tower  ·  %s" % ammo
 		if operator.is_in_group("player"):
-			return "[E] Verlassen  ·  Linksklick halten: Bogen spannen (deine Pfeile: %d)" % (Game.count("arrow") + Game.count("fire_arrow"))
+			return "[E] Leave  (your arrows: %d)" % (Game.count("arrow") + Game.count("feather_arrow") + Game.count("fire_arrow"))
 	if operator == null:
-		return "[E] %s bemannen  (%s)" % [w.name, ammo]
+		return "[E] Man the %s  (%s)" % [w.name, ammo]
 	if operator.is_in_group("player"):
-		return "[E] Verlassen  (%s)" % ammo
-	return "Bemannt von %s  (%s)" % [operator.worker_name, ammo]
+		return "[E] Leave  (%s)" % ammo
+	return "Manned by %s  (%s)" % [operator.worker_name, ammo]
 
 
 func interact(p: Node) -> void:
 	if operator == null:
+		if id == "archer_tower" and p.is_in_group("player"):
+			return   # Bogenturm: Spieler klettern die Leiter hoch, statt per [E] zum Schützen zu werden
 		p.man(self)
 	elif operator == p:
 		p.unman()
@@ -145,8 +163,6 @@ func _process(delta: float) -> void:
 	if bolt:
 		bolt.visible = cd < w.cd * 0.25
 	if operator == null or not is_instance_valid(operator):
-		if operator != null:
-			_aim_away()
 		operator = null
 		return
 	if operator.is_in_group("player"):
@@ -207,7 +223,11 @@ func _nearest_enemy() -> Node3D:
 		if e.hp <= 0:
 			continue
 		var d := global_position.distance_to(e.global_position)
-		if d < w.range and d > 2.0:
+		var dv: Vector3 = e.global_position - global_position
+		var flat := Vector2(dv.x, dv.z).length()
+		if flat < 2.0 or -dv.y > flat * 1.7:   # direkt darunter (steiler als ~60° nach unten): trifft eh nicht
+			continue
+		if d < w.range:
 			cands.append([d, e])
 	cands.sort_custom(func(a, b): return a[0] < b[0])
 	seen = null
@@ -280,9 +300,11 @@ func fire(dir: Vector3) -> bool:
 		var now := Time.get_ticks_msec()
 		if now - ammo_warned > 6000:
 			ammo_warned = now
-			Game.notify("%s: Kiste leer" % w.name)
+			Game.notify("%s: crate empty" % w.name)
 		return false
-	_box().inv.take(ammo_id(), 1)
+	var shot := ammo_id()
+	_box().inv.take(shot, 1)
+	_fletched = shot == "feather_arrow"
 	cd = w.cd
 	# Streuung: kein Schuss geht ganz genau dorthin, wohin gezielt wurde
 	var sp := deg_to_rad(w.spread)
@@ -315,7 +337,7 @@ func _launch(dir: Vector3) -> void:
 		p.life = w.range * 1.25 / w.speed   # Bolzen und Kugeln fallen hinter der Reichweite ab
 	get_tree().current_scene.add_child(p)
 	var heavy: bool = w.splash > 0.0
-	p.setup(from, from + dir * 60.0, w.speed, w.damage, w.color, w.radius, false, heavy)
+	p.setup(from, from + dir * 60.0, w.speed, w.damage * (1.1 if int(get_meta("rp", Game.my_perks())) & Game.PERK_BITS.sharp_bolts else 1.0) * (1.3 if _fletched else 1.0), w.color, w.radius, false, heavy)
 
 
 func _recoil() -> void:

@@ -1,5 +1,5 @@
 # Kanone, Katapult, Marktstand, Lagerfeuer, Wachturm (+ Leiter daraus) und Armbrust (Tripo-Modelle) für das Spiel aufbereiten.
-# Aufruf: blender --background --factory-startup --python tools/props_rig.py -- <cannon|catapult|stall|campfire|watchtower|ladder|crossbow|hut|oven|workbench|all> [render-Ordner]
+# Aufruf: blender --background --factory-startup --python tools/props_rig.py -- <cannon|catapult|stall|campfire|watchtower|ladder|crossbow|hut|oven|workbench|palisade|palisade_half|all> [render-Ordner]
 # Kanone: Lafette starr, Rohr unter dem Knoten "Head" (kippt beim Zielen, Mündung nach -Z in Godot).
 # Katapult: alles unter "Head" (dreht sich), Wurfarm unter "Head/Arm" (schwingt um seine Achse).
 import bpy, bmesh, math, sys
@@ -405,11 +405,230 @@ def build_simple(src, s, verts, out, name):
     return [ob], out
 
 
-BUILD = {"hut": lambda: build_simple("Holzhütte.glb", 3.0, 9000, "hut.glb", "Hut"),   # 2x2 Felder, Tür vorn
+def build_palisade(half):
+    """Palisade: 1 m breit (Godot x), 2 m hoch. Die Pfähle des Rohmodells stehen mit großen Lücken;
+    sie werden zusammengeschoben, bis sie sich fast berühren (Querlatten passen sich an).
+    half: nur x >= 0 (ein Arm von der Mitte zur Kante, für Ecken/Schrägen)."""
+    ob = load("Pallisade.glb", True)
+    co = co_of(ob)
+    mn, mx = co.min(0), co.max(0)
+    h = mx[2] - mn[2]
+    # Pfähle finden: oberhalb der Latten (65–80 % Höhe) gibt es nur Pfähle
+    band = co[(co[:, 2] > mn[2] + 0.65 * h) & (co[:, 2] < mn[2] + 0.8 * h), 0]
+    xs = np.sort(band)
+    cut = np.where(np.diff(xs) > 0.03)[0]
+    posts = [(xs[0], xs[cut[0]] if len(cut) else xs[-1])]
+    for i, c in enumerate(cut):
+        posts.append((xs[c + 1], xs[cut[i + 1]] if i + 1 < len(cut) else xs[-1]))
+    print("PALISADE posts", [(round(a, 3), round(b, 3)) for a, b in posts])
+    gap = 0.008
+    src, dst, x = [], [], 0.0
+    for a, b in posts:
+        if src:
+            x += gap
+        src += [a, b]
+        dst += [x, x + (b - a)]
+        x += b - a
+    src, dst = np.array(src), np.array(dst)
+    nx = np.interp(co[:, 0], src, dst)   # Lücken schrumpfen, Pfähle behalten ihre Breite
+    nx[co[:, 0] < src[0]] = dst[0] - (src[0] - co[co[:, 0] < src[0], 0])   # Lattenenden außen verschieben
+    nx[co[:, 0] > src[-1]] = dst[-1] + (co[co[:, 0] > src[-1], 0] - src[-1])
+    span = dst[-1] - dst[0]
+    k = 1.0 / span   # Pfahlreihe genau 1 m breit
+    co[:, 0] = np.clip((nx - (dst[0] + dst[-1]) / 2) * k, -0.5, 0.5)
+    co[:, 1] = (co[:, 1] - (mn[1] + mx[1]) / 2) * k
+    co[:, 2] = (co[:, 2] - mn[2]) * 2.0 / h   # 2 m hoch
+    ob.data.vertices.foreach_set("co", co.ravel())
+    ob.data.update()
+    if half:
+        bm = bmesh.new()
+        bm.from_mesh(ob.data)
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(-0.172, 0, 0), plane_no=(-1, 0, 0), clear_outer=True)   # Mittelpfahl bleibt ganz (kein offener Schnitt)
+        bm.to_mesh(ob.data)
+        bm.free()
+    ob.name = "PalisadeHalf" if half else "Palisade"
+    decimate(ob, 2500 if half else 5000)
+    shrink_textures([ob], 1024)
+    return [ob], "palisade_half.glb" if half else "palisade.glb"
+
+
+def build_simple_xy(src, w, verts, out, name):
+    """Gleichmäßig skaliert, bis die größere Grundseite w Meter misst."""
+    ob = load(src, True)
+    co = co_of(ob)
+    d = co.max(0) - co.min(0)
+    k = w / max(d[0], d[1])
+    fit_box(ob, d[0] * k, d[1] * k, d[2] * k)
+    ob.name = name
+    decimate(ob, verts)
+    shrink_textures([ob], 1024)
+    return [ob], out
+
+
+def fit_box(ob, sx, sy, sz):
+    """Grundfläche mittig, Boden auf 0, dann genau sx (Breite) x sy (Tiefe) x sz (Höhe) Meter."""
+    co = co_of(ob)
+    mn, mx = co.min(0), co.max(0)
+    ob.data.transform(Matrix.Translation((-(mn[0] + mx[0]) / 2, -(mn[1] + mx[1]) / 2, -mn[2])))
+    d = mx - mn
+    ob.data.transform(Matrix.Diagonal((sx / d[0], sy / d[1], sz / d[2], 1.0)))
+
+
+def build_box(src, sx, sy, sz, verts, out, name):
+    ob = load(src, True)
+    fit_box(ob, sx, sy, sz)
+    ob.name = name
+    decimate(ob, verts)
+    shrink_textures([ob], 1024)
+    return [ob], out
+
+
+def build_well():
+    ob = load("Brunnen.glb", True)
+    co = co_of(ob)
+    d = co.max(0) - co.min(0)
+    k = 1.3 / max(d[0], d[1])   # passt auf ein Feld (etwas überstehend ist ok)
+    fit_box(ob, d[0] * k, d[1] * k, d[2] * k)
+    ob.name = "Well"
+    decimate(ob, 6000)
+    shrink_textures([ob], 1024)
+    return [ob], "well.glb"
+
+
+def build_merlon():
+    """Zinnenkranz der Steinmauer mit Zinnen: nur die Seite zur Kamera (Rohmodell -Y = Godot +Z),
+    Unterkante auf 0. Das Spiel setzt ihn je offene Kante der Wehrmauer oben auf (2 m)."""
+    ob = load("Steinmauer_mit_Zinnen.glb", True)
+    fit_box(ob, 1.0, 1.0, 2.0)
+    co = co_of(ob)
+    mid = co[(np.abs(co[:, 0]) < 0.2) & (np.abs(co[:, 1]) < 0.2)]
+    top = mid[:, 2].max() - 0.03   # Oberkante der Mauer in der Mitte (dort gibt es keine Zinnen)
+    print("MERLON top", top)
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, 0, top), plane_no=(0, 0, -1), clear_outer=True)
+    bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, -0.25, 0), plane_no=(0, 1, 0), clear_outer=True)
+    bm.to_mesh(ob.data)
+    bm.free()
+    ob.data.transform(Matrix.Translation((0, 0, -top)))
+    ob.name = "Merlon"
+    decimate(ob, 2000)
+    shrink_textures([ob], 1024)
+    return [ob], "rampart_merlon.glb"
+
+
+def build_small(src, longest, verts, out, name, tex=512):
+    """Kleiner Gegenstand (Stock, Kiesel, Fisch): gleichmäßig auf longest Meter (längste Seite), Boden auf 0."""
+    ob = load(src, True)
+    co = co_of(ob)
+    d = co.max(0) - co.min(0)
+    k = longest / max(d)
+    fit_box(ob, d[0] * k, d[1] * k, d[2] * k)
+    ob.name = name
+    decimate(ob, verts)
+    shrink_textures([ob], tex)
+    return [ob], out
+
+
+def cut_faces(ob, lo, hi, name=None):
+    """Alles im Kasten lo..hi (Rohmodell-Koordinaten) an den Kastenkanten aufschneiden und dann
+    löschen (name=None) oder als eigenes Objekt abtrennen (Rückgabe)."""
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    for ax in range(3):
+        for val, sgn in ((lo[ax], 1), (hi[ax], -1)):
+            no = [0, 0, 0]
+            no[ax] = sgn
+            co = [0, 0, 0]
+            co[ax] = val
+            bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=co, plane_no=no)
+    inside = [f for f in bm.faces if all(lo[i] < f.calc_center_median()[i] < hi[i] for i in range(3))]
+    if name is None:
+        bmesh.ops.delete(bm, geom=inside, context='FACES')
+        bm.to_mesh(ob.data)
+        bm.free()
+        return None
+    for f in bm.faces:
+        f.select = f in inside
+    bm.to_mesh(ob.data)
+    bm.free()
+    for o in bpy.context.view_layer.objects:
+        o.select_set(False)
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_mode(type='FACE')
+    bpy.ops.mesh.separate(type='SELECTED')
+    bpy.ops.object.mode_set(mode='OBJECT')
+    part = [o for o in bpy.context.selected_objects if o != ob][0]
+    part.name = name
+    return part
+
+
+def build_door():
+    """Holztor aus Tür.glb: Rahmen starr, Türblatt unter "Door" (Angel links, schwingt um Y).
+    1 m breit, 2,1 m hoch, Vorderseite (Rohmodell -Y) wird Godot +Z."""
+    ob = load("Tür.glb", True)
+    leaf = cut_faces(ob, (-0.336, -1, -1), (0.336, 1, 0.815), "DoorLeaf")
+    k = Matrix.Diagonal((1.0 / 0.98, 0.3 / 0.34, 2.1 / 1.9, 1.0))
+    off = Matrix.Translation((0, 0, 0.95))
+    for o in (ob, leaf):
+        o.data.transform(off)
+        o.data.transform(k)
+    ob.name = "GateFrame"
+    decimate(ob, 1500)
+    decimate(leaf, 1500)
+    shrink_textures([ob, leaf], 512)
+    hinge = empty("Door", (-0.343, 0, 0))   # Angel an der Innenkante des linken Pfostens
+    attach(leaf, hinge)
+    return [ob, hinge, leaf], "gate_door.glb"
+
+
+def build_cave_entrance():
+    """Höhleneingang: Holzgalgen mit Mauerresten. Die Rückwand (Mauer hinter dem Rahmen, zwischen den
+    Pfosten) fällt weg, damit man hindurchgehen kann. Pfostenabstand wird 3 m (so breit wie der Höhlengang).
+    Rahmen bei z=0 (Godot), die Seitenmauern reichen nach hinten (Godot -Z) in den Gang."""
+    ob = load("Höhleneingang.glb", True)
+    cut_faces(ob, (-0.43, 0.22, -0.5), (0.43, 0.56, 0.05))
+    co = co_of(ob)
+    k = 3.0 / 0.98
+    ob.data.transform(Matrix.Translation((0.0, 0.09, -co[:, 2].min())))
+    ob.data.transform(Matrix.Scale(k, 4))
+    ob.name = "CaveEntrance"
+    decimate(ob, 5000)
+    shrink_textures([ob], 1024)
+    return [ob], "cave_entrance.glb"
+
+
+def build_food_storage(level):
+    src = ["Stufe_1_Lebensmittellager.glb", "Stufe_2_Lebensmiteellager.glb", "Stufe_3_Lebensmittellager.glb"][level - 1]
+    return build_simple_xy(src, 2.0, [3000, 7000, 9000][level - 1], "food_storage%d.glb" % level, "FoodStorage%d" % level)
+
+
+BUILD = {"stick": lambda: build_small("Stock.glb", 0.7, 400, "stick.glb", "Stick"),
+         "arrow": lambda: build_small("Pfeil.glb", 0.6, 300, "arrow.glb", "Arrow", 256),
+         "pebble": lambda: build_small("Kieselstein.glb", 0.26, 300, "pebble.glb", "Pebble"),
+         "fish": lambda: build_small("Fisch.glb", 0.45, 800, "fish.glb", "Fish"),
+         "stone_wall": lambda: build_box("Steinmauer.glb", 1.0, 1.0, 2.0, 4000, "stone_wall.glb", "StoneWall"),
+         "rampart_merlon": build_merlon, "well": build_well,
+         "storage1": lambda: build_simple_xy("Stufe1_Lagertruhe.glb", 2.0, 4000, "storage1.glb", "Storage1"),
+         "storage2": lambda: build_simple_xy("Stufe2_Lagertruhe.glb", 2.0, 5000, "storage2.glb", "Storage2"),
+         "storage3": lambda: build_simple_xy("Stufe3_Lagertruhe.glb", 2.0, 9000, "storage3.glb", "Storage3"),
+         "palisade": lambda: build_palisade(False), "palisade_half": lambda: build_palisade(True),
+         "hut": lambda: build_simple("Holzhütte.glb", 3.0, 9000, "hut.glb", "Hut"),   # 2x2 Felder, Tür vorn
          "oven": lambda: build_simple("Ofen.glb", 1.45, 8000, "oven.glb", "Oven"),   # Ofenloch vorn
          "workbench": lambda: build_simple("Werkbank.glb", 1.0, 5000, "workbench.glb", "Workbench"),
          "cannon": build_cannon, "catapult": build_catapult, "stall": build_stall, "campfire": build_campfire,
-         "watchtower": build_watchtower, "ladder": build_ladder, "crossbow": build_crossbow}
+         "watchtower": build_watchtower, "ladder": build_ladder, "crossbow": build_crossbow,
+         # neue Modelle (Dez. 8): Pflanzen, Pilz, Brunnen-Fundort, Tor, Munitionskiste, Lebensmittellager 1-3, Höhleneingang
+         "glow_shroom": lambda: build_small("Pilz.glb", 1.0, 2500, "glow_shroom.glb", "GlowShroom", 256),
+         "reed": lambda: build_small("Schilf.glb", 1.0, 120, "reed.glb", "Reed", 256),
+         "lily": lambda: build_small("Seerosen.glb", 1.0, 600, "lily.glb", "Lily", 512),
+         "old_well": lambda: build_simple_xy("Verlassener_Brunnen.glb", 3.0, 6000, "old_well.glb", "OldWell"),
+         "ammo_box": lambda: build_small("Kleine_Munitionskiste.glb", 0.75, 1500, "ammo_box.glb", "AmmoBox"),
+         "gate_door": build_door, "cave_entrance": build_cave_entrance,
+         "food_storage1": lambda: build_food_storage(1), "food_storage2": lambda: build_food_storage(2),
+         "food_storage3": lambda: build_food_storage(3)}
 keys = list(BUILD) if ARGS[0] == "all" else ARGS[0].split(",")
 folder = ARGS[1] if len(ARGS) > 1 else None
 for key in keys:

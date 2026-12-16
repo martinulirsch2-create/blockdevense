@@ -7,28 +7,74 @@ extends CharacterBody3D
 ## Tasche: Samen, Setzlinge, Pfeile usw. – Bauern säen nur mit Samen aus der Tasche
 ## und holen sich welche aus dem Werkstofflager.
 ## Ertrag tragen sie ins Werkstofflager (ohne Lager: zum Lagerfeuer).
-## Schützen füllen in Ruhepausen die Munitionskiste ihres Geschützes aus dem großen
-## Munitionslager auf. Wege werden geplant (A*), Mauern über Leitern erklommen.
+## Schützen holen erst Munition, wenn die Kiste ihres Geschützes leer ist – nur aus dem großen
+## Munitionslager; Munition in ihrer Tasche legen sie selbst in die Kiste. Wege werden geplant (A*), Mauern über Leitern erklommen.
 
 const AnimUtil := preload("res://scripts/anim_util.gd")
 const FxLib := preload("res://scripts/fx.gd")
 const Inv := preload("res://scripts/inv.gd")
-const JOBS := ["", "wood", "stone", "farm", "fish", "cook", "ballista", "pitch", "warrior"]
-const JOB_NAMES := {"": "ohne Arbeit", "wood": "Holzfäller", "stone": "Steinhauer", "farm": "Bauer", "fish": "Angler", "cook": "Koch", "ballista": "Schütze", "pitch": "Pechsammler", "warrior": "Krieger"}
+## Werkstatt-Takt: bei Handwerk 5 genau CRAFT_PER_MIN fertige Stücke pro Minute (je Punkt Handwerk ±4 %).
+const CRAFT_PER_MIN := 5.0
+static func _craft_rate(out: int, skill: int) -> float:
+	return CRAFT_PER_MIN / (60.0 * out) * (0.8 + skill * 0.04)
+
+
+const JOBS := ["", "wood", "stone", "farm", "hunt", "fish", "cook", "ballista", "warrior", "saw", "mason", "fletch", "coal", "smelt", "craft"]   # Pechsammler ausgeblendet (Code bleibt)
+const JOB_NAMES := {"": "idle", "wood": "Lumberjack", "stone": "Miner", "farm": "Farmer", "hunt": "Hunter", "fish": "Fisher", "cook": "Cook", "ballista": "Marksman", "pitch": "Pitch Collector", "warrior": "Warrior", "saw": "Carpenter", "mason": "Stonemason", "fletch": "Fletcher", "coal": "Charcoal Burner", "smelt": "Founder", "craft": "Craftsman"}
+## Produktionsberufe: Rohstoff aus dem Werkstofflager holen, im Gebäude verarbeiten, Ware zurückbringen.
+## [Rohstoff, Menge je Durchgang, Ware, Menge, Gebäude, Fertigkeit]
+const PROD := {"saw": "sawmill", "mason": "stonemason", "fletch": "arrow_workshop", "coal": "charcoal_kiln", "smelt": "foundry"}   # Beruf -> Gebäude (alle üben "Handwerk")
+## Produktionsarten je Gebäude (Tabelle "Wirtschaftsgebäude"): [Schlüssel, Name, Zutaten, Ergebnis]; ein Zyklus dauert bei Handwerk 5 eine Minute.
+## Die gewählte Art steht als Meta "akind" am Gebäude (Name aus der Zeit, als nur die Pfeilmanufaktur umschaltbar war).
+const RECIPES := {
+	"sawmill": [["plank", "Planks", {"wood": 3}, {"plank": 1}], ["stick", "Sticks", {"wood": 1}, {"stick": 3}], ["beam", "Beams", {"wood": 5}, {"beam": 1}]],
+	"stonemason": [["stone_brick", "Stone Block", {"stone": 3}, {"stone_brick": 1}], ["stone_tip", "Stone Tips", {"stone": 1}, {"stone_tip": 3}], ["cobble", "Cobblestone", {"stone": 2}, {"cobble": 4}]],
+	"arrow_workshop": [["arrow", "Pebble Arrow", {"pebble": 3, "stick": 3}, {"arrow": 6}], ["feather_arrow", "Feather Arrow", {"stick": 3, "stone_tip": 3, "feather": 3}, {"feather_arrow": 6}],
+		["silver_arrow", "Silver Arrow", {"stick": 3, "silver_bar": 3, "feather": 3}, {"silver_arrow": 6}], ["fire_arrow", "Fire Arrow", {"pebble": 3, "stick": 3, "pitch": 2}, {"fire_arrow": 6}]],   # Brandpfeile nur mit Bauplan
+	"charcoal_kiln": [["coal", "Coal", {"wood": 2}, {"coal": 1}]],
+	"foundry": [["iron", "Iron", {"iron_ore": 2, "coal": 2}, {"iron": 1}], ["copper_bar", "Copper", {"copper_ore": 2, "coal": 2}, {"copper_bar": 1}], ["silver_bar", "Silver", {"silver_ore": 2, "coal": 2}, {"silver_bar": 1}]],
+}
+const CYCLE_S := 30.0   # Sekunden je Zyklus bei Handwerk 5 (war 60)
+const AMMO := ["arrow", "feather_arrow", "silver_arrow", "fire_arrow"]
+
+
+## Produktionsarten, die an diesem Gebäude wählbar sind.
+static func recipes_for(site_id: String) -> Array:
+	return RECIPES.get(site_id, []).filter(func(r): return r[0] != "fire_arrow" or "fire_arrows" in Game.blueprints)
+
+
+## Eingestellte Produktionsart eines Gebäudes (unbekannt/alt, z. B. "auto": die erste).
+static func recipe_of(site: Node) -> Array:
+	var rs := recipes_for(site.id)
+	if rs.is_empty():
+		return []
+	var k: String = site.get_meta("akind", "")
+	for r in rs:
+		if r[0] == k:
+			return r
+	return rs[0]
+## Pfeilart der Manufaktur (Meta "akind" am Gebäude, mit [E] umschalten): auto = Federpfeile, wenn Federn da sind
+const ARROW_KINDS := ["auto", "arrow", "feather_arrow", "fire_arrow"]
+const JOB_LOCK_H := 72.0   # nach einer Berufsvergabe 3 Spieltage kein Wechsel
 const WARRIOR_AGGRO := 13.0   # so weit sieht ein Krieger Gegner (um sich und um den Spieler)
-const WORK_RADIUS := {"wood": 60.0, "stone": 70.0, "farm": 200.0, "ballista": 120.0, "fish": 200.0, "cook": 60.0, "pitch": 260.0}
+const WORK_RADIUS := {"hunt": 150.0, "wood": 60.0, "stone": 70.0, "farm": 200.0, "ballista": 120.0, "fish": 200.0, "cook": 60.0, "pitch": 260.0}
 const PITCH_CARRY := 4   # so viel Pech passt in einen Eimer-Gang
 ## Werkzeuge, die zum Beruf passen (nur dann gibt es einen Werkzeugplatz)
-const JOB_TOOLS := {"wood": ["axe", "iron_axe"], "stone": ["pickaxe", "iron_pickaxe"], "farm": ["hoe"], "fish": ["fishing_rod"], "pitch": ["bucket"]}
+const JOB_TOOLS := {"wood": ["hand_axe", "wood_axe", "axe", "iron_axe"], "stone": ["hand_axe", "wood_pickaxe", "pickaxe", "iron_pickaxe"], "farm": ["hoe"], "hunt": ["bow"], "fish": ["fishing_rod"], "pitch": ["bucket"]}
 const ARMOR_SLOTS := ["head", "chest", "legs", "feet"]
 const GROUPS := {"wood": "harvest_wood", "stone": "harvest_stone", "farm": "crops", "ballista": "ballistas"}
-const CARRY_MAX := 6     # so viel trägt ein Arbeiter, dann geht er zum Lager
+const CARRY_MAX := 20    # so viel trägt ein Arbeiter, dann geht er zum Lager (vorher 6)
 const SEEDS := ["seed_wheat", "seed_potato", "seed_carrot"]
+const FARM_JOBS := ["farm", "hunt"]   # brauchen einen Bauernhof
+var tool_wear := 0   # Einsätze des angelegten Werkzeugs; bei Game.DURABILITY zerbricht es
+const SEED_KEEP := 4   # so viele Samen je Sorte behält der Bauer, mehr bringt er ins Lager
+var _resow := ""   # gerade geerntete Sorte: gleich wieder auf denselben Acker
 const WorkPose := preload("res://scripts/work_pose.gd")
 
-var worker_name := "Arbeiter"
-var stats := {"accuracy": 5, "speed": 5, "wood": 5, "stone": 5, "farm": 5, "cook": 5, "fish": 5, "fight": 5}
+var worker_name := "Workers"
+var stats := {"accuracy": 5, "speed": 5, "wood": 5, "stone": 5, "farm": 5, "cook": 5, "fish": 5, "fight": 5, "craft": 5}
 var job := ""
+var job_t := -1000.0   # Spielstunde (Tag*24+Uhr) der letzten Berufsvergabe
 var target: Node3D = null
 var manning: Node = null
 ## Ausrüstung: je ein Gegenstand aus Game.GEAR (leer = "")
@@ -44,6 +90,8 @@ var bow_string: Node3D
 var bow_arrow: Node3D
 var work_t := 0.0
 var stuck_t := 0.0
+var mine_wp := Vector3.INF   # letzter Höhlen-Wegpunkt (zum Freisetzen, wenn er festhängt)
+var unstuck_n := 0   # wie oft schon freigesetzt (für Tests)
 var unstick := Vector3.ZERO   # kurzer Schritt zur Seite, wenn er festhängt
 var unstick_t := 0.0
 var ignore := {}        # Ziele, an die er nicht herankam: id -> Zeit bis wieder erlaubt
@@ -87,11 +135,11 @@ var _p_speed := 0.0
 var _p_gear := ""
 var _p_carry := ""
 var _p_bag := ""
-const HUNGER_RATE := 100.0 / 1200.0   # in 20 Minuten hungrig
+const HUNGER_RATE := 100.0 / 1800.0   # in 30 Minuten hungrig
 const THIRST_RATE := 100.0 / 900.0    # in 15 Minuten durstig
 var bought := 0   # gekauft als Nummer n (0 = nicht gekauft, z. B. geschenkt)
 const DEFENDER_JOBS := ["ballista", "warrior"]   # schlafen tagsüber, wachen nachts
-const MOOD_W := {"Behausung": 0.3, "Essen": 0.25, "Wasser": 0.25, "Wetter": 0.2}
+const MOOD_W := {"Housing": 0.3, "Food": 0.25, "Water": 0.25, "Weather": 0.2}
 var thirst := 100.0      # 100 = kein Durst
 var water_q := 1.0       # Güte des letzten Wassers: Brunnen/Fass 1.0, See 0.7
 var recent_food: Array = []   # die letzten Mahlzeiten (Abwechslung macht froh)
@@ -106,6 +154,8 @@ var sleeping := 0        # 0 wach, 1 schläft in der Hütte, 2 schläft draußen
 var _sleep_walk := 0.0
 var _wake_t := 0.0
 var unhappy_t := 0.0     # so lange schon sehr unzufrieden (ab LEAVE_AFTER geht er)
+const FED_AT := 30.0        # ab hier holen Arbeiter sich Essen/Trinken
+const UNHAPPY_AT := 20.0    # erst darunter drücken Hunger/Durst die Zufriedenheit
 const LEAVE_MOOD := 25.0
 const LEAVE_AFTER := 300.0
 var leaving := 0.0       # > 0: verlässt gerade das Lager
@@ -131,12 +181,11 @@ func _train(stat: String, amount := 1.0) -> void:
 	if xp[stat] >= need:
 		xp[stat] -= need
 		stats[stat] += 1
-		Game.notify("%s wird besser: %s %d" % [worker_name, {"accuracy": "Genauigkeit", "speed": "Tempo", "wood": "Holz", "stone": "Stein", "farm": "Anbau", "fish": "Angeln", "cook": "Kochen", "fight": "Kampf"}.get(stat, stat), stats[stat]])
 
 
 ## Hungrig? Essen holen: aus dem Lebensmittellager (das Nahrhafteste zuerst), sonst aus dem Vorrat am Feuer.
 func _want_food() -> bool:
-	if hunger >= 35.0 or not errand.is_empty() or clock < eat_check:
+	if hunger >= FED_AT or not errand.is_empty() or clock < eat_check:
 		return false
 	eat_check = clock + 5.0
 	var foods: Array = Game.EDIBLE.keys()
@@ -180,6 +229,7 @@ func _eat_errand(delta: float) -> void:
 
 
 func _ready() -> void:
+	floor_max_angle = deg_to_rad(56.0)   # glattes Gelände: Rampen bis ~55° begehbar
 	add_to_group("workers")
 	collision_layer = 2   # Spieler läuft durch, kann ihn aber ansprechen
 	collision_mask = 1
@@ -213,10 +263,64 @@ func _ready() -> void:
 	label.outline_size = 10
 	label.position.y = 2.1
 	add_child(label)
+	_make_hp_bar()
 	if idle_spot == Vector3.ZERO:
 		idle_spot = global_position
 	_refresh_gear()
 	_update_label()
+
+
+## Lebensbalken (grün) unter dem Namen: sichtbar, wenn er verletzt ist und der Spieler in der Nähe.
+const BAR_W := 0.7
+var hp_bar: Node3D
+var _bar_mesh: QuadMesh
+var _bar_t := 0
+
+
+func _bar_mat(col: Color, prio: int) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	m.billboard_keep_scale = true
+	m.albedo_color = col
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.no_depth_test = false   # von Blöcken verdeckt
+	m.render_priority = prio
+	return m
+
+
+func _make_hp_bar() -> void:
+	hp_bar = Node3D.new()
+	hp_bar.position.y = 1.95
+	hp_bar.visible = false
+	var bg := MeshInstance3D.new()
+	var bq := QuadMesh.new()
+	bq.size = Vector2(BAR_W + 0.06, 0.11)
+	bg.mesh = bq
+	bg.material_override = _bar_mat(Color(0.03, 0.05, 0.02, 0.85), 10)
+	bg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hp_bar.add_child(bg)
+	var fill := MeshInstance3D.new()
+	_bar_mesh = QuadMesh.new()
+	_bar_mesh.size = Vector2(BAR_W, 0.06)
+	fill.mesh = _bar_mesh
+	fill.material_override = _bar_mat(Color(0.3, 0.85, 0.25), 11)
+	fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hp_bar.add_child(fill)
+	add_child(hp_bar)
+
+
+func _bar_tick() -> void:
+	_bar_t += 1
+	if hp_bar == null or _bar_t % 8 != 0:
+		return
+	var p = get_parent().get("player") if get_parent() else null
+	var show: bool = p != null and is_instance_valid(p) and hp > 0 and hp < MAX_HP - 0.5 and visible and sleeping != 1 		and global_position.distance_squared_to(p.global_position) < 18.0 * 18.0
+	hp_bar.visible = show
+	if show:
+		var frac := clampf(hp / MAX_HP, 0.0, 1.0)
+		_bar_mesh.size.x = maxf(BAR_W * frac, 0.001)
+		_bar_mesh.center_offset.x = -BAR_W * 0.5 * (1.0 - frac)
 
 
 func _update_label() -> void:
@@ -229,7 +333,7 @@ func _update_label() -> void:
 	if hp < MAX_HP:
 		extra.append("♥ %d" % maxi(0, ceili(hp)))
 	if mood < 40.0:
-		extra.append("☹ unzufrieden")
+		extra.append("☹ unhappy")
 	if sleeping == 2:
 		extra.append("Zzz")
 	if not extra.is_empty():
@@ -242,16 +346,17 @@ func is_alive() -> bool:
 
 ## Schutz der Rüstung (0..1): Summe aller angelegten Teile.
 func armor_value() -> float:
-	var a := 0.0
-	for slot in ["head", "chest", "legs", "feet"]:
-		a += Game.ARMOR_VALUE.get(gear[slot], 0.0)
-	return a
+	return Game.armor_points_of(gear) * Game.ARMOR_PER_POINT
 
 
 ## Gegner greifen Arbeiter an (Schützen auf Geschützen besonders oft).
 var fleeing := false
 var fighting := false
 var threat_t := 0.0   # > 0: kurz nach einem Treffer, achtet weiter auf Gegner
+
+
+const FLEE_MSG_CD := 90.0
+var _flee_msg_at := -1000.0
 
 
 ## Gegner in der Nähe: mit Waffe stellt er sich zum Kampf, ohne Waffe rennt er weg.
@@ -282,7 +387,9 @@ func _defend(delta: float) -> bool:
 	fighting = false
 	if not fleeing:
 		fleeing = true
-		Game.notify("%s hat keine Waffe und flieht!" % worker_name)
+		if clock - _flee_msg_at > FLEE_MSG_CD:   # nicht bei jedem kurzen Weglaufen melden
+			_flee_msg_at = clock
+			Game.notify("%s is under attack and flees!" % worker_name)
 	var world := get_parent()
 	var camp := Vector3(0, world.CAMP_H, 0)
 	var away: Vector3 = global_position - foe.global_position
@@ -300,6 +407,8 @@ func take_damage(amount: float) -> void:
 	if hp <= 0 or puppet:
 		return
 	threat_t = 5.0
+	if sleeping > 0:
+		_wake()   # getroffen: aufwachen
 	amount *= 1.0 - armor_value()   # Rüstung schützt
 	hp -= amount
 	_update_label()
@@ -308,7 +417,7 @@ func take_damage(amount: float) -> void:
 		var now := Time.get_ticks_msec()
 		if now - last_alert > 5000:
 			last_alert = now
-			Game.alert("⚠ %s (%s) wird angegriffen!" % [worker_name, JOB_NAMES[job]])
+			Game.alert("⚠ %s (%s) is under attack!" % [worker_name, JOB_NAMES[job]])
 		return
 	# tot: Ausrüstung und Tasche fallen zu Boden
 	var left := bag.contents()
@@ -325,7 +434,7 @@ func take_damage(amount: float) -> void:
 	set_physics_process(false)
 	if Net.active and net_id != 0:
 		Net.send("wdie", [net_id])
-	Game.announce("%s ist gefallen! Seine Sachen liegen am Boden." % worker_name)
+	Game.announce("%s has fallen! Their belongings lie on the ground." % worker_name)
 	if anim:
 		anim.stop()
 	var tw := create_tween()
@@ -336,8 +445,30 @@ func take_damage(amount: float) -> void:
 
 func get_prompt() -> String:
 	if job == "warrior":
-		return "[E] %s (Krieger) · [F] %s" % [worker_name, "folgen" if hold else "hier bleiben"]
-	return "[E] %s (%s): Inventar & Beruf" % [worker_name, JOB_NAMES[job]]
+		return "[E] %s (warrior) · [F] %s" % [worker_name, "follow" if hold else "stay here"]
+	var s := "[E] %s (%s): inventory & job" % [worker_name, JOB_NAMES[job]]
+	if idle_reason() != "":
+		s += "
+[Q] Why aren't you working?"
+	return s
+
+
+## Steht er mit Beruf untätig am Lagerfeuer? Dann seine Antwort, warum – sonst "".
+func idle_reason() -> String:
+	if puppet or job in ["", "warrior", "ballista", "craft"] or sleeping != 0 or _sleep_time() or delivering or fighting or fleeing:
+		return ""
+	if not errand.is_empty() or target != null or manning != null:
+		return ""
+	if Vector2(global_position.x, global_position.z).length() > 9.0:
+		return ""   # nicht am Lagerfeuer: ist wohl unterwegs
+	var why := _missing()
+	if why.begins_with("needs "):
+		return "I need " + why.trim_prefix("needs ") + "."
+	if why == "no pond explored":
+		return "I don't know any pond yet – explore one on the map."
+	if why != "":
+		return why[0].to_upper() + why.substr(1) + "."
+	return "I can't find anything to do – maybe everything in my work area is done."
 
 
 ## Krieger: Stellung halten (bewegt sich nur bei Gegnern in der Nähe) oder dem Spieler folgen.
@@ -363,89 +494,127 @@ func interact(p: Node) -> void:
 ## Was der Arbeiter gerade tut (kurz, für Übersicht und Detailansicht).
 func activity() -> String:
 	if hp <= 0:
-		return "gefallen"
+		return "fallen"
 	if sleeping == 1:
-		return "schläft in der Hütte"
+		return "sleeps in the hut"
 	if sleeping == 2:
-		return "schläft draußen am Feuer (keine Hütte)"
+		return "sleeps outside by the fire (no hut)"
 	if _sleep_time():
-		return "geht schlafen"
+		return "goes to sleep"
 	if fleeing:
-		return "flieht vor Gegnern!"
+		return "flees from enemies!"
 	if fighting:
-		return "kämpft!"
+		return "fights!"
 	if job == "warrior" and errand.is_empty():
-		return "hält Stellung" if hold else "folgt dir"
+		return "holds position" if hold else "follows you"
 	if not errand.is_empty():
 		if errand.get("kind") == "eat":
-			return "geht essen"
+			return "goes to eat"
 		if errand.get("kind") == "drink":
-			return "geht trinken" + (" (Brunnen)" if errand.to is Node else " (See)")
+			return "goes to drink" + (" (well)" if errand.to is Node else " (lake)")
 		if errand.get("kind") == "ammo":
-			return "füllt Munitionskiste auf"
-		return "holt %s" % Game.item_name(errand.id)
+			return "refills ammo crate"
+		return "fetches %s" % Game.item_name(errand.id)
 	if manning and is_instance_valid(manning):
-		return "bedient %s" % manning.w.name
+		return "operates %s" % manning.w.name
 	if delivering:
 		if store_full:
-			return "Lager voll – wartet"
-		return "bringt %s weg" % _carry_text()
+			return "Storage full – waiting"
+		return "carries %s away" % _carry_text()
 	if job == "":
-		return "wartet am Lagerfeuer"
+		return "waits at the campfire"
+	if job == "craft":
+		return "waits for a workshop (map)"
 	var why := _missing()
 	if why != "":
 		return why
 	if target == null:
-		return "sucht Arbeit" if job != "ballista" else "wartet auf ein Geschütz"
+		return "looks for work" if job != "ballista" else "waits for a turret"
 	if job == "farm" and target.is_in_group("till_marks"):
-		return "legt ein Feld an"
-	var t := {"wood": "fällt Bäume", "stone": "haut Stein", "farm": "bestellt die Felder", "ballista": "geht zum Geschütz",
-		"fish": "angelt", "cook": "kocht am Ofen" if _at_work else "geht zum Ofen",
-		"pitch": "schöpft Pech" if _at_work else "geht zur Pechquelle"}
+		return "lays out a field"
+	var t := {"wood": "fells trees", "stone": "cuts stone", "farm": "tends the fields", "hunt": "hunts game", "ballista": "goes to the turret",
+		"fish": "fishing", "cook": "cooks at the oven" if _at_work else "goes to the oven",
+		"saw": "saws planks" if _at_work else "goes to the sawmill", "mason": "cuts stone blocks" if _at_work else "goes to the stonemason",
+		"pitch": "scoops pitch" if _at_work else "goes to the pitch spring",
+		"fletch": "makes arrows" if _at_work else "goes to the arrow workshop",
+		"coal": "burns charcoal" if _at_work else "goes to the charcoal kiln", "smelt": "casts bars" if _at_work else "goes to the foundry"}
 	var s: String = t[job]
+	if job in PROD and _at_work and target and target.get("id") == PROD[job]:
+		s = "makes " + recipe_of(target)[1]
 	if job == "fish" and not _at_work:
-		s = "geht zum Ufer"
+		s = "goes to the shore"
 	if not carry.is_empty():
-		s += " (trägt %s)" % _carry_text()
+		s += " (carries %s)" % _carry_text()
 	return s
 
 
 ## Was fehlt, damit er arbeiten kann (kurz), sonst "".
+func _no_store() -> bool:
+	return ((job in ["wood", "stone", "pitch"] or job in PROD) and _storage() == null) or (job in ["fish", "farm", "cook", "hunt"] and _food_store() == null)
+
+
 func _missing() -> String:
 	var world := get_parent()
+	if not _has_tool():
+		return "needs " + " or ".join(PackedStringArray(JOB_TOOLS[job].map(func(t): return Game.item_name(t))))
+	if job in FARM_JOBS and get_tree().get_nodes_in_group("farmhouses").is_empty():
+		return "needs a farmhouse"
+	if job in ["farm", "hunt"] and _food_store() == null:
+		return "needs a food storage"
+	if job == "hunt" and not area.has("circle"):
+		return "needs a work area (map M)"
+	if job == "hunt" and bag.count("arrow") <= 0 and _depot_with("arrow") == null:
+		return "needs arrows in the ammo depot"
+	# ohne Lager wüssten sie nicht, wohin mit dem Ertrag
+	if (job in ["wood", "stone", "pitch"] or job in PROD) and _storage() == null:
+		return "needs a material storage"
+	if job == "fletch" and get_tree().get_nodes_in_group("ammo_depots").is_empty():
+		return "needs an ammo depot"
+	if job in PROD:
+		if _prod_site() == null:
+			return "needs a " + Game.BLUEPRINTS[PROD[job]].name
+		if target == null:
+			var rc := recipe_of(_prod_site())
+			for k in rc[2]:
+				if bag.count(k) + _storage().inv.count(k) < rc[2][k]:
+					return "no " + Game.item_name(k)
+	if job in ["fish", "farm", "cook"] and _food_store() == null:
+		return "needs a food storage"
 	match job:
 		"wood":
 			if _job_tool() == "":
-				return "braucht eine Axt"
+				return "needs an axe"
 			if not area.has("circle"):
-				return "braucht Arbeitsbereich (Karte M)"
+				return "needs a work area (map M)"
 		"stone":
 			if not area.has("circle") and not area.has("mine"):
-				return "braucht Arbeitsbereich (Karte M)"
+				return "needs a work area (map M)"
 		"farm":
 			if target == null and not _can_sow() and _seed_source() == null:
-				return "braucht Samen"
+				return "needs seeds"
 			if target == null and farm_lake() < 0:
-				return "kein Teich erkundet"
+				return "no pond explored"
 		"fish":
 			if gear.tool != "fishing_rod":
-				return "braucht eine Angel"
+				return "needs a fishing rod"
 			if fish_lake() < 0:
-				return "kein Teich erkundet"
+				return "no pond explored"
+			if get_parent().lakes[fish_lake()].get("frozen", false):
+				return "lake is frozen – waiting for spring"
 		"pitch":
 			if gear.tool != "bucket":
-				return "braucht einen Eimer"
+				return "needs a bucket"
 			if _known_pits().is_empty():
-				return "keine Pechquelle entdeckt"
+				return "no pitch spring discovered"
 			if target == null and _known_pits().filter(func(p): return p.charges > 0).is_empty():
-				return "Pechquellen leer – wartet"
+				return "pitch springs empty – waiting"
 		"cook":
 			if get_tree().get_nodes_in_group("ovens").is_empty():
-				return "braucht einen Ofen"
+				return "needs an oven"
 			if _food_store() == null:
-				return "braucht Lebensmittellager"
+				return "needs food storage"
 			if target == null and _raw_in_bag() == "" and _raw_in_store() == "":
-				return "nichts zu kochen"
+				return "nothing to cook"
 	return ""
 
 
@@ -461,27 +630,62 @@ func set_area(a: Dictionary) -> void:
 	if _forward("set_area", [a]):
 		area = a
 		return
-	area = a
 	if a.has("mine") and job != "stone":
-		set_job("stone", true)
+		if not set_job("stone", true, true):
+			return   # Beruf noch gesperrt
 	elif a.has("lake") and job not in ["farm", "fish"]:
-		set_job("farm", true)
+		if not set_job("farm", true, true):
+			return
+	area = a
 	_drop_target()
 	target = null
+	if a.has("gun") and manning and is_instance_valid(manning) and manning != _assigned_gun():   # anderem Geschütz zugewiesen: absteigen
+		var mt := manning
+		_release()
+		global_position = mt.exit_pos()
+
+
+## Schütze, auf der Karte einem bestimmten Turm/Geschütz zugewiesen (area.gun = erste Zelle); sonst null.
+func _assigned_gun() -> Node3D:
+	if not area.has("gun"):
+		return null
+	var c := Vector3i(area.gun[0], area.gun[1], area.gun[2])
+	for b in get_tree().get_nodes_in_group("ballistas"):
+		if not b.cells.is_empty() and b.cells[0] == c:
+			return b
+	return null
+
+
+func _now_h() -> float:
+	var w := get_parent()
+	return w.day_count * 24.0 + w.hour if w and "day_count" in w else 0.0
+
+
+## Wie viele Spielstunden der Beruf noch gesperrt ist (0 = frei; ohne Beruf nie gesperrt).
+func job_lock_h() -> float:
+	return 0.0 if job == "" else maxf(0.0, job_t + JOB_LOCK_H - _now_h())
 
 
 ## Beruf setzen (Inventarfenster oder Arbeiterübersicht). quiet: ohne Sprechblase.
-func set_job(j: String, quiet := false) -> void:
-	if _forward("set_job", [j, true]):
+## by_player: vom Spieler gewählt – dann gilt die 3-Tage-Sperre. Gibt false zurück, wenn gesperrt.
+func set_job(j: String, quiet := false, by_player := false) -> bool:
+	if by_player and j != job and job_lock_h() > 0.0 and not (j in PROD and (job in PROD or job == "craft")):   # Handwerker: Werkstatt jederzeit (Karte), anderer Beruf erst nach der Sperre
+		Game.say("%s: I'll stay for %s %s." % [worker_name, _lock_text(), JOB_NAMES[job]])
+		return false
+	if _forward("set_job", [j, true, by_player]):
+		if j != job and j != "":
+			job_t = _now_h()
 		job = j
 		_update_label()
 		if not quiet:
 			Game.say("%s: %s" % [worker_name, JOB_NAMES[job]])
-		return
+		return true
+	if j != job and j != "":
+		job_t = _now_h()
 	_release()
 	_drop_target()
 	errand = {}
-	if (area.has("mine") and j != "stone") or (area.has("lake") and j not in ["farm", "fish"]) or (area.has("circle") and j not in ["wood", "stone"]):
+	if (area.has("mine") and j != "stone") or (area.has("lake") and j not in ["farm", "fish"]) or (area.has("circle") and j not in ["wood", "stone", "hunt"]):
 		area = {}
 	job = j
 	target = null
@@ -492,11 +696,17 @@ func set_job(j: String, quiet := false) -> void:
 		unequip("weapon")
 	_update_label()
 	if quiet:
-		return
+		return true
 	if job == "":
-		Game.say("%s: ohne Arbeit" % worker_name)
-		return
+		Game.say("%s: idle" % worker_name)
+		return true
 	Game.say("%s: %s" % [worker_name, JOB_NAMES[job]])
+	return true
+
+
+func _lock_text() -> String:
+	var h := job_lock_h()
+	return ("%d days" % ceili(h / 24.0)) if h > 24.0 else ("%d hours" % ceili(h))
 
 
 func _release() -> void:
@@ -506,6 +716,7 @@ func _release() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_bar_tick()
 	_talk_tick(delta)
 	_torch_tick()
 	_greet_tick(delta)
@@ -518,7 +729,7 @@ func _physics_process(delta: float) -> void:
 	clock += delta
 	if hp < MAX_HP:   # heilt langsam (1 Leben alle 4 s)
 		var before := ceili(hp)
-		hp = minf(MAX_HP, hp + delta / 4.0 * (2.0 if Game.has_research("medicine") else 1.0))
+		hp = minf(MAX_HP, hp + delta / 4.0 * (1.3 if Game.team_has("medicine") else 1.0))
 		if ceili(hp) != before:
 			_update_label()
 	if not is_on_floor():
@@ -539,7 +750,7 @@ func _physics_process(delta: float) -> void:
 	if manning:
 		if not is_instance_valid(manning) or manning.operator != self:
 			manning = null
-		elif manning._nearest_enemy() == null and ((hunger < 25.0 and _want_food()) or (thirst < 25.0 and _want_water())):
+		elif manning._nearest_enemy() == null and ((hunger < FED_AT and _want_food()) or (thirst < FED_AT and _want_water())):
 			var mt := manning
 			_release()
 			global_position = mt.exit_pos()
@@ -587,7 +798,7 @@ func _physics_process(delta: float) -> void:
 		var spot: Vector3 = store.global_position if store else Vector3(0, world.CAMP_H, 0)
 		if _go(spot, 1.7 if store else 1.9, delta):
 			_deliver()
-	elif job == "":
+	elif job in ["", "craft"]:   # Handwerker ohne Werkstatt wartet am Feuer
 		if _go(idle_spot, 0.2, delta, 1.0):
 			rotation.y = lerp_angle(rotation.y, atan2(-global_position.x, -global_position.z), 6 * delta)
 	else:
@@ -602,7 +813,12 @@ func _physics_process(delta: float) -> void:
 				delivering = true   # nichts mehr zu tun: Rest abliefern
 		if target:
 			var tp := target.global_position
-			var reach: float = {"ballista": 1.3, "fish": 0.35, "cook": 1.3, "pitch": 3.3}.get(job, 1.5)
+			var reach: float = {"ballista": 1.3, "fish": 0.35, "cook": 1.3, "pitch": 3.3, "hunt": 13.0}.get(job, 1.5)
+			if job == "hunt" and target.hp <= 0:
+				reach = 1.2   # erlegt: hin zum Tier, Beute einsammeln
+			if job in PROD:   # Werkstatt: bis an den Rand (wächst mit der Grundfläche)
+				var r: Vector2i = get_parent().RECT[PROD[job]]
+				reach = maxi(r.x, r.y) / 2.0 + 0.9
 			_at_work = _go(tp, reach, delta, 1.4 if job == "ballista" else 2.5)
 			if _at_work:
 				var look: Vector3 = target.get_meta("look") if target.has_meta("look") else tp
@@ -615,13 +831,19 @@ func _physics_process(delta: float) -> void:
 		global_position = idle_spot + Vector3.UP
 		velocity = Vector3.ZERO
 	# festgefahren? Weg neu planen, notfalls Ziel für eine Weile meiden
-	if moving and Vector2(get_real_velocity().x, get_real_velocity().z).length() < 0.4 and absf(get_real_velocity().y) < 0.5:
+	# in/an Höhlen zählt auch Hüpfen auf der Stelle als festhängen (springt sonst endlos gegen die Kante)
+	if moving and Vector2(get_real_velocity().x, get_real_velocity().z).length() < 0.4 and (absf(get_real_velocity().y) < 0.5 or mine_wp != Vector3.INF):
 		stuck_t += delta
 		if stuck_t > 0.8 and unstick_t <= 0.0:   # seitlich ausweichen
 			unstick = global_transform.basis.x * (1.0 if randf() < 0.5 else -1.0)
 			unstick_t = 0.6
 		if stuck_t > 1.5 and path_t > clock + 0.5:
 			path_t = clock   # neu planen
+		if stuck_t > 3.0 and mine_wp != Vector3.INF:   # in/an der Höhle verkeilt: auf den nächsten Wegpunkt setzen
+			global_position = mine_wp + Vector3.UP * 0.3
+			velocity = Vector3.ZERO
+			stuck_t = 0.0
+			unstuck_n += 1
 		if stuck_t > 6.0:
 			stuck_t = 0.0
 			if target and not delivering:
@@ -652,11 +874,17 @@ func _go(goal: Vector3, reach: float, delta: float, dy_tol := 2.5) -> bool:
 		return true
 	var world := get_parent()
 	var wp: Vector3
-	if not world.in_mine(global_position).is_empty() or not world.in_mine(goal).is_empty():
-		wp = world.route(global_position, goal)   # Höhlengänge: fester Weg mit Stufen
+	var inside: bool = not world.in_mine(global_position).is_empty()
+	mine_wp = Vector3.INF
+	if inside or not world.in_mine(goal).is_empty():
+		mine_wp = world.route(global_position, goal)   # Höhlengänge: fester Weg mit Stufen
+	if inside or (mine_wp != Vector3.INF and _flat(mine_wp) < 2.5):
+		wp = mine_wp
 		if is_on_wall() and is_on_floor():
 			velocity.y = 8.2
 	else:
+		if mine_wp != Vector3.INF:
+			goal = mine_wp   # draußen: normal per Wegsuche bis vor den Eingang (nicht geradeaus über die Kante)
 		if path_goal.distance_to(goal) > 1.0 or clock > path_t:
 			path = world.find_path(global_position, goal, maxf(reach - 0.2, 0.9))
 			path_goal = goal
@@ -684,6 +912,8 @@ func _steer(wp: Vector3, delta: float) -> void:
 	if d > 0.05:
 		var dir := to / d
 		var k := 0.4 if climbing else 1.0
+		if get_parent().on_path(global_position):
+			k *= 1.3   # Pflasterweg
 		velocity.x = dir.x * spd * k
 		velocity.z = dir.z * spd * k
 		rotation.y = lerp_angle(rotation.y, atan2(dir.x, dir.z), 8 * delta)
@@ -729,8 +959,16 @@ func _drop_store() -> Node3D:
 					best = b
 		if best:
 			return best
+	if carry.keys().any(func(k): return k in AMMO):   # Pfeile ins Munitionslager (das nächste mit Platz)
+		var best: Node3D = null
+		for d in get_tree().get_nodes_in_group("ammo_depots"):
+			if carry.keys().any(func(k): return d.inv.room(k) > 0):
+				if best == null or d.global_position.distance_to(global_position) < best.global_position.distance_to(global_position):
+					best = d
+		if best:
+			return best
 	var fs := _food_store()
-	if fs and job in ["fish", "cook", "farm"] and carry.keys().all(func(k): return fs.inv.accepts(k)):
+	if fs and job in ["fish", "cook", "farm", "hunt"] and carry.keys().any(func(k): return fs.inv.accepts(k)):
 		return fs   # Essen ins Lebensmittellager
 	return _storage()
 
@@ -765,6 +1003,12 @@ func _nearest_oven() -> Node3D:
 
 
 func _deliver() -> void:
+	if job == "farm":   # gehortete Samen (alte Spielstände) gehen mit ins Lager
+		for sid in SEEDS:
+			var extra := bag.count(sid) - SEED_KEEP
+			if extra > 0:
+				bag.take(sid, extra)
+				carry[sid] = carry.get(sid, 0) + extra
 	var store := _drop_store()
 	var brought := {}
 	for k in carry.keys():
@@ -781,16 +1025,14 @@ func _deliver() -> void:
 	if not brought.is_empty():
 		if get_parent() and get_parent().has_method("count_yield"):
 			get_parent().count_yield(brought)
-		var parts := []
-		for k in brought:
-			parts.append("%d %s" % [brought[k], Game.item_name(k)])
-		Game.notify("%s bringt %s" % [worker_name, ", ".join(PackedStringArray(parts))])
+	if store and store.is_in_group("food_storages") and not carry.is_empty() and carry.keys().all(func(k): return not store.inv.accepts(k)):
+		return   # Fell, Federn: weiter zum Werkstofflager (bzw. ans Feuer), _drop_store wählt es jetzt
 	store_full = not carry.is_empty()
 	if store_full:
 		var now := Time.get_ticks_msec()
 		if now - last_alert > 15000:
 			last_alert = now
-			Game.alert("%s voll! %s wartet – Lager leeren oder ausbauen (E am Lager)." % [Game.BLUEPRINTS[store.id].name.get_slice(" (", 0) if store else "Lager", worker_name])
+			Game.alert("%s full! %s is waiting – empty the storage or upgrade it (E at the storage)." % [Game.BLUEPRINTS[store.id].name.get_slice(" (", 0) if store else "Storage", worker_name])
 		return
 	delivering = false
 	_refresh_bundle()
@@ -805,7 +1047,7 @@ func _carried() -> int:
 
 ## Woher Samen kommen: Werkstofflager mit Samen (oder ohne Lager der Vorrat am Feuer).
 func _seed_source() -> Variant:
-	var store := _storage()
+	var store := _food_store()
 	if store:
 		for sid in SEEDS:
 			if store.inv.count(sid) > 0:
@@ -825,11 +1067,14 @@ func _restock() -> void:
 	var want := []
 	if job == "farm" and not _can_sow():
 		want = SEEDS
-	elif job == "wood" and bag.count("sapling") == 0:
-		want = ["sapling"]
+	if job == "hunt" and bag.count("arrow") <= 0:   # Pfeile aus dem Munitionslager
+		var depot = _depot_with("arrow")
+		if depot:
+			errand = {"kind": "fetch", "from": depot, "to": null, "id": "arrow", "n": 20, "stage": 0}
+		return
 	if want.is_empty():
 		return
-	var store := _storage()
+	var store := _food_store()
 	for id in want:
 		if store and store.inv.count(id) > 0:
 			errand = {"kind": "fetch", "from": store, "to": null, "id": id, "n": 8, "stage": 0}
@@ -839,26 +1084,28 @@ func _restock() -> void:
 			return
 
 
-## Schütze in einer Ruhepause: Munitionskiste unter 40 %? Dann aus dem großen Lager auffüllen.
+## Schütze in einer Ruhepause: Munition in seiner Tasche legt er in die Kiste (z. B. wenn du ihm
+## Pfeile gibst). Ist die Kiste leer, holt er Nachschub – nur aus dem großen Munitionslager,
+## nie aus deinem Inventar oder vom Lagerfeuer.
 func _check_ammo(delta: float) -> void:
 	ammo_check_t -= delta
 	if ammo_check_t > 0.0:
 		return
 	ammo_check_t = 2.0
 	var box: Node = manning._box()
-	if box == null or box.inv.fill() >= 0.4 or manning._nearest_enemy() != null:
+	if box == null or manning._nearest_enemy() != null:
 		return
 	var aid: String = manning.ammo_id()
-	var n: int = box.inv.room(aid)
-	if bag.count(aid) > 0:
-		errand = {"kind": "ammo", "from": null, "to": box, "id": aid, "n": n, "stage": 1}
-	else:
+	var room: int = box.inv.room(aid)
+	if bag.count(aid) > 0 and room > 0:
+		errand = {"kind": "ammo", "from": null, "to": box, "id": aid, "n": room, "stage": 1}
+	elif box.inv.count(aid) <= 0:
 		var depot = _depot_with(aid)
 		if depot == null:
-			if Game.count(aid) <= 0:
-				return
-			depot = "camp"   # sonst aus dem Vorrat am Lagerfeuer
-		errand = {"kind": "ammo", "from": depot, "to": box, "id": aid, "n": n, "stage": 0}
+			return
+		errand = {"kind": "ammo", "from": depot, "to": box, "id": aid, "n": room, "stage": 0}
+	else:
+		return
 	var t := manning
 	_release()
 	global_position = t.exit_pos()
@@ -876,6 +1123,9 @@ func _do_errand(delta: float) -> void:
 	var e := errand
 	if e.stage == 0:
 		var from = e.from
+		if e.get("kind") == "ammo" and e.to is Node and is_instance_valid(e.to) and e.to.inv.count(e.id) > 0:
+			errand = {}   # inzwischen hat jemand die Kiste gefüllt: zurück ans Geschütz
+			return
 		if from is String:   # Vorrat am Lagerfeuer
 			if _go(Vector3(0, get_parent().CAMP_H, 0), 1.9, delta):
 				var got := mini(Game.count(e.id), mini(e.n, bag.room(e.id)))
@@ -899,8 +1149,6 @@ func _do_errand(delta: float) -> void:
 			var n: int = bag.count(e.id)
 			var left: int = to.inv.add(e.id, n)
 			bag.take(e.id, n - left)
-			if n - left > 0:
-				Game.notify("%s füllt die Munitionskiste auf (+%d %s)" % [worker_name, n - left, Game.item_name(e.id)])
 			errand = {}
 
 
@@ -913,13 +1161,16 @@ func _errand_next() -> void:
 
 # ---------------------------------------------------------------- Aussehen
 ## Eigene Figuren für einige Berufe, sonst der Junge mit Mütze.
-const JOB_MODELS := {"wood": "worker_lumber", "stone": "worker_stone", "cook": "worker_chef", "fish": "worker_fisher", "warrior": "worker_warrior"}
+const JOB_MODELS := {"wood": "worker_lumber", "stone": "worker_stone", "cook": "worker_chef", "fish": "worker_angler", "warrior": "worker_warrior",
+	"farm": "worker_farmer", "hunt": "worker_hunter", "": "worker_idle", "mason": "worker_mason", "saw": "worker_sawyer", "fletch": "worker_fletcher", "ballista": "worker_archer", "coal": "worker_coal", "smelt": "worker_mason", "craft": "worker_idle"}   # Gießer vorerst wie Steinmetz
 var model_key := ""
 
 
 ## Lädt die Figur passend zum Beruf (beim Berufswechsel neu, samt Werkzeug und Rüstung).
 func _build_model() -> void:
 	var key: String = JOB_MODELS.get(job, "boy")
+	if not ResourceLoader.exists("res://assets/models/%s.glb" % key):   # Figur (noch) nicht da: Ersatz
+		key = {"fish": "worker_fisher"}.get(job, "boy")
 	if model and key == model_key:
 		return
 	model_key = key
@@ -996,7 +1247,8 @@ func _make_tools() -> void:
 		bow_parts.add_child(seg)
 	bow_string = _part(Vector3(0.008, 0.62, 0.008), Color(0.9, 0.88, 0.8), Vector3(0, 0, -0.03))
 	bow_node.add_child(bow_string)
-	bow_arrow = _part(Vector3(0.015, 0.015, 0.5), Color(0.6, 0.45, 0.25), Vector3(0, 0, 0.1))
+	bow_arrow = preload("res://scripts/projectile.gd").arrow_model(0.5, true)   # dein Pfeilmodell, Spitze nach vorn
+	bow_arrow.position = Vector3(0, 0, 0.1)
 	bow_node.add_child(bow_arrow)
 	torch_node = Node3D.new()
 	torch_node.visible = false
@@ -1080,15 +1332,16 @@ func _tool(parts: Array) -> Node3D:
 func _refresh_bundle() -> void:
 	for c in bundle.get_children():
 		c.queue_free()
-	var n := mini(_carried(), CARRY_MAX)
-	var stone := not carry.has("wood")   # Stein und Erz als Brocken, Holz als Scheite
+	var n := mini(_carried(), 8)   # Bündel auf dem Rücken: höchstens 8 Teile sichtbar
+	var stone := not carry.has("wood") and not carry.has("plank")   # Stein und Erz als Brocken, Holz als Scheite
+	var planks := carry.has("plank")
 	var tarry := carry.has("pitch")
 	for i in n:
 		var mi := MeshInstance3D.new()
 		var bm := BoxMesh.new()
-		bm.size = Vector3(0.12, 0.12, 0.12) if stone else Vector3(0.36, 0.08, 0.08)
+		bm.size = Vector3(0.12, 0.12, 0.12) if stone else (Vector3(0.5, 0.04, 0.12) if planks else Vector3(0.36, 0.08, 0.08))
 		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(0.04, 0.035, 0.03) if tarry else (Color(0.5, 0.5, 0.52) if stone else Color(0.45, 0.3, 0.15))
+		m.albedo_color = Color(0.04, 0.035, 0.03) if tarry else (Color(0.5, 0.5, 0.52) if stone else (Color(0.72, 0.55, 0.33) if planks else Color(0.45, 0.3, 0.15)))
 		bm.material = m
 		mi.mesh = bm
 		mi.position = Vector3((i % 2) * 0.13 - 0.06, (i / 2) * 0.1, 0) if stone else Vector3(0, i * 0.085 - 0.2, 0)
@@ -1096,11 +1349,31 @@ func _refresh_bundle() -> void:
 	bundle.visible = n > 0
 
 
+## Hat er das Werkzeug, das sein Beruf braucht? (Berufe ohne Werkzeug: immer ja)
+func _has_tool() -> bool:
+	return not JOB_TOOLS.has(job) or gear.tool in JOB_TOOLS[job]
+
+
+## Werkzeug einmal benutzt: nutzt sich ab wie beim Spieler; zerbrochen wartet er am Feuer auf ein neues.
+func _wear_tool() -> void:
+	if gear.tool == "" or not Game.DURABILITY.has(gear.tool):
+		return
+	tool_wear += 1
+	if tool_wear < Game.max_wear(gear.tool):
+		return
+	var broken: String = gear.tool
+	tool_wear = 0
+	gear.tool = ""
+	_refresh_gear()
+	_drop_target()
+	Game.alert("%s: %s broke – I'll wait at the campfire for a new tool." % [worker_name, Game.item_name(broken)])
+
+
 ## Passendes Werkzeug aus der Ausrüstung (Axt fürs Holz, Spitzhacke für Stein), sonst "".
 func _job_tool() -> String:
-	if job == "wood" and gear.tool in ["axe", "iron_axe"]:
+	if job == "wood" and gear.tool in ["hand_axe", "wood_axe", "axe", "iron_axe"]:
 		return gear.tool
-	if job == "stone" and gear.tool in ["pickaxe", "iron_pickaxe"]:
+	if job == "stone" and gear.tool in ["hand_axe", "wood_pickaxe", "pickaxe", "iron_pickaxe"]:
 		return gear.tool
 	if job == "fish" and gear.tool == "fishing_rod":
 		return gear.tool
@@ -1135,7 +1408,11 @@ func equip(id: String) -> bool:
 		return true
 	Game.remove_items({id: 1})
 	if gear[slot] != "":
+		_return_tool(slot)
 		Game.add_item(gear[slot], 1)
+	if slot == "tool":   # er nimmt das angebrauchte Stück aus dem Vorrat, der Rest des Stapels ist neu
+		tool_wear = int(Game.wear.get(id, 0))
+		Game.wear[id] = 0
 	gear[slot] = id
 	_refresh_gear()
 	_drop_target()
@@ -1151,10 +1428,20 @@ func unequip(slot: String) -> void:
 		gear[slot] = ""
 		_refresh_gear()
 		return
+	_return_tool(slot)
 	Game.add_item(gear[slot], 1)
 	gear[slot] = ""
 	_refresh_gear()
 	_drop_target()
+
+
+## Werkzeug zurück in den Vorrat: seine Abnutzung geht mit (als das angebrauchte Stück des Stapels).
+## shortcut: mit einem schon angebrauchten Stück im Vorrat zählt das stärker abgenutzte; im Mehrspieler nur beim Host
+func _return_tool(slot: String) -> void:
+	if slot != "tool" or tool_wear <= 0:
+		return
+	Game.wear[gear.tool] = maxi(int(Game.wear.get(gear.tool, 0)), tool_wear)
+	tool_wear = 0
 
 
 ## Ausrüstungsplatz durchschalten: nächster passender Gegenstand aus dem Vorrat (oder leer).
@@ -1258,6 +1545,10 @@ func _halt() -> void:
 	path.clear()
 
 
+const STRIKE_TIME := 0.45
+var _strike_t := 0.0
+
+
 ## Mit Waffe wehrt sich der Arbeiter gegen Gegner in Reichweite (Krieger auch mit Fäusten).
 ## Der Wert "Kampf" macht Schläge härter und schneller, er steigt mit jedem Treffer.
 func _fight(delta: float) -> void:
@@ -1268,16 +1559,17 @@ func _fight(delta: float) -> void:
 	for e in get_tree().get_nodes_in_group("enemies"):
 		if e.hp > 0 and e.global_position.distance_to(global_position) < 2.0:
 			fight_cd = 1.0 - fight * 0.04
-			var base := 20.0 if gear.weapon == "iron_sword" else (11.0 if gear.weapon == "sword" else 5.0)
-			e.take_damage(base * (0.7 + fight * 0.06) * (1.3 if Game.has_research("warcraft") else 1.0))
+			_strike_t = STRIKE_TIME   # Hieb ausholen und zuschlagen (Arm/Werkzeug-Schwung)
+			rotation.y = atan2(e.global_position.x - global_position.x, e.global_position.z - global_position.z)
+			if "provoker" in e:
+				e.provoker = self   # der Getroffene wendet sich gegen diesen Arbeiter
+			var base := 20.0 if gear.weapon == "iron_sword" else (17.0 if gear.weapon == "silver_sword" else (11.0 if gear.weapon == "sword" else 5.0))
+			if gear.weapon == "silver_sword":
+				base *= Game.silver_mult(e)
+			e.take_damage(base * (0.7 + fight * 0.06) * (1.15 if Game.team_has("warcraft") else 1.0))
 			_train("fight", 1.0)
 			Sfx.play("hit", e.global_position + Vector3.UP, -6.0)
 			FxLib.burst(e, e.global_position + Vector3.UP * 1.0, Color(0.9, 0.9, 0.85), 5, 1.5, 0.04)
-			if tool_holder and tool_holder.get_node_or_null("Sword"):   # Hieb: Schwert schwingt nach vorn
-				var sw: Node3D = tool_holder.get_node("Sword")
-				var tw := create_tween()
-				tw.tween_property(sw, "rotation:z", -1.3, 0.1)
-				tw.tween_property(sw, "rotation:z", 0.0, 0.3)
 			return
 
 
@@ -1337,7 +1629,7 @@ func _refresh_gear() -> void:
 	if gear.weapon != "" and tool_holder:
 		var sw := Node3D.new()
 		sw.name = "Sword"
-		var tint := Color.WHITE if gear.weapon == "iron_sword" else Color(0.84, 0.62, 0.35)
+		var tint := Color.WHITE if gear.weapon == "iron_sword" else (Color(1.15, 1.2, 1.3) if gear.weapon == "silver_sword" else Color(0.84, 0.62, 0.35))
 		sw.add_child(AnimUtil.item_model("sword", SWORD_GRIP, SWORD_TILT, PI / 2, 0.6, tint))
 		tool_holder.add_child(sw)
 
@@ -1369,10 +1661,12 @@ func mood_parts() -> Dictionary:
 	var wx: float = {"clear": 1.0, "rain": 0.45, "storm": 0.15}.get(w.weather if w and "weather" in w else "clear", 1.0)
 	if housed:   # mit Dach über dem Kopf stört schlechtes Wetter weniger
 		wx = 1.0 - (1.0 - wx) * 0.4
-	return {"Behausung": 1.0 if housed else 0.0, "Essen": hunger / 100.0, "Wasser": thirst / 100.0 * water_q, "Wetter": wx}
+	return {"Housing": 1.0 if housed else 0.0, "Food": minf(1.0, hunger / UNHAPPY_AT), "Water": minf(1.0, thirst / UNHAPPY_AT) * water_q, "Weather": wx}
 
 
 func mood_target() -> float:
+	if hunger <= 0.0 or thirst <= 0.0:   # verhungert/verdurstet: Zufriedenheit sinkt allmählich bis 0
+		return 0.0
 	var parts := mood_parts()
 	var m := 0.0
 	for k in MOOD_W:
@@ -1397,9 +1691,9 @@ func mood_extras() -> Dictionary:
 		if f in ["cooked_fish", "cooked_meat", "baked_potato", "bread"]:
 			cooked += 1
 	if kinds.size() >= 2:
-		ex["Abwechslung"] = mini(6, (kinds.size() - 1) * 2)
+		ex["Variety"] = mini(6, (kinds.size() - 1) * 2)
 	if cooked >= 2:
-		ex["Warme Mahlzeiten"] = 3
+		ex["Warm meals"] = 3
 	var w := get_parent()
 	if w and "structures" in w:
 		var torches := 0
@@ -1408,14 +1702,14 @@ func mood_extras() -> Dictionary:
 			if is_instance_valid(st) and st.get("id") == "torch" and Vector2(c.x, c.z).length() < 22.0:
 				torches += 1
 		if torches > 0:
-			ex["Gemütliches Licht"] = mini(5, torches)
+			ex["Cozy light"] = mini(5, torches)
 	var mates := get_tree().get_nodes_in_group("workers").size() - 1
 	if mates >= 2:
-		ex["Gesellschaft"] = 3 if mates < 5 else 5
+		ex["Company"] = 3 if mates < 5 else 5
 	if not get_tree().get_nodes_in_group("watchtowers").is_empty():
-		ex["Sicherheit (Wachturm)"] = 4
+		ex["Safety (watchtower)"] = 4
 	if w and w.get("weather") == "clear" and w.get("hour") != null and w.hour > 18.0 and w.hour < 21.5:
-		ex["Feierabend"] = 2
+		ex["Time off"] = 2
 	_extras = ex
 	return ex
 
@@ -1438,32 +1732,32 @@ func mood_text() -> String:
 		bits.append("%s %d %%" % [k, int(parts[k] * 100.0)])
 	for k in mood_extras():
 		bits.append("%s +%d" % [k, mood_extras()[k]])
-	return "Zufriedenheit %d %%: %s" % [int(mood), ", ".join(PackedStringArray(bits))]
+	return "Happiness %d %%: %s" % [int(mood), ", ".join(PackedStringArray(bits))]
 
 
 # ---------------------------------------------------------------- Lagerleben: Sprechblasen
 var _talk_t := randf_range(15.0, 60.0)
 const TALK := {
-	"hungry": ["Mir knurrt der Magen...", "Gibt's heute noch was zu essen?", "Ich hab Hunger!"],
-	"thirsty": ["Ich brauch Wasser.", "Meine Kehle ist staubtrocken.", "Ist der Brunnen weit?"],
-	"sad": ["So kann's nicht weitergehen.", "Ich überleg mir, ob ich gehe...", "Kein Dach überm Kopf..."],
-	"happy": ["Schöner Tag heute!", "Gutes Lager hier.", "Ich bin gern hier.", "Heute läuft's!"],
-	"rain": ["Schon wieder Regen.", "Ich bin klatschnass.", "Hoffentlich hält das Dach."],
-	"night": ["Ich hör Wölfe...", "Bleibt wachsam heute Nacht.", "Das Feuer wärmt gut."],
-	"wood": ["Noch ein Baum...", "Holz gibt's hier genug.", "Achtung, der fällt gleich!"],
-	"stone": ["Stein für Stein.", "Mein Rücken...", "Der Fels ist zäh."],
-	"farm": ["Die Saat geht gut auf.", "Bald ist Ernte.", "Hier wächst was."],
-	"fish": ["Beißt einer?", "Heute gibt's Fisch!", "Ganz ruhig..."],
-	"cook": ["Riecht ihr das?", "Das Essen ist gleich fertig!", "Mehr Salz..."],
-	"warrior": ["Die sollen nur kommen!", "Mein Schwert ist bereit.", "Ich halte Wache."],
-	"ballista": ["Ich hab sie im Visier.", "Bolzen sind geladen."],
+	"hungry": ["My stomach is growling...", "Is there anything to eat today?", "I'm hungry!"],
+	"thirsty": ["I need water.", "My throat is bone dry.", "Is the well far?"],
+	"sad": ["This can't go on.", "I'm thinking about leaving...", "No roof over my head..."],
+	"happy": ["Nice day today!", "Good camp here.", "I like it here.", "Things are going well today!"],
+	"rain": ["Rain again.", "I'm soaking wet.", "Hopefully the roof holds."],
+	"night": ["I hear wolves...", "Stay alert tonight.", "The fire is nice and warm."],
+	"wood": ["One more tree...", "Plenty of wood here.", "Watch out, it's about to fall!"],
+	"stone": ["Stone by stone.", "My back...", "This rock is tough."],
+	"farm": ["The seeds are coming up nicely.", "Harvest soon.", "Things are growing here."],
+	"fish": ["Anything biting?", "Fish for dinner today!", "Nice and calm..."],
+	"cook": ["Do you smell that?", "Food's almost ready!", "More salt..."],
+	"warrior": ["Let them come!", "My sword is ready.", "I'm keeping watch."],
+	"ballista": ["I have them in my sights.", "Bolts are loaded."],
 }
 
 
 ## Ab und zu sagt ein Arbeiter etwas (nur zu sehen, wenn man in der Nähe ist).
 var _greet_cd := randf_range(5.0, 20.0)
 var _wave_t := 0.0
-const GREET := ["Hallo!", "Grüß dich!", "Na, alles gut?", "Schön, dich zu sehen!", "Moin!"]
+const GREET := ["Hello!", "Hi there!", "All good?", "Good to see you!", "Morning!"]
 
 
 ## Kommt der Spieler nah vorbei, winkt der Arbeiter kurz (höchstens alle ein, zwei Minuten).
@@ -1564,7 +1858,7 @@ func _check_leave() -> void:
 	else:
 		unhappy_t = maxf(0.0, unhappy_t - 3.0)
 	if unhappy_t >= LEAVE_AFTER * 0.5 and unhappy_t < LEAVE_AFTER * 0.5 + 1.0:
-		Game.alert("⚠ %s ist sehr unzufrieden und will das Lager verlassen!" % worker_name)
+		Game.alert("⚠ %s is very unhappy and wants to leave the camp!" % worker_name)
 	if unhappy_t >= LEAVE_AFTER:
 		leave_camp()
 
@@ -1591,7 +1885,7 @@ func leave_camp(why := "") -> void:
 	collision_layer = 0
 	leaving = 25.0
 	home = null
-	Game.announce(why if why != "" else "%s ist unzufrieden und verlässt das Lager!\nSeine Sachen liegen am Lagerfeuer." % worker_name)
+	Game.announce(why if why != "" else "%s is unhappy and leaves the camp!\nTheir belongings lie at the campfire." % worker_name)
 
 
 func _walk_away(delta: float) -> void:
@@ -1630,7 +1924,7 @@ func _find_home() -> void:
 		for o in get_tree().get_nodes_in_group("workers"):
 			if o != self and o.get("home") == h:
 				n += 1
-		if n >= 1:
+		if n >= Game.HOUSE_BEDS.get(h.id, 1):
 			continue
 		var d: float = h.global_position.distance_to(idle_spot)
 		if d < bd:
@@ -1642,16 +1936,16 @@ func _find_home() -> void:
 
 
 ## Schlafenszeit? Arbeiter schlafen nachts, Schützen tagsüber; Krieger schlafen nie.
-func _sleep_time() -> bool:
+func _sleep_time(ignore_threat := false) -> bool:
 	var w := get_parent()
 	if job == "warrior":
 		return false
-	if w == null or not "hour" in w or threat_t > 0.0 or _wake_t > clock:
+	if w == null or not "hour" in w or (threat_t > 0.0 and not ignore_threat) or _wake_t > clock:
 		return false
 	var h: float = w.hour
 	if job in DEFENDER_JOBS:
-		return h >= 9.0 and h < 17.0 and w.wave_alive <= 0
-	return h >= 21.0 or h < 5.0
+		return h >= 9.5 and h < 16.5 and w.wave_alive <= 0   # 30 min Puffer: vor Einbruch der Nacht schon wach, morgens noch eine halbe Stunde länger
+	return h >= 19.5 or h < 7.0   # 30 min vor der Nacht (20 Uhr) ins Bett, erst 30 min nach Tagesanbruch auf (vorher 20 / 6:30)
 
 
 func _bed_spot() -> Vector3:
@@ -1664,7 +1958,8 @@ func _bed_spot() -> Vector3:
 func _sleep(delta: float) -> bool:
 	var want := _sleep_time() and errand.is_empty() and not fighting and not fleeing and not delivering
 	if sleeping > 0:
-		if not want or _foe_near(7.0) or (sleeping == 1 and not _has_home()):
+		# Wer schläft, bleibt liegen, auch wenn Gegner kommen (nur ein Treffer weckt ihn)
+		if not (_sleep_time(true) and errand.is_empty()) or (sleeping == 1 and not _has_home()):
 			_wake()
 			return false
 		if sleeping == 2 and _has_home():   # Hütte frei geworden: umziehen
@@ -1742,7 +2037,7 @@ func _wake() -> void:
 
 ## Durstig? Zum Brunnen oder Wasserfass, sonst an den See.
 func _want_water() -> bool:
-	if thirst >= 35.0 or not errand.is_empty() or clock < drink_check:
+	if thirst >= FED_AT or not errand.is_empty() or clock < drink_check:
 		return false
 	drink_check = clock + 5.0
 	var best: Node = null
@@ -1842,7 +2137,7 @@ func net_bag_take(id: String, n: int, peer: int) -> void:
 func snap() -> Array:
 	return [net_id, worker_name, global_position, rotation.y, job, hp, gear, carry, pose.swing if pose else 0.0,
 		pose.bend if pose else 0.0, hat_hue, hold, area, stats, sleeping, mood, thirst, hunger, water_q,
-		home.cells[0] if _has_home() and not home.cells.is_empty() else null, bag.slots]
+		home.cells[0] if _has_home() and not home.cells.is_empty() else null, bag.slots, job_t]
 
 
 func puppet_apply(s: Array) -> void:
@@ -1855,6 +2150,8 @@ func puppet_apply(s: Array) -> void:
 	worker_name = s[1]
 	stats = s[13]
 	area = s[12]
+	if s.size() > 21:
+		job_t = s[21]
 	hold = s[11]
 	var relabel := false
 	if job != s[4] or not is_equal_approx(hp, s[5]):
@@ -1924,7 +2221,7 @@ func remote_die() -> void:
 	remove_from_group("workers")
 	collision_layer = 0
 	set_physics_process(false)
-	Game.announce("%s ist gefallen!" % worker_name)
+	Game.announce("%s has fallen!" % worker_name)
 	if anim:
 		anim.stop()
 	var tw := create_tween()
@@ -1950,6 +2247,12 @@ func _update_pose(delta: float, moving: bool) -> void:
 		var t := work_t
 		want = lerpf(0.0, 1.0, t / 0.75) if t < 0.75 else lerpf(1.0, -0.35, (t - 0.75) / 0.25)
 		bend = 1.0 if job == "farm" else 0.3
+	if _strike_t > 0.0:   # Kampfhieb: kurz ausholen, dann kräftig nach vorn schlagen
+		_strike_t -= delta
+		var k := 1.0 - _strike_t / STRIKE_TIME
+		pose.swing = lerpf(0.0, 1.0, k / 0.45) if k < 0.45 else lerpf(1.0, -0.45, (k - 0.45) / 0.55)
+		pose.bend = move_toward(pose.bend, 0.15, delta * 3.0)
+		return
 	pose.swing = want if working else move_toward(pose.swing, 0.0, delta * 3.0)
 	pose.bend = move_toward(pose.bend, bend, delta * 3.0)
 
@@ -1985,6 +2288,14 @@ func _can_till() -> bool:
 
 
 ## Teich, an dem dieser Bauer Felder anlegt: zugewiesen oder der nächste erkundete.
+## Bauer mit zugewiesenem See bearbeitet nur Äcker und Pflanzen an diesem See.
+func _my_field(n: Node3D) -> bool:
+	if not area.has("lake"):
+		return true
+	var l: Dictionary = get_parent().lakes[area.lake]
+	return Vector2(n.global_position.x - l.center.x, n.global_position.z - l.center.y).length() < l.r + 14.0
+
+
 func farm_lake() -> int:
 	if area.has("lake"):
 		return area.lake
@@ -2003,16 +2314,22 @@ func _target_ok() -> bool:
 			return target.is_in_group("till_marks") and _can_till()
 		"ballista":
 			return target.is_in_group("ballistas") and (target.operator == null or target.operator == self)
+		"hunt":
+			if target.hp <= 0:
+				return not target.loot_left.is_empty()   # erlegt: Beute abholen
+			return target.is_in_group("animals") and bag.count("arrow") > 0 and gear.tool == "bow"   # angeschossen: weiter verfolgen
 		"fish":
 			return target.is_in_group("fish_spots") and gear.tool == "fishing_rod"
 		"pitch":
 			return target.is_in_group("pitch_pits") and target.charges > 0 and gear.tool == "bucket"
 		"cook":
 			return target.is_in_group("ovens") and _raw_in_bag() != ""
+		"saw", "mason", "fletch", "coal", "smelt":
+			return target.get("id") == PROD[job] and _bag_has(recipe_of(target))
 		"":
 			return false
 		"stone":   # in Kupfer- und Eisenhöhlen geben die Quellen Erz statt Stein
-			return (target.is_in_group(GROUPS[job]) or target.is_in_group("mine_veins")) and target.hp > 0
+			return (target.is_in_group(GROUPS[job]) or target.is_in_group("mine_veins") or target.is_in_group("harvest_iron_ore") or target.is_in_group("harvest_copper_ore")) and target.hp > 0
 		_:
 			return target.is_in_group(GROUPS[job]) and target.hp > 0
 
@@ -2024,7 +2341,7 @@ func _nearest(nodes: Array) -> Node3D:
 		if ignore.get(n.get_instance_id(), 0.0) > clock:
 			continue
 		var flat := Vector2(n.global_position.x, n.global_position.z)
-		if area.has("circle") and job in ["wood", "stone"]:
+		if area.has("circle") and job in ["wood", "stone", "hunt"]:
 			if flat.distance_to(area.circle) > area.r:
 				continue   # nur im zugewiesenen Kreis
 		elif area.has("mine") and job == "stone":
@@ -2041,18 +2358,24 @@ func _nearest(nodes: Array) -> Node3D:
 
 func _find_target() -> Node3D:
 	var world := get_parent()
+	if _no_store() or not _has_tool() or (job in FARM_JOBS and get_tree().get_nodes_in_group("farmhouses").is_empty()):
+		return null   # ohne Werkzeug (oder Bauernhof) wartet er am Lagerfeuer
 	match job:
 		"":
 			return null
+		"hunt":
+			if bag.count("arrow") <= 0 or not area.has("circle"):
+				return null   # Jäger jagen nur in ihrem Kreis (Karte M), wie die Holzfäller
+			return _nearest(get_tree().get_nodes_in_group("animals").filter(func(a): return a.hp > 0))
 		"farm":
 			# 1. reife Pflanzen auf den Äckern, 2. freie Äcker besäen,
 			# 3. neuen Acker anlegen, 4. wildes Gemüse ernten
-			var ripe_plots: Array = world.planted.values().filter(func(c): return is_instance_valid(c) and c.ripe)
+			var ripe_plots: Array = world.planted.values().filter(func(c): return is_instance_valid(c) and c.ripe and _my_field(c))
 			var t := _nearest(ripe_plots)
 			if t:
 				return t
 			if _can_sow():
-				t = _nearest(world.empty_plots())
+				t = _nearest(world.empty_plots().filter(_my_field))
 				if t:
 					return t
 			if _can_till():
@@ -2065,8 +2388,11 @@ func _find_target() -> Node3D:
 					world.add_child(mark)
 					world.till_marks[cell] = mark
 					return mark
-			return _nearest(get_tree().get_nodes_in_group("crops").filter(func(c): return c.ripe))
+			return _nearest(get_tree().get_nodes_in_group("crops").filter(func(c): return c.ripe and _my_field(c)))
 		"ballista":
+			var ag := _assigned_gun()
+			if ag and (ag.operator == null or ag.operator == self):
+				return ag
 			return _nearest(get_tree().get_nodes_in_group("ballistas").filter(func(b): return b.operator == null))
 		"pitch":
 			if gear.tool != "bucket":
@@ -2096,6 +2422,20 @@ func _find_target() -> Node3D:
 			if raw != "":   # erst Rohes aus dem Lebensmittellager holen
 				errand = {"kind": "fetch", "from": _food_store(), "to": null, "id": raw, "n": 6 if raw == "wheat" else 4, "stage": 0}
 			return null
+		"saw", "mason", "fletch", "coal", "smelt":   # Zutaten der eingestellten Produktionsart aus dem Werkstofflager holen
+			var site := _prod_site()
+			var st := _storage()
+			if site == null or st == null or (job == "fletch" and get_tree().get_nodes_in_group("ammo_depots").is_empty()):
+				return null
+			var rc := recipe_of(site)
+			if _bag_has(rc):
+				return site
+			for k in rc[2]:
+				var need: int = rc[2][k]
+				if bag.count(k) < need and st.inv.count(k) >= need - bag.count(k):
+					errand = {"kind": "fetch", "from": st, "to": null, "id": k, "n": need * 5, "stage": 0}
+					return null
+			return null
 		"wood":
 			if not area.has("circle") or _job_tool() == "":
 				return null   # Holzfäller arbeiten nur in ihrem Bereich und nur mit Axt
@@ -2108,12 +2448,39 @@ func _find_target() -> Node3D:
 			var vein := _nearest(known)
 			if vein or area.has("mine"):
 				return vein
-			return _nearest(get_tree().get_nodes_in_group(GROUPS[job]).filter(func(n): return n.hp > 0))
+			var rocks: Array = get_tree().get_nodes_in_group(GROUPS[job]) if job != "stone" else \
+				get_tree().get_nodes_in_group("harvest_stone") + get_tree().get_nodes_in_group("harvest_iron_ore") + get_tree().get_nodes_in_group("harvest_copper_ore")   # Minenarbeiter: auch Erz
+			return _nearest(rocks.filter(func(n): return n.hp > 0))
 		_:
 			return _nearest(get_tree().get_nodes_in_group(GROUPS[job]).filter(func(n): return n.hp > 0))
 
 
 ## Pechquellen, die der Spieler schon entdeckt hat.
+## Liegen alle Zutaten dieser Produktionsart in der Tasche?
+func _bag_has(rc: Array) -> bool:
+	if rc.is_empty():
+		return false
+	for k in rc[2]:
+		if bag.count(k) < rc[2][k]:
+			return false
+	return true
+
+
+func _prod_site() -> Node3D:
+	if job not in PROD:
+		return null
+	var sid: String = PROD[job]
+	var best: Node3D = null
+	if area.has("site"):   # auf der Karte einer bestimmten Werkstatt zugewiesen
+		for s in get_tree().get_nodes_in_group("prod_sites"):
+			if s.id == sid and not s.cells.is_empty() and s.cells[0] == Vector3i(area.site[0], area.site[1], area.site[2]):
+				return s
+	for s in get_tree().get_nodes_in_group("prod_sites"):
+		if s.id == sid and (best == null or s.global_position.distance_to(global_position) < best.global_position.distance_to(global_position)):
+			best = s
+	return best
+
+
 func _known_pits() -> Array:
 	return get_tree().get_nodes_in_group("pitch_pits").filter(func(p): return p.spot.get("found", false))
 
@@ -2136,6 +2503,30 @@ func _work(delta: float) -> void:
 			target.operator = self
 			manning = target
 			return
+		"hunt":   # Pfeil auf das Wild (geht ihm nach, bis es fällt); dann die Beute am Tier einsammeln
+			if target.hp <= 0:
+				for k in target.loot_left:
+					carry[k] = carry.get(k, 0) + target.loot_left[k]
+				target.collect()
+				_refresh_bundle()
+				delivering = true
+				_drop_target()
+				return
+			work_t += delta * 0.6
+			if work_t >= 1.0:
+				work_t = 0.0
+				_train("accuracy")
+				bag.take("arrow", 1)
+				_wear_tool()
+				var from := global_position + Vector3.UP * 1.4
+				var to: Vector3 = target.global_position + Vector3.UP * 0.4
+				var pr := Area3D.new()
+				pr.set_script(preload("res://scripts/projectile.gd"))
+				pr.visual = true
+				get_parent().add_child(pr)
+				pr.setup(from, to, 30.0, 0.0, Color(0.45, 0.3, 0.15), 0.06, false)
+				if randf() < 0.45 + stats.accuracy * 0.05:
+					target.take_damage(18.0 + stats.accuracy * 2.5, global_position, true)   # Reh (30) meist mit einem Treffer
 		"fish":
 			work_t += delta * (0.1 + stats.fish * 0.025)
 			if work_t >= 1.0:
@@ -2143,12 +2534,35 @@ func _work(delta: float) -> void:
 				_train(job)
 				var look: Vector3 = target.get_meta("look")
 				FxLib.burst(get_parent(), look + Vector3.UP * 0.1, Color(0.7, 0.85, 1.0), 8, 1.5, 0.05)
+				_wear_tool()
 				if randf() < 0.75:   # nicht jeder Biss hängt
 					carry["fish"] = carry.get("fish", 0) + 1
 					_refresh_bundle()
 					if _carried() >= CARRY_MAX:
 						delivering = true
 						_drop_target()
+		"saw", "mason", "fletch", "coal", "smelt":
+			var rc := recipe_of(target)
+			work_t += delta * (0.8 + stats.get("craft", 5) * 0.04) / CYCLE_S
+			if work_t >= 1.0:
+				work_t = 0.0
+				_train("craft")
+				if _bag_has(rc):
+					for k in rc[2]:
+						bag.take(k, rc[2][k])
+					for k in rc[3]:
+						carry[k] = carry.get(k, 0) + rc[3][k]
+					_refresh_bundle()
+					var stone_work: bool = job in ["mason", "smelt"]
+					FxLib.burst(get_parent(), target.global_position + Vector3(0, 1.0, 0), Color(0.7, 0.7, 0.7) if stone_work else Color(0.8, 0.65, 0.4), 10, 1.5, 0.05)
+					Sfx.play("hit_stone" if stone_work else "hit_wood", target.global_position, -8.0)
+			if not _bag_has(rc) or _carried() >= CARRY_MAX:
+				for k in bag.contents():   # was nicht mehr gebraucht wird (andere Produktionsart), zurück ins Lager
+					if not rc[2].has(k):
+						carry[k] = carry.get(k, 0) + bag.take(k, bag.count(k))
+				if not carry.is_empty():
+					delivering = true
+				target = null
 		"cook":
 			var fire: Node = target.get_node_or_null("OvenFire")
 			if fire:
@@ -2181,33 +2595,47 @@ func _work(delta: float) -> void:
 				work_t = 0.0
 				_train(job)
 				var world := get_parent()
+				var field = null
+				var kind := ""
+				_wear_tool()
 				if target.is_in_group("crops"):
 					var got := {}
+					field = world.farmland.get(Vector2i(floori(target.global_position.x), floori(target.global_position.z))) if target.planted else null
+					kind = "seed_" + target.item
 					target.harvest(true, 1 + (1 if stats.farm >= 7 else 0), got)
-					for k in got:   # Samen gleich in die Tasche, den Rest tragen
-						var left: int = bag.add(k, got[k]) if k in SEEDS else got[k]
+					for k in got:   # ein paar Samen in die Tasche (zum Nachsäen), der Rest geht ins Lager
+						var left: int = got[k]
+						if k in SEEDS:
+							var keep := clampi(SEED_KEEP - bag.count(k), 0, got[k])
+							left = got[k] - keep + (bag.add(k, keep) if keep > 0 else 0)
 						if left > 0:
 							carry[k] = carry.get(k, 0) + left
 					_refresh_bundle()
 					if _carried() >= CARRY_MAX:
 						delivering = true
 				elif target.is_in_group("farmland"):
-					var sid := _best_seed()
-					if sid != "" and world.plant_crop(sid.trim_prefix("seed_"), target.global_position):
+					var sid := _resow if bag.count(_resow) > 0 else _best_seed()
+					if sid != "" and world.plant_crop(sid.trim_prefix("seed_"), target.global_position, Game.PERK_BITS.farming if Game.team_has("farming") else 0):
 						bag.take(sid, 1)
 				elif target.is_in_group("till_marks"):
 					world.till_marks.erase(target.get_meta("cell"))
 					world.till(target.global_position)
 					target.queue_free()
 				target = null
+				if field and is_instance_valid(field) and _can_sow():   # abgeerntet: gleich wieder dieselbe Sorte säen
+					_resow = kind
+					target = field
 		_:
 			var skill: int = stats[job]
 			var tool := _job_tool()
-			work_t += delta * (0.25 + skill * 0.08) * (1.0 if tool == "" else (1.8 if tool.begins_with("iron") else 1.4))
+			work_t += delta * (0.35 if job == "wood" else 1.0) * (0.25 + skill * 0.08) * (1.0 if tool == "" else (1.8 if tool.begins_with("iron") else (1.2 if tool == "hand_axe" else (1.1 if tool.begins_with("wood") else 1.4))))
 			if work_t >= 1.0:
 				work_t = 0.0
 				_train(job)
+				_wear_tool()
+				var sap0: int = carry.get("sapling", 0)
 				target.chop(tool if tool != "" else ("axe" if job == "wood" else "pickaxe"), true, carry)
+				var got_sap: bool = carry.get("sapling", 0) > sap0
 				# Setzlinge kommen in die Tasche, die braucht er zum Nachpflanzen
 				if carry.has("sapling"):
 					var left: int = bag.add("sapling", carry["sapling"])
@@ -2216,7 +2644,7 @@ func _work(delta: float) -> void:
 					else:
 						carry.erase("sapling")
 				# gefällter Baum: Setzling nachpflanzen
-				if job == "wood" and target.hp <= 0 and bag.count("sapling") > 0:
+				if job == "wood" and target.hp <= 0 and got_sap and bag.count("sapling") > 0:   # nur, wenn der Baum Setzlinge gab
 					if get_parent().plant_sapling(target.global_position):
 						bag.take("sapling", 1)
 				_refresh_bundle()

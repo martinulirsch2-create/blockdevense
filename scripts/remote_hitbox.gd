@@ -33,5 +33,10 @@ func _use_stamina(_amount: float) -> void:
 	pass
 
 
+func chill() -> void:   # Kälte des Schattengeists: wirkt beim Mitspieler selbst
+	if Net.hosting and peer_id != 0:
+		Net.chill.rpc_id(peer_id)
+
+
 func is_alive() -> bool:
 	return true

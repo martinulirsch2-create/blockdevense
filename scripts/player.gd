@@ -1,7 +1,7 @@
 extends CharacterBody3D
 ## Ego-Spieler.
 ## WASD/Maus/Leertaste/Shift, E interagieren, 1-9 oder Mausrad: Hotbar,
-## Linksklick: Axt schwingen oder Bauplan setzen, Rechtsklick: Bauwerk abreißen,
+## Linksklick: Axt schwingen oder Bauplan setzen, X gedrückt halten: Bauwerk abreißen,
 ## Tab: Inventar, F: Baumenü.
 
 var swing_n := 0   # zählt Schläge (Mehrspieler: Mitspieler sehen das Ausholen)
@@ -10,7 +10,7 @@ const SPRINT := 6.8        # Sprinten (früher 8,5)
 const JUMP := 8.0
 const SENS := 0.0025
 ## Schaden je Werkzeug/Waffe
-const DAMAGE := {"shovel": 4.0, "hoe": 4.0, "axe": 5.0, "pickaxe": 8.0, "sword": 12.0, "iron_axe": 12.0, "iron_pickaxe": 10.0, "iron_sword": 24.0}
+const DAMAGE := {"shovel": 4.0, "hoe": 4.0, "hand_axe": 4.5, "wood_axe": 3.0, "wood_pickaxe": 3.0, "axe": 5.0, "pickaxe": 8.0, "sword": 12.0, "iron_axe": 12.0, "iron_pickaxe": 10.0, "iron_sword": 24.0, "silver_sword": 20.0}
 const REACH := 3.0
 const BUILD_REACH := 6.0
 const SPAWN := Vector3(0.5, 6, 6)
@@ -31,6 +31,7 @@ var tools := {}   # Gegenstands-ID -> Modell vor der Kamera
 var manning: Node = null   # bemanntes Armbrustgeschütz
 const AnimUtil := preload("res://scripts/anim_util.gd")
 const IRON := Color(0.72, 0.74, 0.78)
+const FEATHER_DMG := 1.35      # Federpfeile treffen härter als Kieselpfeile
 const ARROW_DAMAGE := 13.0   # voll gespannt, ungeübt (früher 22 und sofort)
 const BOW_COST := 6.0
 var ghost: Node3D
@@ -55,10 +56,15 @@ var exhausted := false   # leer gelaufen: erst ab 25 wieder sprinten
 var tired_jump := false  # Sprung ohne Ausdauer: niedrig und träge
 var shake := 0.0
 var knock := Vector3.ZERO   # Rückstoß durch Treffer, klingt ab
+var dash_cd := 0.0          # Sprint-Stoß (Talentbaum, Taste V)
+const DASH_COST := 25.0
+var ice_v := Vector2.ZERO   # Gleiten auf einem Eissee
+var slip_t := 0.0           # ausgerutscht: so lange keine Kontrolle
+var ice_t := 0.0            # so lange schon auf dem Eis
 var build_rot := 0   # Drehung des Bauplans in 90°-Schritten (R)
 var fishing := {}    # ausgeworfene Angel: {"node": Schwimmer, "t": Wartezeit, "from": Standort}
 var starve_t := 0.0  # Hunger/Durst bei 0: kostet regelmäßig Leben
-const HUNGER_RATE := 100.0 / 1500.0   # in 25 Minuten von satt auf hungrig
+const HUNGER_RATE := 100.0 / 2400.0   # in 40 Minuten von satt auf hungrig
 const THIRST_RATE := 100.0 / 900.0    # in 15 Minuten durstig
 # Eigener Körper: Arme vor der Kamera, Beine sieht man beim Runterschauen
 const SKIN := Color(0.72, 0.5, 0.36)
@@ -75,6 +81,7 @@ var walk_amount := 0.0
 
 
 func _ready() -> void:
+	floor_max_angle = deg_to_rad(56.0)   # glattes Gelände: Rampen bis ~55° begehbar
 	add_to_group("player")
 	collision_mask = 1 | 4
 	var col := CollisionShape3D.new()
@@ -89,13 +96,15 @@ func _ready() -> void:
 	cam.fov = Game.settings.fov
 	cam.far = Game.settings.view
 	add_child(cam)
+	get_viewport().scaling_3d_scale = Game.settings.res3d
 	Game.settings_changed.connect(func():
 		cam.fov = Game.settings.fov
-		cam.far = Game.settings.view)
+		cam.far = Game.settings.view
+		get_viewport().scaling_3d_scale = Game.settings.res3d)
 	cam.current = true
 	ray = RayCast3D.new()
 	ray.target_position = Vector3(0, 0, -BUILD_REACH)
-	ray.collision_mask = 1 | 2 | 4 | 8   # 8 = Tore
+	ray.collision_mask = 1 | 2 | 4 | 8 | 64   # 8 = Tore, 64 = Tierzäune
 	ray.add_exception(self)
 	cam.add_child(ray)
 	skin_mat = _mat(SKIN)
@@ -112,6 +121,10 @@ func _make_axe() -> void:
 	axe = _tool_root("axe", "stone")
 	tools["axe"] = axe
 	tools["iron_axe"] = _tool_root("axe", "iron")
+	tools["hand_axe"] = _tool_root("axe", "pebble")
+	_hand_axe_stone(tools["hand_axe"])
+	tools["wood_axe"] = _tool_root("axe", "wood")
+	tools["wood_pickaxe"] = _tool_root("pickaxe", "wood")
 	# Spitzhacken: Stiel mit spitzem Kopf nach beiden Seiten
 	pickaxe = _tool_root("pickaxe", "stone")
 	tools["pickaxe"] = pickaxe
@@ -120,9 +133,16 @@ func _make_axe() -> void:
 	sword = _tool_root("sword", "wood")
 	tools["sword"] = sword
 	tools["iron_sword"] = _tool_root("sword", "iron")
+	tools["silver_sword"] = _tool_root("sword", "silver")
 	tools["hoe"] = _hoe_model()
 	tools["shovel"] = _shovel_model()
 	tools["fishing_rod"] = _rod_model()
+	tools["fine_rod"] = _rod_model()
+	tools["wand_arcane"] = _wand_model(1)   # deine Modelle: 1 Holz mit Federn, 2 violetter Kristall, 3 Gold mit weißem Kristall
+	tools["wand_frost"] = _wand_model(2)
+	tools["wand_fire"] = _wand_model(3)
+	for b in [["bucket", Color(0.22, 0.14, 0.07)], ["water_bucket", Color(0.25, 0.5, 0.85)], ["pitch_bucket_full", Color(0.05, 0.045, 0.04)]]:
+		tools[b[0]] = _bucket_model(b[1], b[0] != "bucket")
 	# Bogen: gebogener Holzstab mit Sehne, links vor der Kamera
 	bow = Node3D.new()
 	bow.position = Vector3(0.3, -0.25, -0.55)
@@ -130,6 +150,19 @@ func _make_axe() -> void:
 	cam.add_child(bow)
 	bow.add_child(AnimUtil.item_model("bow", Vector3(0, 0.3, 0), 1.05, -PI / 2, 0.8, Color.WHITE, false))
 	_add_arm(bow, Vector3.ZERO, Vector3(0.62, -0.75, 0.05))
+	# AK-47: rechts an der Hüfte, Mündung nach vorn (Modell: Mündung bei -X)
+	ak = Node3D.new()
+	ak.position = AK_POS
+	ak.visible = false
+	cam.add_child(ak)
+	var gun: Node3D = load("res://assets/models/items/ak47.glb").instantiate()
+	gun.rotation.y = -PI / 2
+	gun.scale = Vector3.ONE * 0.75
+	gun.position = Vector3(0, 0, 0.08)
+	for mi in gun.find_children("*", "MeshInstance3D", true, false):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ak.add_child(gun)
+	_add_arm(ak, Vector3(0, -0.06, 0.2), Vector3(0.45, -0.75, 0.25))
 	hand = _tool_root()
 	_on_hotbar_changed()
 
@@ -144,6 +177,25 @@ func _tool_root(grip := "", look := "") -> Node3D:
 	cam.add_child(n)
 	_add_arm(n, Vector3(0, 0.1, 0), Vector3(0.6, -0.85, -0.05), grip, look)
 	return n
+
+
+## Faustkeil: statt Stiel mit Steinklinge liegt der Faustkeil (Modell) direkt in der Faust.
+func _hand_axe_stone(root: Node3D) -> void:
+	const P := "res://assets/models/items/hand_axe_stone.glb"
+	if not ResourceLoader.exists(P):
+		return
+	var tool := root.find_child("Tool", true, false) as Node3D
+	if tool == null:
+		return
+	tool.visible = false
+	var st: Node3D = load(P).instantiate()
+	var b := tool.basis.orthonormalized()
+	st.transform = Transform3D(b, tool.transform * Vector3(0, 0.36, 0))   # Stielstelle, an der die Faust zugreift (≈0,3), Spitze ragt nach oben
+	for mi in st.find_children("*", "MeshInstance3D", true, false):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	st.scale = Vector3.ONE * 1.3
+	tool.get_parent().add_child(st)
+	root.position += Vector3(-0.04, 0.14, 0.04)   # kleines Werkzeug: Faust höher ins Bild
 
 
 func _mat(col: Color) -> StandardMaterial3D:
@@ -213,6 +265,8 @@ func _make_body() -> void:
 		hip.add_child(_box(Vector3(0.19, 0.62, 0.19), PANTS, Vector3(0, -0.31, 0)))
 		hip.add_child(_box(Vector3(0.2, 0.08, 0.2), Color(0.25, 0.17, 0.1), Vector3(0, -0.04, 0)))   # Gürtel
 		hip.add_child(_box(Vector3(0.21, 0.18, 0.3), BOOTS, Vector3(0, -0.69, -0.05)))
+		for leg_part in hip.get_children():   # Beine/Füße beim Runterschauen nicht zeigen, nur ihr Schatten bleibt
+			leg_part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 		body.add_child(hip)
 		legs.append(hip)
 		var arm := _box(Vector3(0.14, 0.62, 0.14), SHIRT, Vector3(sx * 0.3, 1.07, 0.1))
@@ -242,6 +296,54 @@ func _hoe_model() -> Node3D:
 	return n
 
 
+## Zauberstab (assets/models/Zauberstab_n.glb, 1,9 m) auf Handlänge, Spitze schräg nach vorn oben.
+func _wand_model(n: int) -> Node3D:
+	var root := _tool_root()
+	var w: Node3D = AnimUtil.wand_model(n)   # lange Achse +Y, Länge 1
+	w.scale *= 0.62
+	w.position = Vector3(0, 0.2, -0.1)
+	w.rotation.x = -0.55
+	for mi in w.find_children("*", "MeshInstance3D", true, false):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(w)
+	return root
+
+
+const SPELL_KIND := {"wand_arcane": "arcane", "wand_fire": "fire", "wand_frost": "frost"}
+const SPELL_SPEED := {"wand_arcane": 26.0, "wand_fire": 18.0, "wand_frost": 32.0}
+
+
+## Zauber aus dem Stab: kostet Mana, braucht das Talent (Magie-Reiter im Buch).
+func _cast(item: String, quiet := false) -> void:
+	if attack_cd > 0.0 or Game.count(item) <= 0:
+		return
+	# gewählter Zauber (Taste R); geht er mit diesem Stab nicht, der Arkangeschoss
+	var sid: String = Game.spell_pick if Game.spell_lock(Game.spell_pick, item) == "" else "primitive"
+	var sp: Dictionary = Game.SPELL_DEFS[sid]
+	var rank := 0   # früher Talentrang; jetzt wirken die Knoten im Talentbaum direkt (spell.gd)
+	if not Game.magic_unlocked():
+		if not quiet:
+			Game.notify("Magic only from level %d" % Game.magic_level())
+		return
+	if Game.durability(item) <= 0.0:
+		if not quiet:
+			Game.notify("%s is empty – put it in the sacrificial altar to recharge" % Game.item_name(item))
+		return
+	attack_cd = sp.cd
+	cooldown_max = sp.cd
+	Game.use_tool(item, maxi(1, roundi(Game.spell_mana(sid) / 4.0)))   # Zauber zehren von der Ladung des Stabs (kein eigenes Mana mehr)
+	var fwd := -cam.global_transform.basis.z
+	var from := cam.global_position + fwd * 1.2
+	var s := Area3D.new()
+	s.set_script(preload("res://scripts/spell.gd"))
+	get_tree().current_scene.add_child(s)
+	s.setup(from, fwd * sp.speed, sid, Game.spell_damage(sid, item), rank)   # Stab-Grundschaden + Zauber-Zusatzschaden
+	var w: Node3D = tools[item]
+	var tw := create_tween()
+	tw.tween_property(w, "rotation:x", 0.55, 0.06)
+	tw.tween_property(w, "rotation:x", 0.2, 0.2)
+
+
 func _rod_model() -> Node3D:
 	var n := _tool_root()
 	var stick := _box(Vector3(0.03, 1.3, 0.03), Color(0.5, 0.36, 0.2), Vector3(0, 0.5, -0.25))
@@ -249,6 +351,121 @@ func _rod_model() -> Node3D:
 	n.add_child(stick)
 	n.add_child(_box(Vector3(0.06, 0.08, 0.06), Color(0.35, 0.35, 0.38), Vector3(0, 0.05, 0.02)))   # Rolle
 	return n
+
+
+## Holzeimer hängt am Henkel in der Faust (pendelt beim Laufen). fill: Farbe des Inhalts (leer: dunkler Boden).
+func _bucket_model(fill: Color, full: bool) -> Node3D:
+	var n := Node3D.new()
+	n.position = Vector3(0.6, 0.0, -0.68)   # rechts unten neben der Hotbar, Arm hängt von unten
+	n.visible = false
+	cam.add_child(n)
+	# Faust um den Henkel (der Arm liegt außerhalb des Bilds)
+	var fist := MeshInstance3D.new()   # rundliche Faust, Knöchel nach vorn
+	var fb := SphereMesh.new()
+	fb.radius = 0.05
+	fb.height = 0.1
+	fb.material = skin_mat
+	fist.mesh = fb
+	fist.scale = Vector3(0.85, 0.9, 1.15)
+	fist.position = Vector3(0, -0.045, 0)
+	n.add_child(fist)
+	var cuff := MeshInstance3D.new()   # Handgelenk/Ärmel: kurz schräg nach hinten oben
+	var cb := CylinderMesh.new()
+	cb.top_radius = 0.045
+	cb.bottom_radius = 0.04
+	cb.height = 0.16
+	cb.material = sleeve_mat
+	cuff.mesh = cb
+	cuff.position = Vector3(0.03, 0.04, 0.06)
+	cuff.rotation = Vector3(0.6, 0, -0.35)
+	n.add_child(cuff)
+	var sw := Node3D.new()   # Pendel: Drehpunkt in der Faust
+	sw.name = "Swing"
+	n.add_child(sw)
+	var wood := Color(0.3, 0.19, 0.09)
+	var iron := Color(0.35, 0.35, 0.38)
+	var body := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.13
+	cm.bottom_radius = 0.105
+	cm.height = 0.22
+	cm.radial_segments = 14
+	cm.cap_top = false
+	var wm := StandardMaterial3D.new()
+	wm.albedo_color = wood
+	wm.roughness = 0.85
+	wm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	cm.material = wm
+	body.mesh = cm
+	body.position = Vector3(0, -0.3, 0)
+	sw.add_child(body)
+	for y in [-0.23, -0.37]:   # Eisenreifen
+		var ring := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		var r: float = 0.13 - (y + 0.19) / -0.22 * 0.025
+		tm.inner_radius = r - 0.006
+		tm.outer_radius = r + 0.006
+		var im := StandardMaterial3D.new()
+		im.albedo_color = iron
+		im.metallic = 0.6
+		tm.material = im
+		ring.mesh = tm
+		ring.position.y = y
+		sw.add_child(ring)
+	var top := MeshInstance3D.new()   # Inhalt (oder der Boden, wenn leer)
+	var dm := CylinderMesh.new()
+	dm.top_radius = 0.125 if full else 0.105
+	dm.bottom_radius = dm.top_radius
+	dm.height = 0.005
+	var fm := StandardMaterial3D.new()
+	fm.albedo_color = fill
+	fm.roughness = (0.15 if fill.b > 0.5 else 0.45) if full else 0.9
+	fm.metallic_specular = 0.8 if fill.b > 0.5 else 0.15   # Pech: schwarz, nur matter Glanz
+	dm.material = fm
+	top.mesh = dm
+	top.position.y = -0.21 if full else -0.405
+	sw.add_child(top)
+	var hmat := StandardMaterial3D.new()   # Henkel: Bogen aus Drahtstücken, nur die obere Hälfte
+	hmat.albedo_color = iron
+	for i in 10:
+		var a0 := PI * i / 10.0
+		var a1 := PI * (i + 1) / 10.0
+		var p0 := Vector3(cos(a0) * 0.13, -0.19 + sin(a0) * 0.13, 0)
+		var p1 := Vector3(cos(a1) * 0.13, -0.19 + sin(a1) * 0.13, 0)
+		var seg := MeshInstance3D.new()
+		var cy := CylinderMesh.new()
+		cy.top_radius = 0.006
+		cy.bottom_radius = 0.006
+		cy.height = p0.distance_to(p1) + 0.004
+		cy.radial_segments = 6
+		cy.material = hmat
+		seg.mesh = cy
+		seg.position = (p0 + p1) * 0.5
+		seg.rotation.z = atan2(p1.y - p0.y, p1.x - p0.x) - PI / 2
+		sw.add_child(seg)
+	for mi in sw.find_children("*", "MeshInstance3D", true, false):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return n
+
+
+var _swing_v := Vector2.ZERO   # Pendel des Eimers: Auslenkung (x: seitlich, y: vor/zurück)
+var _swing_w := Vector2.ZERO
+
+
+func _bucket_swing(delta: float) -> void:
+	var sw: Node3D = null
+	for id in ["bucket", "water_bucket", "pitch_bucket_full"]:
+		if tools.has(id) and tools[id].visible:
+			sw = tools[id].get_node("Swing")
+	if sw == null:
+		return
+	var v := global_basis.inverse() * velocity   # Laufen schiebt das Pendel an, dann schwingt es aus
+	var push := Vector2(v.x, -v.z) * 0.06 if is_on_floor() else Vector2.ZERO
+	_swing_w += (-_swing_v * 30.0 - _swing_w * 3.0) * delta + push * delta * 8.0
+	_swing_v += _swing_w * delta
+	_swing_v = _swing_v.clamp(Vector2(-0.5, -0.5), Vector2(0.5, 0.5))
+	var step := sin(Time.get_ticks_msec() * 0.009) * minf(Vector2(v.x, v.z).length(), 6.0) * 0.012   # Schritttakt
+	sw.rotation = Vector3(_swing_v.y + step, 0, -_swing_v.x)
 
 
 func _shovel_model() -> Node3D:
@@ -276,7 +493,8 @@ func _on_hotbar_changed() -> void:
 	for id in tools:
 		tools[id].visible = item == id and Game.count(id) > 0
 	bow.visible = item == "bow" and Game.count("bow") > 0
-	var holding := bow.visible
+	ak.visible = item == "ak47" and Game.count("ak47") > 0
+	var holding := bow.visible or ak.visible
 	for id in tools:
 		holding = holding or tools[id].visible
 	hand.visible = not holding and (manning == null or on_bow_tower())
@@ -291,8 +509,42 @@ func _on_hotbar_changed() -> void:
 		ghost_id = bp
 		if bp != "" and world:
 			ghost = world.make_visual(bp, true)
+			if bp in Game.HOUSE_BEDS:
+				ghost.add_child(_door_arrow(world.BIG.get(bp, 2) / 2.0))
 			world.add_child(ghost)
 			ghost.visible = false
+
+
+## Kleiner Pfeil am Boden vor der Vorschau: dort wird die Tür sein (Tür zeigt nach +Z).
+func _door_arrow(front: float) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var z0 := front + 0.15
+	var pts := [Vector3(-0.14, 0, z0), Vector3(0.14, 0, z0), Vector3(0.14, 0, z0 + 0.5), Vector3(-0.14, 0, z0 + 0.5),
+		Vector3(-0.38, 0, z0 + 0.5), Vector3(0.38, 0, z0 + 0.5), Vector3(0, 0, z0 + 1.0)]
+	for i in [0, 2, 1, 0, 3, 2, 4, 6, 5]:
+		st.add_vertex(pts[i])
+	var m := MeshInstance3D.new()
+	m.mesh = st.commit()
+	m.name = "DoorArrow"
+	m.position.y = 0.06
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.albedo_color = Color(1.0, 0.85, 0.3, 0.9)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.no_depth_test = true
+	m.material_override = mat
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return m
+
+
+## Spielende: Enter blendet die Übersicht ein/aus – vor der Oberfläche abgefangen,
+## damit kein Knopf oder Eingabefeld mit Fokus die Taste schluckt.
+func _input(e: InputEvent) -> void:
+	if game_ended and hud and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode in [KEY_ENTER, KEY_KP_ENTER]:
+		hud.toggle_end()
+		get_viewport().set_input_as_handled()
 
 
 func _unhandled_input(e: InputEvent) -> void:
@@ -300,12 +552,43 @@ func _unhandled_input(e: InputEvent) -> void:
 		hud.open_chat()
 		get_viewport().set_input_as_handled()
 		return
-	if game_ended and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode in [KEY_ENTER, KEY_KP_ENTER]:
-		hud.toggle_end()
-		get_viewport().set_input_as_handled()
-		return
 	if downed > 0.0 or game_ended:
 		return
+	# Stab in der Hand: R halten öffnet das Zauberrad (nur Zauber, die dieser Stab kann), Maus zeigt, loslassen wählt
+	if e is InputEventKey and e.physical_keycode == KEY_R and not e.echo and (Game.SPELLS.has(Game.selected_item()) or spell_wheel):
+		if e.pressed and not Game.ui_open and not wheel_open:
+			wheel_open = true
+			spell_wheel = true
+			hud.open_spell_wheel(Game.selected_item())
+		elif not e.pressed and wheel_open:
+			wheel_open = false
+			spell_wheel = false
+			var sid: String = hud.close_arrow_wheel()
+			if sid != "":
+				Game.spell_pick = sid
+				var d: Dictionary = Game.SPELL_DEFS[sid]
+				Game.notify("Spell: %s – %d damage, %s" % [d.name, roundi(Game.spell_damage(sid, Game.selected_item())), d.fx])
+		get_viewport().set_input_as_handled()
+		return
+	# Pfeilwahl: R halten, Maus in eine Richtung, R loslassen
+	if e is InputEventKey and e.physical_keycode == KEY_R and not e.echo:
+		if e.pressed and not Game.ui_open and not wheel_open:
+			wheel_open = true
+			hud.open_arrow_wheel()
+		elif not e.pressed and wheel_open:
+			wheel_open = false
+			Game.arrow_pick = hud.close_arrow_wheel()
+			Game.notify("Arrows: " + ("Automatic" if Game.arrow_pick == "auto" else Game.item_name(Game.arrow_pick)))
+		get_viewport().set_input_as_handled()
+		return
+	if wheel_open:
+		if Game.ui_open:
+			wheel_open = false
+			spell_wheel = false
+			hud.close_arrow_wheel()
+		elif e is InputEventMouseMotion:
+			hud.aim_arrow_wheel(e.relative)
+			return
 	if e.is_action_pressed("inventory"):
 		hud.toggle_inventory()
 		return
@@ -315,18 +598,29 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e.is_action_pressed("map"):
 		hud.toggle_map()
 		return
+	if e.is_action_pressed("skill_book"):
+		hud.toggle_book()
+		return
+	if e.is_action_pressed("production"):
+		hud.toggle_production()
+		return
+	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_Q and not Game.ui_open:
+		var q = _target()
+		if q and q.is_in_group("workers") and q.has_method("idle_reason") and q.idle_reason() != "":
+			Game.say("%s: %s" % [q.worker_name, q.idle_reason()])
+			return
 	if e.is_action_pressed("build_menu"):
 		var t = _target()
 		if t and t.is_in_group("workers") and t.job == "warrior" and not Game.ui_open:
 			t.toggle_hold()   # Krieger anschauen + F: hier bleiben / folgen
-			Game.notify("%s: %s" % [t.worker_name, "bleibt hier" if t.hold else "folgt dir"])
+			Game.notify("%s: %s" % [t.worker_name, "stays here" if t.hold else "follows you"])
 			return
 		hud.toggle_build_menu()
 		return
 	if Game.ui_open:
 		if e is InputEventKey and e.pressed and e.physical_keycode == KEY_ESCAPE:
 			hud.close_menus()
-		elif e.is_action_pressed("interact") and ((hud.bench_mode and hud.build_panel.visible) or (hud.store_panel and hud.store_panel.visible) or (hud.workers_panel and hud.workers_panel.visible and hud.worker_sel != null)):
+		elif e.is_action_pressed("interact") and (((hud.bench_mode or hud.oven_mode or hud.forge_mode or hud.anvil_mode or hud.station_mode != "") and hud.build_panel.visible) or (hud.store_panel and hud.store_panel.visible) or (hud.bld_panel and hud.bld_panel.visible) or (hud.workers_panel and hud.workers_panel.visible and hud.worker_sel != null)):
 			hud.close_menus()   # E schließt Werkbank, Lager und Arbeiter-Inventar wieder
 		return
 	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -341,7 +635,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif Game.selected_item() == "bow":
 			_start_draw()
 		else:
-			Game.notify("Nimm deinen Bogen in die Hand (Hotbar), um vom Turm zu schießen.")
+			Game.notify("Take bow in hand")
 	elif e.is_action_pressed("interact"):
 		var target = _target()
 		if target:
@@ -358,6 +652,8 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		var d := -1 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1
 		Game.select_slot(wrapi(Game.selected + d, 0, Game.HOTBAR_SIZE))
+	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_MIDDLE and hud:
+		hud.cycle_mini_zoom()   # Mausrad eindrücken: Minikarte nah / mittel / weit
 	elif e.is_action_pressed("attack"):
 		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -366,8 +662,12 @@ func _unhandled_input(e: InputEvent) -> void:
 		else:
 			_attack()
 	elif e.is_action_pressed("demolish"):
-		if ghost_id == "":
-			_demolish()
+		if ghost_id == "":   # abgerissen wird mit X (gedrückt halten), nicht mehr mit Rechtsklick
+			var it := Game.selected_item()
+			if it in ["water_bucket", "pitch_bucket_full"] and Game.count(it) > 0 and not Game.ui_open:   # Rechtsklick: Eimer ausschütten
+				var col := Color(0.6, 0.8, 1.0) if it == "water_bucket" else Color(0.08, 0.07, 0.06)
+				preload("res://scripts/fx.gd").burst(world, global_position - global_transform.basis.z * 1.2 + Vector3.UP * 0.3, col, 16, 2.0, 0.06)
+				_bucket_done(it, "Bucket emptied", "splash" if it == "water_bucket" else "pitch_pour")
 		elif line_active and ghost_id == "palisade":
 			line_flip = not line_flip   # Rechtsklick beim Ziehen: Innenseite wechseln
 		elif line_active:
@@ -387,6 +687,9 @@ func _hold_mine() -> void:
 	if not Input.is_action_pressed("attack"):
 		return
 	var item := Game.selected_item()
+	if Game.SPELLS.has(item):   # Stab gedrückt halten: Dauerfeuer, solange Mana reicht
+		_cast(item, true)
+		return
 	if not tools.has(item) or not tools[item].visible or item.ends_with("sword"):
 		return
 	var n: Node = ray.get_collider() if ray.is_colliding() and _hit_distance() <= 2.8 else null
@@ -401,7 +704,14 @@ func _attack() -> void:
 	if item == "bow":
 		_start_draw()
 		return
-	if item == "fishing_rod" and Game.count(item) > 0:
+	if item == "ak47":
+		if Game.count("ak47") > 0:
+			_fire_ak()
+		return
+	if Game.SPELLS.has(item):
+		_cast(item)
+		return
+	if item in ["fishing_rod", "fine_rod"] and Game.count(item) > 0:
 		_cast_rod()
 		return
 	if Game.EDIBLE.has(item) and Game.count(item) > 0:
@@ -417,6 +727,10 @@ func _attack() -> void:
 		return
 	if item == "shovel" and Game.count("shovel") > 0 and attack_cd <= 0 and stamina >= SWING_COST * 0.5 and _try_dig():
 		return
+	if item == "dirt" and Game.count("dirt") > 0 and attack_cd <= 0 and _try_raise():
+		return
+	if item in ["bucket", "water_bucket", "pitch_bucket_full"] and Game.count(item) > 0 and attack_cd <= 0 and _use_bucket(item):
+		return
 	var tool_node: Node3D = tools[item] if tools.has(item) and tools[item].visible else null
 	if tool_node == null and hand.visible and attack_cd <= 0:
 		# leere Hand: nur ausholen (macht keinen Schaden)
@@ -426,18 +740,18 @@ func _attack() -> void:
 		pt.tween_property(hand, "position:z", -0.6, 0.18)
 		_try_grass()
 		return
-	if tool_node == null or attack_cd > 0 or stamina < SWING_COST:
+	if tool_node == null or attack_cd > 0 or stamina < SWING_COST or blocking:
 		return
-	attack_cd = 0.45
+	attack_cd = 0.45 / (1.0 + Game.ts("atk_speed"))
 	swing_n += 1   # Mehrspieler: andere sehen den Schlag
 	var looked: Node = ray.get_collider() if _hit_distance() <= 2.8 else null
 	if looked and looked.has_method("chop") and not item.ends_with("sword"):
 		# Abbauen: wer geübt ist, schlägt schneller zu
-		attack_cd = 0.45 * (1.25 - 0.55 * Game.skill_frac("wood" if looked.item == "wood" else "mining"))
+		attack_cd = 0.45 * 1.25 / (1.0 + Game.ts("wood_speed" if looked.item == "wood" else "mine_speed"))
 	var cost := SWING_COST
 	if looked and looked.has_method("chop") and not item.ends_with("sword"):
 		# geübte Holzfäller und Steinhauer ermüden weniger (bis zu halbe Kosten)
-		cost *= 1.0 - 0.5 * Game.skill_frac("wood" if looked.item == "wood" else "mining")
+		cost /= 1.0 + Game.ts("wood_speed" if looked.item == "wood" else "mine_speed")
 	_use_stamina(cost)
 	Sfx.play("swing", global_position + Vector3.UP, -8.0)
 	var tw := create_tween()
@@ -461,14 +775,32 @@ func _attack() -> void:
 				Sfx.play("hit_wood" if n.item == "wood" else "step_stone", ray.get_collision_point(), -6.0)
 			var sk: String = "wood" if n.item == "wood" else "mining"
 			# Leveln durch Tun: anfangs sehr langsam, mit Übung kräftiger und ergiebiger
-			var strength := 0.3 + 1.7 * Game.skill_frac(sk)
-			if n.chop(item, false, null, strength, Game.skill_frac(sk) * 0.6) and (n.item == "wood" or item.ends_with("pickaxe")):
-				Game.add_xp(sk, 1.0)
+			var spd := Game.ts("wood_speed" if sk == "wood" else "mine_speed")
+			var strength := 0.3 * (1.0 + 2.0 * spd)
+			n.set_meta("hit_at", ray.get_collision_point())   # Splitter genau dort, wo man hinhaut
+			var chopped: bool = n.chop(item, false, null, strength, Game.ts("wood_yield" if sk == "wood" else "mine_yield"))
+			if is_instance_valid(n):
+				n.remove_meta("hit_at")
+			if chopped and (n.item == "wood" or item.ends_with("pickaxe") or item == "hand_axe"):
+				if n.hp <= 0:   # Erfahrung erst, wenn der Baum fällt bzw. der Stein zerbricht
+					Game.add_xp(sk, 4.0)
+				elif n.endless and n.hits % n.every == 0 and n.hits > 0:   # Quellstein in der Höhle: je Brocken etwas
+					Game.add_xp(sk, 1.0)
 				Game.use_tool(item)
 	else:
 		Sfx.play("hit", ray.get_collision_point(), -2.0)
-		n.take_damage(DAMAGE.get(item, 5.0) * (1.0 + Game.skill_frac("combat")) * (1.0 + Game.ring_bonus("melee")))
-		Game.add_xp("combat", 1.0)
+		if "provoker" in n:
+			n.provoker = null   # der Spieler selbst hat zugeschlagen
+		var hp0: float = float(n.get("hp")) if n.get("hp") != null else 0.0
+		var dmg: float = DAMAGE.get(item, 5.0) * (1.1 if Game.has_research("whetstone") else 1.0) * (1.0 + Game.ts("melee_dmg")) * (1.0 + Game.ring_bonus("melee"))
+		if item == "silver_sword" and Game.silver_mult(n) > 1.0:
+			dmg *= Game.silver_mult(n)
+			preload("res://scripts/fx.gd").burst(world, ray.get_collision_point(), Color(0.8, 0.92, 1.0), 10, 2.2, 0.05)
+		n.take_damage(Game.zone_damage(n, ray.get_collision_point().y, dmg, true))   # Trefferzone: Kopf mehr, Beine weniger
+		Game.hit_xp(n, hp0, "combat")   # nur für Treffer an Gegnern/Wild, Kill gibt mehr
+		if Game.ts("lifesteal") > 0.0 and n.is_in_group("enemies"):   # Lebensraub (Talentbaum)
+			hp = minf(Game.hp_max(), hp + dmg * Game.ts("lifesteal"))
+			Game.set_player_hp(hp)
 		Game.use_tool(item)
 		shake = maxf(shake, 0.08)
 
@@ -507,15 +839,15 @@ func _plant(seed: String) -> void:
 			world.net_send("sapling", [p])
 			Game.remove_items({seed: 1})
 		else:
-			Game.notify("Zu eng")
+			Game.notify("Too tight")
 		return
 	if p != Vector3.INF and world.plant_crop(seed.trim_prefix("seed_"), p):
-		world.net_send("crop", [seed.trim_prefix("seed_"), p])
+		world.net_send("crop", [seed.trim_prefix("seed_"), p, Game.my_perks()])   # mit der Forschung des Pflanzers
 		Game.remove_items({seed: 1})
 	elif p != Vector3.INF and not world.farmland.has(Vector2i(floori(p.x), floori(p.z))):
-		Game.notify("Nur auf Acker")
+		Game.notify("Only on farmland")
 	else:
-		Game.notify("Hier ist schon etwas gesät.")
+		Game.notify("Something is already sown here.")
 
 
 ## Hacke: Acker anlegen. Gibt false zurück, wenn kein passender Boden anvisiert ist
@@ -525,7 +857,7 @@ func _try_till() -> bool:
 	if p == Vector3.INF:
 		return false
 	if world.near_water(floori(p.x), floori(p.z)) < 0 and world.water_level(p.x, p.z) == -INF:
-		Game.notify("Zu weit vom Wasser")
+		Game.notify("Too far from water")
 		attack_cd = 0.4
 		return true
 	if world.till(p):
@@ -549,7 +881,7 @@ func _try_dig() -> bool:
 	if n == null or not (n.get_parent() is MeshInstance3D and n.get_parent().get_parent() and n.get_parent().get_parent().name == "Terrain"):
 		return false
 	var p := ray.get_collision_point() - ray.get_collision_normal() * 0.1
-	attack_cd = 0.45 * (1.25 - 0.55 * Game.skill_frac("digging"))
+	attack_cd = 0.45 * 1.25 / (1.0 + Game.ts("dig_speed"))
 	var tw := create_tween()
 	tw.tween_property(tools["shovel"], "rotation:x", -1.0, 0.1)
 	tw.tween_property(tools["shovel"], "rotation:x", 0.2, 0.25)
@@ -563,10 +895,29 @@ func _try_dig() -> bool:
 	Sfx.play("mine", p, -6.0, 0.2)
 	Game.add_xp("digging", 1.0)
 	# Gras abgegraben: kleine Chance auf Samen
-	if world.last_dig_grass and randf() < 0.1 + 0.15 * Game.skill_frac("digging"):
+	if world.last_dig_grass and randf() < 0.1 + 0.15 * Game.ts("dig_speed"):
 		var sid: String = ["seed_wheat", "seed_potato", "seed_carrot"].pick_random()
 		dug_items[sid] = 1
 	world.drop_items(p + Vector3.UP * 0.3, dug_items)
+	preload("res://scripts/fx.gd").mine_hit(world, p, "dirt")
+	return true
+
+
+## Erdklumpen auf den angeschauten Boden legen: das Feld steigt um eine Stufe (kostet 1 Erde).
+func _try_raise() -> bool:
+	if _hit_distance() > REACH + 1.0:
+		return false
+	var n: Node = ray.get_collider()
+	if n == null or not (n.get_parent() is MeshInstance3D and n.get_parent().get_parent() and n.get_parent().get_parent().name == "Terrain"):
+		return false
+	var p := ray.get_collision_point() - ray.get_collision_normal() * 0.1
+	attack_cd = 0.4
+	var why: String = world.raise_ground(floori(p.x), floori(p.z))
+	if why != "":
+		Game.notify(why)
+		return true
+	Game.remove_items({"dirt": 1})
+	Sfx.play("place", p, -6.0, 0.2)
 	preload("res://scripts/fx.gd").mine_hit(world, p, "dirt")
 	return true
 
@@ -577,6 +928,10 @@ const BOW_DRAW := 1.0          # Sekunden bis voll gespannt (geübt schneller)
 const BOW_HOLD_COST := 9.0     # Ausdauer pro Sekunde beim Halten
 const BOW_COOLDOWN := 0.75
 var draw_t := -1.0             # < 0: nicht gespannt
+var blocking := false         # Rechtsklick mit Schwert halten: Blocken (weniger Schaden, Ausdauer kommt schneller zurück)
+const BLOCK_TAKE := 0.35       # so viel Schaden kommt beim Blocken noch durch
+var wheel_open := false        # R gehalten: Pfeilwahl-Rad offen, die Maus dreht nicht die Sicht
+var spell_wheel := false       # das Rad zeigt Zauber statt Pfeile
 const BOW_AIM_PITCH := 0.45    # so weit kippt der Bogen beim Spannen nach vorn
 var sway := Vector2.ZERO       # aktuelles Zielwackeln (wird jedes Bild wieder herausgerechnet)
 var sway_clock := 0.0
@@ -585,12 +940,12 @@ var sway_clock := 0.0
 func _start_draw() -> void:
 	if Game.count("bow") <= 0 or attack_cd > 0 or draw_t >= 0.0:
 		return
-	if Game.count("fire_arrow") <= 0 and Game.count("arrow") <= 0:
-		Game.notify("Keine Pfeile")
+	if Game.count("fire_arrow") <= 0 and Game.count("arrow") <= 0 and Game.count("feather_arrow") <= 0 and Game.count("silver_arrow") <= 0:
+		Game.notify("No arrows")
 		attack_cd = 0.5
 		return
 	if stamina < BOW_COST or exhausted:
-		Game.notify("Zu erschöpft zum Spannen")
+		Game.notify("Too exhausted to draw")
 		attack_cd = 0.4
 		return
 	draw_t = 0.0
@@ -601,11 +956,10 @@ func _start_draw() -> void:
 func draw_frac() -> float:
 	if draw_t < 0.0:
 		return 0.0
-	return clampf(draw_t / (BOW_DRAW * (1.0 - 0.4 * Game.skill_frac("archery"))), 0.0, 1.0)
+	return clampf(draw_t / (BOW_DRAW / (1.0 + Game.ts("bow_acc")) * Game.cls("draw")), 0.0, 1.0)
 
 
 func _update_bow(delta: float) -> void:
-	var skill := Game.skill_frac("archery")
 	if draw_t >= 0.0:
 		if Game.selected_item() != "bow" or Game.ui_open or (manning and not on_bow_tower()):
 			_cancel_draw()
@@ -613,7 +967,7 @@ func _update_bow(delta: float) -> void:
 			_release_bow()
 		else:
 			draw_t += delta
-			_use_stamina(BOW_HOLD_COST * (1.0 - 0.5 * skill) * delta)
+			_use_stamina(BOW_HOLD_COST * maxf(0.2, 1.0 - Game.ts("bow_stam")) * delta)
 			if stamina <= 0.0:
 				_release_bow()   # Arme geben nach: der Pfeil geht los
 	var f := draw_frac()
@@ -630,7 +984,7 @@ func _update_bow(delta: float) -> void:
 	rotation.y -= sway.y
 	if draw_t >= 0.0:
 		sway_clock += delta
-		var amp := (0.004 + 0.032 * (1.0 - skill)) * (0.4 + 0.6 * f) + maxf(0.0, draw_t - 2.5) * 0.01
+		var amp := (0.004 + 0.032 * maxf(0.0, 1.0 - 2.0 * Game.ts("bow_acc"))) * (0.4 + 0.6 * f) + maxf(0.0, draw_t - 2.5) * 0.01
 		sway = Vector2(sin(sway_clock * 1.9) + 0.5 * sin(sway_clock * 4.7 + 1.3), sin(sway_clock * 1.3 + 0.7) + 0.5 * sin(sway_clock * 3.9)) * amp
 	else:
 		sway = sway.lerp(Vector2.ZERO, minf(1.0, delta * 8.0))
@@ -638,8 +992,58 @@ func _update_bow(delta: float) -> void:
 	rotation.y += sway.y
 
 
+const AK_POS := Vector3(0.2, -0.22, -0.48)
+const AK_DAMAGE := 45.0
+const AK_COOLDOWN := 0.11
+var ak: Node3D
+var ak_kick := 0.0
+
+
+## AK-47: Linksklick gedrückt halten = Dauerfeuer. Unendlich Munition, nutzt sich nicht ab.
+func _update_ak(delta: float) -> void:
+	ak_kick = maxf(0.0, ak_kick - delta * 6.0)
+	if ak.visible:
+		ak.position = AK_POS + Vector3(0, ak_kick * 0.02, ak_kick * 0.06)
+		ak.rotation.x = ak_kick * 0.08
+	if not ak.visible or attack_cd > 0 or manning or ghost_id != "" or Game.ui_open:
+		return
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_action_pressed("attack"):
+		_fire_ak()
+
+
+func _fire_ak() -> void:
+	if attack_cd > 0:
+		return
+	attack_cd = AK_COOLDOWN
+	cooldown_max = AK_COOLDOWN
+	ak_kick = 1.0
+	Sfx.play("cannon", global_position + Vector3.UP, -14.0, 0.15, 0.0)
+	var fwd := -cam.global_transform.basis.z
+	fwd = (fwd + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.012).normalized()
+	var from := cam.global_position + fwd * 0.7 + cam.global_transform.basis.y * -0.08
+	var p := Area3D.new()
+	p.set_script(preload("res://scripts/projectile.gd"))
+	p.hit_enemies = true
+	p.source = self
+	get_tree().current_scene.add_child(p)
+	p.setup(from, from + fwd * 50.0, 60.0, AK_DAMAGE, Color(0.36, 0.22, 0.1), 0.12, false, true)
+	p.make_poop()
+	p.fall = 2.0
+	cam.rotation.x += 0.006   # leichter Rückstoß
+
+
 func _cancel_draw() -> void:
 	draw_t = -1.0
+
+
+## Welcher Pfeil fliegt: die mit R gewählte Art, solange welche da sind; sonst Brand-, Silber-, Feder-, Kieselpfeile.
+func _arrow_shaft() -> String:
+	if Game.arrow_pick != "auto" and Game.count(Game.arrow_pick) > 0:
+		return Game.arrow_pick
+	for k in ["fire_arrow", "silver_arrow", "feather_arrow", "arrow"]:
+		if Game.count(k) > 0:
+			return k
+	return "arrow"
 
 
 func _release_bow() -> void:
@@ -647,28 +1051,33 @@ func _release_bow() -> void:
 	_cancel_draw()
 	if f < 0.15:   # kaum gespannt: Pfeil bleibt im Köcher
 		return
-	var fire := Game.count("fire_arrow") > 0   # Brandpfeile werden zuerst verschossen
-	if not fire and Game.count("arrow") <= 0:
+	var shaft := _arrow_shaft()
+	var fire := shaft == "fire_arrow"
+	if Game.count(shaft) <= 0:
 		return
+	var fletched := shaft in ["feather_arrow", "silver_arrow"]
 	attack_cd = BOW_COOLDOWN
 	cooldown_max = BOW_COOLDOWN
-	_use_stamina(BOW_COST)
-	Game.remove_items({"fire_arrow" if fire else "arrow": 1})
+	_use_stamina(BOW_COST * maxf(0.2, 1.0 - Game.ts("bow_stam")))
+	Game.remove_items({shaft: 1})
 	Game.use_tool("bow")
 	Sfx.play("bow", global_position + Vector3.UP, -4.0 - 6.0 * (1.0 - f))
-	var skill := Game.skill_frac("archery")
+	var skill := 0.0   # altes Talent Bogenschießen (jetzt Talentbaum: Genauigkeit, Kopftreffer)
 	var fwd := -cam.global_transform.basis.z
 	var from := cam.global_position + fwd * 0.6
 	var p := Area3D.new()
 	p.set_script(preload("res://scripts/projectile.gd"))
 	p.hit_enemies = true
 	get_tree().current_scene.add_child(p)
-	var dmg := ARROW_DAMAGE * pow(f, 1.5) * (1.0 + 0.8 * skill) * (1.0 + Game.ring_bonus("bow"))
-	p.setup(from, from + fwd * 50.0, 14.0 + 28.0 * f, dmg, Color(0.6, 0.45, 0.25), 0.06, false)
-	p.fall = 9.0   # Pfeile fliegen im Bogen
+	var dmg := ARROW_DAMAGE * pow(f, 1.5) * (1.0 + 0.8 * skill) * (1.0 + Game.ring_bonus("bow")) * Game.cls("bow") * (FEATHER_DMG if fletched else 1.0)
+	p.setup(from, from + fwd * 50.0, (14.0 + 28.0 * f) * (1.15 if fletched else 1.0), dmg, Color(0.6, 0.45, 0.25), 0.06, false)
+	p.fall = (6.5 if fletched else 9.0) / (1.0 + Game.ts("bow_acc"))   # Pfeile fliegen im Bogen (befiederte flacher; Genauigkeit: gerader)
 	if fire:
 		p.make_burning()
-	Game.add_xp("archery", 0.3 + 0.5 * f)
+	if shaft == "silver_arrow":
+		p.silver = true
+		p.color = Color(0.85, 0.92, 1.0)
+	p.xp_skill = "archery"   # Erfahrung erst beim Treffer
 	var tw := create_tween()
 	tw.tween_property(bow, "position:z", -0.42, 0.05)
 	tw.tween_property(bow, "position:z", -0.55, 0.2)
@@ -682,11 +1091,13 @@ func _place() -> void:
 		return
 	var cost: Dictionary = Game.BLUEPRINTS[ghost_id].cost
 	if not Game.has_items(cost):
-		Game.notify("Fehlt: " + Game.cost_text(cost))
+		Game.notify("Missing: " + Game.cost_text(cost))
 		return
 	Game.remove_items(cost)
 	world.place_structure(ghost_id, ghost_cell, 0 if ghost_id in world.PLOTS else build_rot)
+	world.build_fx(ghost_id, ghost_cell)
 	Game.add_stat("built")
+	Game.add_xp("crafting", 1.5)   # Bauen
 	Sfx.play("place", ghost.global_position, -4.0)
 
 
@@ -713,8 +1124,6 @@ func _line_cells() -> Array:
 		var n := (absi(ghost_cell.x - a.x) + absi(ghost_cell.z - a.z)) / 2
 		for i in n + 1:
 			steps.append(Vector2i(i * d.x, i * d.z))
-			if ghost_id != "palisade" and i < n:
-				steps.append(Vector2i((i + 1) * d.x, i * d.z))
 	else:
 		var n := absi(ghost_cell.x - a.x) if d.x != 0 else absi(ghost_cell.z - a.z)
 		for i in n + 1:
@@ -731,9 +1140,7 @@ func _line_cells() -> Array:
 func _line_rot() -> int:
 	var d := _line_dir()
 	if d.x != 0 and d.z != 0:
-		if ghost_id == "palisade":
-			return 4 + (0 if d.x == d.z else 1) + (2 if line_flip else 0)
-		return 0
+		return 4 + (0 if d.x == d.z else 1) + (2 if line_flip and ghost_id == "palisade" else 0)
 	return (0 if d.x != 0 else 1) + (2 if line_flip else 0)
 
 
@@ -743,8 +1150,6 @@ func _place_line() -> void:
 			line_active = true
 			line_start = ghost_cell
 			line_flip = build_rot >= 2
-			if ghost_id == "palisade":
-				Game.notify("Reihe ziehen · Rechtsklick: Innenseite wechseln · Klick: bauen")
 		return
 	var cost: Dictionary = Game.BLUEPRINTS[ghost_id].cost
 	var n := 0
@@ -752,11 +1157,13 @@ func _place_line() -> void:
 		if not world.can_place(ghost_id, c, global_position):
 			continue
 		if not Game.has_items(cost):
-			Game.notify("Fehlt: " + Game.cost_text(cost))
+			Game.notify("Missing: " + Game.cost_text(cost))
 			break
 		Game.remove_items(cost)
 		world.place_structure(ghost_id, c, _line_rot())
+		world.build_fx(ghost_id, c)
 		Game.add_stat("built")
+		Game.add_xp("crafting", 0.5)
 		n += 1
 	if n > 0:
 		Sfx.play("place", ghost.global_position, -4.0)
@@ -800,6 +1207,31 @@ func _update_line_ghosts() -> void:
 	ghost.visible = false
 
 
+## Abreißen: X gedrückt halten, bis der Kreis um das Fadenkreuz voll ist.
+const DEMOLISH_TIME := 1.2
+var demolish_k := 0.0
+var _demolish_target: Node = null
+
+
+func _demolish_hold(delta: float) -> void:
+	var t: Node = null
+	if Input.is_physical_key_pressed(KEY_X) and not Game.ui_open and ghost_id == "" and manning == null 			and ray.is_colliding() and _hit_distance() <= BUILD_REACH:
+		var n = ray.get_collider()
+		if n and n.is_in_group("structures"):
+			t = n
+	if t == null or t != _demolish_target:
+		demolish_k = 0.0
+	_demolish_target = t
+	if t:
+		demolish_k += delta / DEMOLISH_TIME
+		if demolish_k >= 1.0:
+			demolish_k = 0.0
+			_demolish_target = null
+			_demolish()
+	if hud:
+		hud.set_demolish(demolish_k)
+
+
 func _demolish() -> void:
 	if _hit_distance() > BUILD_REACH:
 		return
@@ -807,7 +1239,6 @@ func _demolish() -> void:
 	if n and n.is_in_group("structures"):
 		var refund: Dictionary = n.get_demolish_refund()
 		world.drop_items(n.global_position + Vector3.UP * 0.6, refund)
-		Game.notify("Abgerissen")
 		Sfx.play("demolish", n.global_position, -4.0)
 		world.remove_structure(n)
 
@@ -822,15 +1253,20 @@ func _update_ghost() -> void:
 		return
 	var p := ray.get_collision_point() + ray.get_collision_normal() * 0.5
 	ghost_cell = Vector3i(floori(p.x), floori(p.y), floori(p.z))
+	if hit is StaticBody3D and hit.get_parent() is MeshInstance3D and hit.get_parent().get_parent() and hit.get_parent().get_parent().name == "Terrain" 			and ray.get_collision_normal().y > 0.5:
+		# glattes Gelände: die Zelle unter dem Trefferpunkt, auf ihrer Rasterhöhe
+		var hp: Vector3 = ray.get_collision_point()
+		ghost_cell = Vector3i(floori(hp.x), world.h_at(floori(hp.x), floori(hp.z)), floori(hp.z))
 	ghost.position = world.structure_center(ghost_id, ghost_cell)
-	ghost.rotation.y = build_rot * PI / 2
+	ghost.basis = Basis()   # Hangscherung vom letzten Bild entfernen
+	ghost.rotation.y = (build_rot % 2) * PI if ghost_id in world.RECT else build_rot * PI / 2
 	if ghost_id in world.PLOTS:
 		# Lager und Werkstätten: schnappen auf ihren festen Platz, wenn man in die Nähe zielt
 		var pc: Vector3i = world.plot_cell(ghost_id)
 		if Vector2(p.x - world.structure_center(ghost_id, pc).x, p.z - world.structure_center(ghost_id, pc).z).length() < 3.5:
 			ghost_cell = pc
 		ghost.position = world.structure_center(ghost_id, ghost_cell)
-		ghost.rotation.y = 0.0
+		ghost.rotation.y = world.PLOTS[ghost_id].get("rot", 0) * PI / 2
 	elif ghost_id == "ammo_box" or ghost_id == "pitch_bucket":
 		ghost_cell = world.snap_down(ghost_cell)
 		ghost.position = Vector3(ghost_cell) + Vector3(0.5, 0, 0.5)
@@ -845,8 +1281,30 @@ func _update_ghost() -> void:
 		var li: Dictionary = world.ladder_info(ghost_cell)
 		if li.dir != Vector3i.ZERO:
 			ghost.rotation.y = atan2(-float(li.dir.x), -float(li.dir.z))
+	if world.flattens(ghost_id) and not ghost_id in world.PLOTS:
+		# große Gebäude: mittig unter dem Fadenkreuz, auf die mittlere Höhe des Fußabdrucks (darunter planiert)
+		var fs: Vector2i = world.RECT[ghost_id] if ghost_id in world.RECT else Vector2i(world.BIG.get(ghost_id, 1), world.BIG.get(ghost_id, 1))
+		ghost_cell -= Vector3i(fs.x / 2, 0, fs.y / 2)
+		ghost_cell.y = world.anchor_height(ghost_id, ghost_cell)
+		ghost.position = world.structure_center(ghost_id, ghost_cell)
+	elif ghost_id in world.THIN and ghost_cell.y == world.h_at(ghost_cell.x, ghost_cell.z):
+		if ghost_id == "palisade":   # am Hang geschert wie die gebaute Palisade
+			var sl: Array = world.pal_slope(ghost_cell, 1 if is_equal_approx(absf(sin(ghost.rotation.y)), 1.0) else 0)
+			ghost.position.y = sl[0] - 0.08
+			ghost.basis = sl[1] * Basis(Vector3.UP, ghost.rotation.y)
+		else:
+			ghost.position.y = world.ground_y(ghost_cell.x + 0.5, ghost_cell.z + 0.5) - 0.05
+	if ghost_id == "bridge":   # schnappt quer über den Bach, Länge passt sich an
+		var span: Dictionary = world.bridge_span(ghost_cell)
+		if not span.is_empty():
+			ghost.position = span.pos
+			ghost.rotation.y = span.rot
+			ghost.scale = Vector3(span.len / 5.0, span.len / 5.0, span.len / 5.0)
+		else:
+			ghost.scale = Vector3.ONE
 	ghost.visible = true
 	ghost_ok = world.can_place(ghost_id, ghost_cell, global_position)
+	world.set_build_grid(ghost_id, ghost_cell, ghost_ok)
 	var affordable := Game.has_items(Game.BLUEPRINTS[ghost_id].cost)
 	world.tint_ghost(ghost, ghost_ok and affordable)
 	if line_active:
@@ -858,19 +1316,31 @@ func _update_ghost() -> void:
 func _eat(item: String) -> void:
 	if attack_cd > 0:
 		return
-	if hp >= 100 and Game.hunger >= 98.0:
+	if hp >= Game.hp_max() and Game.hunger >= 98.0:
 		attack_cd = 0.4
-		Game.notify("Du bist satt – %s bleibt im Rucksack." % Game.item_name(item))
+		Game.notify("You are full")
 		return
 	attack_cd = 0.6
-	var heal: float = Game.EDIBLE[item]
-	var food: float = Game.NUTRITION.get(item, 5.0)
-	hp = minf(100.0, hp + heal)
+	var heal: float = Game.EDIBLE[item] * (1.0 + Game.ts("food_hp"))
+	var food: float = Game.NUTRITION.get(item, 5.0) * (1.0 + Game.ts("food_eff"))
+	hp = minf(Game.hp_max(), hp + heal)
 	Game.hunger = minf(100.0, Game.hunger + food)
 	Game.set_player_hp(hp)
 	Game.remove_items({item: 1})
 	Sfx.play("eat", global_position, -4.0)
-	Game.notify("+%d Leben" % int(heal))
+	if item == "mushroom":   # rohe Pilze sind giftig: erst mit Wasser zur Suppe kochen
+		_mushroom_poison()
+
+
+## Rohe Pilze: 6 Sekunden lang 2 Schaden pro Sekunde.
+func _mushroom_poison() -> void:
+	Game.notify("You are poisoned!")
+	set_meta("poison_until", Time.get_ticks_msec() / 1000.0 + 6.0)
+	for i in 6:
+		await get_tree().create_timer(1.0).timeout
+		if not is_instance_valid(self) or hp <= 0.0:
+			return
+		take_damage(2.0)
 
 
 var downed := 0.0   # Mehrspieler: > 0 = liegt niedergeschlagen am Boden (Sekunden bis zum Lager)
@@ -908,15 +1378,49 @@ func _spectate_tick() -> void:
 		return
 	var who: String = spectator.target_name()
 	if game_ended:
-		hud.set_spectate("Das Lager ist verloren · Du schaust %s zu\nLeertaste: nächste Sicht · Enter: Übersicht" % who)
+		hud.set_spectate("The camp is lost · You are watching %s\nSpace: next view · Enter: overview" % who)
 	else:
-		hud.set_spectate("Du schaust %s zu · noch %d s\nLeertaste: nächste Sicht" % [who, ceili(downed)], downed / DOWNED_TIME)
+		hud.set_spectate("You are watching %s · %d s left\nSpace: next view" % [who, ceili(downed)], downed / DOWNED_TIME)
+
+
+## Kakteen stechen: wer hineinläuft, verliert etwas Leben und wird zurückgestoßen.
+const CACTUS_DMG := 4.0
+const PALISADE_DMG := 4.0   # je ~1 s, solange man oben auf Palisadenspitzen steht
+var _cactus_t := 0.0
+
+
+func _cactus_check(delta: float) -> void:
+	_cactus_t -= delta
+	if _cactus_t > 0.0:
+		return
+	for i in get_slide_collision_count():
+		var c := get_slide_collision(i).get_collider()
+		if c and c is Node and c.is_in_group("cacti"):
+			_cactus_t = 0.9
+			take_damage(CACTUS_DMG, c.global_position)
+			Game.notify("Ouch – cactus spines!")
+			return
+		# oben auf einer Palisade (spitze Pfähle): steht man darauf, tut es weh
+		if c and c is Node and get_slide_collision(i).get_normal().y > 0.6:
+			var st: Node = c
+			while st and not ("id" in st and str(st.get("id")).begins_with("palisade")):
+				st = st.get_parent() if st.get_parent() is Node3D else null
+			if st and st.is_in_group("structures"):
+				_cactus_t = 0.9
+				take_damage(PALISADE_DMG, st.global_position)   # schubst einen herunter
+				Game.notify("Ouch – the palisade is sharp!")
+				return
 
 
 func take_damage(amount: float, from := Vector3.INF) -> void:
 	if downed > 0.0:
 		return
-	amount *= 1.0 - Game.player_armor()   # angelegte Rüstung schützt
+	amount *= 1.0 - minf(0.85, Game.player_armor() * Game.cls("armor"))   # angelegte Rüstung schützt (Krieger mehr)
+	if Game.player_class == "krieger":
+		amount *= 0.92
+	if blocking:
+		amount *= BLOCK_TAKE
+		Sfx.play("hit", global_position + Vector3.UP, -4.0, 0.1, 0.0)   # Klirren am Schwert
 	hp -= amount
 	if from != Vector3.INF:
 		var push := global_position - from
@@ -937,10 +1441,10 @@ func take_damage(amount: float, from := Vector3.INF) -> void:
 				unman()
 			cam.rotation.z = 0.5
 			start_spectating(DOWNED_TIME, true)
-			Game.announce("Du bist gefallen!\nEin Mitspieler kann dir aufhelfen (E), sonst wachst du in %d s am Lager auf." % int(DOWNED_TIME))
+			Game.announce("You have fallen!\nA teammate can help you up (E), otherwise you wake up at the camp in %d s." % int(DOWNED_TIME))
 		else:
 			_respawn()
-			Game.announce("Du wurdest niedergeschlagen!")
+			Game.announce("You were knocked down!")
 	Game.set_player_hp(hp)
 
 
@@ -950,14 +1454,17 @@ func _respawn() -> void:
 		if Game.rule("death") < 1.5:
 			world.drop_items(global_position + Vector3.UP * 0.8, lost)
 			Sfx.play("drop_bag", global_position, 0.0, 0.05, 0.0)
-			Game.notify("Dein Inventar liegt, wo du gefallen bist (5 Minuten lang).")
+			Game.notify("Inventory lies where you died (5 min.)")
 		else:
-			Game.notify("Dein Inventar ist verloren.")
+			Game.notify("Your inventory is lost.")
 	downed = 0.0
 	if not game_ended:
 		stop_spectating()
 	cam.rotation.z = 0.0
 	hp = 100
+	Game.hunger = 100.0   # nach dem Tod satt und ohne Durst neu anfangen
+	Game.thirst = 100.0
+	Game.player_stamina = Game.STAMINA_MAX
 	global_position = SPAWN
 	velocity = Vector3.ZERO
 	Game.set_player_hp(hp)
@@ -973,14 +1480,14 @@ func revive(by: String) -> void:
 		stop_spectating()
 	hp = 40.0
 	Game.set_player_hp(hp)
-	Game.announce("%s hat dir aufgeholfen!" % by)
+	Game.announce("%s helped you up!" % by)
 
 
 ## Geschütz bemannen: Spieler steht fest dahinter und zielt mit der Maus.
 func man(b: Node) -> void:
 	if b.id == "archer_tower":   # Bogenturm: oben stehen und mit dem eigenen Bogen schießen
 		if Game.count("bow") <= 0:
-			Game.notify("Auf dem Bogenturm schießt du mit deinem eigenen Bogen – du hast keinen.")
+			Game.notify("No bow")
 			return
 		manning = b
 		b.operator = self
@@ -1031,7 +1538,7 @@ func _step_sounds(delta: float, sprinting: bool) -> void:
 	if fall_v < -FALL_SAFE_V and not (world and global_position.y < world.water_level(global_position.x, global_position.z) + 0.2):
 		var dmg := (-fall_v - FALL_SAFE_V) * 2.5
 		take_damage(dmg)
-		Game.notify("Autsch! Sturz: -%d Leben" % ceili(dmg))
+		Game.notify("Ouch! Fall: -%d health" % ceili(dmg))
 	fall_v = 0.0
 	var hv := Vector2(velocity.x, velocity.z).length()
 	if hv < 1.0:
@@ -1086,7 +1593,7 @@ var cooldown_max := 0.0   # für den Abklingkreis ums Fadenkreuz
 func cooldown_frac() -> float:
 	if manning and is_instance_valid(manning) and manning.has_method("reload_frac") and not on_bow_tower():
 		return manning.reload_frac()
-	if Game.selected_item() != "bow" or cooldown_max <= 0.0 or attack_cd <= 0.0:
+	if not (Game.selected_item() == "bow" or Game.SPELLS.has(Game.selected_item())) or cooldown_max <= 0.0 or attack_cd <= 0.0:
 		return 0.0
 	return clampf(attack_cd / cooldown_max, 0.0, 1.0)
 
@@ -1096,11 +1603,13 @@ func _physics_process(delta: float) -> void:
 	if game_ended:   # Spiel vorbei: man schaut nur noch zu
 		velocity = Vector3.ZERO
 		return
+	# im Höhlengang steilere Rampen ohne Springen (draußen bleibt es bei 56°)
+	floor_max_angle = deg_to_rad(66.0 if world and not world.mine_at(floori(global_position.x), floori(global_position.z)).is_empty() else 56.0)
 	if downed > 0.0:   # liegt am Boden: nur fallen, warten (und einem Mitspieler zuschauen)
 		downed -= delta
 		if downed <= 0.0:
 			_respawn()
-			Game.announce("Du bist am Lager wieder aufgewacht.")
+			Game.announce("You woke up at the camp again.")
 		velocity.x = 0.0
 		velocity.z = 0.0
 		if not is_on_floor():
@@ -1108,8 +1617,12 @@ func _physics_process(delta: float) -> void:
 		move_and_slide()
 		return
 	attack_cd -= delta
+	# kein Spieler-Mana mehr: Stäbe laden sich im Opferaltar auf
 	_update_bow(delta)
+	_update_ak(delta)
 	_hold_mine()
+	_demolish_hold(delta)
+	_fire_tick(delta)
 	if manning:
 		if not is_instance_valid(manning):
 			unman()
@@ -1125,6 +1638,8 @@ func _physics_process(delta: float) -> void:
 		var down := Input.is_action_pressed("move_back")
 		velocity.y = 3.2 if up else (-3.2 if down else 0.0)
 		tired_jump = false
+	elif _swim_tick(delta):
+		pass
 	elif not is_on_floor():
 		# erschöpfter Sprung: träge und langsam, reicht aber noch für einen Block
 		velocity.y -= gravity * (0.55 if tired_jump else 1.0) * delta
@@ -1138,24 +1653,31 @@ func _physics_process(delta: float) -> void:
 	else:
 		tired_jump = false
 	var dir := Vector2.ZERO if Game.ui_open else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	var sprinting := Input.is_action_pressed("sprint") and dir != Vector2.ZERO and not exhausted
+	_block_tick(delta)
+	var sprinting := Input.is_action_pressed("sprint") and dir != Vector2.ZERO and not exhausted and not blocking
 	if sprinting:
-		_use_stamina(SPRINT_COST * delta * (1.0 - 0.5 * Game.skill_frac("endurance")))
-		Game.add_xp("endurance", delta * 0.4)
+		_use_stamina(SPRINT_COST * delta * maxf(0.2, 1.0 - Game.ts("sprint_cost")) * Game.cls("sprint"))
 		if stamina <= 0:
 			exhausted = true
 	_regen_stamina(delta)
-	var speed := (SPRINT if sprinting else SPEED) * (1.0 + Game.ring_bonus("speed"))
+	_dash_tick(dir, delta)
+	var speed := (SPRINT if sprinting else SPEED) * (1.0 + Game.ring_bonus("speed") + Game.ts("move_speed")) * (0.55 if blocking else 1.0)
+	if world and world.on_path(global_position):
+		speed *= 1.3   # Pflasterweg
 	if world and global_position.y + 0.3 < world.water_level(global_position.x, global_position.z):
 		speed *= 0.55   # im Wasser waten
 	if tar_slow > 0.0:
 		tar_slow -= delta
 		speed *= 0.4    # zähes Pech
 	var v := (transform.basis * Vector3(dir.x, 0, dir.y)) * speed
+	v = _ice_slide(v, sprinting, delta)
 	velocity.x = v.x + knock.x
 	velocity.z = v.z + knock.z
 	knock = knock.move_toward(Vector3.ZERO, 16.0 * delta)
 	move_and_slide()
+	_cactus_check(delta)
+	if world and is_on_floor():
+		world.track(self, 1.0, 0.7)   # Fußspuren im Schnee
 	_step_sounds(delta, sprinting)
 	_animate_legs(delta)
 	if global_position.y < -70:   # durch die Welt gefallen (Höhlen reichen bis etwa -35)
@@ -1163,8 +1685,9 @@ func _physics_process(delta: float) -> void:
 		global_position = SPAWN
 		velocity = Vector3.ZERO
 	_hunger_thirst(delta, sprinting)
-	if hp < 100 and Game.hunger > 30.0 and Game.thirst > 30.0:
-		hp = minf(100, hp + delta / 60.0 * (2.0 if Game.has_research("medicine") else 1.0) * (1.0 + Game.ring_bonus("regen")))   # 1 Leben pro Minute (nur satt und getrunken)
+	if hp < Game.hp_max() and Game.hunger > 30.0 and Game.thirst > 30.0:
+		# 1 Leben pro Minute (nur satt und getrunken), am Lagerfeuer 5 pro Minute
+		hp = minf(Game.hp_max(), hp + delta / 60.0 * heal_per_min())
 		Game.set_player_hp(hp)
 	_update_fishing(delta)
 	_update_ghost()
@@ -1172,26 +1695,198 @@ func _physics_process(delta: float) -> void:
 		var t = _target()
 		var pr: String = t.get_prompt() if t else ""
 		if pr == "" and Game.thirst < 99.0 and _can_drink():
-			pr = "[E] Wasser trinken"
+			pr = "[E] Drink water"
 		hud.set_prompt(pr)
 
 
+## Eissee: kaum Halt. Man beschleunigt und bremst träge, gleitet weiter; wer auf dem Eis sprintet oder
+## schnell die Richtung wechselt, rutscht aus (kurz keine Kontrolle, etwas Schaden).
+func _ice_slide(v: Vector3, sprinting: bool, delta: float) -> Vector3:
+	if slip_t > 0.0:
+		slip_t -= delta
+		v.x = 0.0
+		v.z = 0.0
+	var icy: bool = world != null and is_on_floor() and world.on_ice(global_position)
+	if not icy and slip_t <= 0.0:
+		ice_v = Vector2(v.x, v.z)
+		ice_t = 0.0
+		return v
+	ice_t += delta
+	var want := Vector2(v.x, v.z)
+	var before := ice_v
+	ice_v = ice_v.move_toward(want, (7.0 if want != Vector2.ZERO else 1.8) * delta)
+	if slip_t <= 0.0 and before.length() > 3.2 and ice_t > 0.6:   # kurz nach dem Betreten (z. B. Sprung aufs Eis) noch nicht
+		var turn := want != Vector2.ZERO and want.normalized().dot(before.normalized()) < -0.1
+		if (before.length() > 5.2 and randf() < delta * 0.4) or (turn and randf() < delta * 4.0):
+			_slip()   # schnell (Sprinttempo) oder harte Kehre
+	v.x = ice_v.x
+	v.z = ice_v.y
+	return v
+
+
+func _slip() -> void:
+	slip_t = 1.2
+	take_damage(4.0)
+	Game.notify("Slipped!")
+	Sfx.play("hit_0", global_position, -4.0)
+	var tw := create_tween()
+	tw.tween_property(cam, "rotation:z", 0.45, 0.12)
+	tw.tween_property(cam, "rotation:z", 0.0, 0.7)
+
+
 ## Hunger und Durst sinken langsam (beim Sprinten schneller). Bei 0 kostet es Leben.
+## Schwimmen in tiefem Wasser (Meer, Seemitte): Auftrieb hält den Kopf über Wasser,
+## vorwärts mit Blick nach unten taucht, Springen schwimmt nach oben. Unter Wasser geht die Luft aus.
+const AIR_MAX := 20.0     # Sekunden Luft
+const FAINT_TIME := 10.0  # danach wird es von außen dunkel, bis man ohnmächtig wird
+var air := AIR_MAX
+var underwater := false   # Kamera unter Wasser (HUD: Unterwasseransicht)
+func _swim_tick(delta: float) -> bool:
+	var wl: float = world.water_level(global_position.x, global_position.z) if world else -INF
+	underwater = cam.global_position.y < (world.water_level(cam.global_position.x, cam.global_position.z) if world else -INF)
+	if underwater:
+		air -= delta
+		if air <= -FAINT_TIME and downed <= 0.0:
+			air = AIR_MAX
+			take_damage(99999.0)
+			Game.announce("You drowned.")
+	else:
+		air = minf(AIR_MAX, air + delta * 8.0)
+	var gp := global_position
+	var ground: float = world.h_at(floori(gp.x), floori(gp.z)) if maxf(absf(gp.x), absf(gp.z)) < world.HALF else world.SEA_FLOOR
+	if gp.y >= wl or wl - ground < 1.5:
+		return false   # flach oder über Wasser: normal laufen
+	var float_y := wl - 1.35   # Kopf knapp über Wasser
+	var vy := 0.0
+	if Input.is_action_pressed("jump") and not Game.ui_open:
+		vy = 3.0 if global_position.y < float_y or is_on_wall() else 0.0   # am Ufer heraus klettern
+	elif Input.is_action_pressed("move_forward") and cam.rotation.x < -0.25 and not Game.ui_open:
+		vy = sin(cam.rotation.x) * 3.5   # abtauchen
+	else:
+		vy = clampf((float_y - global_position.y) * 2.0, -1.5, 2.0)   # Auftrieb: Kopf bleibt knapp über Wasser
+	velocity.y = move_toward(velocity.y, vy, 20.0 * delta)
+	tired_jump = false
+	return true
+
+
 func _hunger_thirst(delta: float, sprinting: bool) -> void:
 	var k := 1.8 if sprinting else 1.0
-	Game.hunger = maxf(0.0, Game.hunger - HUNGER_RATE * k * delta)
-	Game.thirst = maxf(0.0, Game.thirst - THIRST_RATE * k * delta)
+	# Wüste: Durst sinkt bis zu 80 % schneller, Schnee: Hunger bis zu 60 % (Kälte zehrt)
+	var sand: float = world.season_amount(global_position.x, global_position.z, world.BIOME_DESERT)   # samt Jahreszeit-Grenzen
+	var snow: float = world.season_amount(global_position.x, global_position.z, world.BIOME_SNOW)
+	snow *= 1.0 - Game.ring_bonus("cold")
+	Game.hunger = maxf(0.0, Game.hunger - HUNGER_RATE * k * (1.0 + snow * 0.6) * (1.0 - Game.ring_bonus("hunger")) * Game.cls("needs") * delta)
+	Game.thirst = maxf(0.0, Game.thirst - THIRST_RATE * k * (1.0 + sand * 0.8) * (1.0 - Game.ring_bonus("thirst")) * Game.cls("needs") * delta)
+	_body_temp(delta)
 	if Game.hunger <= 0.0 or Game.thirst <= 0.0:
 		starve_t += delta
 		if starve_t >= 3.0:
 			starve_t = 0.0
 			take_damage(2.0)
-			Game.notify("Du verdurstest!" if Game.thirst <= 0.0 else "Du verhungerst!")
+			Game.notify("You are dying of thirst!" if Game.thirst <= 0.0 else "You are starving!")
 	else:
 		starve_t = 0.0
 
 
+## Körpertemperatur: Luft (Jahreszeit, Schnee/Wüste, Nacht, Wetter) plus Wärme der Kleidung.
+## Ist es gefühlt unter COMFORT_TEMP, kühlt man aus; am Lagerfeuer und im Warmen wärmt man sich wieder auf.
+## Unter FREEZE_TEMP Körpertemperatur kostet es Leben.
+const COMFORT_TEMP := 8.0   # Frühlingsnacht (14-6) gerade noch ohne Auskühlen
+const FREEZE_TEMP := 35.0
+var _freeze_t := 0.0
+
+
+func air_temp() -> float:
+	var t: float = [14.0, 24.0, 9.0, -4.0][world.season_index()]
+	t -= 16.0 * world.season_amount(global_position.x, global_position.z, world.BIOME_SNOW)
+	t += 12.0 * world.season_amount(global_position.x, global_position.z, world.BIOME_DESERT)
+	if world.is_night:
+		t -= 6.0
+	t -= {"rain": 3.0, "storm": 6.0}.get(world.weather, 0.0)
+	if _near_campfire():
+		t += 25.0
+	return t
+
+
+func _body_temp(delta: float) -> void:
+	var felt := air_temp() + Game.player_warmth()
+	Game.felt_temp = felt
+	if felt < COMFORT_TEMP:
+		Game.body_temp -= (COMFORT_TEMP - felt) * 0.0015 * (1.0 - Game.ring_bonus("cold")) * delta
+	else:
+		Game.body_temp += (0.3 if _near_campfire() else 0.05) * delta
+	Game.body_temp = clampf(Game.body_temp, 30.0, 37.0)
+	if Game.body_temp < FREEZE_TEMP:
+		_freeze_t += delta
+		if _freeze_t >= 3.0:
+			_freeze_t = 0.0
+			take_damage(2.0)
+			Game.notify("You are freezing! Warm yourself at the campfire or wear fur.")
+	else:
+		_freeze_t = 0.0
+
+
 ## Punkt auf dem Wasser, auf den der Spieler schaut (bis max_d weit), sonst INF.
+## Eimer benutzen (linke Maustaste): am Wasser schöpfen, in Wasserfass, Pecheimer oder Pechnase ausgießen.
+func _use_bucket(item: String) -> bool:
+	var looked: Node = ray.get_collider() if _hit_distance() <= 3.0 else null
+	var s: Node = looked if looked and looked.is_in_group("structures") else null
+	if s:
+		if s.id == "water_barrel" and item == "water_bucket":
+			if s.get_meta("water", 0) >= s.BARREL_MAX:
+				Game.notify("The barrel is full.")
+				return true
+			s.set_barrel(s.get_meta("water", 0) + 4)
+			Net.send("meta", [s.cells[0], "water", s.get_meta("water")])
+			_bucket_done("water_bucket", "Water poured into the barrel (%d/%d)" % [s.get_meta("water"), s.BARREL_MAX], "splash")
+			return true
+		if s.id == "water_barrel" and item == "bucket":
+			if s.get_meta("water", 0) < 4:
+				Game.notify("Not enough water in the barrel.")
+				return true
+			s.set_barrel(s.get_meta("water", 0) - 4)
+			Net.send("meta", [s.cells[0], "water", s.get_meta("water")])
+			_bucket_fill("water_bucket", "splash")
+			return true
+		if s.id == "pitch_bucket" and item == "pitch_bucket_full" and s.inv:
+			if s.inv.room("pitch") < Game.PITCH_PER_BUCKET:
+				Game.notify("The pitch bucket is full.")
+				return true
+			s.inv.add("pitch", Game.PITCH_PER_BUCKET)
+			_bucket_done("pitch_bucket_full", "%d pitch filled in" % Game.PITCH_PER_BUCKET, "pitch_pour")
+			return true
+		if s.id == "pitch_nose" and item == "pitch_bucket_full":
+			s.interact(self)   # Pechnase nimmt Pech aus dem Eimer
+			return true
+	if item == "water_bucket" and looked and looked.is_in_group("crops"):
+		var at: Vector3 = looked.global_position
+		if world.water_crops(at) == 0:
+			Game.notify("The plants are ripe – watering does nothing now.")
+			return true
+		Net.send("water", [at])
+		preload("res://scripts/fx.gd").burst(world, at + Vector3.UP * 0.5, Color(0.6, 0.8, 1.0), 14, 2.0, 0.05)
+		_bucket_done("water_bucket", "Fields watered – they grow faster for a while", "splash")
+		return true
+	if item == "bucket" and (global_position.y + 0.4 < world.water_level(global_position.x, global_position.z) or _water_point(3.5) != Vector3.INF):
+		_bucket_fill("water_bucket", "splash")
+		return true
+	return false
+
+
+func _bucket_done(full: String, text: String, snd: String) -> void:
+	attack_cd = 0.5
+	Game.swap_item(full, "bucket")
+	Game.notify(text)
+	Sfx.play(snd, global_position, -6.0)
+
+
+func _bucket_fill(to: String, snd: String) -> void:
+	attack_cd = 0.5
+	Game.swap_item("bucket", to)
+	Game.notify("Bucket filled")
+	Sfx.play(snd, global_position, -6.0)
+
+
 func _water_point(max_d := 12.0) -> Vector3:
 	if world == null:
 		return Vector3.INF
@@ -1238,11 +1933,13 @@ func _cast_rod() -> void:
 	attack_cd = 0.5
 	if not fishing.is_empty():
 		_stop_fishing()
-		Game.notify("Angel eingeholt.")
 		return
 	var p := _water_point(12.0)
 	if p == Vector3.INF:
-		Game.notify("Nur auf Wasser")
+		Game.notify("Only on water")
+		return
+	if world.season_amount(p.x, p.z, world.BIOME_SNOW) > 0.5:
+		Game.notify("The water is frozen – nothing bites in winter")
 		return
 	var bob := Node3D.new()
 	bob.add_child(_box(Vector3(0.12, 0.08, 0.12), Color(0.9, 0.15, 0.1), Vector3(0, 0.02, 0)))
@@ -1250,11 +1947,11 @@ func _cast_rod() -> void:
 	world.add_child(bob)
 	bob.global_position = p
 	Sfx.play("plop", p, -4.0)
-	var wait := randf_range(5.0, 11.0) * (1.0 - 0.65 * Game.skill_frac("fishing"))
+	var wait := randf_range(5.0, 11.0) / (1.0 + Game.ts("fish_speed")) / (1.35 if Game.selected_item() == "fine_rod" else 1.0)
 	fishing = {"node": bob, "t": wait, "from": global_position, "y": p.y}
 	var tw := create_tween()
-	tw.tween_property(tools["fishing_rod"], "rotation:x", -0.9, 0.12)
-	tw.tween_property(tools["fishing_rod"], "rotation:x", 0.2, 0.3)
+	tw.tween_property(tools[Game.selected_item()], "rotation:x", -0.9, 0.12)
+	tw.tween_property(tools[Game.selected_item()], "rotation:x", 0.2, 0.3)
 
 
 func _stop_fishing() -> void:
@@ -1267,7 +1964,7 @@ func _update_fishing(delta: float) -> void:
 	if fishing.is_empty():
 		return
 	var bob: Node3D = fishing.node
-	if not is_instance_valid(bob) or Game.selected_item() != "fishing_rod" or global_position.distance_to(fishing.from) > 3.0:
+	if not is_instance_valid(bob) or Game.selected_item() not in ["fishing_rod", "fine_rod"] or global_position.distance_to(fishing.from) > 3.0:
 		_stop_fishing()
 		return
 	fishing.t -= delta
@@ -1277,12 +1974,27 @@ func _update_fishing(delta: float) -> void:
 		_stop_fishing()
 		preload("res://scripts/fx.gd").burst(world, p, Color(0.7, 0.85, 1.0), 12, 2.0, 0.06)
 		Game.add_xp("fishing", 3.0)
-		if randf() < 0.7 + 0.3 * Game.skill_frac("fishing"):
-			world.drop_items(global_position + Vector3.UP * 1.2, {"fish": 1})
+		Game.use_tool(Game.selected_item())   # Angel nutzt sich ab
+		if randf() < 0.75:
+			world.drop_items(global_position + Vector3.UP * 1.2, {"fish": 2 if randf() < Game.ts("fish_better") else 1})
+			if randf() < Game.ts("fish_treasure"):   # Talentbaum: manchmal hängt ein Schatz am Haken
+				var rings: Array = Game.RINGS.keys()
+				var loot: Dictionary = {rings.pick_random(): 1} if randf() < 0.35 else {}
+				world.drop_items(global_position + Vector3.UP * 1.2, loot)
+				if loot.is_empty():
+					Game.add_money(randi_range(15, 40))
+				Game.notify("A treasure was on the hook!")
 			Sfx.play("splash", bob.global_position, -2.0)
-			Game.notify("Ein Fisch hat angebissen!")
+			Game.notify("A fish is biting!")
 		else:
-			Game.notify("Der Fisch ist entwischt …")
+			Game.notify("The fish got away …")
+
+
+## Eisige Berührung eines Schattengeists: raubt Ausdauer, die sich erst später erholt.
+func chill() -> void:
+	_use_stamina(60.0)
+	regen_wait = 4.0
+	Game.notify("Icy cold – your stamina is fading!")
 
 
 func _use_stamina(amount: float) -> void:
@@ -1295,9 +2007,62 @@ func _use_stamina(amount: float) -> void:
 
 
 ## Hungrig oder durstig: Ausdauer kommt langsamer wieder (unter 40 % immer weniger, leer nur noch 30 %).
+## Nah am Lagerfeuer (bis 8 m)?
+## Leben je Minute (Lagerfeuer 5, sonst 1; Medizin, Ring und Lebenskraft obendrauf). Anzeige im HUD nutzt denselben Wert.
+func heal_per_min() -> float:
+	var fire_k := 5.0 if _near_campfire() else 1.0
+	return fire_k * (1.3 if Game.has_research("medicine") else 1.0) * (1.0 + Game.ring_bonus("regen")) * (1.0 + Game.ts("hp_regen")) 
+
+
+func _near_campfire() -> bool:
+	var f = world.get_node_or_null("Camp/Campfire") if world else null
+	return f != null and global_position.distance_to(f.global_position) < 8.0
+
+
+## Wer ins Lagerfeuer tritt, verbrennt sich (alle halbe Sekunde ein paar Leben).
+var _fire_t := 0.0
+
+
+func _fire_tick(delta: float) -> void:
+	var f = world.get_node_or_null("Camp/Campfire") if world else null
+	if f == null:
+		return
+	var d := Vector2(global_position.x - f.global_position.x, global_position.z - f.global_position.z).length()
+	var dy: float = global_position.y - f.global_position.y
+	if d > 0.75 or dy > 1.0 or dy < -0.5:
+		_fire_t = 0.0
+		return
+	_fire_t -= delta
+	if _fire_t <= 0.0:
+		_fire_t = 0.5
+		take_damage(4.0)
+		Game.notify("Ouch – the fire burns!")
+
+
 func need_regen_mult() -> float:
 	var low := minf(Game.hunger, Game.thirst)
 	return 1.0 if low >= 40.0 else lerpf(0.3, 1.0, low / 40.0)
+
+
+## Maximale Ausdauer (Talentbaum: bis zu einigen Prozent mehr).
+func stamina_max() -> float:
+	return STAMINA_MAX * (1.0 + Game.ts("stam_max"))
+
+
+## Sprint-Stoß (Talentbaum, Taste V): kurzer Satz in Laufrichtung (ohne Eingabe nach vorn).
+func _dash_tick(dir: Vector2, delta: float) -> void:
+	dash_cd = maxf(0.0, dash_cd - delta)
+	if Game.ts("dash") <= 0.0 or dash_cd > 0.0 or Game.ui_open or not Input.is_action_just_pressed("dash"):
+		return
+	if stamina < DASH_COST:
+		Game.notify("Too exhausted for a dash")
+		return
+	var dd: Vector3 = transform.basis * Vector3(dir.x, 0, dir.y) if dir != Vector2.ZERO else -transform.basis.z
+	dd.y = 0.0
+	knock = dd.normalized() * 14.0
+	dash_cd = 2.5 / (1.0 + Game.ts("dash_cd"))
+	_use_stamina(DASH_COST)
+	Sfx.play("swing", global_position + Vector3.UP, -4.0, 0.1, 0.1)
 
 
 func _regen_stamina(delta: float) -> void:
@@ -1305,14 +2070,38 @@ func _regen_stamina(delta: float) -> void:
 		return   # erschöpfter Sprung: erst nach der Landung erholen
 	if regen_wait > 0:
 		regen_wait -= delta
-	elif stamina < STAMINA_MAX:
-		stamina = minf(STAMINA_MAX, stamina + STAMINA_REGEN * need_regen_mult() * delta)
+	elif stamina < stamina_max():
+		# Talentbaum: Ausdauer-Erholung
+		stamina = minf(stamina_max(), stamina + STAMINA_REGEN * need_regen_mult() * (1.0 + Game.ts("stam_regen")) * delta)
 		Game.player_stamina = stamina
 	if exhausted and stamina >= 25.0:
 		exhausted = false
 
 
+## Blocken: Schwert in der Hand und rechte Maustaste gehalten (nicht beim Bauen). Schwert quer vor den Körper,
+## langsamer gehen, kein Angriff; Ausdauer füllt sich doppelt so schnell.
+## Blockhaltung: Schwert schräg vor dem Körper (Klinge von rechts unten nach links oben), sonst die Grundhaltung aus _tool_root.
+func _block_pose(t: Node3D, on: bool) -> void:
+	var tw := create_tween()
+	tw.tween_property(t, "position", Vector3(0.3, -0.3, -0.6) if on else Vector3(0.42, -0.38, -0.6), 0.12)
+	tw.parallel().tween_property(t, "rotation", Vector3(0.15, 0.1, 0.62) if on else Vector3(0.2, 0.3, 0.15), 0.12)
+
+
+func _block_tick(delta: float) -> void:
+	var item := Game.selected_item()
+	var want: bool = item.ends_with("sword") and tools.has(item) and tools[item].visible and ghost_id == "" and manning == null \
+		and not Game.ui_open and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+	if want != blocking:
+		blocking = want
+		if tools.has(item):
+			_block_pose(tools[item], blocking)
+	if blocking:
+		regen_wait = 0.0
+		_regen_stamina(delta)   # zusätzlich zur normalen Erholung
+
+
 func _process(delta: float) -> void:
+	_bucket_swing(delta)
 	# Kamerawackeln bei Treffern
 	if shake > 0:
 		shake = maxf(0.0, shake - delta)

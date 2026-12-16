@@ -4,9 +4,9 @@ extends CharacterBody3D
 
 const KINDS := {
 	"deer": {"hp": 30.0, "walk": 1.4, "run": 6.5, "shy": 9.0, "name": "Reh", "loot": {"meat": 3, "hide": 1}},
-	"rabbit": {"hp": 8.0, "walk": 1.2, "run": 7.0, "shy": 5.0, "name": "Hase", "loot": {"meat": 1}},
-	"sheep": {"hp": 24.0, "walk": 1.0, "run": 4.6, "shy": 6.0, "name": "Schaf", "loot": {"meat": 2, "hide": 1}},
-	"chicken": {"hp": 5.0, "walk": 0.8, "run": 4.2, "shy": 4.0, "name": "Huhn", "loot": {"meat": 1}},
+	"rabbit": {"hp": 8.0, "walk": 1.2, "run": 7.0, "shy": 5.0, "name": "Hare", "loot": {"meat": 1}},
+	"sheep": {"hp": 24.0, "walk": 1.0, "run": 4.6, "shy": 6.0, "name": "Sheep", "loot": {"meat": 2, "hide": 1}},
+	"chicken": {"hp": 5.0, "walk": 0.8, "run": 4.2, "shy": 4.0, "name": "Chicken", "loot": {"meat": 1, "feather": 3}},
 }
 const GRAZERS := ["deer", "sheep", "chicken"]   # stehen beim Warten oft grasend/pickend da
 
@@ -18,6 +18,8 @@ var wait := 0.0
 var flee_t := 0.0
 var wall_t := 0.0   # wie lange es schon gegen ein Hindernis läuft
 var flee_from := Vector3.ZERO
+var calm_t := 0.0             # nach der Flucht: so lange nur weiter weg wandern (nicht gleich zurück zum Spieler)
+var calm_dir := Vector3.ZERO  # Fluchtrichtung
 var body: Node3D
 var anim: AnimationPlayer
 var grazing := false
@@ -41,9 +43,10 @@ func setup(k: String) -> void:
 
 
 func _ready() -> void:
+	floor_max_angle = deg_to_rad(56.0)   # glattes Gelände: Rampen bis ~55° begehbar
 	add_to_group("animals")
 	collision_layer = 4      # Pfeile und Schläge treffen es
-	collision_mask = 1
+	collision_mask = 1 | 64   # 64 = Tierzäune
 	var cs := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	body = load(MODELS[kind]).instantiate()   # Modell schaut nach +Z, wie die Gegner
@@ -68,7 +71,7 @@ func _physics_process(delta: float) -> void:
 	_far_t -= delta
 	if _far_t <= 0.0:
 		_far_t = 0.7
-		var sleep := _far_from_players(75.0)
+		var sleep := _far_from_players(55.0)   # Leistung: weiter weg ruhen (vorher 75 m)
 		if sleep != _asleep and anim:
 			if sleep:
 				anim.pause()
@@ -90,7 +93,13 @@ func _physics_process(delta: float) -> void:
 	if flee_t > 0.0:
 		dir = global_position - flee_from
 		spd = k.run
+		calm_dir = Vector3(dir.x, 0, dir.z).normalized()
+		if flee_t <= delta * 1.5:   # Flucht endet: noch ein Stück weiter weg trotten, dann in Ruhe grasen
+			calm_t = 25.0
+			goal = global_position + calm_dir * randf_range(5.0, 9.0)
+			wait = 0.0
 	else:
+		calm_t -= delta
 		wait -= delta
 		if wait <= 0.0 and Vector2(goal.x - global_position.x, goal.z - global_position.z).length() < 0.5:
 			wait = randf_range(2.0, 6.0)
@@ -98,6 +107,8 @@ func _physics_process(delta: float) -> void:
 			if kind in ["sheep", "chicken"] and randf() < 0.35:
 				Sfx.play("baa" if kind == "sheep" else "cluck", global_position + Vector3.UP * 0.5, -6.0, 0.12, 0.0)
 			var a := randf() * TAU
+			if calm_t > 0.0 and calm_dir != Vector3.ZERO:   # nach der Flucht: nur Ziele vom Spieler weg
+				a = atan2(calm_dir.z, calm_dir.x) + randf_range(-1.1, 1.1)
 			goal = global_position + Vector3(cos(a), 0, sin(a)) * randf_range(3.0, 8.0)
 		if wait <= 0.0:
 			dir = goal - global_position
@@ -107,7 +118,7 @@ func _physics_process(delta: float) -> void:
 		velocity.x = dir.x * spd
 		velocity.z = dir.z * spd
 		rotation.y = lerp_angle(rotation.y, atan2(dir.x, dir.z), 8 * delta)
-		if is_on_floor() and is_on_wall():
+		if is_on_floor() and is_on_wall() and not _wet(dir):   # nie über einen Zaun springen
 			velocity.y = 8.2 if kind == "rabbit" else 7.5   # über Stufen springen (Hase: einen ganzen Block)
 		# hängt es an einem Baum oder einer Mauer fest: andere Richtung nehmen
 		wall_t = wall_t + delta if is_on_wall() else 0.0
@@ -136,6 +147,8 @@ func _physics_process(delta: float) -> void:
 		if flee_t <= 0.0:
 			goal = global_position + best * 3.0
 	move_and_slide()
+	if is_on_floor() and get_parent().has_method("track"):
+		get_parent().track(self, 0.55, 0.45)   # Hufspuren im Schnee
 	_animate()
 	if global_position.y < -30:
 		queue_free()
@@ -147,6 +160,10 @@ func _wet(dir: Vector3) -> bool:
 	if not world.has_method("water_level"):
 		return false
 	var p := global_position + dir * 1.2
+	if world.has_method("fence_at"):   # Zaun voraus: genauso ausweichen wie am Wasser (nicht drüberspringen)
+		var q := global_position + dir * 0.7
+		if world.fence_at(floori(q.x), floori(q.z)) or world.fence_at(floori(p.x), floori(p.z)):
+			return true
 	return world.water_level(p.x, p.z) > -INF
 
 
@@ -166,26 +183,50 @@ func _animate() -> void:
 		AnimUtil.loop(anim, "graze" if grazing else "idle")
 
 
-func take_damage(amount: float, _from := Vector3.INF) -> void:
+var loot_left := {}   # erlegt vom Jäger: Beute bleibt am Tier liegen, bis er sie einsammelt (collect)
+
+
+func take_damage(amount: float, _from := Vector3.INF, hold := false) -> void:   # hold: Jäger holt die Beute selbst ab
 	if hp <= 0:
 		return
 	hp -= amount
 	flee_t = 4.0
 	var player := get_tree().get_first_node_in_group("player") as Node3D
-	if player:
+	if _from != Vector3.INF:
+		flee_from = _from   # flieht vor dem Schützen
+	elif player:
 		flee_from = player.global_position
 	preload("res://scripts/fx.gd").burst(get_parent(), global_position + Vector3.UP * 0.6, Color(0.55, 0.05, 0.05), 10, 2.5, 0.05)
 	if hp > 0:
 		return
 	var loot: Dictionary = KINDS[kind].loot
-	Net.world().drop_items(global_position + Vector3.UP * 0.5, loot)
-	Game.notify("%s erlegt" % KINDS[kind].name)
 	set_physics_process(false)
 	collision_layer = 0
 	remove_from_group("animals")
 	AnimUtil.once(anim, "death")
+	if hold:
+		loot_left = loot.duplicate()
+		var tw := create_tween()   # holt ihn keiner ab: Beute fällt nach 2 Minuten doch auf den Boden
+		tw.tween_interval(120.0)
+		tw.tween_callback(func():
+			if not loot_left.is_empty():
+				Net.world().drop_items(global_position + Vector3.UP * 0.5, collect()))
+		return
+	Net.world().drop_items(global_position + Vector3.UP * 0.5, loot)
+	_fade()
+
+
+## Beute abholen (Jäger): gibt sie zurück, das Tier verschwindet.
+func collect() -> Dictionary:
+	var l := loot_left
+	loot_left = {}
+	_fade(0.2)
+	return l
+
+
+func _fade(wait := 3.0) -> void:
 	var tw := create_tween()
-	tw.tween_interval(3.0)
+	tw.tween_interval(wait)
 	tw.tween_property(self, "scale", Vector3.ONE * 0.01, 0.4)
 	tw.tween_callback(queue_free)
 

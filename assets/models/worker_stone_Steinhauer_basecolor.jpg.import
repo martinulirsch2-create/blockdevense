@@ -3,22 +3,23 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://wjql4qaa3p8s"
-path="res://.godot/imported/worker_stone_Steinhauer_basecolor.jpg-85b912717d0166e3be2e9894ba1c54b9.ctex"
+path.s3tc="res://.godot/imported/worker_stone_Steinhauer_basecolor.jpg-85b912717d0166e3be2e9894ba1c54b9.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
-"md5": "4362ae14a001f786297219700ea042e0"
+"md5": "315cdb68999e505d8d435882bd60bbe6"
 }
 
 [deps]
 
 source_file="res://assets/models/worker_stone_Steinhauer_basecolor.jpg"
-dest_files=["res://.godot/imported/worker_stone_Steinhauer_basecolor.jpg-85b912717d0166e3be2e9894ba1c54b9.ctex"]
+dest_files=["res://.godot/imported/worker_stone_Steinhauer_basecolor.jpg-85b912717d0166e3be2e9894ba1c54b9.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

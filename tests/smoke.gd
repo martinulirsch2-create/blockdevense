@@ -8,8 +8,8 @@ func _ready() -> void:
 	var main: Node3D = load("res://main.tscn").instantiate()
 	add_child(main)
 	await get_tree().process_frame
-	var boy = main.get_node("Camp/Junge")
-	var old = main.get_node("Camp/AlterMann")
+	var boy = main.get_node("Camp/Boy")
+	var old = main.get_node("Camp/OldMan")
 	var player = main.player
 	print("TEST load_ms=", Time.get_ticks_msec())
 	boy.hp = 1.0e6   # Bewohner sollen den langen Test überleben (am Ende wird das Spielende geprüft)
@@ -220,6 +220,7 @@ func _ready() -> void:
 	var w = get_tree().get_nodes_in_group("workers")[0]
 	print("TEST new_worker job='", w.job, "' idle_spot=", w.idle_spot)
 	main.hour = 7.5   # weder Schlafenszeit der Arbeiter (nachts) noch der Verteidiger (tags)
+	main.place_structure("storage", main.plot_cell("storage"), 0)   # ohne Lager suchen Arbeiter keine Arbeit
 	w.set_job("wood", true)
 	Game.add_item("axe", 1)
 	print("TEST worker_without_axe_missing=", w._missing(), " equip_axe=", w.equip("axe"))

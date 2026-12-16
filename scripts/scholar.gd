@@ -7,15 +7,17 @@ var down_t := 0.0
 
 func get_prompt() -> String:
 	if not is_alive():
-		return "Der Gelehrte erholt sich ..."
-	return "[E] Mit dem Gelehrten forschen"
+		return "The scholar is recovering ..."
+	return "[E] Talk to the scholar"
 
 
 func interact(p: Node) -> void:
 	if not is_alive():
 		return
-	if p.get("hud"):
-		p.hud.open_research(self)
+	var w := get_parent().get_parent()
+	Game.say("Scholar: Let us see what we can research.")
+	if p and p.get("hud"):
+		p.hud.open_research(null)
 
 
 func take_damage(amount: float) -> void:
@@ -26,9 +28,9 @@ func take_damage(amount: float) -> void:
 	var now := Time.get_ticks_msec()
 	if hp > 0 and now - last_alert > 5000:
 		last_alert = now
-		Game.alert("⚠ %s wird angegriffen!" % npc_name)
+		Game.alert("⚠ %s is under attack!" % npc_name)
 	if hp <= 0:
-		Game.say("%s ist verwundet und muss sich erholen." % npc_name)
+		Game.say("%s is wounded and must recover." % npc_name)
 		down_t = 90.0
 		collision_layer = 0
 		create_tween().tween_property(self, "rotation:x", -PI / 2, 0.6)

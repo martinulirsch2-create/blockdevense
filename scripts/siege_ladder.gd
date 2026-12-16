@@ -76,7 +76,7 @@ func foot() -> Vector3:
 
 
 func _update_label() -> void:
-	label.text = "Ork-Leiter ♥ %d" % maxi(0, ceili(hp))
+	label.text = "Orc ladder ♥ %d" % maxi(0, ceili(hp))
 
 
 ## Nur Äxte zerhacken die Leiter (Pfeile, Schwerter usw. richten nichts aus).
@@ -87,7 +87,7 @@ func take_damage(amount: float, _from = null) -> void:
 	if not (item.ends_with("axe") and not item.ends_with("pickaxe")):
 		if not _warned:
 			_warned = true
-			Game.notify("Die Ork-Leiter kannst du nur mit der Axt zerhacken!")
+			Game.notify("Axe only")
 		return
 	if Net.is_client():   # der Host zählt die Treffer, wir sehen nur Späne
 		Net.send("ladhit", [cell, amount])
@@ -112,7 +112,6 @@ func chop_hit(amount: float) -> void:
 func _break() -> void:
 	Sfx.play("break", global_position + Vector3.UP, 0.0)
 	preload("res://scripts/fx.gd").burst(get_parent(), global_position + Vector3.UP * 1.5, Color(0.55, 0.4, 0.22), 30, 4.0, 0.08)
-	Game.notify("Ork-Leiter zerhackt!")
 	collision_layer = 0
 	if world and world.has_method("ladder_gone"):
 		world.ladder_gone(self)

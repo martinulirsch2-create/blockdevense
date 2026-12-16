@@ -8,8 +8,8 @@ extends Node
 
 const DIR := "res://assets/sounds/"
 const BUSES := {"Music": -14.0, "SFX": 0.0, "Ambience": -8.0}
-const MOODS := {"day": "music_day", "night": "music_night", "battle": "music_battle", "boss": "music_boss"}
-const AMB := {"day": "amb_day", "night": "amb_night", "battle": "amb_day", "boss": "amb_day"}
+const MOODS := {"menu": "music_day", "day": "music_day", "night": "music_night", "battle": "music_battle", "boss": "music_boss"}
+const AMB := {"menu": "amb_day", "day": "amb_day", "night": "amb_night", "battle": "amb_day", "boss": "amb_day"}
 const CFG := "user://audio.cfg"
 
 var sounds := {}         # name -> Array[AudioStream]
@@ -75,7 +75,7 @@ func _load_all() -> void:
 		return
 	for f in d.get_files():
 		f = f.trim_suffix(".import").trim_suffix(".remap")
-		if not f.ends_with(".wav"):
+		if not f.ends_with(".wav") and not f.ends_with(".ogg"):   # Musik als OGG (klein), Geräusche als WAV
 			continue
 		var base := f.get_basename()
 		var key := base
@@ -94,7 +94,9 @@ func _load_all() -> void:
 
 
 func _make_loop(s: AudioStream) -> void:
-	if s is AudioStreamWAV:
+	if s is AudioStreamOggVorbis:
+		s.loop = true
+	elif s is AudioStreamWAV:
 		s.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		s.loop_begin = 0
 		s.loop_end = int(s.get_length() * s.mix_rate)
@@ -172,14 +174,15 @@ func loop(node: Node3D, name: String, vol_db := 0.0, size := 4.0) -> AudioStream
 func set_mood(m: String) -> void:
 	if m == mood or not MOODS.has(m):
 		return
+	var was_fight := mood in ["battle", "boss"]
 	mood = m
 	var track: String = MOODS[m]
 	var pitch := 1.0
 	if m == "boss" and get_stream(track) == null:   # keine eigene Bossmusik: Kampfmusik schneller und höher
 		track = "music_battle"
 		pitch = 1.2
-	_fade(music, track, 0.0, 4.0 if m != "battle" and m != "boss" else 1.5, pitch)
-	_fade(amb, AMB[m], 0.0, 4.0)
+	_fade(music, track, 0.0, 3.0 if m in ["battle", "boss"] else (6.0 if was_fight else 4.0), pitch)   # in den Kampf zügig, danach langsam zurück
+	_fade(amb, AMB[m], -14.0 if m == "menu" else 0.0, 4.0)   # Hauptmenü: Vögel leiser
 
 
 func _fade(pair: Array, name: String, target_db: float, t: float, pitch := 1.0) -> void:
@@ -189,6 +192,7 @@ func _fade(pair: Array, name: String, target_db: float, t: float, pitch := 1.0) 
 	var old: AudioStreamPlayer = pair[0]
 	var neu: AudioStreamPlayer = pair[1]
 	if old.stream == s and old.playing and is_equal_approx(old.pitch_scale, pitch):
+		create_tween().tween_property(old, "volume_db", target_db, t)   # gleicher Ton, andere Lautstärke (Menü -> Spiel)
 		return
 	pair.reverse()
 	neu.stream = s

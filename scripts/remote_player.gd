@@ -8,10 +8,14 @@ const WorkPose := preload("res://scripts/work_pose.gd")
 const TOOLS := {
 	"axe": ["axe", Vector3(0.06, 0.12, 0), 0.0, 0.62, Color(0.84, 0.66, 0.5)],
 	"iron_axe": ["axe", Vector3(0.06, 0.12, 0), 0.0, 0.62, Color.WHITE],
+	"hand_axe": ["axe", Vector3(0.06, 0.12, 0), 0.0, 0.62, Color(0.75, 0.73, 0.68)],
+	"wood_axe": ["axe", Vector3(0.06, 0.12, 0), 0.0, 0.62, Color(0.9, 0.7, 0.5)],
+	"wood_pickaxe": ["pickaxe", Vector3(-0.38, 0.07, 0), 0.76, 0.6, Color(0.9, 0.7, 0.5)],
 	"pickaxe": ["pickaxe", Vector3(-0.38, 0.07, 0), 0.76, 0.6, Color(0.8, 0.7, 0.6)],
 	"iron_pickaxe": ["pickaxe", Vector3(-0.38, 0.07, 0), 0.76, 0.6, Color.WHITE],
 	"sword": ["sword", Vector3(-0.44, 0.08, 0), PI / 4, 0.6, Color(0.84, 0.62, 0.35)],
 	"iron_sword": ["sword", Vector3(-0.44, 0.08, 0), PI / 4, 0.6, Color.WHITE],
+	"silver_sword": ["sword", Vector3(-0.44, 0.08, 0), PI / 4, 0.6, Color(1.15, 1.2, 1.3)],
 }
 
 var peer_id := 0
@@ -19,6 +23,8 @@ var model: Node3D
 var anim: AnimationPlayer
 var pose: WorkPose
 var label: Label3D
+var badge: Sprite3D   # Klassenabzeichen über dem Namen
+var player_class := ""
 var hand: Node3D       # rechte Hand: Werkzeug
 var bow_hand: Node3D   # linke Hand: Bogen
 var target_pos := Vector3.ZERO
@@ -71,6 +77,7 @@ func setup(id: int) -> void:
 		mi.position = part[1]
 		if part[1].x > 0.0:
 			mi.rotation.z = -0.4   # Feder
+		mi.visible = false   # Spieler tragen keine Mütze mehr (Teile bleiben, nur ausgeblendet)
 		head.add_child(mi)
 	label = Label3D.new()
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -81,6 +88,14 @@ func setup(id: int) -> void:
 	label.no_depth_test = true   # Mitspieler auch hinter Bäumen finden
 	label.position.y = 2.35
 	add_child(label)
+	badge = Sprite3D.new()
+	badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	badge.pixel_size = 0.0028
+	badge.no_depth_test = true
+	badge.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	badge.position.y = 2.72
+	badge.visible = false
+	add_child(badge)
 	_update_label()
 	revive_spot = StaticBody3D.new()
 	revive_spot.set_script(preload("res://scripts/revive_spot.gd"))
@@ -112,11 +127,28 @@ func _rest_basis(sk: Skeleton3D, root: Node, bone: String) -> Basis:
 
 
 func _update_label() -> void:
-	var n: String = Net.names.get(peer_id, "Mitspieler")
+	var n: String = Net.names.get(peer_id, "Teammate")
 	if hp <= 0:
-		label.text = "%s\nniedergeschlagen – [E] aufhelfen" % n
+		label.text = "%s\nknocked down – [E] help up" % n
+		if badge:
+			badge.position.y = 2.82
 		return
+	if Game.CLASSES.has(player_class):
+		n = "%s · %s" % [n, Game.CLASSES[player_class].name]
 	label.text = n if hp >= 99.5 else "%s\n♥ %d" % [n, maxi(0, ceili(hp))]
+	if badge:
+		badge.position.y = 2.72 + (0.1 if "\n" in label.text else 0.0)   # zweizeilig: Abzeichen etwas höher
+
+
+## Klasse des Mitspielers: Abzeichen über dem Namen.
+func set_class(c: String) -> void:
+	if c == player_class:
+		return
+	player_class = c
+	badge.visible = Game.CLASS_BADGES.has(c)
+	if badge.visible:
+		badge.texture = Game.CLASS_BADGES[c]
+	_update_label()
 
 
 ## Neuer Zustand vom Mitspieler.
@@ -146,7 +178,7 @@ func apply(pos: Vector3, rot: float, held: String, swings: int, life: float) -> 
 		if hitbox:
 			hitbox.collision_layer = 0 if down else 1
 		if down:
-			Game.notify("%s ist niedergeschlagen – hilf ihm auf (E)!" % Net.names.get(peer_id, "Mitspieler"))
+			Game.notify("%s is knocked down – help them up (E)!" % Net.names.get(peer_id, "Teammate"))
 	_update_label()
 
 
@@ -179,6 +211,10 @@ func _process(delta: float) -> void:
 	rotation.y = lerp_angle(rotation.y, target_rot, minf(1.0, delta * 12.0))
 	var flat := Vector2(global_position.x - before.x, global_position.z - before.z).length() / maxf(delta, 0.001)
 	speed = lerpf(speed, flat, minf(1.0, delta * 8.0))
+	if not down and speed > 0.5:
+		var w := Net._world()
+		if w:
+			w.track(self, 1.0, 0.7)   # Fußspuren im Schnee
 	if not down:
 		if speed > 5.5:   # sprintet
 			AnimUtil.loop(anim, "run", clampf(speed / 7.0, 0.8, 1.6))

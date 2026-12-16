@@ -32,7 +32,7 @@ func get_prompt() -> String:
 	if is_open():
 		_show_lid()
 		return ""
-	return "[E] Truhe öffnen"
+	return "[E] Open chest"
 
 
 func interact(_player: Node) -> void:
@@ -48,7 +48,13 @@ func interact(_player: Node) -> void:
 		if Game.unlock_blueprint(bp.strip_edges()):
 			found.append(Game.blueprint_title(bp.strip_edges()))
 	if not found.is_empty():
-		Game.announce("Neue Blaupause: %s" % ", ".join(found))
+		Game.announce("New blueprint: %s" % ", ".join(found))
 	else:
-		Game.announce("Truhe geplündert!")
+		Game.announce("Chest looted!")
+	if has_meta("ambush"):   # Pyramide: Hinterhalt (im Mehrspieler erzeugt ihn der Host)
+		var a: Array = get_meta("ambush")
+		if Net.is_client():
+			Net.ambush.rpc_id(1, a[0], a[1], global_position)
+		else:
+			Net.world().chest_ambush(a[0], a[1], global_position, true)
 	_show_lid()

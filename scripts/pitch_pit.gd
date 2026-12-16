@@ -46,8 +46,19 @@ var poison_t := 0.0
 var warned := false
 
 
+## Ecke der Pechfläche nie über dem Gelände: wo das Ufer tiefer liegt, legt sich das Pech als
+## dünner Film darauf, statt in der Luft zu hängen.
+func _on_ground(v: Vector3, o: Vector3) -> Vector3:
+	var w = get_parent()
+	if w and w.has_method("ground_y"):
+		v.y = minf(v.y, float(w.ground_y(v.x + o.x, v.z + o.z)) + 0.03 - o.y)
+	return v
+
+
 ## cells: Felder des Tümpels (Vector2i), y: Höhe der Oberfläche (Weltkoordinate).
-func build(cells: Array, y: float) -> void:
+## rim: Randzellen, in denen das glatte Gelände die Pechoberfläche schneidet. Dort liegt die Fläche
+## mit drin (das Gelände deckt den Rest ab), so ist der Rand rund statt zellenweise eckig.
+func build(cells: Array, y: float, rim: Array = []) -> void:
 	add_to_group("pitch_pits")
 	surface_y = y
 	collision_layer = 2   # nur der Blick trifft es (für E), man watet hindurch
@@ -63,11 +74,18 @@ func build(cells: Array, y: float) -> void:
 		var yy := y - o.y
 		st.set_normal(Vector3.UP)
 		for v in [Vector3(x, yy, z), Vector3(x + 1, yy, z), Vector3(x + 1, yy, z + 1), Vector3(x, yy, z), Vector3(x + 1, yy, z + 1), Vector3(x, yy, z + 1)]:
-			st.add_vertex(v)
+			st.add_vertex(_on_ground(v, o))
 		lo = lo.min(Vector2(x, z))
 		hi = hi.max(Vector2(x + 1, z + 1))
 		if randf() < 0.5:
 			spots.append(Vector3(x + randf_range(0.2, 0.8), yy, z + randf_range(0.2, 0.8)))
+	for c in rim:
+		var x: float = c.x - o.x
+		var z: float = c.y - o.z
+		var yy := y - o.y
+		st.set_normal(Vector3.UP)
+		for v in [Vector3(x, yy, z), Vector3(x + 1, yy, z), Vector3(x + 1, yy, z + 1), Vector3(x, yy, z), Vector3(x + 1, yy, z + 1), Vector3(x, yy, z + 1)]:
+			st.add_vertex(_on_ground(v, o))
 	var mat := ShaderMaterial.new()
 	var sh := Shader.new()
 	sh.code = TAR_SHADER
@@ -123,10 +141,10 @@ func _process(delta: float) -> void:
 
 func get_prompt() -> String:
 	if charges <= 0:
-		return "Pechquelle – leer, quillt langsam nach"
-	if Game.count("bucket") <= 0:
-		return "Pechquelle – zum Schöpfen brauchst du einen Eimer"
-	return "[E] Pech mit dem Eimer schöpfen  (Pechquelle: %d/%d)" % [charges, MAX]
+		return "Pitch spring – empty, slowly refilling"
+	if Game.count("bucket") + Game.count("pitch_bucket_full") <= 0:
+		return "Pitch spring – you need a bucket to scoop"
+	return "[E] Scoop pitch with the bucket  (pitch spring: %d/%d)" % [charges, MAX]
 
 
 ## Giftige Dämpfe: wer im Pech steht, wird langsam und verliert Leben.
@@ -144,7 +162,7 @@ func _poison() -> void:
 				n.take_damage(4.0)
 				if not warned:
 					warned = true
-					Game.notify("Giftige Pechdämpfe! Raus aus dem Pech!")
+					Game.notify("Toxic pitch fumes! Get out of the pitch!")
 			elif g == "enemies":
 				if n.hp > 0:
 					n.slowed = 1.2
@@ -157,15 +175,17 @@ func _poison() -> void:
 
 
 func interact(p: Node) -> void:
-	if p.is_in_group("player") and Game.count("bucket") <= 0:
-		Game.notify("Eimer fehlt")
+	if p.is_in_group("player") and Game.count("bucket") + Game.count("pitch_bucket_full") <= 0:
+		Game.notify("Bucket missing")
 		return
 	if charges <= 0:
-		Game.notify("Die Pechquelle ist leer – komm später wieder.")
+		Game.notify("The pitch spring is empty – come back later.")
 		return
 	charges -= 1
 	var n := 2 if randf() < 0.5 else 1
-	if p.is_in_group("player"):
+	if p.is_in_group("player") and Game.inventory.get("bucket", 0) > 0:   # leerer Eimer: wird zum Pecheimer
+		Game.swap_item("bucket", "pitch_bucket_full")
+	elif p.is_in_group("player"):   # alle Eimer schon voll: das Pech fällt daneben
 		Net.world().drop_items(global_position + Vector3.UP * 0.6, {"pitch": n})
 	else:
 		Game.add_item("pitch", n)

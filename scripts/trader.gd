@@ -4,9 +4,10 @@ extends StaticBody3D
 
 const AnimUtil := preload("res://scripts/anim_util.gd")
 ## Grundpreis in Gold pro Stück
-const BASE := {"wood": 0.6, "stone": 0.6, "dirt": 0.3, "stick": 0.3, "pebble": 0.3, "iron": 6.0, "copper_ore": 3.0,
+const BASE := {"wood": 0.6, "stone": 0.6, "dirt": 0.3, "stick": 0.3, "pebble": 0.3, "iron": 6.0, "iron_ore": 2.5, "copper_ore": 3.0,
 	"copper_bar": 8.0, "wheat": 1.0, "potato": 1.0, "carrot": 1.0, "fish": 1.5, "meat": 1.5, "hide": 3.0,
-	"pitch": 5.0, "sapling": 0.5, "arrow": 0.5, "stone_ball": 0.8}
+	"pitch": 5.0, "sapling": 0.5, "arrow": 0.5, "stone_ball": 0.8, "nail": 1.8,
+	"silver_ore": 7.0, "silver_bar": 20.0}
 const DROP := 0.99      # jedes verkaufte Stück senkt den Preis dieser Ware um 1 %
 const FLOOR := 0.15     # tiefer als 15 % des Grundpreises geht es nicht
 
@@ -23,7 +24,7 @@ func _ready() -> void:
 	add_child(figure)
 	AnimUtil.setup(figure)
 	var label := Label3D.new()
-	label.text = "Rohstoffhändler"
+	label.text = "Resource Trader"
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.font_size = 48
 	label.pixel_size = 0.004
@@ -63,7 +64,7 @@ func sell(id: String, n: int) -> int:
 
 
 func get_prompt() -> String:
-	return "[E] Rohstoffe verkaufen"
+	return "[E] Sell resources"
 
 
 func interact(p: Node) -> void:

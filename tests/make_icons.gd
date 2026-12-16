@@ -5,14 +5,33 @@ extends Node
 const SIZE := 128
 ## id -> [Modell, Material (wie in der Hand, scripts/tool_look.gd), Drehung]
 const ICONS := {
+	"hand_axe": ["hand_axe_stone", "", PI / 2],
+	"wood_axe": ["axe", "wood"],
+	"wood_pickaxe": ["pickaxe", "wood", -PI / 4],
 	"axe": ["axe", "stone"],
 	"iron_axe": ["axe", "iron"],
 	"pickaxe": ["pickaxe", "stone", -PI / 4],
 	"iron_pickaxe": ["pickaxe", "iron", -PI / 4],
 	"sword": ["sword", "wood", PI],
 	"iron_sword": ["sword", "iron", PI],
+	"silver_sword": ["sword", "silver", PI],
 	"bow": ["bow", ""],
+	"ak47": ["ak47", ""],
 }
+## Bauwerke mit eigenem Modell (assets/models/<Modell>.glb): schräg von oben, wie im Baumenü.
+const BUILDINGS := {
+	"hut": "hut", "workbench": "workbench", "oven": "oven", "watchtower": "watchtower",
+	"catapult": "catapult", "cannon": "cannon", "ballista": "crossbow",
+	"ladder": "ladder", "palisade": "palisade", "well": "well_model", "storage": "storage1", "stone_wall": "stone_wall",
+	"rampart": "Steinmauer_mit_Zinnen",
+	# Gegenstände aus deinen Modellen
+	"fish": "Fisch", "stick": "Stock", "pebble": "Kieselstein", "arrow": "Pfeil_ohne_Federn", "feather_arrow": "Pfeil",
+	"food_storage": "food_storage1", "ammo_box": "ammo_box", "stone_ball": "cannonball", "stone": "stone_rock", "mushroom": "glow_shroom",
+}
+## Aus dem Spielbau (world.gd make_visual), damit Turm/Mauerstück/Blocktextur mit drauf sind.
+const VISUALS := {"magic_table": ["magic_table"], "altar": ["altar"], "forge": ["forge"], "anvil": ["anvil"], "research_table": ["research_table"], "crossbow_tower": ["crossbow_tower"], "archer_tower": ["archer_tower"], "wall_crossbow": ["stone_wall", "wall_crossbow"],
+	"wood_block": ["wood_block"], "dirt_block": ["dirt_block"], "stone_block": ["stone_block"], "gate": ["gate"], "torch": ["torch"],
+	"ammo_depot": ["ammo_depot"], "sawmill": ["sawmill"], "stonemason": ["stonemason"], "arrow_workshop": ["arrow_workshop"], "charcoal_kiln": ["charcoal_kiln"], "foundry": ["foundry"]}
 const ToolLook := preload("res://scripts/tool_look.gd")
 
 
@@ -39,7 +58,10 @@ func _ready() -> void:
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	cam.position = Vector3(0, 0, 10)
 	vp.add_child(cam)
+	var only := OS.get_environment("ONLY")   # z. B. ONLY=ammo_depot: nur diese Symbole neu
 	for id in ICONS:
+		if only != "" and id not in only.split(","):
+			continue
 		var m: Node3D = load("res://assets/models/items/%s.glb" % ICONS[id][0]).instantiate()
 		var holder := Node3D.new()
 		holder.add_child(m)
@@ -53,7 +75,79 @@ func _ready() -> void:
 		img.save_png("res://assets/icons/%s.png" % id)
 		print("ICON ", id)
 		holder.free()
+	for id in BUILDINGS:
+		if only != "" and id not in only.split(","):
+			continue
+		var m: Node3D = load("res://assets/models/%s.glb" % BUILDINGS[id]).instantiate()
+		var holder := Node3D.new()
+		holder.add_child(m)
+		vp.add_child(holder)
+		_frame_iso(holder, m, cam)
+		for i in 4:
+			await RenderingServer.frame_post_draw
+		vp.get_texture().get_image().save_png("res://assets/icons/%s.png" % id)
+		print("ICON ", id)
+		holder.free()
+	var W: Node3D = load("res://scripts/world.gd").new()
+	for id in VISUALS:
+		if only != "" and id not in only.split(","):
+			continue
+		var holder := Node3D.new()
+		var m := Node3D.new()
+		holder.add_child(m)
+		var y := 0.0
+		if id == "ammo_depot":   # Truhe wie das Werkstofflager plus eigene Details, mit etwas Ware
+			W._model_parts(m, "res://assets/models/storage1.glb")
+			for d in W._depot_details():
+				m.add_child(d)
+			for sp in [Vector3(-0.5, 0.15, -0.4), Vector3(0.1, 0.15, -0.3), Vector3(-0.2, 0.15, 0.35)]:
+				for d in W._pile("arrow", sp, 1.35):
+					m.add_child(d)
+		for part in ([] if id == "ammo_depot" else VISUALS[id]):
+			var v: Node3D = W.make_visual(part)
+			v.position.y = y
+			m.add_child(v)
+			y += 2.0 if part == "stone_wall" else 0.0
+		if id == "torch":   # Flamme sofort brennen lassen, schräg stellen, Flamme mit einrahmen
+			m.rotation.z = -0.45
+			for pp in m.find_children("*", "CPUParticles3D", true, false):
+				pp.preprocess = 2.0
+			var mark := MeshInstance3D.new()
+			mark.mesh = BoxMesh.new()
+			mark.mesh.size = Vector3.ONE * 0.05
+			mark.position = Vector3(0, 1.75, 0)
+			mark.visible = false
+			m.get_child(0).add_child(mark)
+		if id == "wall_crossbow":
+			m.get_child(0).scale.y = 0.35   # nur ein flaches Mauerstück unter der Armbrust
+			m.get_child(1).position.y = 0.7
+		vp.add_child(holder)
+		_frame_iso(holder, m, cam)
+		for i in 4:
+			await RenderingServer.frame_post_draw
+		vp.get_texture().get_image().save_png("res://assets/icons/%s.png" % id)
+		print("ICON ", id)
+		holder.free()
+	W.free()
 	get_tree().quit()
+
+
+## Bauwerk: um 35° gedreht, leicht von oben, mittig eingepasst.
+func _frame_iso(holder: Node3D, m: Node3D, cam: Camera3D) -> void:
+	var to_screen := Basis(Vector3.RIGHT, 0.45) * Basis(Vector3.UP, -0.6)
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for mi in m.find_children("*", "MeshInstance3D", true, false):
+		var xf: Transform3D = holder.global_transform.affine_inverse() * mi.global_transform
+		for s in mi.mesh.get_surface_count():
+			for v in mi.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]:
+				var q: Vector3 = to_screen * (xf * v)
+				lo = lo.min(Vector2(q.x, q.y))
+				hi = hi.max(Vector2(q.x, q.y))
+	var mid := (lo + hi) / 2.0
+	holder.basis = to_screen
+	holder.position = Vector3(-mid.x, -mid.y, 0)
+	cam.size = maxf(hi.x - lo.x, hi.y - lo.y) * 1.06
 
 
 func _tint(m: Node, col: Color) -> void:

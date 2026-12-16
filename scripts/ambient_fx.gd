@@ -8,6 +8,7 @@ extends Node3D
 ## - Bei Regen sammeln sich Pfützen auf ebenem Boden, danach trocknen sie langsam.
 ## - In klaren Nächten zieht ab und zu eine Sternschnuppe über den Himmel.
 ## - Hört es tagsüber auf zu regnen, steht eine Weile ein Regenbogen gegenüber der Sonne.
+## - Im Wald fallen tagsüber bei klarem Wetter Lichtstrahlen schräg durch die Kronen.
 ## Laufstaub und Landewolken macht der Spieler selbst (player.gd), Wasser hat einen eigenen Shader.
 
 const LEAF_MAX := 70
@@ -22,6 +23,9 @@ var _near_trees: Array = []
 var _scan_t := 0.0
 var _leaf_t := 0.0
 var fireflies: CPUParticles3D
+var shafts: CPUParticles3D
+const SHAFTS_ON := false
+var _shaft_k := 0.0
 var stars: MultiMeshInstance3D
 var star_mat: StandardMaterial3D
 var moon_disc: MeshInstance3D
@@ -43,6 +47,7 @@ var puddle_mat: StandardMaterial3D
 var wet := 0.0            # 0 trocken .. 1 nass (folgt dem Regen, trocknet langsamer)
 var _puddle_at := Vector3(INF, 0, INF)
 const PUDDLE_MAX := 48
+const SHOW_PUDDLES := false   # Regenpfützen ausgeblendet (auf Wunsch)
 var rainbow: MeshInstance3D
 var rainbow_mat: ShaderMaterial
 var rainbow_t := 0.0     # Sekunden, die der Regenbogen noch steht
@@ -56,18 +61,51 @@ const RAINBOW_TIME := 110.0
 func _ready() -> void:
 	world = get_parent()
 	_leaf_mesh = QuadMesh.new()
-	_leaf_mesh.size = Vector2(0.24, 0.17)
+	_leaf_mesh.size = Vector2(0.11, 0.16)
+	var tex := _leaf_tex()
 	for c in [Color(0.33, 0.55, 0.2), Color(0.45, 0.62, 0.22), Color(0.62, 0.6, 0.2), Color(0.72, 0.45, 0.16), Color(0.26, 0.45, 0.18)]:
 		var m := StandardMaterial3D.new()
-		m.albedo_color = c
+		m.albedo_color = c.lightened(0.15)
+		m.albedo_texture = tex
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		m.alpha_scissor_threshold = 0.5
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
 		m.roughness = 0.9
+		m.backlight_enabled = true   # Sonne scheint durchs Blatt
+		m.backlight = Color(0.35, 0.4, 0.2)
 		_leaf_mats.append(m)
 	_make_fireflies()
+	_make_shafts()
 	_make_stars()
 	_make_dust()
 	_make_rainbow()
 	_make_aurora()
+
+
+## Blattform: spitzes Oval mit Stiel und heller Mittelrippe, leicht unregelmäßige Färbung.
+func _leaf_tex() -> ImageTexture:
+	var W := 32
+	var H := 48
+	var img := Image.create(W, H, true, Image.FORMAT_RGBA8)
+	for y in H:
+		for x in W:
+			var v := 1.0 - float(y) / (H - 1)   # 0 = Stielende unten, 1 = Spitze oben
+			var u := (x + 0.5 - W / 2.0) / (W / 2.0)
+			var half := sin(clampf((v - 0.12) / 0.88, 0.0, 1.0) * PI) * 0.92 * (1.0 - 0.25 * v)   # Blattbreite
+			var a := 0.0
+			var shade := 0.78 + 0.22 * sin(x * 0.9 + y * 0.4) * 0.3 + v * 0.12
+			if absf(u) < half:
+				a = 1.0
+				if absf(u) < 0.07:
+					shade += 0.22   # Mittelrippe
+				elif fposmod(v * 6.0 - absf(u) * 2.5, 1.0) < 0.12:
+					shade += 0.1    # Seitenadern
+			elif v < 0.14 and absf(u) < 0.06:
+				a = 1.0             # Stiel
+				shade = 0.6
+			img.set_pixel(x, y, Color(shade, shade, shade, a))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
 
 
 func _cam() -> Camera3D:
@@ -106,12 +144,81 @@ func _process(delta: float) -> void:
 		dust.global_position = at
 	# Glühwürmchen: nachts, draußen, um die Kamera herum
 	var hour: float = world.get("hour") if world.get("hour") != null else 12.0
-	var night := hour >= 20.5 or hour < 4.5
+	var night := hour >= 20.0 or hour < 6.0
 	var outside: bool = world.has_method("in_mine") and world.in_mine(at).is_empty()
 	fireflies.emitting = night and outside and float(world.get("weather_k") if world.get("weather_k") != null else 0.0) < 0.5
 	if fireflies.emitting:
-		var gy: float = world.h_at(floori(at.x), floori(at.z)) if world.has_method("h_at") else at.y - 1.6
+		var gy: float = world.ground_y(at.x, at.z) if world.has_method("ground_y") else at.y - 1.6
 		fireflies.global_position = Vector3(at.x, gy + 1.3, at.z)
+	_update_shafts(at, hour, outside, delta)
+
+
+## Lichtstrahlen: nur im Wald (Vegetationsrauschen), tagsüber, bei wenig Wolken; weich ein- und ausblenden.
+func _update_shafts(at: Vector3, hour: float, outside: bool, delta: float) -> void:
+	if not SHAFTS_ON:   # ausgeblendet: wirkten wie durchsichtige Säulen in der Luft
+		shafts.emitting = false
+		return
+	var want := 0.0
+	var vn = world.get("veg_noise")
+	if vn != null and outside and hour > 7.0 and hour < 17.5 and float(world.get("weather_k") if world.get("weather_k") != null else 0.0) < 0.3:
+		var forest: float = clampf((vn.get_noise_2d(at.x, at.z) - 0.1) / 0.2, 0.0, 1.0)
+		want = forest * clampf(minf(hour - 7.0, 17.5 - hour) / 1.5, 0.0, 1.0)
+	_shaft_k = move_toward(_shaft_k, want, delta * 0.25)
+	shafts.emitting = _shaft_k > 0.05
+	if shafts.emitting:
+		var gy: float = world.ground_y(at.x, at.z) if world.has_method("ground_y") else at.y - 1.6
+		shafts.global_position = Vector3(at.x, gy + 4.5, at.z)
+		shafts.mesh.material.albedo_color.a = 0.11 * _shaft_k
+
+
+func _make_shafts() -> void:
+	shafts = CPUParticles3D.new()
+	shafts.amount = 14
+	shafts.lifetime = 9.0
+	shafts.preprocess = 6.0
+	shafts.local_coords = false
+	shafts.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	shafts.emission_box_extents = Vector3(18, 0.5, 18)
+	shafts.direction = Vector3.RIGHT
+	shafts.spread = 180.0
+	shafts.initial_velocity_min = 0.02
+	shafts.initial_velocity_max = 0.08
+	shafts.gravity = Vector3.ZERO
+	shafts.scale_amount_min = 0.7
+	shafts.scale_amount_max = 1.4
+	var curve := Curve.new()   # langsam auf- und abblenden
+	curve.add_point(Vector2(0, 0))
+	curve.add_point(Vector2(0.35, 1))
+	curve.add_point(Vector2(0.65, 1))
+	curve.add_point(Vector2(1, 0))
+	shafts.scale_amount_curve = curve
+	var qm := QuadMesh.new()
+	qm.size = Vector2(1.3, 9.0)
+	var g := Gradient.new()   # oben hell, unten auslaufend, seitlich weich
+	g.set_color(0, Color(1, 1, 1, 0.0))
+	g.set_color(1, Color(1, 1, 1, 0.0))
+	g.add_point(0.25, Color(1, 1, 1, 1))
+	g.add_point(0.55, Color(1, 1, 1, 0.55))
+	var gt := GradientTexture2D.new()
+	gt.gradient = g
+	gt.fill_from = Vector2(0.5, 0.0)
+	gt.fill_to = Vector2(0.5, 1.0)
+	gt.width = 16
+	gt.height = 64
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	m.billboard_keep_scale = true
+	m.albedo_texture = gt
+	m.albedo_color = Color(1.0, 0.93, 0.7, 0.0)
+	m.no_depth_test = false
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	qm.material = m
+	shafts.mesh = qm
+	shafts.emitting = false
+	add_child(shafts)
 
 
 func _spawn_leaf(tree) -> void:
@@ -134,7 +241,8 @@ func _spawn_leaf(tree) -> void:
 	mi.global_position = tree.global_position + Vector3(cos(a) * r, th - randf_range(0.1, 0.9), sin(a) * r)
 	mi.rotation = Vector3(randf() * TAU, randf() * TAU, randf() * TAU)
 	leaves.append({"mi": mi, "vel": Vector3(randf_range(-0.2, 0.2), -randf_range(0.5, 0.9), randf_range(-0.2, 0.2)),
-		"spin": Vector3(randf_range(-2, 2), randf_range(-3, 3), randf_range(-2, 2)), "ph": randf() * TAU, "rest": -1.0})
+		"spin": Vector3(randf_range(-2, 2), randf_range(-1.2, 1.2), randf_range(-2, 2)), "ph": randf() * TAU, "rest": -1.0,
+		"yaw": randf() * TAU, "rock": randf_range(2.2, 3.4)})
 
 
 func _move_leaves(delta: float, wind: float) -> void:
@@ -150,11 +258,16 @@ func _move_leaves(delta: float, wind: float) -> void:
 				leaves.remove_at(i)
 			continue
 		var p := mi.global_position
-		# Trudeln: seitliches Pendeln, Wind schiebt mit
-		var sway := Vector3(sin(t * 2.3 + l.ph), 0, cos(t * 1.9 + l.ph)) * 0.6
-		p += (l.vel + sway + Vector3(wind * 0.35, 0, wind * 0.15)) * delta
-		mi.rotation += l.spin * delta
-		var gy: float = world.h_at(floori(p.x), floori(p.z)) if world.has_method("h_at") else -INF
+		# Blatt segelt wie ein Pendel hin und her: kippt zur Seite, gleitet dorthin, fällt dabei langsamer
+		var ph: float = t * l.rock + l.ph
+		var tilt := sin(ph)
+		l.yaw += l.spin.y * delta
+		var side := Vector3(cos(l.yaw), 0, sin(l.yaw))
+		var sway := side * cos(ph) * 0.9
+		var drop := 1.0 - 0.45 * absf(cos(ph))   # in der Mitte des Schwungs am schnellsten seitwärts, unten kurz bremsen
+		p += (Vector3(l.vel.x, l.vel.y * drop, l.vel.z) + sway + Vector3(wind * 0.35, 0, wind * 0.15)) * delta
+		mi.rotation = Vector3(-PI / 2 + tilt * 0.75, l.yaw, tilt * 0.3)
+		var gy: float = world.ground_y(p.x, p.z) if world.has_method("ground_y") else -INF
 		if p.y <= gy + 0.03:
 			p.y = gy + 0.03
 			mi.rotation = Vector3(-PI / 2, randf() * TAU, 0)   # flach am Boden
@@ -409,7 +522,7 @@ func _update_butterflies(cam: Camera3D, delta: float) -> void:
 			var r := randf_range(5.0, 22.0)
 			var hx := at.x + cos(a) * r
 			var hz := at.z + sin(a) * r
-			var gy: float = world.h_at(floori(hx), floori(hz)) if world.has_method("h_at") else at.y - 1.6
+			var gy: float = world.ground_y(hx, hz) if world.has_method("ground_y") else at.y - 1.6
 			if world.has_method("water_level") and world.water_level(hx, hz) > gy:
 				continue
 			b.home = Vector3(hx, gy, hz)
@@ -418,7 +531,7 @@ func _update_butterflies(cam: Camera3D, delta: float) -> void:
 		var spd: float = b.spd
 		var off := Vector3(sin(t * 0.37 * spd + ph) * 2.5 + sin(t * 1.1 + ph * 2.0) * 0.6, 0.0, cos(t * 0.29 * spd + ph) * 2.5 + cos(t * 0.9 + ph) * 0.6)
 		var target: Vector3 = b.home + off
-		var gy: float = world.h_at(floori(target.x), floori(target.z)) if world.has_method("h_at") else b.home.y
+		var gy: float = world.ground_y(target.x, target.z) if world.has_method("ground_y") else b.home.y
 		target.y = gy + 0.6 + 0.4 * sin(t * 1.7 * spd + ph) + 0.3
 		var prev := n.global_position
 		n.global_position = prev.lerp(target, minf(1.0, delta * 2.0))
@@ -541,6 +654,16 @@ func _jump_fish(from: Vector3, to: Vector3) -> void:
 		_fish_mat.metallic = 0.5
 		_fish_mat.roughness = 0.35
 	var n := Node3D.new()
+	if ResourceLoader.exists("res://assets/models/fish.glb"):   # dein Fischmodell; Kästchen-Fisch bleibt als Ersatz
+		var fm: Node3D = load("res://assets/models/fish.glb").instantiate()
+		fm.position.y = -0.1
+		fm.rotation.y = PI   # Modell schaut nach +Z, look_at richtet -Z nach vorn
+		n.add_child(fm)
+		add_child(n)
+		n.global_position = from
+		fish_jumps.append({"n": n, "from": from, "to": to, "t": 0.0, "splashed": false})
+		_splash(from)
+		return
 	var body := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = Vector3(0.09, 0.12, 0.36)
@@ -811,7 +934,7 @@ func _update_puddles(cam: Camera3D, delta: float) -> void:
 	var wk: float = float(world.get("weather_k") if world.get("weather_k") != null else 0.0)
 	wet = move_toward(wet, wk, delta * (0.05 if wk > wet else 0.006))   # trocknet in ~3 Minuten
 	var at := cam.global_position
-	puddles.visible = wet > 0.02 and _outside(at)
+	puddles.visible = SHOW_PUDDLES and wet > 0.02 and _outside(at)
 	if not puddles.visible:
 		return
 	if Vector2(at.x - _puddle_at.x, at.z - _puddle_at.z).length() > 14.0:

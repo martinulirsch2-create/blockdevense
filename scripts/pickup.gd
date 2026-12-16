@@ -10,7 +10,7 @@ func _ready() -> void:
 
 
 func get_prompt() -> String:
-	return "[E] %s aufheben" % Game.item_name(item_id)
+	return "[E] Pick up %s" % Game.item_name(item_id)
 
 
 func interact(_player: Node) -> void:

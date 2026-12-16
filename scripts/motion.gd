@@ -269,8 +269,10 @@ static func _humanoid(lib: AnimationLibrary, r: Dictionary, kind: String) -> voi
 	var idle := func(t: float) -> Dictionary:
 		var b := sin(t * TAU)
 		var sway := sin(t * TAU + 0.6)
-		return {"hips": [0, 0, 1.2 * sway], "hip_pos": Vector3(0.012 * sway, -0.006 * (1.0 - b), 0),
-			"chest": [2.0 + 1.5 * b, 0, -1.2 * sway], "head": [-1.0 * b, 4.0 * sin(t * TAU), 1.0 * sway],
+		# Becken und Beine stehen fest (sonst rutschen die Füße seitlich, die Figur wirkt schwebend);
+		# geschaukelt wird nur der Oberkörper samt Kopf und Armen
+		return {"hips": [0, 0, 0], "hip_pos": Vector3.ZERO,
+			"chest": [2.0 + 1.5 * b, 0, 2.2 * sway], "head": [-1.0 * b, 4.0 * sin(t * TAU), -0.8 * sway],
 			"leg.L": [2, 3, 6, 0], "leg.R": [-2, -2, 4, 0],
 			"arm.L": [4 + 2 * b, 10, 14 + 3 * b], "arm.R": [4 + 2 * b, 10, 14 + 3 * b]}
 	_bake(lib, r, "idle", 3.2, idle, true)
@@ -308,25 +310,38 @@ static func _humanoid(lib: AnimationLibrary, r: Dictionary, kind: String) -> voi
 				_bake(lib, r, "_tmp", shot.length, func(t: float) -> Dictionary: return legs.call(fposmod(t * steps, 1.0)), false)
 				lib.add_animation(sd[0], _merge(shot, lib.get_animation("_tmp")))
 				lib.remove_animation("_tmp")
-	if kind == "melee" and arms:
-		_bake(lib, r, "attack", 1.0, func(t: float) -> Dictionary: return _swing_pose(t), false)
+	if kind.begins_with("melee") and arms:   # "melee_old" = alter, weiter Hieb (Skelette)
+		var old := kind == "melee_old"
+		_bake(lib, r, "attack", 1.0, func(t: float) -> Dictionary: return _swing_pose(t, old), false)
 
 
 ## Keulen-/Schwerthieb mit der rechten Hand: Gewicht zurück und weit ausholen (0,0–0,38 s),
 ## Ausfallschritt und Schlag (0,38–0,5 s, Treffer bei 0,48 s), durchziehen, zurück in den Stand.
-static func _swing_pose(t: float) -> Dictionary:
+const _SWING_OLD := [
+	[0.38, {"hips": [-3, -8, 0], "hp": Vector3(0, -0.04, -0.06), "chest": [-10, -18, 3], "head": [6, 18, 0],
+		"lL": [16, 0, 18, 6], "lR": [-14, 0, 14, 0], "aL": [45, 20, 25], "aR": [165, 25, 70]}],
+	[0.47, {"hips": [4, 8, 0], "hp": Vector3(0, -0.08, 0.14), "chest": [14, 15, -3], "head": [-10, -10, 0],
+		"lL": [32, 0, 38, 0], "lR": [-26, 0, 8, -8], "aL": [-10, 25, 30], "aR": [45, 10, 10]}],
+	[0.6, {"hips": [5, 10, 0], "hp": Vector3(0, -0.08, 0.15), "chest": [16, 18, -4], "head": [-10, -14, 0],
+		"lL": [32, 0, 40, 0], "lR": [-26, 0, 8, -8], "aL": [-15, 25, 30], "aR": [-15, 10, 12]}],
+]
+
+
+static func _swing_pose(t: float, old := false) -> Dictionary:
 	var keys := [
 		[0.0, {"hips": [0, 0, 0], "hp": Vector3(0, -0.02, 0), "chest": [4, 0, 0], "head": [0, 0, 0],
 			"lL": [6, 0, 12, 0], "lR": [-6, 0, 10, 0], "aL": [10, 14, 20], "aR": [20, 12, 40]}],
-		[0.38, {"hips": [-3, -8, 0], "hp": Vector3(0, -0.04, -0.06), "chest": [-10, -18, 3], "head": [6, 18, 0],
-			"lL": [16, 0, 18, 6], "lR": [-14, 0, 14, 0], "aL": [45, 20, 25], "aR": [165, 25, 70]}],
-		[0.47, {"hips": [4, 8, 0], "hp": Vector3(0, -0.08, 0.14), "chest": [14, 15, -3], "head": [-10, -10, 0],
-			"lL": [32, 0, 38, 0], "lR": [-26, 0, 8, -8], "aL": [-10, 25, 30], "aR": [45, 10, 10]}],
-		[0.6, {"hips": [5, 10, 0], "hp": Vector3(0, -0.08, 0.15), "chest": [16, 18, -4], "head": [-10, -14, 0],
-			"lL": [32, 0, 40, 0], "lR": [-26, 0, 8, -8], "aL": [-15, 25, 30], "aR": [-15, 10, 12]}],
+		[0.38, {"hips": [-2, -5, 0], "hp": Vector3(0, -0.04, -0.03), "chest": [-6, -12, 2], "head": [4, 10, 0],
+			"lL": [12, 0, 16, 4], "lR": [-10, 0, 12, 0], "aL": [35, 18, 30], "aR": [135, 30, 85]}],
+		[0.47, {"hips": [3, 5, 0], "hp": Vector3(0, -0.07, 0.09), "chest": [10, 10, -2], "head": [-6, -6, 0],
+			"lL": [26, 0, 32, 0], "lR": [-20, 0, 10, -6], "aL": [5, 20, 30], "aR": [70, 15, 25]}],
+		[0.6, {"hips": [4, 7, 0], "hp": Vector3(0, -0.07, 0.10), "chest": [12, 12, -3], "head": [-6, -8, 0],
+			"lL": [26, 0, 34, 0], "lR": [-20, 0, 10, -6], "aL": [0, 20, 30], "aR": [0, 12, 18]}],
 		[1.0, {"hips": [0, 0, 0], "hp": Vector3(0, -0.02, 0), "chest": [4, 0, 0], "head": [0, 0, 0],
 			"lL": [6, 0, 12, 0], "lR": [-6, 0, 10, 0], "aL": [10, 14, 20], "aR": [20, 12, 40]}],
 	]
+	if old:
+		keys = [keys[0]] + _SWING_OLD + [keys[4]]
 	var i := 0
 	while i < keys.size() - 2 and t > keys[i + 1][0]:
 		i += 1

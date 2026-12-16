@@ -1,0 +1,242 @@
+shader_type spatial;
+// Gelände im Stil von AoE IV, aber pixelig wie die Blöcke:
+//  1. Triplanar in Weltkoordinaten: 1 Block = 1 Kachel aus jeder Richtung. Hänge werden nicht mehr gestreckt,
+//     weil auf steilen Flächen die Projektion von der Seite (X/Z) übernimmt. Die Wahl der Projektion ist je
+//     Texel gerastert (Dithering) statt überblendet: keine doppelten, verschwommenen Pixel.
+//  2. Bodenvarianten je Texel: Gras, Erde, Kies, Moos, Laub, Pfad, am Hang Erde und Fels. Die Wahl kommt aus
+//     Rauschen in mehreren Größen (Weltkoordinaten) und aus der Bodenkarte "splat" (ein Pixel je Rasterzelle,
+//     bilinear = weiche Übergänge über die Zellgrenzen): R = Laub unter Bäumen, G = Trampelpfad, B = Feuchte.
+//  3. Jede Zelle dreht/spiegelt ihre Kachel zufällig (8 Lagen) und verschiebt sie um ganze Texel: keine Zelle
+//     ist eine Kopie der Nachbarzelle. Großflächiges Rauschen tönt das Gras (trockener, satter, dunkler).
+// Seitenwände (Klippen, Grubenwände) nutzen weiter ihre Mesh-UV: sie sind höchstens 1x1 groß und nie gestreckt.
+render_mode cull_disabled, specular_schlick_ggx;
+
+uniform sampler2D atlas : source_color, filter_nearest, repeat_disable;
+uniform sampler2D pbr : filter_nearest, repeat_disable;
+uniform vec4 albedo_color : source_color = vec4(1.0);
+uniform float tiles = 26.0;
+uniform float bump = 1.0;
+// Bauraster (siehe world.gd set_build_grid)
+uniform float grid_on = 0.0;
+uniform vec2 grid_center = vec2(0.0);
+uniform float grid_radius = 9.0;
+uniform vec4 grid_fp = vec4(0.0);
+uniform float grid_falloff = 0.0;
+uniform float grid_ok = 1.0;
+// Biome (wie world.gd biome_edge): Norden (-Z) Schnee, Süden (+Z) Wüste
+uniform sampler2D biome_map : filter_linear, repeat_disable, hint_default_black;
+global uniform float winter;   // Jahreszeit (world.gd _season_tick): 0 Sommer ... 1 tiefer Winter
+#include "res://shaders/season.gdshaderinc"
+global uniform float autumn;   // 0 ... 1 Herbst (welkes Gras, bleibt unter dem Schnee)
+
+#include "res://shaders/ground_tile.gdshaderinc"
+
+varying vec3 wpos;
+varying vec3 wnrm;
+
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+
+
+float hash3(vec3 p) {
+	return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+}
+
+
+
+// Unregelmäßige Flecken (Voronoi, ~2.6 m) statt Rasterzellen: in jedem Fleck ist die Kachel anders gedreht,
+// gespiegelt und verschoben. Die Fleckgrenzen sind je Texel verrauscht, also nie gerade und nie auf dem Raster.
+vec2 region(vec2 p) {
+	vec2 pix = floor(p * texel);
+	vec2 q = (pix + 0.5) / texel + (vec2(hash2(pix), hash2(pix + 7.3)) - 0.5) * 0.4;
+	vec2 s = q / 2.6;
+	vec2 i = floor(s);
+	float best = 9.0;
+	vec2 id = i;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec2 c = i + vec2(float(x), float(y));
+			vec2 fp = c + 0.1 + 0.8 * vec2(hash2(c + 1.7), hash2(c + 9.1));
+			float d = length(s - fp);
+			if (d < best) {
+				best = d;
+				id = c;
+			}
+		}
+	}
+	return id;
+}
+
+// Draufsicht in Weltkoordinaten (nahtlos über Zellgrenzen), je Fleck gedreht/gespiegelt/verschoben.
+vec2 top_uv(vec2 p, vec2 id) {
+	vec2 lu = p;
+	int k = int(hash2(id + vec2(3.7, 1.3)) * 8.0);
+	if (k >= 4) {
+		lu.x = -lu.x;
+	}
+	k = k % 4;
+	if (k == 1) {
+		lu = vec2(lu.y, -lu.x);
+	} else if (k == 2) {
+		lu = -lu;
+	} else if (k == 3) {
+		lu = vec2(-lu.y, lu.x);
+	}
+	vec2 sh = floor(vec2(hash2(id * 1.7 + 5.1), hash2(id * 2.3 + 1.9)) * texel) / texel;
+	return fract(lu + sh);
+}
+
+vec2 to_atlas(vec2 lu, float tile) {
+	vec2 c = clamp(lu, vec2(0.0005), vec2(0.9995));
+	return vec2((tile + c.x) / tiles, c.y);
+}
+
+// Kachel-Koordinate einer Weltstelle in einer Projektion (0 = X, 1 = Y, 2 = Z)
+vec2 plane_uv(int ax, vec3 p, vec2 rid) {
+	if (ax == 1) {
+		return top_uv(p.xz, rid);
+	} else if (ax == 0) {
+		return fract(vec2(p.z, -p.y));
+	}
+	return fract(vec2(p.x, -p.y));
+}
+
+float height_at(int ax, vec3 p, float tile, vec2 rid) {
+	return texture(pbr, to_atlas(plane_uv(ax, p, rid), tile)).r;
+}
+
+
+// Weicher Boden: statt eines harten Texels werden die vier umliegenden (je mit eigener Bodenart)
+// bilinear gemischt. Wirkt wie gefilterte Texturen, bleibt aber nahtlos über gedrehte Flecken.
+vec3 smooth_col(int ax, vec3 p, vec2 rid, float tile0, bool grassy, vec3 n, vec3 d1, vec3 d2, out vec3 pbr_out) {
+	float a = dot(p, d1) * texel - 0.5;
+	float b = dot(p, d2) * texel - 0.5;
+	float fa = fract(a);
+	float fb = fract(b);
+	vec3 p0 = p - d1 * (fa / texel) - d2 * (fb / texel);
+	vec3 col = vec3(0.0);
+	pbr_out = vec3(0.0);
+	for (int j = 0; j < 4; j++) {
+		vec3 q = p0 + d1 * (float(j % 2) / texel) + d2 * (float(j / 2) / texel);
+		float w = (j % 2 == 1 ? fa : 1.0 - fa) * (j / 2 == 1 ? fb : 1.0 - fb);
+		float t = tile0;
+		if (grassy) {
+			float wt = 0.0;
+			t = ground_tile(n, q.xz, wt);
+		}
+		vec2 uv = to_atlas(plane_uv(ax, q, rid), t);
+		col += texture(atlas, uv).rgb * w;
+		pbr_out += texture(pbr, uv).rgb * w;
+	}
+	return col;
+}
+
+
+void fragment() {
+	float mtile = floor(UV.x * tiles);
+	vec3 n = normalize(wnrm);
+	vec3 col;
+	vec3 px;
+	vec3 nw = n;
+	if (abs(n.y) > 0.01) {
+		// Oberfläche: Bodenart wählen, dann triplanar
+		float tile = mtile;
+		float wet = 0.0;
+		if (abs(mtile - t_grass) < 0.5) {
+			tile = ground_tile(n, wpos.xz, wet);
+		} else if (abs(mtile - t_cave) < 0.5 && n.y > 0.0) {
+			// Höhlenboden: Fels mit Kies- und Erdflecken nach Rauschen, nicht je Zelle
+			vec2 cq = (floor(wpos.xz * texel) + 0.5) / texel;
+			float cd = (hash2(floor(wpos.xz * texel)) - 0.5) * 0.16;
+			float cm = fbm(cq * 0.35 + 71.0);
+			if (cm + cd > 0.66) {
+				tile = t_gravel;
+			} else if (cm + cd < 0.3) {
+				tile = t_dirt;
+			}
+		}
+		vec2 rid = region(wpos.xz);
+		vec3 bw = pow(abs(n), vec3(6.0));
+		bw /= (bw.x + bw.y + bw.z);
+		float r = hash3(floor(wpos * texel) + 0.5);
+		int ax = r < bw.y ? 1 : (r < bw.y + bw.x ? 0 : 2);
+		// Detail-Normale aus den Höhen der Nachbartexel in Weltrichtung (dreht mit der Kachel mit)
+		vec3 d1 = ax == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+		vec3 d2 = ax == 1 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+		col = smooth_col(ax, wpos, rid, tile, abs(mtile - t_grass) < 0.5, n, d1, d2, px);
+		float e = 1.0 / texel;
+		float g1 = height_at(ax, wpos + d1 * e, tile, rid) - height_at(ax, wpos - d1 * e, tile, rid);
+		float g2 = height_at(ax, wpos + d2 * e, tile, rid) - height_at(ax, wpos - d2 * e, tile, rid);
+		float fade = 1.0 - smoothstep(30.0, 60.0, length(VERTEX));
+		nw = normalize(n - (d1 * g1 + d2 * g2) * bump * (0.25 + 0.4 * fade));
+		// Farbvariation in drei Größen: weite Flächen trockener/satter, mittlere Flecken heller/dunkler
+		if (tile == t_grass || tile == t_moss || tile == t_leaf) {
+			float big = fbm(wpos.xz * 0.018 + 3.0);
+			float mid2 = fbm(wpos.xz * 0.11 + 11.0);
+			vec3 dry = vec3(1.08, 1.04, 0.82);
+			vec3 lush = vec3(0.9, 1.0, 0.92);
+			float dryk = smoothstep(0.3, 0.75, big) * (1.0 - wet) * (tile == t_moss ? 0.0 : 1.0);
+			col *= mix(lush, dry, dryk) * (0.92 + 0.16 * mid2);
+			col *= 1.0 - 0.22 * wet;   // feuchter Boden am Wasser: dunkler und satter
+			// Biome aus der Biomkarte (world.gd _build_biomes), je Texel verrauscht: ausgefranste Ränder
+			vec2 buv = (wpos.xz + world_half) / world_size;
+			vec2 bm = max(texture(biome_map, buv).rg, season_cover(wpos.xz));   // Biome wandern mit der Jahreszeit
+			float jit = (fbm(wpos.xz * 0.21 + 17.0) - 0.5) * 0.5 + (hash2(floor(wpos.xz * texel)) - 0.5) * 0.12;
+			float lum = dot(col, vec3(0.3, 0.59, 0.11));
+			col = mix(col, col * vec3(1.22, 0.98, 0.62), autumn * 0.55 * (1.0 - smoothstep(0.2, 0.6, bm.r)));   // Herbst: welk
+			float snowr = bm.r;
+			float frost = smoothstep(0.05, 0.45, snowr);   // vor dem Schnee: blasses, reifiges Gras
+			col = mix(col, vec3(lum) * vec3(0.95, 1.0, 1.05) + 0.06, frost * 0.6);
+			float snow_k = smoothstep(0.45, 0.6, snowr + jit) * smoothstep(0.35, 0.6, n.y);
+			col = mix(col, vec3(0.9, 0.93, 0.98) * (0.9 + 0.6 * (lum - 0.3)), snow_k);
+			float dryb = smoothstep(0.05, 0.45, bm.g);   // vor der Wüste: trockenes, gelbes Gras
+			col = mix(col, col * vec3(1.25, 1.05, 0.6), dryb * 0.7);
+			float sand_k = smoothstep(0.45, 0.6, bm.g + jit);
+			col = mix(col, vec3(0.66, 0.5, 0.3) * (0.9 + 0.7 * (lum - 0.3)) * (0.94 + 0.12 * fbm(wpos.xz * 0.05 + 7.0)), sand_k);
+			col = mix(col, col * vec3(0.9, 0.95, 1.04) + 0.04, winter * sand_k * 0.5);   // Winter: kühler, blasser Sand
+			float beach = smoothstep(2.2, 1.3, wpos.y) * step(world_half - 26.0, max(abs(wpos.x), abs(wpos.z)));   // Strand und Meeresgrund am Weltrand
+			col = mix(col, vec3(0.72, 0.62, 0.42) * (0.92 + 0.16 * fbm(wpos.xz * 0.3 + 3.0)), beach);
+		} else {
+			col *= 0.95 + 0.1 * fbm(wpos.xz * 0.11 + 11.0);
+			if (tile == t_gravel && abs(mtile - t_grass) < 0.5) {
+				col *= vec3(0.8, 0.79, 0.74);   // Kiesflecken in der Wiese: gedeckter als das Bachbett
+				if (texture(soil, (wpos.xz + world_half) / world_size).b > 0.3) {
+					col *= vec3(1.3, 1.02, 0.72);   // Karawanenstraße: ockerfarbener Kies (Hauswege sind braune Erde)
+				}
+			}
+		}
+	} else {
+		// Seitenwand: Mesh-UV wie bei den Blöcken
+		vec2 luv = vec2(UV.x * tiles - mtile, UV.y);
+		vec2 auv = to_atlas(luv, mtile);
+		col = texture(atlas, auv).rgb;
+		px = texture(pbr, auv).rgb;
+		if (abs(mtile - t_cave) < 0.5) {
+			// Höhlenwand: großflächig hellere/dunklere Gesteinsbänder statt gleicher Blöcke
+			float b = fbm(vec2(wpos.x + wpos.z * 0.7, wpos.y * 2.2) * 0.3 + 5.0);
+			col *= 0.78 + 0.44 * b;
+		}
+	}
+	ALBEDO = albedo_color.rgb * COLOR.rgb * col;
+	ROUGHNESS = px.g;
+	METALLIC = px.b;
+	SPECULAR = 0.35;
+	NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
+	if (grid_on > 0.5) {
+		float rr = length(wpos.xz - grid_center);
+		float a = 1.0 - smoothstep(grid_radius * 0.6, grid_radius, rr);
+		vec2 g = abs(fract(wpos.xz) - 0.5);
+		vec2 w = fwidth(wpos.xz) * 1.2;
+		float line = max(smoothstep(0.5 - w.x, 0.5, g.x), smoothstep(0.5 - w.y, 0.5, g.y));
+		vec3 ok_col = grid_ok > 0.5 ? vec3(0.35, 0.95, 0.45) : vec3(1.0, 0.3, 0.25);
+		vec2 dd = max(max(grid_fp.xy - wpos.xz, wpos.xz - grid_fp.zw), vec2(0.0));
+		float dfp = max(dd.x, dd.y);
+		float in_fp = 1.0 - step(0.001, dfp);
+		float in_fall = (1.0 - in_fp) * (1.0 - step(grid_falloff, dfp)) * step(0.01, grid_falloff);
+		ALBEDO = mix(ALBEDO, ok_col, in_fp * 0.35 + in_fall * 0.12);
+		ALBEDO = mix(ALBEDO, mix(vec3(1.0), ok_col, in_fp), line * a * mix(0.35, 0.8, in_fp));
+		EMISSION = ok_col * line * a * in_fp * 0.25;
+	}
+}

@@ -50,6 +50,7 @@ static func puddle(parent: Node, pos: Vector3, secs := 9.0) -> Node3D:
 	p.set_script(load("res://scripts/pitch.gd"))
 	p.mode = "puddle"
 	p.left = secs
+	p.add_to_group("pitch_puddles")   # Gegner laufen drum herum
 	p.dps = 10.0
 	parent.add_child(p)
 	p.global_position = pos + Vector3.UP * 0.03
@@ -82,13 +83,13 @@ static func puddle(parent: Node, pos: Vector3, secs := 9.0) -> Node3D:
 	return p
 
 
-static func make_pit(parent: Node, pos: Vector3, cells: Array, surface_y: float, spot := {}) -> StaticBody3D:
+static func make_pit(parent: Node, pos: Vector3, cells: Array, surface_y: float, spot := {}, rim: Array = []) -> StaticBody3D:
 	var pit := StaticBody3D.new()
 	pit.set_script(PitScript)
 	pit.spot = spot
 	parent.add_child(pit)
 	pit.global_position = pos
-	pit.build(cells, surface_y)
+	pit.build(cells, surface_y, rim)
 	return pit
 
 
@@ -102,7 +103,7 @@ func _process(delta: float) -> void:
 			return
 		if tick <= 0.0:
 			tick = 0.5
-			t.take_damage(dps * 0.5)
+			t.take_damage(dps * 0.5 * (maxf(0.1, 1.0 - Game.ts("elem_prot")) if t.is_in_group("player") else 1.0))
 	elif mode == "puddle":
 		if left <= 0.0:
 			queue_free()

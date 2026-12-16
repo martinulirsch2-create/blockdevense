@@ -3,22 +3,23 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://b80jon782b7a7"
-path="res://.godot/imported/camp_boy_Image_0.jpg-2b85d428ea0c9778735041fb884b9842.ctex"
+path.s3tc="res://.godot/imported/camp_boy_Image_0.jpg-2b85d428ea0c9778735041fb884b9842.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
-"md5": "6f15ea1a9ace64e2ee1dbc70e807d721"
+"md5": "da279897c811128b8caf3bd2e1d41148"
 }
 
 [deps]
 
 source_file="res://assets/models/camp_boy_Image_0.jpg"
-dest_files=["res://.godot/imported/camp_boy_Image_0.jpg-2b85d428ea0c9778735041fb884b9842.ctex"]
+dest_files=["res://.godot/imported/camp_boy_Image_0.jpg-2b85d428ea0c9778735041fb884b9842.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

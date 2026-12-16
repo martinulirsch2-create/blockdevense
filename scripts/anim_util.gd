@@ -68,3 +68,21 @@ static func item_model(name: String, grip: Vector3, tilt: float, yaw: float, siz
 					mat.albedo_color = mat.albedo_color * tint
 					mi.set_surface_override_material(s, mat)
 	return m
+
+
+## Stab so gedreht, dass die lange Achse +Y ist (Spitze oben), Mitte im Ursprung, Länge 1.
+static func wand_model(n: int) -> Node3D:
+	var holder := Node3D.new()
+	var m: Node3D = load(["res://assets/models/Zauberstab_1.glb", "res://assets/models/Zauberstab_2.glb", "res://assets/models/Zauberstab_3.glb"][n - 1]).instantiate()
+	if n == 1:
+		m.rotation.x = -PI / 2   # Modell liegt entlang Z
+	holder.add_child(m)
+	var ab := AABB()
+	var first := true
+	for mi in m.find_children("*", "MeshInstance3D", true, false):
+		var b: AABB = m.transform * mi.transform * mi.mesh.get_aabb()
+		ab = b if first else ab.merge(b)
+		first = false
+	m.position = -ab.get_center()
+	holder.scale = Vector3.ONE / ab.size.y
+	return holder

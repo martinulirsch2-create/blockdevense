@@ -18,11 +18,20 @@ signal summon_scholar(npc: Node)    # Auftrag mit "scholar": der Gelehrte kommt 
 
 const AnimUtil := preload("res://scripts/anim_util.gd")
 
-var npc_name := "Bewohner"
+var npc_name := "Villager"
 var quests: Array = []
-var done_text := "Danke für alles."
-var stage := 0
-var talked := false
+var done_text := "Thanks for everything."
+## Fortschritt ist pro Spieler (Game.npc_progress): im Mehrspieler macht jeder die Aufträge selbst und bekommt die Belohnung selbst.
+var stage: int:
+	get:
+		return Game.npc_progress.get(npc_name, [0, false])[0]
+	set(v):
+		Game.npc_progress[npc_name] = [v, talked]
+var talked: bool:
+	get:
+		return Game.npc_progress.get(npc_name, [0, false])[1]
+	set(v):
+		Game.npc_progress[npc_name] = [stage, v]
 var max_hp := 100.0
 var hp := 100.0
 var label: Label3D
@@ -64,12 +73,24 @@ func _update_label() -> void:
 	label.modulate = Color(1, 0.4, 0.4) if hp < max_hp * 0.35 else Color.WHITE
 
 
+## Einleitung geschafft: gilt für alle Mitspieler, sonst bekämen sie nie Erfahrung (auch keine Kill-XP).
+func share_intro_unlock() -> bool:
+	if not Net.active:
+		return false
+	var w: Node = get_parent()
+	while w and not w.has_method("net_send"):
+		w = w.get_parent()
+	if w:
+		w.net_send("xpon", [])
+	return w != null
+
+
 func is_alive() -> bool:
 	return hp > 0
 
 
 func get_prompt() -> String:
-	return "[E] Mit %s reden" % npc_name if is_alive() else ""
+	return "[E] Talk to %s" % npc_name if is_alive() else ""
 
 
 func interact(_player: Node) -> void:
@@ -80,12 +101,12 @@ func interact(_player: Node) -> void:
 		return
 	var q: Dictionary = quests[stage]
 	if q.get("requires_axe", false) and not Game.has_axe:
-		Game.say("%s: Komm wieder, wenn du ein Werkzeug hast. Vielleicht kann dir der Junge helfen." % npc_name)
+		Game.say("%s: Come back when you have a tool. Maybe the boy can help you." % npc_name)
 		return
 	var waves: int = q.get("requires_waves", 0)
 	if Game.waves_done < waves:
 		var left := waves - Game.waves_done
-		Game.say("%s: Du bist noch nicht so weit. Übersteht erst %s – dann reden wir weiter." % [npc_name, "noch eine Welle" if left == 1 else "noch %d Wellen" % left])
+		Game.say("%s: You are not ready yet. First survive %s – then we'll talk again." % [npc_name, "one more wave" if left == 1 else "%d more waves" % left])
 		return
 	if not talked:
 		talked = true
@@ -93,33 +114,38 @@ func interact(_player: Node) -> void:
 		Game.set_quest(npc_name, q.need)
 		return
 	if not Game.has_items(q.need):
-		Game.say("%s: Du hast noch nicht alles beisammen." % npc_name)
+		Game.say("%s: You don't have everything yet." % npc_name)
 		return
 	Game.remove_items(q.need)
 	var reward: Dictionary = q.reward
 	var extra := ""
-	if reward.get("axe", false):
+	if reward.get("axe", false) and not Game.has_axe:
 		Game.give_axe()
-		extra = "\n[Primitive Holzaxt erhalten – linke Maustaste: Bäume fällen und kämpfen]"
+		extra = "\n[Primitive wooden axe received – left mouse button: fell trees and fight]"
 	if reward.has("item"):
 		Game.add_item(reward.item, 1)
 		if reward.item in Game.TOOLS:
 			Game.quick_to_hotbar(reward.item)   # nur Werkzeuge und Waffen kommen in die Hotbar
-		extra += "\n[%s erhalten]" % Game.item_name(reward.item)
+		extra += "\n[%s received]" % Game.item_name(reward.item)
 	if reward.has("gold"):
 		Game.add_money(reward.gold)
-		extra += "\n[+%d Gold]" % reward.gold
+		extra += "\n[+%d gold]" % reward.gold
 	if reward.has("blueprint"):
 		var ids: Array = reward.blueprint if reward.blueprint is Array else [reward.blueprint]
 		var names := []
 		for id in ids:
 			Game.unlock_blueprint(id)
 			names.append(Game.blueprint_title(id))
-		extra += "\n[Bauplan erhalten: %s]" % ", ".join(PackedStringArray(names))
+		extra += "\n[Blueprint received: %s]" % ", ".join(PackedStringArray(names))
 	Game.say("%s: %s%s" % [npc_name, q.thanks, extra])
 	Game.set_quest(npc_name, {})
 	stage += 1
 	talked = false
+	var was_unlocked := Game.xp_unlocked
+	Game.check_intro()   # Einleitung geschafft? Dann gibt es ab jetzt Erfahrung
+	if Game.xp_unlocked and not was_unlocked:
+		share_intro_unlock()
+	Game.quest_changed.emit()   # Einleitungsfortschritt in der Auftragsanzeige
 	if q.get("merchant", false):
 		summon_merchant.emit(self)
 	if q.get("scholar", false):
@@ -136,9 +162,9 @@ func take_damage(amount: float) -> void:
 	var now := Time.get_ticks_msec()
 	if hp > 0 and now - last_alert > 5000:   # höchstens alle 5 s melden
 		last_alert = now
-		Game.alert("⚠ %s wird angegriffen!" % npc_name)
+		Game.alert("⚠ %s is under attack!" % npc_name)
 	if hp <= 0:
-		Game.say("%s ist gefallen!" % npc_name)
+		Game.say("%s has fallen!" % npc_name)
 		Game.set_quest(npc_name, {})
 		# umkippen
 		var tw := create_tween()

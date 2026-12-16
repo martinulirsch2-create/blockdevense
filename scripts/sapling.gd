@@ -52,7 +52,7 @@ func _process(delta: float) -> void:
 
 
 func get_prompt() -> String:
-	return "Setzling – wird in %d s ein Baum" % int((GROW - age) / (Game.PLANT_SPEED * Game.rule("grow")))
+	return "Sapling – grows into a tree"
 
 
 func interact(_p: Node) -> void:

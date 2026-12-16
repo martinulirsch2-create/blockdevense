@@ -14,9 +14,19 @@ uniform float bump = 1.0;          // Stärke der Normalen aus der Höhe
 uniform float pom_far = 16.0;      // ab hier (Meter) kein Parallax mehr, nur noch Normalen
 uniform float texel = 16.0;        // Pixel je Kachel
 uniform float sway = 0.0;          // Bäume: Krone schwankt im Wind (0 = steht still)
+// Bauraster (nur Gelände): Linien auf den Kachelgrenzen um den Bauplatz, Fußabdruck und Böschung getönt
+uniform float grid_on = 0.0;
+uniform vec2 grid_center = vec2(0.0);
+uniform float grid_radius = 9.0;
+uniform vec4 grid_fp = vec4(0.0);  // Fußabdruck: x0, z0, x1, z1 (Welt)
+uniform float grid_falloff = 0.0;  // Breite der Böschung in Kacheln
+uniform float grid_ok = 1.0;
+
+varying vec3 wpos;
 
 // Gleiche Lage -> gleiche Verschiebung: benachbarte Würfel bleiben lückenlos zusammen.
 void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	if (sway > 0.0) {
 		vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		float k = sway * smoothstep(2.0, 6.5, VERTEX.y);
@@ -87,4 +97,20 @@ void fragment() {
 	ROUGHNESS = px.g;
 	METALLIC = px.b;
 	SPECULAR = 0.35;
+	if (grid_on > 0.5) {
+		float r = length(wpos.xz - grid_center);
+		float a = 1.0 - smoothstep(grid_radius * 0.6, grid_radius, r);
+		vec2 g = abs(fract(wpos.xz) - 0.5);           // 0,5 auf der Kachelkante
+		vec2 w = fwidth(wpos.xz) * 1.2;
+		float line = max(smoothstep(0.5 - w.x, 0.5, g.x), smoothstep(0.5 - w.y, 0.5, g.y));
+		vec3 ok_col = grid_ok > 0.5 ? vec3(0.35, 0.95, 0.45) : vec3(1.0, 0.3, 0.25);
+		// Abstand zum Fußabdruck in Kacheln (0 = drin)
+		vec2 dd = max(max(grid_fp.xy - wpos.xz, wpos.xz - grid_fp.zw), vec2(0.0));
+		float dfp = max(dd.x, dd.y);
+		float in_fp = 1.0 - step(0.001, dfp);
+		float in_fall = (1.0 - in_fp) * (1.0 - step(grid_falloff, dfp)) * step(0.01, grid_falloff);
+		ALBEDO = mix(ALBEDO, ok_col, in_fp * 0.35 + in_fall * 0.12);
+		ALBEDO = mix(ALBEDO, mix(vec3(1.0), ok_col, in_fp), line * a * mix(0.35, 0.8, in_fp));
+		EMISSION = ok_col * line * a * in_fp * 0.25;
+	}
 }
