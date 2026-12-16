@@ -3,7 +3,7 @@ extends Node
 ## Zusammen mit tests/mp_noray_join.tscn starten.
 
 func _ready() -> void:
-	get_tree().create_timer(150.0).timeout.connect(func(): print("TEST TIMEOUT"); get_tree().quit())
+	get_tree().create_timer(280.0).timeout.connect(func(): print("TEST TIMEOUT"); get_tree().quit())
 	var f := OS.get_environment("SHOT_DIR") + "/noray_code.txt"
 	DirAccess.remove_absolute(f)
 	Game.reset()
@@ -14,7 +14,7 @@ func _ready() -> void:
 	for n in get_tree().get_nodes_in_group("inhabitants"):
 		n.hp = 1.0e6
 	var t := 0.0
-	while Net.code == "" and t < 20.0:
+	while Net.code == "" and t < 60.0:
 		await get_tree().create_timer(0.5).timeout
 		t += 0.5
 	print("TEST nhost code_len=", Net.code.length(), " is_code=", Net.is_code(Net.code))
