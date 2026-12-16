@@ -1092,6 +1092,8 @@ func net_apply(kind: String, a: Array) -> void:
 		"cheat":   # ein Spieler hat "Alles bekommen" gedrückt: alle bekommen die Sachen
 			preload("res://scripts/pause_menu.gd").cheat_items()
 			Game.announce("Everything unlocked (by a teammate)")
+		"alert":   # Warnung eines anderen Spielers (Bewohner/Arbeiter angegriffen)
+			Game.alert(a[0])
 		"announce":   # Wellenmeldungen vom Host
 			Game.announce(a[0])
 			if a[1] != "":
@@ -2044,7 +2046,7 @@ func _plan_bridges() -> void:
 						top = maxf(top, ground_y(q.x, q.y))
 						var sc := Vector2i(floori(q.x), floori(q.y))
 						if stream_cells.has(sc):
-							top = maxf(top, stream_cells[sc] - 0.15)
+							top = maxf(top, stream_cells[sc] - WATER_DROP)
 					elif wet:
 						wet = false
 						var dir := (q - a).normalized()
@@ -2534,10 +2536,10 @@ func water_level(x: float, z: float) -> float:
 	if coast_d(x, z) > HALF - SEA_BAND and h_at(sc.x, sc.y) < SEA_Y:
 		return SEA_Y   # Meer
 	if stream_cells.has(sc):
-		return stream_cells[sc] - 0.15
+		return stream_cells[sc] - WATER_DROP
 	for l in lakes:
 		if lake_d(l, x, z) < l.r and not l.get("frozen", false):
-			return l.h - 0.15
+			return l.h - WATER_DROP
 	return -INF
 
 
@@ -5785,7 +5787,7 @@ func _make_lakes() -> void:
 	for l in lakes:
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var y: float = l.h - 0.15
+		var y: float = l.h - WATER_DROP
 		var rr := ceili(l.r * LAKE_WOB) + 2
 		for z in range(floori(l.center.y) - rr, floori(l.center.y) + rr + 1):
 			for x in range(floori(l.center.x) - rr, floori(l.center.x) + rr + 1):
@@ -6314,7 +6316,7 @@ func near_water(cx: int, cz: int) -> int:
 		var l: Dictionary = lakes[i]
 		if c.distance_to(Vector2(l.center)) > l.r + 8.0 + WATER_REACH:
 			continue
-		var surf: float = l.h - 0.15
+		var surf: float = l.h - WATER_DROP
 		if _cell_wet(cx, cz, surf):
 			return -1   # im Wasser selbst kein Feld
 		var reach := ceili(WATER_REACH)
@@ -6393,7 +6395,7 @@ func _swim_fish(delta: float) -> void:
 		ri = minf(ri, (l.r - 1.5) * shape)
 		f.a += f.spd * fast * delta / maxf(0.5, ri)
 		n.visible = not l.frozen
-		n.position = Vector3(l.center.x + cos(f.a) * ri, l.h - 0.15 - f.y - 0.35 * minf(1.0, scare) + sin(t * 2.0 + f.r) * 0.05, l.center.y + sin(f.a) * ri)
+		n.position = Vector3(l.center.x + cos(f.a) * ri, l.h - WATER_DROP - f.y - 0.35 * minf(1.0, scare) + sin(t * 2.0 + f.r) * 0.05, l.center.y + sin(f.a) * ri)
 		var tangent := Vector3(-sin(f.a), 0, cos(f.a)) * signf(f.spd)
 		n.rotation.y = atan2(tangent.x, tangent.z)
 
@@ -6422,13 +6424,13 @@ func fishing_spot(lake: int, from: Vector3, who: Node = null) -> Dictionary:
 			for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 				if water_level(x + d.x + 0.5, z + d.y + 0.5) > -INF:
 					wet = c + d
-			if wet.x == 999999 or absf(h_at(x, z) - (l.h - 0.15)) > 2.0:
+			if wet.x == 999999 or absf(h_at(x, z) - (l.h - WATER_DROP)) > 2.0:
 				continue
 			var d2 := Vector2(x + 0.5 - from.x, z + 0.5 - from.z).length()
 			if d2 < best_d:
 				best_d = d2
 				var into := Vector2(wet - c).normalized() * 2.2
-				best = {"cell": c, "pos": Vector3(x + 0.5, h_at(x, z), z + 0.5), "water": Vector3(wet.x + 0.5 + into.x, l.h - 0.15, wet.y + 0.5 + into.y)}
+				best = {"cell": c, "pos": Vector3(x + 0.5, h_at(x, z), z + 0.5), "water": Vector3(wet.x + 0.5 + into.x, l.h - WATER_DROP, wet.y + 0.5 + into.y)}
 	return best
 
 
@@ -8004,6 +8006,7 @@ func _make_desert_tombs() -> void:
 
 ## Bäche sichtbar machen: Wasserfläche je Zelle, an Stufen ein Wasserfall mit Gischt.
 const FLAT_STREAM := true   # Wasser quer eben (nur längs dem Lauf geneigt), ragt seitlich ins Ufer statt am Boden angehoben zu werden
+const WATER_DROP := 0.4     # Wasserspiegel so weit unter der Uferstufe von Bach/See (vorher 0,15: Wasser wirkte schwebend)
 const STREAM_DEPTH := 0.35  # so hoch steht Bachwasser höchstens über dem Boden an einer Ecke
 
 
@@ -8036,7 +8039,7 @@ func _make_streams() -> void:
 		for d in [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 0)]:
 			var q: Vector2i = Vector2i(px, pz) + d
 			if stream_cells.has(q):
-				s += stream_cells[q] - 0.15
+				s += stream_cells[q] - WATER_DROP
 				n += 1
 		return s / n if n > 0 else fallback
 	# Gitterpunkt am Ufer (eine anliegende Zelle ist weder Bach noch See): dort liegt das Wasser bündig
@@ -8058,10 +8061,10 @@ func _make_streams() -> void:
 			var pz: float = c.y + pts[k].y
 			var l := _lake_zone_at(px, pz, 5.0)
 			var col := fc
-			if not l.is_empty() and absf(ref - (l.h - 0.15)) < 0.7:
+			if not l.is_empty() and absf(ref - (l.h - WATER_DROP)) < 0.7:
 				var dl := lake_d(l, px, pz)
 				if dl < l.r + 3.5:
-					w4[k] = l.h - 0.15
+					w4[k] = l.h - WATER_DROP
 				# Ecke an einer vom See gezeichneten Zelle: genau Seefarbe, dann über zwei Felder zur Bachfarbe
 				var touch := false
 				for q in [Vector2i(px, pz), Vector2i(px - 1, pz), Vector2i(px, pz - 1), Vector2i(px - 1, pz - 1)]:
@@ -8073,7 +8076,7 @@ func _make_streams() -> void:
 		return [w4, out]
 	var rim := {}   # Uferzelle -> niedrigster anliegender Wasserspiegel (nie Wasser über tieferem Ufer)
 	for c in stream_cells:
-		var y: float = stream_cells[c] - 0.15
+		var y: float = stream_cells[c] - WATER_DROP
 		for dz in [-1, 0, 1]:
 			for dx in [-1, 0, 1]:
 				var n: Vector2i = c + Vector2i(dx, dz)
@@ -8096,7 +8099,7 @@ func _make_streams() -> void:
 		_clip_water4(st, n.x, n.y, rc, mr[0], _flow_col(n), mr[1])
 	for c in stream_cells:
 		var s: int = stream_cells[c]
-		var y := s - 0.15
+		var y := s - WATER_DROP
 		var cl := _lake_zone_at(c.x + 0.5, c.y + 0.5)
 		var in_mouth := not cl.is_empty() and _is_mouth(c, cl)
 		var w4 := PackedFloat32Array([wl.call(c.x, c.y, y), wl.call(c.x + 1, c.y, y), wl.call(c.x + 1, c.y + 1, y), wl.call(c.x, c.y + 1, y)])
@@ -8261,9 +8264,9 @@ func _make_water_plants() -> void:
 				var ld := lake_d(l, x + 0.5, z + 0.5)
 				var hv := _hash01(x, 7, z)
 				if ld > l.r - 1.0 and ld < l.r + 2.6 and hv < 0.5:   # Gürtel am Ufer (Halme nur auf trockenem Boden)
-					_reed_tuft(g, x, z, h_at(x, z), hv, l.h - 0.15)
+					_reed_tuft(g, x, z, h_at(x, z), hv, l.h - WATER_DROP)
 				elif ld < l.r - 2.5 and ld > 2.0 and hv > 0.93:
-					var wy: float = l.h - 0.15 + 0.012
+					var wy: float = l.h - WATER_DROP + 0.012
 					for k in 1 + int(hv * 1000.0) % 3:
 						var off := Vector3(_hash01(x, k, z) - 0.5, 0, _hash01(z, k, x) - 0.5) * 0.7
 						var lsc := (0.7 + _hash01(x + k, 3, z) * 0.6) * (0.8 if m_b == null else 1.0)
@@ -8284,7 +8287,7 @@ func _make_water_plants() -> void:
 				var key := Vector2i(floori(n.x / 32.0), floori(n.y / 32.0))
 				if not sg.has(key):
 					sg[key] = {"at": Vector3(n.x, h_at(n.x, n.y), n.y), "s": [], "h": [], "p": [], "b": []}
-				_reed_tuft(sg[key], n.x, n.y, h_at(n.x, n.y), hv, stream_cells[c] - 0.15)
+				_reed_tuft(sg[key], n.x, n.y, h_at(n.x, n.y), hv, stream_cells[c] - WATER_DROP)
 	groups.append_array(sg.values())
 	_make_wild_crops()
 	for g in groups:
@@ -10617,7 +10620,7 @@ const PLOTS := {
 	"well": {"cell": Vector2i(5, 1), "size": 1, "label": "Well", "rot": 3},
 	"forge": {"cell": Vector2i(5, 3), "size": 1, "label": "Forge", "rot": 3},
 	"anvil": {"cell": Vector2i(5, 5), "size": 1, "label": "Anvil", "rot": 3},
-	# "research_table": {"cell": Vector2i(-6, -4), "size": 1, "label": "Forschungstisch", "rot": 1},   # ausgeblendet: Forschungstisch gibt es nicht mehr
+	"research_table": {"cell": Vector2i(-6, -4), "size": 1, "label": "Research Table", "rot": 1},   # wieder da: Werkstättenbaum
 	# "magic_table": {"cell": Vector2i(-6, -4), "size": 1, "label": "Magietisch", "rot": 1},   # entfernt: Grafik jetzt im Opferaltar   # links vom Feuer, über dem Altar
 	"altar": {"cell": Vector2i(-6, -1), "size": 1, "label": "Sacrificial Altar", "rot": 1},   # links vom Feuer
 }
@@ -12761,11 +12764,11 @@ func _update_waves(delta: float) -> void:
 	if game_over or not Game.has_axe:
 		Game.set_wave_text("")
 		return
-	if Game.waves_done < 1:   # vor der ersten Welle (am ersten Tag) bleibt es ruhig
-		Game.set_wave_text("")
-		return
 	# abends (18-24 Uhr) ansagen, welche Sippen heute Nacht kommen
 	var ahead := "" if hour < 18.0 else "Tonight: " + " + ".join(wave_themes(wave + 1).map(func(t): return TROOP_SHORT[t]))
+	if Game.waves_done < 1:   # vor der ersten Welle bleibt es ruhig (keine Streuner), angesagt wird sie trotzdem
+		Game.set_wave_text(ahead if hour >= 18.0 else "")
+		return
 	if not is_night:   # tagsüber ist Ruhe (außer bei Wellen)
 		_dawn_retreat(delta)
 		Game.set_wave_text(ahead)
@@ -13165,7 +13168,8 @@ func _ring_bell() -> void:
 	if Net.is_client():
 		return   # Ansage und Richtung kommen vom Host (announce, wdir)
 	var towers := get_tree().get_nodes_in_group("watchtowers")
-	if towers.is_empty():
+	if towers.is_empty():   # ohne Wachturm keine Glocke und keine Richtung, aber die Warnung kommt (sonst überrascht die erste Welle)
+		announce_all("The %s comes at midnight!\nBuild a watchtower to learn from where." % wave_name(wave + 1), "horn", -8.0)
 		return
 	var a := next_angle()
 	var p := Vector3(cos(a), 0, sin(a)) * 105.0

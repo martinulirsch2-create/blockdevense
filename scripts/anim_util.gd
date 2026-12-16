@@ -1,8 +1,8 @@
 extends RefCounted
 ## Hilfsfunktionen für die Animationen der Figuren-Modelle (aus Blender).
 
-const LOOPING := ["idle", "walk", "run", "graze", "hop", "strafe_l", "strafe_r"]
-const ACTIONS := ["attack", "cast", "shoot_l", "shoot_r"]   # laufen zu Ende, bevor Gehen/Stehen übernimmt
+const LOOPING := ["idle", "walk", "run", "sprint", "graze", "hop", "strafe_l", "strafe_r"]
+const ACTIONS := ["attack", "cast", "shoot_l", "shoot_r", "rage", "dead"]   # laufen zu Ende, bevor Gehen/Stehen übernimmt
 const Motion := preload("res://scripts/motion.gd")
 
 
@@ -47,7 +47,7 @@ static func loop(ap: AnimationPlayer, anim: String, speed := 1.0) -> void:
 static func once(ap: AnimationPlayer, anim: String) -> void:
 	if ap and ap.has_animation(anim):
 		ap.play(anim, 0.1)
-		ap.speed_scale = 1.0
+		ap.speed_scale = ap.get_meta("act_speed", {}).get(anim, 1.0)   # z. B. lange Angriffsanimation des Orks schneller
 
 
 ## Werkzeug-/Waffenmodell (assets/models/items) so hinstellen, dass die Griffstelle `grip`

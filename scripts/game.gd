@@ -264,7 +264,7 @@ const BLUEPRINTS := {
 	"wand_arcane": {"name": "Hazel Staff", "cat": "Weapons", "cost": {"stick": 3, "silver_ore": 1}, "item": "wand_arcane", "bench": true},
 	"wand_fire": {"name": "Copper Staff", "cat": "Weapons", "cost": {"stick": 3, "pitch": 2, "copper_bar": 1}, "item": "wand_fire", "bench": true},
 	"wand_frost": {"name": "Opal Staff", "cat": "Weapons", "cost": {"stick": 3, "silver_bar": 1}, "item": "wand_frost", "bench": true},
-	"research_table": {"hidden": true, "name": "Research Table", "cat": "Workshops", "cost": {"wood": 40, "stone": 10, "nail": 8}, "hp": 300.0, "color": Color(0.46, 0.3, 0.16)},
+	"research_table": {"name": "Research Table", "cat": "Workshops", "cost": {"wood": 40, "stone": 10, "nail": 8}, "hp": 300.0, "color": Color(0.46, 0.3, 0.16)},
 	"workbench": {"name": "Workbench", "cat": "Workshops", "cost": {"wood": 12, "stone": 4}, "hp": 120.0, "color": Color(0.5, 0.34, 0.18)},
 	# Gegenstände: werden hergestellt statt gebaut ("item"); "bench" = nur an einer Werkbank
 	# Holzwerkzeug: zum Start, sehr schwach und schnell kaputt. Steinwerkzeug kommt etwas später (Junge, 4. Auftrag).
@@ -413,7 +413,75 @@ const RESEARCH := {
 	"arrow_workshop": {"name": "Arrow Workshop", "desc": "Blueprint: arrow workshop – a fletcher makes arrows there for the ammo depot.", "cost": {"wood": 40, "stick": 30, "pebble": 20, "gold": 50}, "time": 60.0, "blueprint": ["arrow_workshop"]},
 	"altar": {"name": "Sacrificial Cult", "desc": "Blueprint: sacrificial altar – sacrifice items there and receive fire, water, air and earth – you pay for research with them.", "cost": {"stone": 40, "bread": 5, "gold": 60}, "time": 60.0, "blueprint": ["altar"]},
 	"stonemason": {"name": "Stonemason", "desc": "Blueprint: stonemason – turns stone into stone blocks.", "cost": {"stone": 60, "wood": 30, "iron": 4, "gold": 80}, "time": 90.0, "blueprint": ["stonemason"]},
+	# Werkstatt-Verbesserungen (Forschungstisch): schneller arbeiten, zählt, wenn jemand im Team sie hat
+	"saw_fast1": {"name": "Sharp Saw Blades", "desc": "Sawmill and charcoal kiln work 15 % faster.", "cost": {"wood": 40, "iron": 4, "gold": 40}, "time": 0.0},
+	"saw_fast2": {"name": "Water Wheel", "desc": "Sawmill and charcoal kiln work another 15 % faster.", "cost": {"plank": 20, "iron": 8, "gold": 90}, "time": 0.0},
+	"mason_fast1": {"name": "Chisel Set", "desc": "Stonemason works 15 % faster.", "cost": {"stone": 40, "iron": 4, "gold": 40}, "time": 0.0},
+	"mason_fast2": {"name": "Stone Saw", "desc": "Stonemason works another 15 % faster.", "cost": {"stone_brick": 15, "iron": 8, "gold": 90}, "time": 0.0},
+	"fletch_fast1": {"name": "Fletching Jig", "desc": "Arrow workshop works 15 % faster.", "cost": {"stick": 30, "feather": 10, "gold": 40}, "time": 0.0},
+	"fletch_fast2": {"name": "Arrow Press", "desc": "Arrow workshop works another 15 % faster.", "cost": {"plank": 15, "iron": 6, "gold": 90}, "time": 0.0},
+	"smelt_fast1": {"name": "Bellows", "desc": "Foundry works 15 % faster.", "cost": {"hide": 6, "wood": 30, "gold": 50}, "time": 0.0},
+	"smelt_fast2": {"name": "Blast Furnace", "desc": "Foundry works another 15 % faster.", "cost": {"stone_brick": 20, "iron": 10, "gold": 100}, "time": 0.0},
 }
+## Forschungstisch: Werkstättenbaum. Je Werkstatt erst das Gebäude (Knoten in der Mitte des Asts), dann ihre Verbesserungen.
+## Kennungen aus RESEARCH; bezahlt wird sofort mit Rohstoffen und Gold.
+const WORKSHOP_TREE := [
+	{"hub": "sawmill", "icon": "sawmill", "branches": [["saw_fast1", "saw_fast2"], ["hardened_wood", "sharp_bolts"]]},
+	{"hub": "stonemason", "icon": "stonemason", "branches": [["mason_fast1", "mason_fast2"], ["fortification", "masonry"]]},
+	{"hub": "arrow_workshop", "icon": "arrow_workshop", "branches": [["fletch_fast1", "fletch_fast2"], ["fire_arrows"]]},
+	{"hub": "copper", "icon": "foundry", "branches": [["smelt_fast1", "smelt_fast2"], ["iron_tools", "tools", "whetstone"], ["iron_weapons", "iron_armor", "warcraft"]]},
+	{"hub": "farming", "icon": "seed_wheat", "branches": [["medicine", "scouting"]]},   # Lager & Leben: kein eigenes Gebäude
+]
+## Gebäude -> Verbesserungen, die es schneller machen (je +15 %)
+const WORKSHOP_SPEED := {"sawmill": ["saw_fast1", "saw_fast2"], "charcoal_kiln": ["saw_fast1", "saw_fast2"], "stonemason": ["mason_fast1", "mason_fast2"],
+	"arrow_workshop": ["fletch_fast1", "fletch_fast2"], "foundry": ["smelt_fast1", "smelt_fast2"]}
+var _rtree := {}
+
+
+func workshop_speed(building: String) -> float:
+	var m := 1.0
+	for r in WORKSHOP_SPEED.get(building, []):
+		if team_has(r):
+			m += 0.15
+	return m
+
+
+func research_tree_data() -> Dictionary:
+	if _rtree.is_empty():
+		_rtree = TreeData.build_research(WORKSHOP_TREE, RESEARCH)
+	return _rtree
+
+
+func rtree_has(id: String) -> bool:
+	return id == "start" or research_known(id)
+
+
+## Warum ein Knoten im Werkstättenbaum (noch) nicht geht; "" = kaufbar.
+func rtree_lock(id: String) -> String:
+	if rtree_has(id):
+		return "learned"
+	var near := false
+	for l in research_tree_data()[id].links:
+		near = near or rtree_has(l)
+	if not near:
+		return "not connected"
+	if level < int(RESEARCH_REQ.get(id, {"lv": 1}).lv):
+		return "from level %d" % RESEARCH_REQ[id].lv
+	return "" if can_pay(research_cost(id)) else "missing: " + research_cost_text(research_cost(id))
+
+
+func rtree_learn(id: String) -> bool:
+	if not research_tree_data().has(id) or rtree_lock(id) != "" or Net.world() == null:
+		return false
+	var c := research_cost(id)
+	for k in c:
+		if k == "gold":
+			add_money(-int(c[k]))
+		else:
+			remove_items({k: c[k]})
+	Net.world().finish_research(id)
+	tree_changed.emit()
+	return true
 ## Forschungstisch: je Kategorie liegt immer nur die nächste Stufe aus. Was schon erforscht
 ## oder anders bekannt ist (Auftrag, Truhe), wird übersprungen.
 const RESEARCH_TREE := {
@@ -1084,6 +1152,8 @@ func learn_node(id: String) -> bool:
 	var n: Dictionary = tree_data()[id]
 	if n.stat == "rod_bp":   # Talentbaum: Bauplan der feinen Angel
 		unlock_blueprint("fine_rod")
+	if n.get("unlock", false):   # nur Opferaltar und Forschungstisch werden im Talentbaum freigeschaltet
+		unlock_blueprint(n.station, false)
 	if n.get("magic", false) and n.kind != "hub":
 		var c := node_magic_cost(id)
 		add_money(-int(c.gold))
@@ -1473,6 +1543,56 @@ func used_slots() -> int:
 		if inventory[id] > 0 and not hotbar.has(id):
 			n += 1
 	return n
+
+
+## Gewicht je Stück in kg. Traglast CARRY_MAX: z. B. Grundausrüstung (~15 kg) + 25 Holz + 20 Stein.
+## Darüber wird man langsamer (player.gd: weight_mult), bis höchstens auf 40 % Tempo bei doppelter Last.
+const CARRY_MAX := 75.0
+const WEIGHT := {
+	"stick": 0.2, "pebble": 0.2, "wood": 1.0, "stone": 1.5, "iron": 1.0, "iron_ore": 2.0, "nail": 0.05, "plank": 0.5,
+	"stone_brick": 1.5, "copper_ore": 2.0, "copper_bar": 1.0, "silver_ore": 2.0, "silver_bar": 1.0, "beam": 2.0, "stone_tip": 0.3,
+	"cobble": 1.5, "coal": 0.5, "dirt": 1.5, "hide": 1.0, "feather": 0.02, "pitch": 0.5, "bucket": 1.0, "water_bucket": 3.0,
+	"pitch_bucket_full": 2.0, "stone_ball": 2.0,
+	"copper_helmet": 2.0, "copper_armor": 6.0, "copper_legs": 4.0, "copper_boots": 2.0, "iron_helmet": 2.5, "chief_helmet": 3.0,
+	"iron_legs": 5.0, "iron_boots": 2.5, "armor": 8.0, "fur_vest": 2.5, "fur_boots": 1.0, "fur_helmet": 0.8, "fur_legs": 1.5,
+	"axe": 2.0, "pickaxe": 2.5, "hand_axe": 1.0, "wood_axe": 1.5, "wood_pickaxe": 1.5, "shovel": 2.0, "hoe": 1.5,
+	"iron_axe": 2.5, "iron_pickaxe": 3.0, "bow": 1.0, "ak47": 4.0, "sword": 2.0, "iron_sword": 2.5, "silver_sword": 2.5,
+	"fishing_rod": 0.8, "fine_rod": 0.8, "wand_arcane": 1.0, "wand_fire": 1.0, "wand_frost": 1.0,
+	"arrow": 0.05, "feather_arrow": 0.05, "silver_arrow": 0.06, "fire_arrow": 0.06,
+	"wheat": 0.2, "potato": 0.3, "carrot": 0.2, "mushroom": 0.1, "mushroom_soup": 0.5, "bread": 0.4, "baked_potato": 0.3,
+	"fish": 0.5, "cooked_fish": 0.4, "meat": 0.5, "cooked_meat": 0.4,
+	"sapling": 0.5, "seed_wheat": 0.02, "seed_potato": 0.1, "seed_carrot": 0.02,
+}
+
+
+## Gewicht eines Stücks: Tabelle, sonst Ringe/Schlüssel fast nichts, Blöcke schwer, Rest 0,5 kg.
+func item_weight(id: String) -> float:
+	if WEIGHT.has(id):
+		return WEIGHT[id]
+	if id.begins_with("ring_") or id.begins_with("key_") or id.begins_with("seed_"):
+		return 0.05
+	if id.ends_with("_block"):
+		return 2.0
+	return 0.5
+
+
+## Was der Spieler gerade trägt (Inventar und Hotbar, Baupläne nicht).
+func carried_weight() -> float:
+	var w := 0.0
+	for id in inventory:
+		if inventory[id] > 0:
+			w += item_weight(id) * inventory[id]
+	return w
+
+
+func carry_max() -> float:
+	return CARRY_MAX * (1.0 + ts("carry"))   # Talentbaum kann sie erhöhen (falls es einen "carry"-Knoten gibt)
+
+
+## Tempo-Faktor durch Last: bis zur Traglast 1, darüber sinkt es, bei doppelter Last 0,4.
+func weight_mult() -> float:
+	var over := carried_weight() / carry_max() - 1.0
+	return 1.0 if over <= 0.0 else clampf(1.0 - over * 0.6, 0.4, 1.0)
 
 
 func has_room(id: String) -> bool:
@@ -2094,6 +2214,12 @@ func announce(text: String) -> void:
 
 func alert(text: String) -> void:
 	alerted.emit(text)
+
+
+## Warnung bei allen Spielern (z. B. Bewohner angegriffen: der Angriff läuft nur beim Host).
+func alert_all(text: String) -> void:
+	alert(text)
+	Net.send("alert", [text])
 
 
 # ------------------------------------------------------------ Einstellungen (user://settings.cfg)

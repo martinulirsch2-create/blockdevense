@@ -27,6 +27,32 @@ var tip_label: Label
 var bonus_label: Label
 var on_magic: Callable         # Knopf "Magie & Forschung"
 var glow_tex: GradientTexture2D
+var research := false          # true = Werkstättenbaum am Forschungstisch (Gold + Rohstoffe statt Talentpunkte)
+var title: Label
+
+
+func _nd() -> Dictionary:
+	return Game.research_tree_data() if research else Game.tree_data()
+
+
+func _has(id: String) -> bool:
+	return Game.rtree_has(id) if research else Game.tree_has(id)
+
+
+func _lock(id: String) -> String:
+	return Game.rtree_lock(id) if research else Game.tree_lock(id)
+
+
+func _learn(id: String) -> bool:
+	return Game.rtree_learn(id) if research else Game.learn_node(id)
+
+
+func _cost(id: String) -> String:
+	return Game.research_cost_text(Game.research_cost(id)) if research else Game.tree_cost_text(id)
+
+
+func _learned() -> Array:
+	return _nd().keys().filter(func(i): return i != "start" and _has(i)) if research else Game.tree.keys()
 
 
 func _ready() -> void:
@@ -86,7 +112,7 @@ func _ready() -> void:
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 14)
 	bar.add_child(h)
-	var title := Label.new()
+	title = Label.new()
 	title.text = "Talent Tree"
 	title.add_theme_font_size_override("font_size", 24)
 	title.add_theme_color_override("font_color", Color(1, 0.85, 0.5))
@@ -172,13 +198,24 @@ func close() -> void:
 func refresh() -> void:
 	if info == null:
 		return
+	title.text = "Research Table" if research else "Talent Tree"
+	if research:
+		info.text = "Level %d  ·  %d gold  ·  Workshops: first the building, then its upgrades – paid with resources and gold" % [Game.level, Game.money]
+		var rl := ["Researched"]
+		for id in _learned():
+			rl.append("• " + String(_nd()[id].name))
+		if rl.size() == 1:
+			rl.append("Nothing yet. Start in the middle: each path unlocks a workshop, its upgrades branch out from there.")
+		bonus_label.text = "\n".join(rl)
+		_vis_cache = {}
+		return
 	info.text = "Level %d  ·  Talent points: %d  ·  %d gold  ·  %s" % [Game.level, Game.talent_points, Game.money, Game.elements_text(Game.elements, false)]
 	var lines := ["Your bonuses (%d nodes)" % Game.tree.size(), ""]
 	for st in TreeData.STATS:
 		if absf(Game.ts(st)) > 0.0001:
 			lines.append("• " + TreeData.effect_text(st, Game.ts(st)))
 	if Game.tree.is_empty():
-		lines.append("Nothing learned yet. Start in the middle: every path leads to a workstation, the branches spread out from there.")
+		lines.append("Nothing learned yet. Start in the middle: every path leads to an area node, the branches spread out from there. Buildings come from the Research Table.")
 	bonus_label.text = "\n".join(lines)
 	_vis_cache = {}
 
@@ -206,18 +243,18 @@ var _vis_cache := {}
 func _vis() -> Dictionary:
 	if not _vis_cache.is_empty():
 		return _vis_cache
-	var nd := Game.tree_data()
+	var nd := _nd()
 	var v := {}
-	var easy := Game.easy_mode()
+	var easy := Game.easy_mode() or research   # Werkstättenbaum: alles sichtbar
 	for id in nd:
-		v[id] = 2 if easy or Game.tree_has(id) else 0
+		v[id] = 2 if easy or _has(id) else 0
 	if not easy:
 		for id in nd:
-			if Game.tree_has(id):
+			if _has(id):
 				for l in nd[id].links:
 					v[l] = 2
 		for id in nd:
-			if v[id] == 2 and not Game.tree_has(id):
+			if v[id] == 2 and not _has(id):
 				for l in nd[id].links:
 					if v[l] == 0:
 						v[l] = 1
@@ -228,7 +265,7 @@ func _vis() -> Dictionary:
 ## Points of a path: mixed in polar coordinates (paths follow the circle), with a soft bow to the side.
 ## The axes (middle -> workstation) stay straight.
 func _path(ia: String, ib: String) -> PackedVector2Array:
-	var nd := Game.tree_data()
+	var nd := _nd()
 	var a: Vector2 = nd[ia].pos
 	var b: Vector2 = nd[ib].pos
 	var pts := PackedVector2Array()
@@ -259,9 +296,9 @@ func _radius(n: Dictionary) -> float:
 
 
 func _state(id: String) -> String:
-	if Game.tree_has(id):
+	if _has(id):
 		return "done"
-	return "open" if Game.tree_lock(id) == "" else "locked"
+	return "open" if _lock(id) == "" else "locked"
 
 
 func _draw() -> void:
@@ -270,7 +307,7 @@ func _draw() -> void:
 	for i in 140:
 		var p := Vector2(fposmod(i * 197.3 + offset.x * 0.3, size.x), fposmod(i * 113.9 + offset.y * 0.3, size.y))
 		draw_circle(p, 1.0 + (i % 3) * 0.4, Color(1, 0.85, 0.6, 0.05 + 0.04 * (i % 4)))
-	var nd := Game.tree_data()
+	var nd := _nd()
 	var vis := _vis()
 	var w := 13.0 * zoom
 	# paths
@@ -281,8 +318,8 @@ func _draw() -> void:
 			if drawn.has(key) or vis[id] == 0 or vis[l] == 0 or (vis[id] == 1 and vis[l] == 1):
 				continue
 			drawn[key] = true
-			var a: bool = Game.tree_has(id)
-			var b: bool = Game.tree_has(l)
+			var a: bool = _has(id)
+			var b: bool = _has(l)
 			var col := Color(1, 1, 1) if a and b else (Color(0.55, 0.48, 0.42) if a or b else Color(0.26, 0.23, 0.21))
 			if vis[id] == 1 or vis[l] == 1:
 				col = Color(0.2, 0.18, 0.16, 0.6)
@@ -377,14 +414,14 @@ func _strip(pts: PackedVector2Array, w: float, col: Color) -> void:
 
 ## Leuchten (additiv): gelernte Bahnen und Knoten, gerade Gelerntes blitzt auf.
 func _draw_glow() -> void:
-	var nd := Game.tree_data()
+	var nd := _nd()
 	var pulse := 0.75 + 0.25 * sin(_t * 2.2)
 	var drawn := {}
-	for id in Game.tree.keys() + ["start"]:
+	for id in _learned() + ["start"]:
 		if not nd.has(id):
 			continue
 		for l in nd[id].links:
-			if not Game.tree_has(l):
+			if not _has(l):
 				continue
 			var key: String = id + "|" + l if id < l else l + "|" + id
 			if drawn.has(key):
@@ -422,7 +459,7 @@ func _icon(id: String) -> Texture2D:
 
 
 func _node_at(p: Vector2) -> String:
-	var nd := Game.tree_data()
+	var nd := _nd()
 	var best := ""
 	var bd := 1e9
 	var vis := _vis()
@@ -467,14 +504,14 @@ func _gui_input(e: InputEvent) -> void:
 func _click(id: String) -> void:
 	if id == "":
 		return
-	var lock := Game.tree_lock(id)
+	var lock := _lock(id)
 	if lock == "learned":
 		return
 	if lock != "":
 		Game.notify(lock)
 		Sfx.ui("click", -14.0)
 		return
-	if Game.learn_node(id):
+	if _learn(id):
 		anim[id] = 1.0
 		_vis_cache = {}
 
@@ -483,24 +520,30 @@ func _update_tip() -> void:
 	if hover == "" or int(_vis().get(hover, 0)) < 2:
 		tip.hide()
 		return
-	var n: Dictionary = Game.tree_data()[hover]
+	var n: Dictionary = _nd()[hover]
 	var lines := []
 	match n.kind:
 		"start":
 			lines = ["Origin", "Every path starts here and leads to a workstation;", "small and big nodes branch out from there."]
 		"hub":
-			lines = [String(n.name) + "  –  workstation" + ((": " + Game.BLUEPRINTS[n.station].name) if n.station != "" and Game.BLUEPRINTS.has(n.station) else "")]
+			lines = [String(n.name)]
+			if n.get("unlock", false):
+				lines.append("unlocks: blueprint " + Game.BLUEPRINTS[n.station].name)
+			elif n.stat != "":
+				lines.append(TreeData.node_text(n))
 		_:
 			if n.name != "":
 				lines.append(String(n.name))
 			lines.append(TreeData.node_text(n))
-	var lock := Game.tree_lock(hover)
+	if research and n.kind != "start":
+		lines = [String(n.name), String(n.desc)]
+	var lock := _lock(hover)
 	if n.kind != "start":
 		lines.append("")
 		if lock == "learned":
 			lines.append("✓ learned")
 		else:
-			lines.append("Cost: " + Game.tree_cost_text(hover))
+			lines.append("Cost: " + _cost(hover))
 			if lock == "":
 				lines.append("Click: learn")
 			elif lock != "not connected":

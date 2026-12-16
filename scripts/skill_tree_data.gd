@@ -38,22 +38,23 @@ const STATS := {
 
 ## Areas. Crafting first (top), Magic in the middle of the list (bottom). Right side: the ones between, left side: the rest.
 ## station: symbol, lv: from level, magic: costs gold and an element.
+## buff: what the workstation node gives (no buildings here); unlock: the node unlocks its building (only Altar and Research Table).
 ## Branches: [effect, small value, big value, name of the big node] or, for magic, an explicit node list.
 const CLUSTERS := [
-	{"id": "craft", "name": "Crafting", "station": "workbench", "lv": 1, "branches": [
+	{"id": "craft", "name": "Crafting", "station": "workbench", "lv": 1, "buff": ["craft_dur", 0.05], "branches": [
 		["craft_free", 0.03, 0.08, "Master Hand"], ["mine_speed", 0.05, 0.12, "Miner's Swing"], ["mine_yield", 0.04, 0.12, "Rich Vein"],
 		["craft_dur", 0.05, 0.12, "Tool Care"], ["wood_yield", 0.04, 0.12, "Timber Wealth"], ["wood_speed", 0.05, 0.12, "Lumberjack's Swing"],
 		["dig_speed", 0.05, 0.12, "Mole"]]},
-	{"id": "farm", "name": "Farming", "station": "wheat", "lv": 3, "branches": [
+	{"id": "farm", "name": "Farming", "station": "wheat", "lv": 3, "buff": ["grow_speed", 0.05], "branches": [
 		["farm_double", 0.04, 0.1, "Bountiful Harvest"], ["grow_speed", 0.05, 0.12, "Green Thumb"]]},
-	{"id": "cook", "name": "Cooking", "station": "oven", "lv": 4, "branches": [
+	{"id": "cook", "name": "Cooking", "station": "oven", "lv": 4, "buff": ["cook_extra", 0.04], "branches": [
 		["cook_extra", 0.04, 0.1, "Second Helping"], ["food_eff", 0.05, 0.12, "Hearty Meals"], ["food_hp", 0.06, 0.15, "Healing Kitchen"]]},
-	{"id": "fish", "name": "Fishing", "station": "well", "icon": "fish", "lv": 4, "branches": [
+	{"id": "fish", "name": "Fishing", "station": "well", "icon": "fish", "lv": 4, "buff": ["fish_speed", 0.05], "branches": [
 		["fish_speed", 0.05, 0.12, "Patience"], ["fish_better", 0.04, 0.1, "Shoal"], ["fish_dur", 0.06, 0.15, "Fine Line"],
 		["fish_treasure", 0.01, 0.03, "Treasure Hunter"]]},
-	{"id": "bow", "name": "Archery", "station": "arrow_workshop", "icon": "bow", "lv": 5, "branches": [
+	{"id": "bow", "name": "Archery", "station": "arrow_workshop", "icon": "bow", "lv": 5, "buff": ["bow_acc", 0.04], "branches": [
 		["bow_stam", 0.05, 0.12, "Calm Breath"], ["bow_acc", 0.05, 0.12, "Eagle Eye"], ["headshot", 0.06, 0.15, "Headhunter"]]},
-	{"id": "magic", "name": "Magic", "station": "altar", "lv": -1, "magic": true, "branches": [
+	{"id": "magic", "name": "Magic", "station": "altar", "lv": -1, "magic": true, "unlock": true, "branches": [
 		[["prim_dmg", 0.06], ["prim_range", 0.1], ["prim_dmg", 0.06], ["prim_dmg", 0.15, "Brute Force"]],
 		[["spell_seek", 1.0, "Seeking Shot", "air"], ["seek_range", 0.12], ["seek_range", 0.12], ["seek_range", 0.3, "Hunter's Gaze"]],
 		[["spell_poison", 1.0, "Poison Bomb", "water"], ["poison_range", 0.12], ["poison_dur", 0.15], ["poison_range", 0.12], ["poison_dur", 0.4, "Creeping Poison"]],
@@ -65,18 +66,58 @@ const CLUSTERS := [
 		[["altar_charge", 0.1], ["altar_charge", 0.1], ["altar_charge", 0.1], ["altar_charge", 0.3, "Altar Blessing"]],
 		[["elem_prot", 0.05], ["elem_prot", 0.05], ["elem_prot", 0.05], ["elem_prot", 0.12, "Elemental Shield"]],
 		[["elem_dmg", 0.05], ["elem_dmg", 0.05], ["elem_dmg", 0.05], ["elem_dmg", 0.12, "Elemental Might"]]]},
-	{"id": "melee", "name": "Melee", "station": "anvil", "icon": "sword", "lv": 6, "branches": [
+	{"id": "melee", "name": "Melee", "station": "anvil", "icon": "sword", "lv": 6, "buff": ["melee_dmg", 0.04], "branches": [
 		["atk_speed", 0.04, 0.1, "Blade Whirl"],
 		[["hp_max", 0.03], ["hp_regen", 0.1], ["hp_max", 0.03], ["hp_regen", 0.25, "Vigor"]],
 		["melee_dmg", 0.05, 0.12, "Heavy Blow"]]},
-	{"id": "armor", "name": "Armor", "station": "forge", "lv": 6, "branches": [
+	{"id": "armor", "name": "Armor", "station": "forge", "lv": 6, "buff": ["armor_flat", 1.0], "branches": [
 		["proj_prot", 0.04, 0.1, "Shield Wall"], ["magic_prot", 0.04, 0.1, "Warding Circle"], ["armor_flat", 1.0, 2.0, "Iron Skin"]]},
-	{"id": "move", "name": "Movement", "station": "", "icon": "fur_boots", "lv": 2, "branches": [
+	{"id": "move", "name": "Movement", "station": "", "icon": "fur_boots", "lv": 2, "buff": ["move_speed", 0.02], "branches": [
 		["stam_regen", 0.05, 0.12, "Second Wind"], ["dash_cd", 0.08, 0.0, ""], ["move_speed", 0.02, 0.06, "Light Foot"],
 		["stam_max", 0.04, 0.1, "Enduring"], ["sprint_cost", 0.05, 0.12, "Long-Distance Runner"]]},
-	{"id": "xp", "name": "Knowledge", "station": "research_table", "lv": 3, "branches": [
+	{"id": "xp", "name": "Knowledge", "station": "research_table", "lv": 5, "unlock": true, "branches": [
 		["xp_all", 0.02, 0.05, "Thirst for Knowledge"], ["xp_craft", 0.03, 0.1, "Workshop Scholar"]]},
 ]
+## Werkstättenbaum am Forschungstisch: Mitte, je Werkstatt ein Gebäudeknoten im Kreis, die Verbesserungen als Äste nach außen.
+## Knoten-Kennung = Forschungs-Kennung; "desc" steht im Hinweis.
+static func build_research(clusters: Array, research: Dictionary) -> Dictionary:
+	var nodes := {}
+	nodes["start"] = {"pos": Vector2.ZERO, "kind": "start", "stat": "", "val": 0.0, "name": "Research Table", "cluster": "", "links": []}
+	for ci in clusters.size():
+		var c: Dictionary = clusters[ci]
+		var a := -PI / 2.0 + TAU * ci / clusters.size()
+		var hub: String = c.hub
+		nodes[hub] = {"pos": Vector2.from_angle(a) * 190.0 + Vector2(0, 40), "kind": "hub", "stat": "", "val": 0.0, "name": research[hub].name,
+			"cluster": "", "links": [], "icon": c.icon, "station": "", "desc": research[hub].desc}
+		_link(nodes, "start", hub)
+		var nb: int = c.branches.size()
+		for bi in nb:
+			var prev := hub
+			var br: Array = c.branches[bi]
+			for j in br.size():
+				var id: String = br[j]
+				var r := 190.0 + STEP * 1.15 * (j + 1)
+				var last := j == br.size() - 1
+				nodes[id] = {"pos": Vector2.from_angle(a + (bi - (nb - 1) * 0.5) * 0.5 * 190.0 / r) * r + Vector2(0, 40), "kind": "big" if last else "small",
+					"stat": "", "val": 0.0, "name": research[id].name, "cluster": "", "links": [], "icon": _research_icon(id, research[id]),
+					"desc": research[id].desc}
+				_link(nodes, prev, id)
+				prev = id
+	return nodes
+
+
+static func _research_icon(id: String, r: Dictionary) -> String:
+	var bps: Array = r.get("blueprint", [])
+	var fix := {"saw_fast1": "plank", "saw_fast2": "plank", "mason_fast1": "stone_brick", "mason_fast2": "stone_brick", "fletch_fast1": "arrow",
+		"fletch_fast2": "arrow", "smelt_fast1": "iron", "smelt_fast2": "iron", "iron_armor": "iron_helmet", "fire_arrows": "fire_arrow", "fortification": "stone_block", "copper": "foundry"}
+	if fix.has(id):
+		return fix[id]
+	if not bps.is_empty():
+		return bps[0]
+	return {"tools": "pickaxe", "whetstone": "sword", "warcraft": "iron_sword", "hardened_wood": "palisade", "sharp_bolts": "ballista",
+		"masonry": "stone_wall", "medicine": "cooked_meat", "scouting": "torch", "farming": "seed_wheat"}.get(id, "@star")
+
+
 ## Curly side branches: "<cluster>_<branch>" -> [after which node of the branch, nodes]
 const SIDE := {
 	"xp_0": [1, [["xp_kill", 0.03], ["xp_kill", 0.03], ["xp_kill", 0.03], ["xp_kill", 0.1, "War Glory"]]],
@@ -140,8 +181,9 @@ static func build() -> Dictionary:
 		var dir := Vector2.from_angle(a)
 		var hub_r := HUB_R * (1.3 if c.get("magic", false) else 1.0)   # Magic: many branches, more room
 		var hub_id: String = c.id + "_hub"
-		nodes[hub_id] = {"pos": dir * hub_r, "kind": "hub", "stat": "", "val": 0.0, "name": c.name, "cluster": c.id,
-			"links": [], "station": c.station, "icon": c.get("icon", c.station), "lv": c.lv, "magic": c.get("magic", false)}
+		var buff: Array = c.get("buff", ["", 0.0])
+		nodes[hub_id] = {"pos": dir * hub_r, "kind": "hub", "stat": buff[0], "val": buff[1], "name": c.name, "cluster": c.id,
+			"links": [], "station": c.station, "unlock": c.get("unlock", false), "icon": c.get("icon", c.station), "lv": c.lv, "magic": c.get("magic", false)}
 		hubs.append(hub_id)
 		# path from the middle: one small node (health or stamina)
 		var tid: String = c.id + "_t"
@@ -307,6 +349,6 @@ static func node_text(n: Dictionary) -> String:
 
 
 static func icon_of(n: Dictionary) -> String:
-	if n.kind == "hub":
+	if n.kind == "hub" or n.has("desc"):
 		return n.icon
 	return STATS[n.stat][2] if STATS.has(n.stat) else ""

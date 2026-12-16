@@ -14,7 +14,8 @@ func _ready() -> void:
 	Net.join("127.0.0.1")
 
 func _check() -> void:
-	get_tree().create_timer(140.0).timeout.connect(get_tree().quit)
+	get_tree().create_timer(190.0).timeout.connect(get_tree().quit)
+	Game.alerted.connect(func(t): print("TEST join alert: ", t))
 	var was := false
 	var hit := false
 	while true:

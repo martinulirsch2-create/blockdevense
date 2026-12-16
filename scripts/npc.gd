@@ -162,7 +162,7 @@ func take_damage(amount: float) -> void:
 	var now := Time.get_ticks_msec()
 	if hp > 0 and now - last_alert > 5000:   # höchstens alle 5 s melden
 		last_alert = now
-		Game.alert("⚠ %s is under attack!" % npc_name)
+		Game.alert_all("⚠ %s is under attack!" % npc_name)
 	if hp <= 0:
 		Game.say("%s has fallen!" % npc_name)
 		Game.set_quest(npc_name, {})

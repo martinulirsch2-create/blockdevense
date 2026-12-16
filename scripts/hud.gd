@@ -868,6 +868,8 @@ func close_menus() -> void:
 		book_panel.hide()
 	if tree_panel:
 		tree_panel.close()
+	if rtree_panel:
+		rtree_panel.close()
 	if altar_panel:
 		altar_panel.hide()
 	if prod_panel:
@@ -2504,6 +2506,19 @@ var _research_t := 0.0
 
 
 func open_research(_npc: Node) -> void:
+	if USE_WORKSHOP_TREE:   # Forschungstisch: Werkstättenbaum im Fenster des Talentbaums
+		close_menus()
+		if rtree_panel == null:
+			rtree_panel = Control.new()
+			rtree_panel.set_script(preload("res://scripts/skill_tree.gd"))
+			rtree_panel.research = true
+			rtree_panel.icon_fn = model_icon
+			add_child(rtree_panel)
+		rtree_panel.refresh()
+		move_child(rtree_panel, -1)
+		rtree_panel.show()
+		Game.set_ui_open(true)
+		return
 	if not SHOW_RESEARCH_TABLE:   # Forschung steht jetzt im Buch des Wissens
 		toggle_book()
 		return
@@ -2871,7 +2886,8 @@ func _refresh_inventory() -> void:
 			func(_p, d): return d is Dictionary and d.has("id") and (d.has("inv") or d.has("from") or d.has("gear")),
 			func(_p, d): _drop_on_inv(i, d))
 		inv_grid.add_child(t)
-	inv_info.text = "Gold: %d" % Game.money
+	var cw := Game.carried_weight()
+	inv_info.text = "Gold: %d    Weight: %.1f / %.0f kg%s" % [Game.money, cw, Game.carry_max(), "  (too heavy – slower)" if cw > Game.carry_max() else ""]
 	_build_player_gear()
 	inv_items.visible = inv_tab == "items"
 	inv_skills.visible = inv_tab == "skills"
@@ -4042,7 +4058,8 @@ func _draw_arrow_wheel() -> void:
 
 
 # ------------------------------------------------------------ Minikarte unten rechts (Norden oben, Spieler in der Mitte)
-const MINI_PX := 136.0
+const MINI_PX := 152.0   # Karte 6 px größer als die Rahmenöffnung: ragt unter den Rahmen (keine Kante sichtbar)
+const MINI_UNDER := 6.0
 const MINI_ZOOMS := [40.0, 70.0, 130.0]   # so viele Meter vom Spieler bis zum Rand (Mausrad-Klick schaltet um)
 var mini_zoom := 1
 var MINI_R: float:
@@ -4059,7 +4076,7 @@ var minimap: Control
 const MINI_FRAME := preload("res://assets/ui/minimap_frame.png")
 const MINI_HOLE_C := Vector2(255.9, 260.0)
 const MINI_HOLE_R := Vector2(174.5, 174.5)
-const MINI_MARGIN := 40.0   # Platz für den Rahmen bis zum Bildrand (und neben der Hotbar)
+const MINI_MARGIN := 32.0   # Platz für den Rahmen bis zum Bildrand (und neben der Hotbar)
 var mini_t := 0.0
 var mini_fog_t := 0.0
 var mini_fog_ver := -1
@@ -4162,7 +4179,7 @@ func _draw_minimap() -> void:
 		d = Vector2(0, -1)
 	_sym_arrow(v, c, d, Color(1.0, 0.92, 0.6))
 	# Rahmen mit Norden-Schild: Öffnung genau auf den Kartenkreis (2 px Überlappung gegen Lücken)
-	var fs := Vector2(rad + 2.0, rad + 2.0) / MINI_HOLE_R
+	var fs := Vector2(rad - MINI_UNDER + 2.0, rad - MINI_UNDER + 2.0) / MINI_HOLE_R   # Rahmen bleibt so groß wie vorher
 	v.draw_texture_rect(MINI_FRAME, Rect2(c - MINI_HOLE_C * fs, Vector2(512, 512) * fs), false)
 
 
@@ -4505,6 +4522,15 @@ func _place_shelf() -> void:
 	else:
 		_place(needs, Control.PRESET_BOTTOM_LEFT, 6, -256, 189, -140)
 	_place(effects, Control.PRESET_BOTTOM_LEFT, 250 if _shelf_v2 else 196, -200, 614 if _shelf_v2 else 560, -140)
+	_place_orb()
+
+
+## Lebenskugel mittig unter dem Regal (das neue Regal mit Erfahrungsflasche ist breiter).
+func _place_orb() -> void:
+	if orb == null:
+		return
+	var mid := (6.0 + 1085 * HUD_K / 2.0) if _shelf_v2 else 100.5
+	_place(orb, Control.PRESET_BOTTOM_LEFT, mid - 66.5, -151, mid + 66.5, -19)
 
 
 func _active_effects() -> Array:
@@ -4557,7 +4583,7 @@ func _make_orb() -> void:
 	_make_needs()
 	_make_effects()
 	orb = Control.new()
-	_place(orb, Control.PRESET_BOTTOM_LEFT, 34, -151, 167, -19)   # mittig unter dem Essens-/Trinkregal
+	_place_orb()   # mittig unter dem Essens-/Trinkregal
 	orb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	orb.draw.connect(_draw_orb)
 	add_child(orb)
@@ -5252,6 +5278,8 @@ func _update_altar_live() -> void:
 
 ## Großer Talentbaum (scripts/skill_tree.gd) statt der Talentseite im Buch.
 var tree_panel: Control
+var rtree_panel: Control   # Werkstättenbaum am Forschungstisch
+const USE_WORKSHOP_TREE := true   # false = alte Forschungsliste
 
 
 func _open_tree() -> void:

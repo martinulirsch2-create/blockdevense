@@ -417,7 +417,7 @@ func take_damage(amount: float) -> void:
 		var now := Time.get_ticks_msec()
 		if now - last_alert > 5000:
 			last_alert = now
-			Game.alert("⚠ %s (%s) is under attack!" % [worker_name, JOB_NAMES[job]])
+			Game.alert_all("⚠ %s (%s) is under attack!" % [worker_name, JOB_NAMES[job]])
 		return
 	# tot: Ausrüstung und Tasche fallen zu Boden
 	var left := bag.contents()
@@ -2543,7 +2543,7 @@ func _work(delta: float) -> void:
 						_drop_target()
 		"saw", "mason", "fletch", "coal", "smelt":
 			var rc := recipe_of(target)
-			work_t += delta * (0.8 + stats.get("craft", 5) * 0.04) / CYCLE_S
+			work_t += delta * (0.8 + stats.get("craft", 5) * 0.04) * Game.workshop_speed(target.id) / CYCLE_S   # Forschungstisch-Verbesserungen
 			if work_t >= 1.0:
 				work_t = 0.0
 				_train("craft")

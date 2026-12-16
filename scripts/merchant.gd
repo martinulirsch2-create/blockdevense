@@ -166,7 +166,7 @@ func take_damage(amount: float, _from := Vector3.INF) -> void:
 	var now := Time.get_ticks_msec()
 	if hp > 0 and now - last_alert > 5000:
 		last_alert = now
-		Game.alert("⚠ %s is under attack!" % npc_name)
+		Game.alert_all("⚠ %s is under attack!" % npc_name)
 	if hp <= 0:
 		Game.say("%s has fallen!" % npc_name)
 		var tw := create_tween()

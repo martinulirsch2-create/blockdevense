@@ -12,7 +12,7 @@ signal killed(enemy: Node)
 const AnimUtil := preload("res://scripts/anim_util.gd")
 const FxLib := preload("res://scripts/fx.gd")
 const STATS := {
-	"orc": {"hp": 60.0, "speed": 3.2, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Ork"},
+	"orc": {"hp": 60.0, "speed": 3.2, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc_rage.glb", "name": "Ork"},   # eigenes animiertes Modell (vorher orc.glb mit Keule)
 	"dwarf": {"hp": 100.0, "speed": 2.4, "damage": 12.0, "height": 1.65, "radius": 0.45, "scale": 1.1, "scene": "res://assets/models/dwarf.glb", "name": "Dwarf"},
 	"cultist": {"hp": 45.0, "speed": 2.6, "damage": 9.0, "height": 1.9, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/cultist.glb", "name": "Cultist", "ranged": true, "blood": Color(0.4, 0.02, 0.05)},
 	"orc_archer": {"hp": 50.0, "speed": 3.0, "damage": 10.0, "height": 1.7, "radius": 0.45, "scale": 1.0, "scene": "res://assets/models/orc_archer.glb", "name": "Orc Archer", "ranged": true, "range": 18.0},
@@ -153,8 +153,9 @@ func setup(k: String, the_player: Node3D) -> void:
 		add_child(model)
 		if s.has("tint"):
 			_tint(model, s.tint, s.get("tint_flat", false))
-		anim = AnimUtil.setup(model, "archer" if k == "orc_archer" else ("melee_old" if k.begins_with("skeleton") else "melee"))   # neu berechnete Bewegungen
-	if kind == "orc":
+		var own := _own_anims(model)   # Modell mit eigenen Animationen (Walking, Running, RunFast, Attack, Skill_01, Dead)
+		anim = AnimUtil.setup(model, "" if own else ("archer" if k == "orc_archer" else ("melee_old" if k.begins_with("skeleton") else "melee")))   # sonst neu berechnete Bewegungen
+	if kind == "orc" and not (anim and anim.has_animation("rage")):
 		_give_club(model)
 	if kind == "king":
 		_give_crown(s)
@@ -716,7 +717,12 @@ func _check_rage() -> void:
 	enraged = true
 	damage *= 1.3
 	speed *= 1.3
-	if anim:
+	if anim and anim.has_animation("rage"):   # Wutgebrüll, danach sprintet er
+		AnimUtil.once(anim, "rage")
+		attack_cd = maxf(attack_cd, 1.1)   # Gebrüll ausspielen, nicht gleich zuschlagen
+		act_n += 1
+		act_anim = "rage"
+	elif anim:
 		anim.speed_scale = 1.3
 	FxLib.burst(self, global_position + Vector3.UP * 1.6, Color(1, 0.2, 0.1), 30, 4.0, 0.08)
 	_damage_number(0, global_position + Vector3.UP * 2.2, "RAGE!")
@@ -1433,6 +1439,11 @@ func _death_fx() -> void:
 			Sfx.play(VOICE[base_kind], global_position + Vector3.UP, 0.0, 0.25, 0.0)
 		else:
 			Sfx.play("die", global_position + Vector3.UP, -2.0, 0.1 if kind != "troll" and kind != "chief" else 0.0, 0.1)
+		if anim and anim.has_animation("dead"):   # eigene Sterbe-Animation statt Umkippen
+			AnimUtil.once(anim, "dead")
+			label.hide()
+			get_tree().create_timer(4.0).timeout.connect(queue_free)
+			return
 		if anim:
 			anim.stop()
 		if kind in ["skeleton", "skeleton_small"]:
@@ -1589,7 +1600,33 @@ func _loop(n: String, sp := 1.0) -> void:
 		for ap in [anim, anim2]:
 			AnimUtil.loop(ap, "carry", sp if n == "walk" else 0.15)
 	else:
+		if n == "walk" and anim and anim.has_animation("sprint"):   # eigenes Modell: wütend sprinten, auf Jagd rennen, sonst gehen
+			if enraged:
+				n = "sprint"
+				sp = 1.0
+			elif sp > 0.9:
+				n = "run"
+				sp = clampf(sp * 0.8, 0.7, 1.3)
 		AnimUtil.loop(anim, n, sp)
+
+
+## Animationen aus Meshy/Mixamo auf die Spielnamen umbenennen. Ein Standbild aus "Walking" dient als "idle".
+const OWN_ANIMS := {"Walking": "walk", "Running": "run", "RunFast": "sprint", "Attack": "attack", "Skill_01": "rage", "Dead": "dead"}
+
+
+func _own_anims(m: Node) -> bool:
+	var ap := AnimUtil._find(m)
+	if ap == null or not ap.has_animation("Walking"):
+		return false
+	var lib := ap.get_animation_library("")
+	for from in OWN_ANIMS:
+		if lib.has_animation(from):
+			lib.rename_animation(from, OWN_ANIMS[from])
+	var idle: Animation = lib.get_animation("walk").duplicate()
+	idle.length = 0.05
+	lib.add_animation("idle", idle)
+	ap.set_meta("act_speed", {"attack": 2.0})   # 2.8 s Angriff -> 1.4 s, passt zur Angriffspause
+	return true
 
 
 ## Normale Orks tragen eine Holzkeule in der rechten Hand.

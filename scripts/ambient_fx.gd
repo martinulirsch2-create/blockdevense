@@ -620,7 +620,7 @@ func _update_fish(cam: Camera3D, delta: float) -> void:
 				if c.distance_to(Vector2(at.x, at.z)) < l.r + 35.0:
 					var a := randf() * TAU
 					var r: float = randf() * l.r * 0.7
-					var y: float = l.h - 0.15
+					var y: float = l.h - world.WATER_DROP
 					var p := Vector3(c.x + cos(a) * r, y, c.y + sin(a) * r)
 					var d := Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU) * randf_range(0.9, 1.6)
 					_jump_fish(p, p + d)

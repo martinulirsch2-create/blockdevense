@@ -5,6 +5,7 @@ extends CharacterBody3D
 ## Tab: Inventar, F: Baumenü.
 
 var swing_n := 0   # zählt Schläge (Mehrspieler: Mitspieler sehen das Ausholen)
+var _overloaded := false   # zu schwer beladen (Meldung nur beim Wechsel)
 const SPEED := 4.0          # Gehen (etwas langsamer als früher: 5)
 const SPRINT := 6.8        # Sprinten (früher 8,5)
 const JUMP := 8.0
@@ -1662,6 +1663,11 @@ func _physics_process(delta: float) -> void:
 	_regen_stamina(delta)
 	_dash_tick(dir, delta)
 	var speed := (SPRINT if sprinting else SPEED) * (1.0 + Game.ring_bonus("speed") + Game.ts("move_speed")) * (0.55 if blocking else 1.0)
+	var wm := Game.weight_mult()
+	speed *= wm   # zu schwer beladen: langsamer
+	if (wm < 1.0) != _overloaded:
+		_overloaded = wm < 1.0
+		Game.notify("Too heavy – you move slower" if _overloaded else "Load is fine again")
 	if world and world.on_path(global_position):
 		speed *= 1.3   # Pflasterweg
 	if world and global_position.y + 0.3 < world.water_level(global_position.x, global_position.z):
