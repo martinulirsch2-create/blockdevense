@@ -1365,7 +1365,7 @@ func _wear_tool() -> void:
 	tool_wear = 0
 	gear.tool = ""
 	_refresh_gear()
-	_drop_target()
+	_drop_target.call_deferred()   # erst nach diesem Arbeitsschritt: der Aufrufer benutzt target noch (sonst Absturz "chop in base Nil")
 	Game.alert("%s: %s broke – I'll wait at the campfire for a new tool." % [worker_name, Game.item_name(broken)])
 
 
