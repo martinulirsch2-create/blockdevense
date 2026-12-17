@@ -33,6 +33,7 @@ global uniform float autumn;   // 0 ... 1 Herbst (welkes Gras, bleibt unter dem 
 
 varying vec3 wpos;
 varying vec3 wnrm;
+#include "res://shaders/cloud_shadow.gdshaderinc"
 
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -220,6 +221,7 @@ void fragment() {
 		}
 	}
 	ALBEDO = albedo_color.rgb * COLOR.rgb * col;
+	ALBEDO *= 1.0 - cloud_shade(wpos.xz) * 0.4 * smoothstep(0.2, 0.6, wnrm.y);   // Wolkenschatten wandern übers Land
 	ROUGHNESS = px.g;
 	METALLIC = px.b;
 	SPECULAR = 0.35;

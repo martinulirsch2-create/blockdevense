@@ -8,6 +8,14 @@ uniform float wind_time = 0.0;
 uniform float lift = 0.0;        // Höhe des Mesh-Ursprungs über dem Boden (Blüten, Stiele)
 uniform float height = 0.45;     // ab dieser Höhe voller Ausschlag
 uniform float shade = 1.0;       // 1: Halme unten dunkel, 0: gleichmäßig (Blüten)
+uniform float uv2h = 0.0;        // 1: Höhe entlang des Halms steht in UV2.x (Blender-Modelle grass_tuft_*, flower_*)
+uniform float square = 1.0;      // 1: Farbe quadrieren (sRGB-Tönung je Büschel), 0: Vertexfarbe ist schon linear (Blumen aus Blender)
+// Niedertrampeln mit Zurückfedern (scripts/grass_trample.gd): je Feld Zeitpunkt, Gehrichtung, Fußhöhe
+global uniform sampler2D trample_tex : filter_nearest;
+global uniform vec4 trample_area;   // Ecke x, Ecke z, Kantenlänge (m), jetzige Uhrzeit; Kantenlänge 0 = aus
+#include "res://shaders/cloud_shadow.gdshaderinc"
+global uniform vec4 sun_glow;   // Richtung zur Sonne (Welt) und Stärke: Gegenlicht scheint durch die Halme
+varying vec3 wpos;
 
 varying float hgt;
 varying float wk;   // Winter an dieser Stelle (zur Wüste hin weniger)
@@ -41,7 +49,8 @@ void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec3 base = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	float base_y = base.y;
-	hgt = clamp((wp.y - base_y + lift) / height, 0.0, 1.0);
+	hgt = uv2h > 0.5 ? UV2.x : clamp((wp.y - base_y + lift) / height, 0.0, 1.0);
+	wpos = wp;
 	float t = wind_time;   // vom Spiel aufsummiert: Windänderungen ohne Phasensprung
 	vec2 dir = normalize(vec2(0.85, 0.45));
 	float gust = sin(dot(wp.xz, dir) * 0.18 - t * 0.9) * 0.5 + 0.5;          // Böe wandert übers Feld
@@ -50,8 +59,24 @@ void vertex() {
 	vec3 push = vec3(dir.x, 0.0, dir.y) * amt;
 	push.y = -amt * 0.35;   // beim Biegen etwas tiefer
 	// Spieler laufen durch: Halme (nach oben hin stärker) weichen zur Seite und ducken sich
-	vec3 aside = step_aside(base, grass_push_0) + step_aside(base, grass_push_1) + step_aside(base, grass_push_2) + step_aside(base, grass_push_3);
-	push += aside * hgt;
+	if (trample_area.z > 0.0) {
+		// niedergetreten: erst flach in Gehrichtung, nach ~0,8 s federt der Halm mit leichtem Überschwingen zurück
+		vec2 tuv = (base.xz - trample_area.xy) / trample_area.z;
+		if (tuv.x > 0.0 && tuv.y > 0.0 && tuv.x < 1.0 && tuv.y < 1.0) {
+			vec4 tr = texture(trample_tex, tuv);
+			float age = trample_area.w - tr.r;
+			if (age >= 0.0 && age < 6.0 && abs(base.y - tr.a) < 1.3) {
+				float a2 = max(age - 0.8, 0.0);
+				float k = exp(-a2 * 1.3) * cos(a2 * 2.6);   // 1 = flach, darunter federt er zurück (leicht über die Ruhelage)
+				vec2 d = tr.gb;
+				push += vec3(d.x * 0.55, -0.42, d.y * 0.55) * k * hgt;
+				push.xz *= 1.0 - max(k, 0.0) * 0.6;   // niedergedrückt wiegt er kaum im Wind
+			}
+		}
+	} else {
+		vec3 aside = step_aside(base, grass_push_0) + step_aside(base, grass_push_1) + step_aside(base, grass_push_2) + step_aside(base, grass_push_3);
+		push += aside * hgt;
+	}
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * push;
 	// Winter: die meisten Halme liegen unter dem Schnee, der Rest ist niedrig und bereift; am Wüstenrand bleibt das trockene Gras
 	// Schnee- oder Wüstengrenze ist hergewandert: Halme verschwinden unter Schnee bzw. im Sand, der Rest ist bereift/dürr
@@ -72,7 +97,9 @@ void vertex() {
 void fragment() {
 	vec3 col = COLOR.rgb;
 #if CURRENT_RENDERER != RENDERER_COMPATIBILITY
-	col = col * col;   // Vulkan: Halmfarben wirkten blass (Farbraum); quadrieren ≈ sRGB → linear
+	if (square > 0.5) {
+		col = col * col;   // Vulkan: Halmfarben wirkten blass (Farbraum); quadrieren ≈ sRGB → linear
+	}
 #endif
 	float k = mix(1.0, mix(0.5, 1.18, hgt), shade);
 	ALBEDO = col * k;
@@ -83,7 +110,14 @@ void fragment() {
 	}
 	ALBEDO = mix(ALBEDO, ALBEDO * vec3(1.25, 0.95, 0.5), autumn * 0.6);   // Herbst: gelb-braun
 	ALBEDO = mix(ALBEDO, vec3(0.82, 0.86, 0.9) * (0.7 + 0.3 * hgt), wk * 0.75);   // Winter: bereift
-	ROUGHNESS = 0.9;
-	// leicht durchscheinend wirken: Rückseite nicht schwarz
-	BACKLIGHT = vec3(0.25) * col;
+	ROUGHNESS = mix(0.95, 0.6, hgt * shade);   // Spitzen glänzen leicht
+	// Gegenlicht: die Sonne scheint warm durch Halme und Blüten, an den dünnen Spitzen am stärksten (Subsurface-Ersatz)
+	BACKLIGHT = col * vec3(1.15, 1.0, 0.55) * mix(0.18, 0.75, hgt);
+	float cs = cloud_shade(wpos.xz);
+	ALBEDO *= 1.0 - cs * 0.45;
+	BACKLIGHT *= 1.0 - cs;   // im Wolkenschatten scheint nichts durch
+	// Gegenlicht-Glühen: schaut man Richtung Sonne, leuchten die dünnen Spitzen warm (Subsurface Scattering)
+	vec3 to_sun = normalize((VIEW_MATRIX * vec4(sun_glow.xyz, 0.0)).xyz);
+	float back = pow(clamp(dot(-VIEW, to_sun), 0.0, 1.0), 5.0);
+	EMISSION = col * vec3(1.2, 0.95, 0.4) * 4.0 * back * hgt * hgt * sun_glow.w * (1.0 - cs);
 }

@@ -44,6 +44,23 @@ limits/opengl/max_lights_per_object=16
 
 [shader_globals]
 
+trample_tex={
+"type": "sampler2D",
+"value": ""
+}
+trample_area={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+cloud_shadow={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+sun_glow={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+
 grass_push_0={
 "type": "vec4",
 "value": Vector4(0, -1000, 0, 0)
@@ -60,7 +77,6 @@ grass_push_3={
 "type": "vec4",
 "value": Vector4(0, -1000, 0, 0)
 }
-
 winter={
 "type": "float",
 "value": 0.0

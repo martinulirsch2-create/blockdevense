@@ -334,8 +334,14 @@ func _draw() -> void:
 		var r := _radius(n) * zoom
 		if c.x < -60 or c.y < -60 or c.x > size.x + 60 or c.y > size.y + 60:
 			continue
-		if vis[id] == 1:   # only the symbol, faint
-			_symbol(TreeData.icon_of(n), c, r * 1.3, Color(0.5, 0.46, 0.42, 0.55))
+		if vis[id] == 1:   # two steps away: ring and symbol, faint (no description)
+			if n.kind in ["hub", "big"]:
+				draw_texture_rect(MEDAL, Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), false, Color(0.42, 0.38, 0.35, 0.6))
+				draw_circle(c, r * 0.62, Color(0.08, 0.06, 0.05, 0.85))
+			else:
+				draw_circle(c, r, Color(0.09, 0.07, 0.055, 0.7))
+				draw_arc(c, r, 0, TAU, 24, Color(0.4, 0.32, 0.22, 0.6), maxf(1.5, 2.6 * zoom), true)
+			_symbol(TreeData.icon_of(n), c, r * (1.1 if n.kind in ["hub", "big"] else 1.35), Color(0.5, 0.46, 0.42, 0.55))
 			continue
 		var st := _state(id)
 		var cc: Color = CLUSTER_COL.get(n.cluster, CLUSTER_COL[""])

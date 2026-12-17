@@ -572,6 +572,10 @@ func _update_daylight() -> void:
 		gm.set_shader_parameter("wind", wind)
 		gm.set_shader_parameter("wind_time", _wind_phase)
 	_grass_push()
+	# Wolkenschatten: tagsüber, bei dichter Bewölkung schwächer (dann ist ohnehin alles im Schatten)
+	RenderingServer.global_shader_parameter_set("cloud_shadow", Vector4(0.85, 0.45, _wind_phase, 0.75 * day * (1.0 - wk * 0.7)))
+	var to_sun := sun.global_transform.basis.z
+	RenderingServer.global_shader_parameter_set("sun_glow", Vector4(to_sun.x, to_sun.y, to_sun.z, (0.45 + dusk * 0.6) * day * (1.0 - wk * 0.8)))   # tief stehende Sonne: stärker
 	is_night = hour >= 20.0 or hour < 6.0
 	var camp_smoke := get_node_or_null("Camp/CampSmoke") as CPUParticles3D
 	if camp_smoke:
@@ -6694,7 +6698,42 @@ func _flower_head_mesh() -> ArrayMesh:
 	return st.commit()
 
 
+## Neues Gras (tools/make_grass_assets.py): Büschel aus gebogenen 3D-Halmen und drei Wiesenblumen aus Blender,
+## Trampeln mit Zurückfedern, Wolkenschatten. false = das alte Gras (Büschel aus dem Code, Blumen aus Stiel + Blüte).
+const NEW_GRASS := true
+const TUFT_GLBS := ["res://assets/models/grass_tuft_a.glb", "res://assets/models/grass_tuft_b.glb"]
+const FLOWER_GLBS := ["res://assets/models/flower_daisy.glb", "res://assets/models/flower_buttercup.glb", "res://assets/models/flower_poppy.glb"]
+
+
+## Globale Shaderwerte fürs Gras, falls project.godot sie (noch) nicht kennt.
+func _grass_globals() -> void:
+	var have := RenderingServer.global_shader_parameter_get_list()
+	for g in [["trample_tex", RenderingServer.GLOBAL_VAR_TYPE_SAMPLER2D, null], ["trample_area", RenderingServer.GLOBAL_VAR_TYPE_VEC4, Vector4.ZERO],
+			["cloud_shadow", RenderingServer.GLOBAL_VAR_TYPE_VEC4, Vector4.ZERO], ["sun_glow", RenderingServer.GLOBAL_VAR_TYPE_VEC4, Vector4.ZERO]]:
+		if not have.has(StringName(g[0])):
+			RenderingServer.global_shader_parameter_add(g[0], g[1], g[2])
+
+
 func _make_meadows() -> void:
+	_grass_globals()
+	var new_tufts: Array = []
+	var new_flowers: Array = []
+	if NEW_GRASS:
+		for p in TUFT_GLBS:
+			var m := _glb_mesh(p)
+			if m:
+				new_tufts.append(m)
+		for p in FLOWER_GLBS:
+			var m := _glb_mesh(p)
+			if m:
+				new_flowers.append(m)
+		if new_tufts.is_empty():
+			new_flowers.clear()   # Modelle fehlen: altes Gras
+		else:
+			var tr := preload("res://scripts/grass_trample.gd").new()
+			tr.name = "GrassTrample"
+			tr.world = self
+			add_child(tr)
 	# Grasbüschel: elf spitz zulaufende, leicht gebogene Halme verschiedener Länge
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -6755,6 +6794,8 @@ func _make_meadows() -> void:
 					if _hash01(x, 5, z) < maxf(bsn * 1.15, bsa * 1.15 - 0.01):
 						continue   # kein Gras im Schnee, in der Wüste vereinzelt; am Übergang immer lichter
 					var dens := 5 if v < MEADOW + 0.06 else (3 if v < FOREST else 1)   # Wiese dicht, offenes Land locker, Waldrand spärlich
+					if NEW_GRASS:
+						dens = 8 if v < MEADOW + 0.06 else (6 if v < FOREST else 2)   # neues Gras: dichter Rasen (feine Halme)
 					if rock_cells.has(Vector2i(x, z)) or water_level(mx, mz) > -INF or _grass_blocked(mx, mz) or _near_ruin(mx, mz, 4):
 						continue
 					var tint := Color(0.3, 0.55, 0.2).lerp(Color(0.5, 0.66, 0.24), g.randf())
@@ -6766,11 +6807,14 @@ func _make_meadows() -> void:
 						tufts.append(tr)
 						tcols.append(tint.lerp(Color(0.38, 0.62, 0.18), g.randf() * 0.45))
 						tcell.append(c)
-						if g.randf() < 0.05:
+						if g.randf() < (0.025 if NEW_GRASS else 0.05):   # dichteres Gras: gleich viele Blumen je Fläche
 							flowers.append(tr * up)
 							fcols.append(petals[g.randi() % petals.size()])
 							fcell.append(c)
 			if tufts.is_empty():
+				continue
+			if not new_tufts.is_empty():
+				_new_meadow_chunk(new_tufts, new_flowers, tufts, tcols, tcell, flowers, fcell, g)
 				continue
 			var tm := _add_multimesh(tuft_mesh, tufts, tcols, Vector3.ZERO, {"height": 0.5})
 			tm.visibility_range_end = GRASS_RANGE
@@ -6790,6 +6834,37 @@ func _make_meadows() -> void:
 			for i in flowers.size():
 				_grass_entry(fcell[i], sm, i)
 				_grass_entry(fcell[i], hm, i)
+
+
+## Ein Gras-Stück mit den Blender-Modellen: Büschel abwechselnd aus den Varianten, Blumen nach Sorte getrennt.
+func _new_meadow_chunk(tmeshes: Array, fmeshes: Array, tufts: Array[Transform3D], tcols: Array[Color], tcell: Array[Vector2i],
+		flowers: Array[Transform3D], fcell: Array[Vector2i], g: RandomNumberGenerator) -> void:
+	var groups := []   # [Modell, Transformationen, Farben, Zellen, Shaderwerte]
+	for m in tmeshes:
+		groups.append([m, [] as Array[Transform3D], [] as Array[Color], [], {"uv2h": 1.0, "height": 0.5}])
+	for i in tufts.size():
+		var grp: Array = groups[i % tmeshes.size()]
+		grp[1].append(tufts[i])
+		grp[2].append(tcols[i])
+		grp[3].append(tcell[i])
+	var fg := []
+	for m in fmeshes:
+		fg.append([m, [] as Array[Transform3D], [] as Array[Color], [], {"uv2h": 1.0, "height": 0.42, "square": 0.0}])
+	for i in flowers.size():
+		if fg.is_empty():
+			break
+		var grp: Array = fg[g.randi() % fg.size()]
+		grp[1].append(flowers[i].scaled_local(Vector3.ONE * g.randf_range(0.85, 1.2)))
+		grp[2].append(Color.WHITE)
+		grp[3].append(fcell[i])
+	for grp in groups + fg:
+		if grp[1].is_empty():
+			continue
+		var mmi := _add_multimesh(grp[0], grp[1], grp[2], Vector3.ZERO, grp[4])
+		mmi.visibility_range_end = GRASS_RANGE
+		mmi.visibility_range_end_margin = 8.0
+		for i in grp[3].size():
+			_grass_entry(grp[3][i], mmi, i)
 
 
 func _grass_entry(c: Vector2i, mmi: MultiMeshInstance3D, i: int) -> void:

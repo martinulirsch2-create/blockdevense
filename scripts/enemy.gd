@@ -1600,13 +1600,16 @@ func _loop(n: String, sp := 1.0) -> void:
 		for ap in [anim, anim2]:
 			AnimUtil.loop(ap, "carry", sp if n == "walk" else 0.15)
 	else:
-		if n == "walk" and anim and anim.has_animation("sprint"):   # eigenes Modell: wütend sprinten, auf Jagd rennen, sonst gehen
+		if n == "walk" and anim and anim.has_animation("sprint"):   # eigenes Modell: Schrittweite passend zum echten Tempo
+			var v := sp * 2.6   # m/s (so rechnet der Aufrufer: walk_speed / 2.6)
 			if enraged:
 				n = "sprint"
-				sp = 1.0
-			elif sp > 0.9:
+				sp = clampf(v / 5.5, 0.6, 1.3)   # RunFast macht etwa 5,5 m/s
+			elif v > 3.2:
 				n = "run"
-				sp = clampf(sp * 0.8, 0.7, 1.3)
+				sp = clampf(v / 4.5, 0.6, 1.3)   # Running etwa 4,5 m/s
+			else:
+				sp = clampf(v / 1.8, 0.6, 1.6)   # Walking etwa 1,8 m/s (normaler Ork ~2,6 m/s: zügiges Gehen)
 		AnimUtil.loop(anim, n, sp)
 
 
