@@ -108,6 +108,7 @@ var delivering := false
 var store_full := false    # Werkstofflager voll: wartet mit seiner Last
 var pose: Node             # Arbeitsbewegung (SkeletonModifier3D)
 var tool_holder: Node3D    # Werkzeug in der rechten Hand
+var farm_bucket: Node3D    # Eimer in der linken Hand (Bauer)
 var tools := {}            # Beruf -> Werkzeugmodell
 var bundle: Node3D         # Bündel auf dem Rücken beim Tragen
 var skel: Skeleton3D
@@ -329,6 +330,8 @@ func _update_label() -> void:
 	if tool_holder:
 		for k in tools:
 			tools[k].visible = k == job
+		if farm_bucket:
+			farm_bucket.visible = job == "farm"
 	var extra := []
 	if hp < MAX_HP:
 		extra.append("♥ %d" % maxi(0, ceili(hp)))
@@ -1209,7 +1212,8 @@ func _make_tools() -> void:
 	var stone := Color(0.5, 0.5, 0.52)
 	tools["wood"] = _item_tool("axe", Vector3(0.06, 0.12, 0), 0.0, 0.62)
 	tools["stone"] = _item_tool("pickaxe", Vector3(-0.38, 0.07, 0), 0.76, 0.6)
-	tools["farm"] = _tool([[Vector3(0.035, 0.7, 0.035), wood, Vector3(0, 0.25, 0)], [Vector3(0.14, 0.1, 0.025), stone, Vector3(0, 0.57, 0.06)]])
+	# Hacke: langer Stiel, flaches Blatt quer nach vorn
+	tools["farm"] = _tool([[Vector3(0.035, 1.0, 0.035), wood, Vector3(0, 0.3, 0)], [Vector3(0.16, 0.03, 0.16), stone, Vector3(0, 0.78, 0.09)], [Vector3(0.03, 0.05, 0.05), stone.darkened(0.2), Vector3(0, 0.79, 0.02)]])
 	tools["ballista"] = Node3D.new()
 	tool_holder.add_child(tools["ballista"])
 	# Angel: langer Stock schräg nach vorn, Schnur hängt herab
@@ -1250,6 +1254,16 @@ func _make_tools() -> void:
 	bow_arrow = preload("res://scripts/projectile.gd").arrow_model(0.5, true)   # dein Pfeilmodell, Spitze nach vorn
 	bow_arrow.position = Vector3(0, 0, 0.1)
 	bow_node.add_child(bow_arrow)
+	# Bauer: Holzeimer in der linken Hand (Henkel in der Faust)
+	farm_bucket = Node3D.new()
+	farm_bucket.position = Vector3(0, 0.08, 0.02)
+	if model_key != "boy":
+		farm_bucket.basis = _hand_fix(sk, "wrist.L")
+	farm_bucket.scale = Vector3.ONE * 0.5   # Hand der Figur ist groß skaliert: Eimer sonst wie eine Kiste
+	farm_bucket.visible = false
+	att_l.add_child(farm_bucket)
+	for p in [[Vector3(0.2, 0.22, 0.2), wood, Vector3(0, -0.2, 0)], [Vector3(0.21, 0.025, 0.21), Color(0.25, 0.25, 0.27), Vector3(0, -0.14, 0)], [Vector3(0.17, 0.01, 0.17), Color(0.25, 0.4, 0.55), Vector3(0, -0.095, 0)], [Vector3(0.015, 0.14, 0.015), Color(0.25, 0.25, 0.27), Vector3(0, -0.02, 0)]]:
+		farm_bucket.add_child(_part(p[0], p[1], p[2]))
 	torch_node = Node3D.new()
 	torch_node.visible = false
 	att_l.add_child(torch_node)

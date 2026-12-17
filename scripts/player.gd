@@ -1799,6 +1799,8 @@ func _hunger_thirst(delta: float, sprinting: bool) -> void:
 ## Unter FREEZE_TEMP Körpertemperatur kostet es Leben.
 const COMFORT_TEMP := 8.0   # Frühlingsnacht (14-6) gerade noch ohne Auskühlen
 const FREEZE_TEMP := 35.0
+var cool_rate := 0.0       # °C je Sekunde, die man gerade auskühlt (Effektanzeige: Zeit bis zum Erfrieren)
+var temp_plateau := 37.0   # tiefer kühlt man hier gerade nicht aus
 var _freeze_t := 0.0
 
 
@@ -1807,20 +1809,29 @@ func air_temp() -> float:
 	t -= 16.0 * world.season_amount(global_position.x, global_position.z, world.BIOME_SNOW)
 	t += 12.0 * world.season_amount(global_position.x, global_position.z, world.BIOME_DESERT)
 	if world.is_night:
-		t -= 6.0
+		t -= 10.0   # nachts generell deutlich kälter
 	t -= {"rain": 3.0, "storm": 6.0}.get(world.weather, 0.0)
 	if _near_campfire():
 		t += 25.0
 	return t
 
 
+## Kleidung wärmt nicht die Luft: sie bremst das Auskühlen und hält die Körpertemperatur auf einem höheren Plateau.
 func _body_temp(delta: float) -> void:
-	var felt := air_temp() + Game.player_warmth()
-	Game.felt_temp = felt
-	if felt < COMFORT_TEMP:
-		Game.body_temp -= (COMFORT_TEMP - felt) * 0.0015 * (1.0 - Game.ring_bonus("cold")) * delta
-	else:
-		Game.body_temp += (0.3 if _near_campfire() else 0.05) * delta
+	var air := air_temp()
+	var w := Game.player_warmth()
+	Game.felt_temp = air + w   # Anzeige
+	var cold := COMFORT_TEMP - air
+	# so weit kühlt man ohne Kleidung höchstens aus (37 - halbe Kälte, mindestens 30); jeder Wärmepunkt hebt das um 0,45 °C
+	var plateau := clampf(37.0 - cold * 0.5 + w * 0.45, 30.0, 37.0)
+	temp_plateau = plateau
+	cool_rate = 0.0
+	if cold > 0.0 and Game.body_temp > plateau:
+		var rate := cold * 0.0015 * (1.0 - Game.ring_bonus("cold")) / (1.0 + w * 0.06)   # Kleidung: langsamer
+		cool_rate = rate
+		Game.body_temp = maxf(Game.body_temp - rate * delta, plateau)
+	elif Game.body_temp < 37.0:
+		Game.body_temp = minf(Game.body_temp + (0.3 if _near_campfire() else 0.05) * delta, maxf(plateau, Game.body_temp) if cold > 0.0 else 37.0)
 	Game.body_temp = clampf(Game.body_temp, 30.0, 37.0)
 	if Game.body_temp < FREEZE_TEMP:
 		_freeze_t += delta
@@ -1998,6 +2009,7 @@ func _update_fishing(delta: float) -> void:
 
 ## Eisige Berührung eines Schattengeists: raubt Ausdauer, die sich erst später erholt.
 func chill() -> void:
+	set_meta("chill_until", Time.get_ticks_msec() / 1000.0 + 4.0)   # Effektanzeige: so lange erholt sich die Ausdauer nicht
 	_use_stamina(60.0)
 	regen_wait = 4.0
 	Game.notify("Icy cold – your stamina is fading!")

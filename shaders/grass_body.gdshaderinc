@@ -9,6 +9,7 @@ uniform float height = 0.45;     // ab dieser Höhe voller Ausschlag
 uniform float shade = 1.0;       // 1: Halme unten dunkel, 0: gleichmäßig (Blüten)
 uniform float uv2h = 0.0;        // 1: Höhe entlang des Halms steht in UV2.x (Blender-Modelle grass_tuft_*, flower_*)
 uniform float square = 1.0;      // 1: Farbe quadrieren (sRGB-Tönung je Büschel), 0: Vertexfarbe ist schon linear (Blumen aus Blender)
+uniform vec2 fade = vec2(100000.0, 100001.0);   // ab fade.x sinkt das Gras weich in den Boden, bei fade.y ist es weg (dort malt der Boden es)
 // Niedertrampeln mit Zurückfedern (scripts/grass_trample.gd): je Feld Zeitpunkt, Gehrichtung, Fußhöhe
 global uniform sampler2D trample_tex : filter_nearest;
 global uniform vec4 trample_area;   // Ecke x, Ecke z, Kantenlänge (m), jetzige Uhrzeit; Kantenlänge 0 = aus
@@ -108,6 +109,9 @@ void vertex() {
 		push += aside * hgt;
 	}
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * push;
+	// weich ein- und ausblenden: je Stück nach Abstand zur Kamera flacher, statt am Sichtweitenrand aufzuploppen
+	float fd = 1.0 - smoothstep(fade.x, fade.y, length(base - CAMERA_POSITION_WORLD));
+	VERTEX.y *= fd;
 	// Winter: die meisten Halme liegen unter dem Schnee, der Rest ist niedrig und bereift; am Wüstenrand bleibt das trockene Gras
 	// Schnee- oder Wüstengrenze ist hergewandert: Halme verschwinden unter Schnee bzw. im Sand, der Rest ist bereift/dürr
 	vec2 sc = season_cover(base.xz);

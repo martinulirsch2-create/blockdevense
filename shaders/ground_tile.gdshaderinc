@@ -47,9 +47,8 @@ float fbm(vec2 p) {
 
 // Welche Bodenart an dieser Stelle? (nur auf Gras; andere Böden bleiben wie gebaut)
 float ground_tile(vec3 n, vec2 xz, inout float wet) {
-	vec2 pix = floor(xz * texel);
-	vec2 q = (pix + 0.5) / texel;                    // auf Texel gerastert: harte Pixelkanten
-	float dith = (hash2(pix) - 0.5) * 0.16;           // ausgefranste, pixelige Grenzen
+	vec2 q = xz;                                      // nicht mehr auf Texel gerastert: runde, fließende Grenzen
+	float dith = (vnoise(xz * 3.1) - 0.5) * 0.16;     // leicht unruhige Ränder, aber ohne Pixeltreppen
 	vec4 sp = texture(splat, (q + world_half) / world_size);
 	wet = sp.b;
 	float mid = fbm(q * 0.19 + 31.0);

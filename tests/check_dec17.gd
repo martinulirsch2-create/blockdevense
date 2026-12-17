@@ -1,83 +1,69 @@
 extends Node
-## Bauernhof, Bauer (Hacke, Samen aus dem Lebensmittellager), Jäger (Bogen, Pfeile aus dem Munitionslager), Werkzeug-Abnutzung.
-func _shot(n: String) -> void:
-	get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOT_DIR") + "/" + n + ".png")
+## Bauernhof-Platzhalter, Bauer mit Eimer/Hacke, Opferaltar-Menü, Effekte, Inventar, Rinde – Fotos.
 func _ready() -> void:
+	get_tree().create_timer(150.0).timeout.connect(func(): print("TEST TIMEOUT"); get_tree().quit())
+	var S := OS.get_environment("SHOT_DIR")
 	var main: Node3D = load("res://main.tscn").instantiate()
 	add_child(main)
-	await get_tree().process_frame
+	await get_tree().create_timer(2.0).timeout
 	main.game_over = true
+	main.autosave_t = -1e9
 	main.hour = 11.0
-	main.trickle_timer = 9999.0
-	for e in get_tree().get_nodes_in_group("enemies"):
-		e.free()
-	main.pause_menu._unlock_all()
 	var p = main.player
-	main.place_structure("food_storage", main.plot_cell("food_storage"), 0)
-	main.place_structure("ammo_depot", main.plot_cell("ammo_depot"), 0)
+	Game.xp_unlocked = true
+	var c := Vector3i(8, main.anchor_height("farmhouse", Vector3i(8, 0, 6)), 6)
+	main.place_structure("farmhouse", c, 0)
+	var ca := Vector3i(-6, main.anchor_height("altar", Vector3i(-6, 0, 4)), 4)
+	main.place_structure("altar", ca, 0)
+	var farmer = main.spawn_worker("Gunda", {"accuracy": 3, "speed": 9, "wood": 3, "stone": 3, "farm": 10})
 	await get_tree().process_frame
-	var fs = get_tree().get_nodes_in_group("food_storages")[0]
-	var dep = get_tree().get_nodes_in_group("ammo_depots")[0]
-	fs.inv.add("seed_carrot", 10)
-	dep.inv.add("arrow", 40)
-	var farmer = main.spawn_worker("Gunda", {"accuracy": 5, "speed": 9, "wood": 3, "stone": 3, "farm": 8})
-	var hunter = main.spawn_worker("Jakob", {"accuracy": 8, "speed": 9, "wood": 3, "stone": 3, "farm": 3})
-	await get_tree().process_frame
-	farmer.set_job("farm", true, true)
-	hunter.set_job("hunt", true, true)
-	for w in [farmer, hunter]:
-		w.hunger = 95.0
-		w.thirst = 95.0
-	print("TEST no_tool farmer='", farmer._missing(), "' hunter='", hunter._missing(), "'")
-	farmer.gear.tool = "hoe"
-	hunter.gear.tool = "bow"
-	print("TEST no_farm farmer='", farmer._missing(), "' hunter_no_area='", hunter._missing(), "'")
-	hunter.set_area({"circle": Vector2(10, -5), "r": 40.0})
-	var hide0 := Game.count("hide")
-	# Bauernhof
-	var fc := Vector3i(8, 0, 8)
-	main.place_structure("farmhouse", Vector3i(fc.x, main.anchor_height("farmhouse", fc), fc.z), 0)
-	await get_tree().process_frame
-	print("TEST farmhouses=", get_tree().get_nodes_in_group("farmhouses").size(), " farmer='", farmer._missing(), "'")
-	var fh = get_tree().get_nodes_in_group("farmhouses")[0]
-	p.global_position = fh.global_position + Vector3(0, 3, 10)
-	p.look_at(fh.global_position + Vector3.UP)
-	# Wild in die Nähe
-	var deer = CharacterBody3D.new()
-	deer.set_script(preload("res://scripts/animal.gd"))
-	deer.setup("deer")
-	deer.position = Vector3(14.5, main.h_at(14, -10) + 0.3, -9.5)
-	main.add_child(deer)
-	farmer.target = null
-	hunter.target = null
-	var seeds_ok := false
-	for i in 120:
-		await get_tree().create_timer(0.25).timeout
-		if farmer.bag.count("seed_carrot") > 0:
-			seeds_ok = true
-		if not is_instance_valid(deer) or deer.hp <= 0:
-			if fs.inv.count("meat") > 0:
-				break
-	_shot("farmhouse17")
-	print("TEST farmer seeds_from_food=", seeds_ok, " store_left=", fs.inv.count("seed_carrot"))
-	print("TEST hide_to_camp=", Game.count("hide") - hide0, " deer_left=", is_instance_valid(deer))
-	print("TEST hunter deer_dead=", not is_instance_valid(deer) or deer.hp <= 0, " arrows_bag=", hunter.bag.count("arrow"), " depot=", dep.inv.count("arrow"), " meat_store=", fs.inv.count("meat"), " carry=", hunter.carry, " act=", hunter.activity())
-	# Abnutzung bleibt am Werkzeug: abnehmen und wieder anlegen
-	hunter.tool_wear = 50
-	Game.add_item("bow", 1)
-	Game.wear.erase("bow")
-	hunter.unequip("tool")
-	var w_store: int = Game.wear.get("bow", 0)
-	hunter.equip("bow")
-	print("TEST wear_kept store=", w_store, " back=", hunter.tool_wear)
-	# Karte aufgedeckt (Regel)
-	print("TEST map_before=", main.is_explored(150, 150))
-	Game.rules["map"] = 0.0
-	await get_tree().create_timer(0.3).timeout
-	print("TEST map_after=", main.is_explored(150, 150), " easy=", Game.DIFFICULTIES[0][1].map)
-	# Abnutzung: Bogen bricht nach dem nächsten Schuss
-	hunter.tool_wear = int(Game.max_wear("bow")) - 1
-	hunter._wear_tool()
-	print("TEST broke tool='", hunter.gear.tool, "' why='", hunter._missing(), "' target=", hunter._find_target())
+	farmer.job = "farm"
+	farmer.set_physics_process(false)
+	farmer.global_position = Vector3(5.5, main.h_at(5, 10) + 0.0, 10.5)
+	farmer._update_label()
+	p.global_position = Vector3(8.5, main.h_at(8, 15) + 0.2, 15.5)
+	p.look_at(Vector3(8.5, p.global_position.y, 6.0))
+	p.cam.rotation.x = -0.12
+	# Effekte: Gift und Kälte
+	p.set_meta("poison_until", Time.get_ticks_msec() / 1000.0 + 5.0)
+	p.chill()
+	Game.body_temp = 35.6
+	await get_tree().create_timer(1.5).timeout
+	print("TEST effects=", get_tree().current_scene.find_child("HUD", true, false) != null, " bucket=", farmer.farm_bucket.visible, " temp=", Game.body_temp, " rate=", p.cool_rate, " plateau=", p.temp_plateau)
+	get_viewport().get_texture().get_image().save_png(S + "/d17_farm.png")
+	p.global_position = Vector3(5.5, main.h_at(5, 12) + 0.2, 12.4)
+	p.look_at(Vector3(5.5, p.global_position.y, 10.5))
+	p.cam.rotation.x = -0.25
+	await get_tree().create_timer(0.5).timeout
+	get_viewport().get_texture().get_image().save_png(S + "/d17_farmer.png")
+	var hud = null
+	for n in main.get_children():
+		if n is CanvasLayer and n.has_method("open_research"):
+			hud = n
+	var alt = null
+	for s in get_tree().get_nodes_in_group("structures"):
+		if s.id == "altar":
+			alt = s
+	Game.add_item("wand_frost", 1)
+	hud.open_altar(alt)
+	await get_tree().create_timer(0.6).timeout
+	get_viewport().get_texture().get_image().save_png(S + "/d17_altar.png")
+	hud.close_menus()
+	hud.toggle_inventory() if hud.has_method("toggle_inventory") else null
+	await get_tree().create_timer(0.6).timeout
+	get_viewport().get_texture().get_image().save_png(S + "/d17_inv.png")
+	hud.close_menus()
+	# Rinde: nächster Baum
+	var best = null
+	for t in get_tree().get_nodes_in_group("harvest_wood"):
+		if best == null or t.global_position.distance_to(p.global_position) < best.global_position.distance_to(p.global_position):
+			best = t
+	if best:
+		var tp: Vector3 = best.global_position
+		p.global_position = tp + Vector3(0, 0.2, 2.6)
+		p.look_at(Vector3(tp.x, p.global_position.y, tp.z))
+		p.cam.rotation.x = 0.15
+		await get_tree().create_timer(0.8).timeout
+		get_viewport().get_texture().get_image().save_png(S + "/d17_bark.png")
 	print("TEST DONE")
 	get_tree().quit()

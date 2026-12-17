@@ -499,6 +499,15 @@ func _make_environment() -> void:
 	env.glow_hdr_threshold = 0.9
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	env.adjustment_enabled = true   # Farbstimmung je Tageszeit (Sättigung/Kontrast in _update_daylight)
+	if SUN_RAYS:   # Sonnenstrahlen: dünner Volumen-Dunst streut Sonnenlicht nach vorn (Lichtbahnen durch Bäume)
+		env.volumetric_fog_enabled = true
+		env.volumetric_fog_density = 0.004
+		env.volumetric_fog_albedo = Color(0.95, 0.95, 0.95)
+		env.volumetric_fog_anisotropy = 0.75
+		env.volumetric_fog_length = 70.0
+		env.volumetric_fog_detail_spread = 2.0
+		env.volumetric_fog_ambient_inject = 0.0
+		env.volumetric_fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -526,25 +535,36 @@ func _make_environment() -> void:
 
 # ---------------------------------------------------------------- Tag und Nacht
 ## Ein ganzer Tag dauert DAY_LENGTH Sekunden; nachts kommen mehr Gegner.
+const SUN_RAYS := true   # Sonnenstrahlen über Volumen-Dunst (Forward+); false spart Leistung
+
+
 func _update_daylight() -> void:
-	var elev := sin((hour - 6.0) / 12.0 * PI)      # >0 tagsüber, Höhepunkt 12 Uhr
-	# Helligkeit: lange voll hell, die Dämmerung kommt kurz vor Nachtbeginn (dunkel, wenn die Nacht beginnt)
-	# Nacht ist von 20 bis 6 Uhr (wie die Ansage); die Dämmerung liegt davor bzw. danach
-	var day := smoothstep(5.9, 7.2, hour) if hour < 12.0 else 1.0 - smoothstep(18.7, 20.0, hour)   # 0 Nacht ... 1 Tag
-	var dusk := clampf(1.0 - absf(hour - 19.3) / 1.4, 0.0, 1.0) + clampf(1.0 - absf(hour - 6.5) / 1.1, 0.0, 1.0)   # rötlich
-	# Die Sonne wandert jedes Bild ein kleines Stück weiter (flüssige Schatten). Flach steht sie nie (Streifen).
-	sun.rotation = Vector3(-maxf(elev, 0.2) * PI / 2.2, (hour - 12.0) / 12.0 * PI * 0.9 - 0.5, 0)
-	sun.light_energy = 1.1 * day
-	sun.visible = day > 0.01
-	sun.light_color = Color(1, 0.95, 0.85).lerp(Color(1, 0.55, 0.3), dusk)
+	# Sonnenaufgang 6:00, Untergang 19:30; Höhepunkt kurz vor 13 Uhr
+	var elev := sin((hour - 6.0) / 13.5 * PI)
+	# Helligkeit: lange Dämmerung (morgens ab 5 Uhr, abends bis ~20:45), Nacht laut Ansage 20–6 Uhr
+	var day := smoothstep(5.0, 7.0, hour) if hour < 12.0 else 1.0 - smoothstep(19.0, 20.8, hour)   # 0 Nacht ... 1 Tag
+	# Glühen am Horizont: am stärksten, wenn die Sonne gerade auf- bzw. untergeht (auch kurz danach)
+	var dusk := clampf(1.0 - absf(elev - 0.03) / 0.3, 0.0, 1.0) * (1.0 - cave_dim)
+	# Die Sonne wandert jedes Bild ein Stück weiter (flüssige Schatten); ganz flach nie (Streifen), aber tief: lange Schatten
+	sun.rotation = Vector3(-maxf(elev * PI / 2.2, 0.11), (hour - 12.5) / 13.5 * PI * 0.9 - 0.5, 0)
+	sun.light_energy = 1.15 * smoothstep(-0.06, 0.16, elev)   # am Horizont sanft weg
+	sun.visible = sun.light_energy > 0.01
+	sun.shadow_normal_bias = lerpf(4.0, 2.5, smoothstep(0.1, 0.4, elev))   # tiefe Sonne: keine Streifen
+	if SUN_RAYS:
+		# Strahlen vor allem bei tiefer Sonne, mittags nur zart; nachts und im Regen aus
+		var rays := lerpf(0.35, 1.6, 1.0 - smoothstep(0.1, 0.6, elev)) * smoothstep(-0.05, 0.05, elev) * (1.0 - cave_dim)
+		sun.light_volumetric_fog_energy = rays
+		env.volumetric_fog_density = (0.003 + 0.004 * dusk + 0.006 * morning_mist()) * (1.0 - cave_dim)
+		env.volumetric_fog_albedo = Color(1, 1, 1).lerp(Color(1, 0.8, 0.6), dusk)
 	moon.light_energy = 0.22 * (1.0 - day)
 	moon.visible = day < 0.99
-	sky_mat.sky_top_color = Color(0.02, 0.03, 0.08).lerp(Color(0.35, 0.55, 0.85), day)
+	sky_mat.sky_top_color = Color(0.02, 0.03, 0.08).lerp(Color(0.35, 0.55, 0.85), day).lerp(Color(0.28, 0.26, 0.5), dusk * 0.45)
 	var horizon := Color(0.05, 0.06, 0.13).lerp(Color(0.75, 0.8, 0.85), day)
-	sky_mat.sky_horizon_color = horizon.lerp(Color(0.95, 0.5, 0.3), dusk * 0.7)
+	sky_mat.sky_horizon_color = horizon.lerp(Color(1.0, 0.52, 0.24), dusk * 0.85)   # Abendrot / Morgenrot
+	sky_mat.sun_curve = lerpf(0.15, 0.04, dusk)   # tiefe Sonne: großer, weicher Schein am Himmel
 	sky_mat.ground_horizon_color = Color(0.04, 0.04, 0.05).lerp(Color(0.5, 0.5, 0.45), day)
 	if cloud_mat:
-		cloud_mat.albedo_color = Color(0.16, 0.18, 0.26).lerp(Color.WHITE, day).lerp(Color(1, 0.7, 0.55), dusk * 0.5)
+		cloud_mat.albedo_color = Color(0.16, 0.18, 0.26).lerp(Color.WHITE, day).lerp(Color(1, 0.62, 0.45), dusk * 0.75)   # angestrahlte Wolken
 	# in der Höhle kaum Himmelslicht: dunkel und grau statt bläulich
 	env.ambient_light_energy = lerpf(0.12, 0.45, day) * (1.0 - 0.7 * cave_dim)
 	env.ambient_light_sky_contribution = 1.0 - 0.85 * cave_dim
@@ -598,11 +618,14 @@ func morning_mist() -> float:
 ## Farbstimmung: morgens warm-golden, mittags klar, abends orange-violett, nachts kühl blau.
 ## Färbt Sonne, Umgebungslicht und Dunst ein und regelt Sättigung und Kontrast.
 func _color_mood(day: float, dusk: float, wk: float) -> void:
-	var morning := clampf(1.0 - absf(hour - 6.6) / 2.2, 0.0, 1.0)
-	var evening := clampf(1.0 - absf(hour - 17.2) / 2.2, 0.0, 1.0)
-	var sun_col := Color(1, 0.96, 0.88)
-	sun_col = sun_col.lerp(Color(1, 0.8, 0.5), morning * 0.75)
-	sun_col = sun_col.lerp(Color(1, 0.55, 0.32), evening * 0.8)
+	var morning := clampf(1.0 - absf(hour - 6.4) / 2.0, 0.0, 1.0)
+	var evening := clampf(1.0 - absf(hour - 18.6) / 2.0, 0.0, 1.0)
+	# Sonnenfarbe nach ihrer Höhe: mittags weiß, Goldene Stunde gelb-orange, am Horizont tief orange-rot
+	var elev := sin((hour - 6.0) / 13.5 * PI)
+	var golden := 1.0 - smoothstep(0.02, 0.55, elev)
+	var sun_col := Color(1, 0.96, 0.88).lerp(Color(1, 0.72, 0.42), golden).lerp(Color(1, 0.45, 0.2), golden * golden)
+	if hour < 12.0:
+		sun_col = sun_col.lerp(Color(1, 0.8, 0.6), golden * 0.3)   # Morgen etwas kühler und rosiger als der Abend
 	sun.light_color = sun_col
 	# Umgebungslicht: nachts bläulich, abends ein Hauch Violett, morgens warm
 	var amb := Color(0.85, 0.85, 0.85).lerp(Color(1, 0.88, 0.7), morning * 0.6).lerp(Color(0.85, 0.65, 0.85), evening * 0.5)
@@ -611,7 +634,9 @@ func _color_mood(day: float, dusk: float, wk: float) -> void:
 	env.ambient_light_sky_contribution = lerpf(0.55, 1.0, day) * (1.0 - 0.85 * cave_dim)
 	var fog := env.fog_light_color
 	fog = fog.lerp(Color(0.95, 0.8, 0.6), morning * day * 0.45).lerp(Color(0.85, 0.55, 0.6), evening * day * 0.5)
+	fog = fog.lerp(Color(1.0, 0.58, 0.36), dusk * 0.55)   # Abend-/Morgenrot auch im Dunst am Horizont
 	env.fog_light_color = fog
+	env.fog_sun_scatter = 0.1 + dusk * 0.7 * (1.0 - wk)   # Dunst glüht zur tiefen Sonne hin
 	# Sättigung: tagsüber kräftig, bei Regen und nachts blasser; Kontrast leicht erhöht
 	env.adjustment_saturation = lerpf(0.72, 1.14, day) + 0.08 * (morning + evening) - 0.2 * wk
 	env.adjustment_contrast = 1.05 + 0.04 * day
@@ -6018,6 +6043,8 @@ func _imp_tick(delta: float) -> void:
 
 ## Neue Baummodelle (vereinfacht, *_lod.glb): ersetzen Eiche, Birke und Fichte; die Buche wird zur Eiche.
 const NEW_TREES := {0: "eiche", 1: "birke", 2: "fichte", 3: "eiche"}
+# Rinde je Baumart leicht umgefärbt: Eiche warm graubraun, Birke kühles Weiß, Fichte rötlich, Buche silbergrau
+const BARK_TINT := {0: Color(0.86, 0.8, 0.72), 1: Color(1.0, 0.99, 0.96), 2: Color(1.12, 0.9, 0.78), 3: Color(0.92, 0.94, 0.98)}
 const NEW_TREE_STANDIN := {0: 1, 3: 2}   # Eiche fehlt noch: Eichen werden Birken, Buchen Fichten
 const NEW_TREE_H := {0: 7.5, 1: 8.5, 2: 9.5, 3: 7.5}   # Höhe in Metern (vor der Zufallsgröße)
 
@@ -6037,6 +6064,8 @@ func _new_tree_model(kind: int) -> Mesh:
 	var bark_surfs := []
 	if ResourceLoader.exists(path):
 		out = _glb_mesh(path)   # unverändert lassen: Godots Detailstufen (LOD) aus dem Import bleiben erhalten
+		if out != null and not path.contains(NEW_TREES[kind]):
+			out = out.duplicate()   # Ersatzmodell: eigene Kopie, damit die Rinde ihre eigene Tönung bekommt
 		if out != null:
 			for i in out.get_surface_count():
 				var mat := out.surface_get_material(i) as BaseMaterial3D
@@ -6044,9 +6073,10 @@ func _new_tree_model(kind: int) -> Mesh:
 					var bm := ShaderMaterial.new()
 					bm.shader = preload("res://shaders/tree_bark.gdshader")
 					bm.set_shader_parameter("atlas", mat.albedo_texture)
-					bm.set_shader_parameter("bark", load("res://assets/textures/bark_birch.png" if "birke" in path else "res://assets/textures/bark_spruce.png"))
+					bm.set_shader_parameter("bark", load("res://assets/textures/bark_birch.png" if "birke" in path else "res://assets/textures/bark_oak.png"))   # bark_oak: tools/make_bark_blender.py
 					bm.set_shader_parameter("scale", 9.0 if "birke" in path else 7.0)
 					bm.set_shader_parameter("brown_mask", not "birke" in path)
+					bm.set_shader_parameter("tint", BARK_TINT.get(kind, Color.WHITE))
 					out.surface_set_material(i, bm)
 					bark_surfs.append(i)
 					var sm := bm.duplicate() as ShaderMaterial   # Fassung mit Schnee (Schneegebiet)
@@ -6701,6 +6731,7 @@ func _flower_head_mesh() -> ArrayMesh:
 ## Neues Gras (tools/make_grass_assets.py): Büschel aus gebogenen 3D-Halmen und drei Wiesenblumen aus Blender,
 ## Trampeln mit Zurückfedern, Wolkenschatten. false = das alte Gras (Büschel aus dem Code, Blumen aus Stiel + Blüte).
 const NEW_GRASS := true
+const GRASS_FADE := Vector2(34.0, 52.0)   # neues Gras wächst zwischen diesen Abständen weich aus dem Boden (statt aufzuploppen)
 const GRASS_CARDS := true   # Rasen aus Gras-Karten (Shader zeichnet die Halme), false = Blender-Büschel
 const TUFT_GLBS := ["res://assets/models/grass_tuft_a.glb", "res://assets/models/grass_tuft_b.glb"]
 const FLOWER_GLBS := ["res://assets/models/flower_daisy.glb", "res://assets/models/flower_buttercup.glb", "res://assets/models/flower_poppy.glb"]
@@ -6799,8 +6830,9 @@ func _make_meadows() -> void:
 					var dens := 5 if v < MEADOW + 0.06 else (3 if v < FOREST else 1)   # Wiese dicht, offenes Land locker, Waldrand spärlich
 					if NEW_GRASS:
 						dens = 8 if v < MEADOW + 0.06 else (6 if v < FOREST else 2)   # neues Gras: dichter Rasen (feine Halme)
-						if GRASS_CARDS:
-							dens = 3 if v < FOREST else 1   # eine Karte deckt fast einen Quadratmeter
+						if GRASS_CARDS:   # eine Karte deckt fast einen Quadratmeter; 3,6 bzw. 1,2 je Zelle
+							var df := 3.6 if v < FOREST else 1.2
+							dens = int(df) + (1 if g.randf() < df - int(df) else 0)
 					if rock_cells.has(Vector2i(x, z)) or water_level(mx, mz) > -INF or _grass_blocked(mx, mz) or _near_ruin(mx, mz, 4):
 						continue
 					var tint := Color(0.3, 0.55, 0.2).lerp(Color(0.5, 0.66, 0.24), g.randf())
@@ -6866,8 +6898,10 @@ func _new_meadow_chunk(tmeshes: Array, fmeshes: Array, tufts: Array[Transform3D]
 		if grp[1].is_empty():
 			continue
 		var mmi := _add_multimesh(grp[0], grp[1], grp[2], Vector3.ZERO, grp[4])
-		mmi.visibility_range_end = GRASS_RANGE
-		mmi.visibility_range_end_margin = 8.0
+		# der Shader lässt jedes Stück selbst weich im Boden versinken (GRASS_FADE); das Stück fällt erst weg,
+		# wenn auch seine fernste Ecke dahinter liegt (32-m-Stück: halbe Diagonale ~23 m)
+		mmi.visibility_range_end = GRASS_FADE.y + 24.0
+		mmi.visibility_range_end_margin = 0.0
 		for i in grp[3].size():
 			_grass_entry(grp[3][i], mmi, i)
 
@@ -6990,6 +7024,7 @@ func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], 
 			if v != null:
 				gm.set_shader_parameter(k, v)
 		gm.set_shader_parameter("ground_check", 1.0 if tmat.get_shader_parameter("splat") != null else 0.0)
+		gm.set_shader_parameter("fade", GRASS_FADE if NEW_GRASS else Vector2(1e5, 1e5 + 1.0))
 		grass_mats.append(gm)
 		_grass_mat_cache[str(wind)] = gm
 		mat = gm
@@ -11265,10 +11300,8 @@ func make_visual(id: String, ghost := false) -> Node3D:
 				root.add_child(pb)
 		"farmhouse" when ResourceLoader.exists(FARM_MODEL):   # eigenes Modell, sobald es da ist
 			_fit_model(root, FARM_MODEL, Vector3(RECT.farmhouse.x, PROD_H.farmhouse, RECT.farmhouse.y))
-		"farmhouse":   # Platzhalter: Holzhütte auf die Grundfläche gezogen, davor Heuballen
-			_fit_model(root, "res://assets/models/hut.glb", Vector3(RECT.farmhouse.x - 1.4, PROD_H.farmhouse, RECT.farmhouse.y - 0.6))
-			for k in 2:
-				root.add_child(_part_cyl(0.42, 0.42, 0.7, Color(0.85, 0.72, 0.35), Vector3(2.0 * (1 if k == 0 else -1) * 0.95, 0.35, 1.5)))
+		"farmhouse":   # Platzhalter bis zum eigenen Modell: rote Scheune mit Satteldach, Pferch, Heu und Trog
+			_farm_parts(root)
 		"sawmill" when ResourceLoader.exists(PROD_MODELS.sawmill):
 			_fit_model(root, PROD_MODELS.sawmill, Vector3(RECT.sawmill.x, PROD_H.sawmill, RECT.sawmill.y))
 		"arrow_workshop" when ResourceLoader.exists(_arrow_shop_model()):
@@ -11879,6 +11912,55 @@ func _stonemason_parts(root: Node3D, col: Color) -> void:
 			root.add_child(_part_box(Vector3(0.36, 0.22, 0.26), stone.lightened(0.15 - 0.03 * i), Vector3(0.75 + i * 0.38 + y * 0.19, 0.22 + y * 0.23, 0.95)))
 	for i in 2:
 		root.add_child(_part_box(Vector3(0.36, 0.22, 0.26), stone.lightened(0.1), Vector3(0.95 + i * 0.38, 0.22, 0.65)))
+
+
+## Provisorischer Bauernhof (5 x 4 Felder): Scheune links, Pferch rechts, vorne Heuballen und Wassertrog.
+func _farm_parts(root: Node3D) -> void:
+	var red := Color(0.55, 0.19, 0.12)
+	var wood := Color(0.42, 0.28, 0.16)
+	var roof := Color(0.32, 0.22, 0.15)
+	var white := Color(0.9, 0.87, 0.8)
+	var bx := -0.55   # Mitte der Scheune (x)
+	root.add_child(_part_box(Vector3(3.5, 0.3, 2.9), Color(0.5, 0.5, 0.48), Vector3(bx, 0.15, -0.35)))   # Steinsockel
+	root.add_child(_part_box(Vector3(3.4, 1.9, 2.8), red, Vector3(bx, 1.25, -0.35)))   # Wände
+	var gable := MeshInstance3D.new()   # Giebel: Dreieck unter dem Dach
+	var pm := PrismMesh.new()
+	pm.size = Vector3(2.8, 1.05, 3.4)
+	gable.mesh = pm
+	gable.rotation.y = PI / 2
+	gable.position = Vector3(bx, 2.72, -0.35)
+	_part_mat(gable, red)
+	root.add_child(gable)
+	for s in [-1, 1]:   # Dachflächen, First entlang x
+		var rp := _part_box(Vector3(3.8, 0.12, 1.95), roof, Vector3(bx, 2.75, -0.35 + s * 0.78))
+		rp.rotation.x = s * 0.64
+		root.add_child(rp)
+	root.add_child(_part_box(Vector3(3.9, 0.14, 0.18), roof.darkened(0.2), Vector3(bx, 3.3, -0.35)))   # First
+	root.add_child(_part_box(Vector3(1.3, 1.55, 0.06), wood, Vector3(bx, 1.07, 1.07)))   # Scheunentor
+	for d in [-1, 1]:   # weißes Kreuz im Tor
+		var cr := _part_box(Vector3(0.08, 1.9, 0.02), white, Vector3(bx, 1.07, 1.11))
+		cr.rotation.z = d * 0.68
+		root.add_child(cr)
+	for e in [[Vector3(1.46, 0.08, 0.03), Vector3(bx, 1.86, 1.1)], [Vector3(0.08, 1.6, 0.03), Vector3(bx - 0.69, 1.07, 1.1)], [Vector3(0.08, 1.6, 0.03), Vector3(bx + 0.69, 1.07, 1.1)]]:
+		root.add_child(_part_box(e[0], white, e[1]))   # Torrahmen
+	root.add_child(_part_box(Vector3(0.55, 0.45, 0.05), Color(0.12, 0.09, 0.06), Vector3(bx, 2.55, 1.08)))   # Heuluke
+	root.add_child(_part_box(Vector3(0.5, 0.12, 0.3), Color(0.85, 0.72, 0.35), Vector3(bx, 2.36, 1.15)))      # Heu schaut heraus
+	# Pferch rechts: Pfosten und zwei Latten
+	var px0 := 1.45
+	var px1 := 2.4
+	for p in [Vector2(px0, -1.8), Vector2(px1, -1.8), Vector2(px1, 0.0), Vector2(px1, 1.8), Vector2(px0, 1.8)]:
+		root.add_child(_part_box(Vector3(0.1, 0.9, 0.1), wood, Vector3(p.x, 0.45, p.y)))
+	for h in [0.35, 0.72]:
+		root.add_child(_part_box(Vector3(px1 - px0, 0.06, 0.05), wood.lightened(0.1), Vector3((px0 + px1) * 0.5, h, -1.8)))
+		root.add_child(_part_box(Vector3(px1 - px0, 0.06, 0.05), wood.lightened(0.1), Vector3((px0 + px1) * 0.5, h, 1.8)))
+		root.add_child(_part_box(Vector3(0.05, 0.06, 3.6), wood.lightened(0.1), Vector3(px1, h, 0.0)))
+	# vorne: Heuballen und Wassertrog
+	for k in 2:
+		var hb := _part_cyl(0.28, 0.28, 0.6, Color(0.85, 0.72, 0.35), Vector3(-2.1 + k * 0.5, 0.28, 1.55))
+		hb.rotation.z = PI / 2
+		root.add_child(hb)
+	root.add_child(_part_box(Vector3(0.9, 0.35, 0.4), wood, Vector3(1.0, 0.18, 1.55)))
+	root.add_child(_part_box(Vector3(0.8, 0.04, 0.3), Color(0.25, 0.4, 0.55), Vector3(1.0, 0.34, 1.55)))   # Wasser
 
 
 func _part_box(size: Vector3, col: Color, pos: Vector3) -> MeshInstance3D:

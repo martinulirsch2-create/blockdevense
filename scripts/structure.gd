@@ -306,7 +306,7 @@ const ALTAR_MANA_MAX := 100.0
 const ALTAR_REGEN := 0.08      # Mana je Sekunde (leer -> voll in gut 20 Minuten)
 const ALTAR_CHARGE := 1.5      # so viel Mana je Sekunde fließt in einen eingelegten Stab
 const CHARGES_PER_MANA := 4.0  # 1 Mana lädt 4 Ladungspunkte
-const ALTAR_SLOTS := 3
+const ALTAR_SLOTS := 1   # ein Fach zum Aufladen (früher 3)
 var _altar_vis := 0.0
 
 
@@ -363,6 +363,7 @@ func _altar_visual() -> void:
 		lbl.modulate = Color(0.6, 0.8, 1.0)
 		lbl.position = Vector3(0, 2.1, 0)
 		lbl.no_depth_test = false
+		lbl.visible = false   # Schild über dem Altar ausgeblendet (Mana steht im Altar-Menü)
 		add_child(lbl)
 	var f := altar_mana() / altar_cap()
 	var bars := roundi(f * 16.0)

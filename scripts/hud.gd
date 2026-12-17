@@ -408,6 +408,7 @@ func _make_inventory() -> void:
 	var group := ButtonGroup.new()
 	for tab in [["items", "Inventory"], ["skills", "Skills"]]:
 		var b := Button.new()
+		b.visible = false   # Reiter ausgeblendet: nur noch das Inventar (Fähigkeiten-Reiter entfernt)
 		b.text = tab[1]
 		b.toggle_mode = true
 		b.button_group = group
@@ -493,6 +494,7 @@ func _build_player_gear() -> void:
 	for slot in ["head", "chest", "legs", "feet", "ring1", "ring2"]:
 		var id: String = Game.player_gear[slot]
 		var t := Panel.new()
+		t.size_flags_horizontal = Control.SIZE_SHRINK_CENTER   # nicht auf die Breite der Lebens-/Ausdauerzeile ziehen
 		t.custom_minimum_size = Vector2(70, 62)   # so hoch wie die 4 Inventarreihen, damit das Fenster auf den Schirm passt
 		t.add_theme_stylebox_override("panel", _style(Color(0.16, 0.14, 0.12) if id != "" else Color(0.1, 0.09, 0.08, 0.8), Color(0.6, 0.5, 0.3) if id != "" else Color(0.3, 0.25, 0.18)))
 		t.tooltip_text = (Game.item_name(id) + ("\n" + Game.RINGS[id].desc if id in Game.RINGS else "") + _armor_tip(id)) if id != "" else Game.GEAR_NAMES[slot]
@@ -531,7 +533,7 @@ func _build_player_gear() -> void:
 	# Verteidigung: Rüstungswert (Summe der Teile), daneben das Schild mit dem Schutz in Prozent und die Wärme der Kleidung
 	var def := HBoxContainer.new()
 	def.alignment = BoxContainer.ALIGNMENT_CENTER
-	def.tooltip_text = "Armor: sum of equipped pieces and rings (each point %.1f %% less damage)\nWarmth: how many degrees your clothing keeps the cold away" % (Game.ARMOR_PER_POINT * 100.0)
+	def.tooltip_text = "Armor: sum of equipped pieces and rings (each point %.1f %% less damage)\nWarmth: clothing slows cooling down and stops it at a higher body temperature" % (Game.ARMOR_PER_POINT * 100.0)
 	var ar := Control.new()   # Brustpanzer-Symbol
 	ar.custom_minimum_size = Vector2(24, 26)
 	ar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2945,9 +2947,10 @@ func set_demolish(k: float) -> void:
 
 
 ## Eine Inventarkachel: Symbol, Name, Anzahl oben rechts.
-func _tile(id: String, amount: int) -> Panel:
+## small: kleine Kachel ohne Namen (Name im Tooltip), z. B. im Opferaltar.
+func _tile(id: String, amount: int, small := false) -> Panel:
 	var t := Panel.new()
-	t.custom_minimum_size = Vector2(92, 92)
+	t.custom_minimum_size = Vector2(66, 66) if small else Vector2(92, 92)
 	var filled := id != ""
 	t.add_theme_stylebox_override("panel", _style(Color(0.2, 0.16, 0.11) if filled else Color(0.13, 0.11, 0.08, 0.8), Color(0.5, 0.4, 0.25) if filled else Color(0.25, 0.2, 0.14)))
 	if not filled:
@@ -2967,6 +2970,13 @@ func _tile(id: String, amount: int) -> Panel:
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	icon.draw.connect(_draw_icon.bind(icon, id))
 	t.add_child(icon)
+	if small:
+		_place(icon, Control.PRESET_CENTER, -24, -22, 24, 26)
+		if id not in Game.TOOLS:
+			var sn := _label(str(amount), 14, t)
+			sn.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			_place(sn, Control.PRESET_TOP_RIGHT, -40, 0, -4, 20)
+		return t
 	var name_l := Label.new()
 	name_l.text = Game.item_name(id)
 	name_l.add_theme_font_size_override("font_size", 12)
@@ -4533,19 +4543,40 @@ func _place_orb() -> void:
 	_place(orb, Control.PRESET_BOTTOM_LEFT, mid - 66.5, -151, mid + 66.5, -19)
 
 
+## [Art, Text darunter, Rest 0..1 (-1 = ohne Dauer), Farbe des Texts]
 func _active_effects() -> Array:
 	var out := []
 	var p = get_tree().get_first_node_in_group("player")
 	if p == null:
 		return out
+	var now := Time.get_ticks_msec() / 1000.0
 	if p.has_method("_near_campfire") and p._near_campfire():
-		out.append(["fire", "+%d ♥/min" % roundi(p.heal_per_min())])   # Lagerfeuer zuerst = ganz links
-	if p.get_node_or_null("Burning") != null:
-		out.append(["burn", "Burning"])
-	if Time.get_ticks_msec() / 1000.0 < float(p.get_meta("poison_until", 0.0)):
-		out.append(["poison", "Poison"])
-	if Game.body_temp < 36.5 or Game.felt_temp < p.COMFORT_TEMP:   # Kälte: Körpertemperatur
-		out.append(["cold", "%.1f °C" % Game.body_temp])
+		out.append(["fire", "+%d ♥/min" % roundi(p.heal_per_min()), -1.0, Color(1, 0.85, 0.6)])   # Lagerfeuer zuerst = ganz links
+	var b = p.get_node_or_null("Burning")
+	if b != null:
+		out.append(["burn", "Burning %ds" % ceili(b.left), clampf(b.left / 6.0, 0.0, 1.0), Color(1, 0.6, 0.35)])
+	var pu := float(p.get_meta("poison_until", 0.0)) - now
+	if pu > 0.0:
+		out.append(["poison", "Poison %ds" % ceili(pu), clampf(pu / 6.0, 0.0, 1.0), Color(0.7, 1, 0.5)])
+	var ch := float(p.get_meta("chill_until", 0.0)) - now
+	if ch > 0.0:
+		out.append(["chill", "Chilled %ds" % ceili(ch), clampf(ch / 4.0, 0.0, 1.0), Color(0.7, 0.9, 1)])
+	if p.get("tar_slow") and p.tar_slow > 0.0:
+		out.append(["tar", "Stuck %ds" % ceili(p.tar_slow), clampf(p.tar_slow / 3.0, 0.0, 1.0), Color(0.8, 0.75, 0.7)])
+	if Game.body_temp < 36.5 or Game.felt_temp < p.COMFORT_TEMP:   # Kälte: ob und wie lange bis zum Erfrieren
+		var t := Game.body_temp
+		var txt := "%.1f °C" % t
+		var col := Color(0.7, 0.88, 1)
+		var rate: float = p.get("cool_rate") if p.get("cool_rate") != null else 0.0
+		if t < p.FREEZE_TEMP:
+			txt = "Freezing! %.1f °C" % t
+			col = Color(1, 0.45, 0.4)
+		elif rate > 0.0 and p.temp_plateau < p.FREEZE_TEMP:
+			var s: float = (t - p.FREEZE_TEMP) / rate
+			txt = "Freezing in %d:%02d" % [int(s) / 60, int(s) % 60]
+		elif rate > 0.0:
+			txt = "Cooling to %.1f °C" % p.temp_plateau
+		out.append(["cold", txt, clampf((t - 30.0) / 7.0, 0.0, 1.0), col])
 	return out
 
 
@@ -4553,30 +4584,65 @@ func _draw_effects() -> void:
 	var font := UiStyle.body_font()
 	var x := 0.0
 	for e in _active_effects():
-		var r := Rect2(x, 0, 42, 42)
-		effects.draw_rect(r, Color(0.1, 0.07, 0.04, 0.85))
-		effects.draw_rect(r, BRASS.darkened(0.2), false, 2.0)
-		var c := r.get_center() + Vector2(0, 4)
-		var flick := sin(time * 9.0) * 1.5
-		match e[0]:
-			"fire":   # Holzscheite mit flackernder Flamme (wie am Kompass)
-				effects.draw_line(c + Vector2(-12, 9), c + Vector2(12, 3), Color(0.45, 0.28, 0.12), 4)
-				effects.draw_line(c + Vector2(-12, 3), c + Vector2(12, 9), Color(0.38, 0.23, 0.1), 4)
-				effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-9, 3), c + Vector2(-5, -8), c + Vector2(0, -17 - flick), c + Vector2(5, -8), c + Vector2(9, 3)]), Color(1, 0.45, 0.1))
-				effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-4, 3), c + Vector2(0, -8 - flick), c + Vector2(4, 3)]), Color(1, 0.9, 0.4))
-			"burn":
-				effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-10, 8), c + Vector2(-7, -6), c + Vector2(-2, 0), c + Vector2(0, -16 - flick), c + Vector2(4, -2), c + Vector2(8, -8), c + Vector2(10, 8)]), Color(1, 0.35, 0.05))
-			"cold":   # Thermometer, Füllstand 30..37 °C
-				_draw_thermo(effects, c + Vector2(0, -15), (Game.body_temp - 30.0) / 7.0)
-			"poison":
-				effects.draw_circle(c + Vector2(0, 2), 9, Color(0.35, 0.75, 0.15))
-				effects.draw_circle(c + Vector2(-3, -1), 3, Color(0.7, 1, 0.5))
-				effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-4, -6), c + Vector2(0, -16), c + Vector2(4, -6)]), Color(0.35, 0.75, 0.15))
 		var tw := font.get_string_size(e[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
-		var tp := Vector2(x + 21 - tw / 2, 56)
+		var cw := maxf(46.0, tw + 6.0)   # Platz für den Text darunter
+		var c := Vector2(x + cw / 2.0, 24)
+		if e[2] >= 0.0:   # Restdauer: Ring, der sich leert (ohne Rahmen ums Symbol)
+			effects.draw_arc(c, 21, 0, TAU, 40, Color(0, 0, 0, 0.35), 3.0, true)
+			effects.draw_arc(c, 21, -PI / 2, -PI / 2 + TAU * e[2], 40, e[3], 3.0, true)
+		_effect_icon(e[0], c)
+		var tp := Vector2(c.x - tw / 2, 60)
 		effects.draw_string_outline(font, tp, e[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 4, Color(0, 0, 0, 0.85))
-		effects.draw_string(font, tp, e[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 0.92, 0.76))
-		x += 50.0
+		effects.draw_string(font, tp, e[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, e[3])
+		x += cw + 8.0
+
+
+## Effekt-Symbole: frei gezeichnet, mit weichem Leuchten statt Kachel.
+func _effect_icon(kind: String, c: Vector2) -> void:
+	var flick := sin(time * 9.0) * 1.5
+	var flick2 := sin(time * 13.0 + 1.0) * 1.2
+	match kind:
+		"fire":   # Lagerfeuer: Glut-Schein, Steinkranz, gekreuzte Scheite, drei Flammenzungen
+			for k in 4:
+				effects.draw_circle(c + Vector2(0, 2), 18.0 - k * 4.0, Color(1, 0.5, 0.1, 0.05 + k * 0.03))
+			for i in 7:
+				var a := PI * (0.05 + i / 6.0 * 0.9)
+				effects.draw_circle(c + Vector2(cos(a) * 13.0, 9.0 + sin(a) * 3.5), 3.2, Color(0.45, 0.44, 0.42).darkened(0.1 * (i % 3)))
+			effects.draw_line(c + Vector2(-12, 10), c + Vector2(11, 4), Color(0.4, 0.25, 0.12), 5)
+			effects.draw_line(c + Vector2(-11, 4), c + Vector2(12, 10), Color(0.33, 0.2, 0.09), 5)
+			effects.draw_circle(c + Vector2(0, 7), 4, Color(1, 0.35, 0.05, 0.8))   # Glut
+			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-9, 6), c + Vector2(-8, -3), c + Vector2(-5, -9 - flick2), c + Vector2(-2, -2), c + Vector2(0, -17 - flick), c + Vector2(3, -4), c + Vector2(6, -10 + flick2), c + Vector2(8, -2), c + Vector2(9, 6)]), Color(0.95, 0.35, 0.05))
+			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-6, 6), c + Vector2(-3, -3), c + Vector2(0, -10 - flick), c + Vector2(3, -3), c + Vector2(6, 6)]), Color(1, 0.65, 0.15))
+			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-3, 6), c + Vector2(0, -4 - flick2 * 0.5), c + Vector2(3, 6)]), Color(1, 0.95, 0.6))
+		"burn":   # Flammen am eigenen Körper
+			effects.draw_circle(c, 15, Color(1, 0.4, 0.05, 0.12))
+			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-11, 10), c + Vector2(-9, -2), c + Vector2(-5, -10 - flick2), c + Vector2(-2, -1), c + Vector2(1, -16 - flick), c + Vector2(4, -3), c + Vector2(8, -11 + flick2), c + Vector2(11, 10)]), Color(0.95, 0.3, 0.04))
+			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-6, 10), c + Vector2(-2, -4), c + Vector2(1, -9 - flick), c + Vector2(5, 0), c + Vector2(6, 10)]), Color(1, 0.75, 0.25))
+		"cold":   # Eiskristall mit Thermometer daneben
+			_snowflake(c + Vector2(-4, 0), 11.0, Color(0.75, 0.92, 1.0))
+			_draw_thermo(effects, c + Vector2(10, -13), (Game.body_temp - 30.0) / 7.0)
+		"chill":   # Hauch eines Geists: Schneeflocke, bläulich verschwommen
+			effects.draw_circle(c, 14, Color(0.5, 0.75, 1, 0.15))
+			_snowflake(c, 12.0, Color(0.85, 0.95, 1.0))
+		"poison":   # Tropfen mit Glanzlicht
+			effects.draw_circle(c + Vector2(0, 4), 9, Color(0.3, 0.65, 0.12))
+			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-8, 1), c + Vector2(0, -14), c + Vector2(8, 1)]), Color(0.3, 0.65, 0.12))
+			effects.draw_circle(c + Vector2(-3, 2), 2.5, Color(0.75, 1, 0.55, 0.9))
+			effects.draw_circle(c + Vector2(4, 11), 2, Color(0.3, 0.65, 0.12, 0.7))
+		"tar":   # Pechklumpen
+			effects.draw_circle(c + Vector2(0, 4), 11, Color(0.09, 0.07, 0.06))
+			effects.draw_circle(c + Vector2(-4, 0), 3, Color(0.35, 0.3, 0.28, 0.8))
+
+
+func _snowflake(c: Vector2, r: float, col: Color) -> void:
+	for i in 3:
+		var a := i * PI / 3.0 + PI / 2.0
+		var d := Vector2(cos(a), sin(a)) * r
+		effects.draw_line(c - d, c + d, col, 2.0, true)
+		for s in [-1.0, 1.0]:
+			var tip: Vector2 = c + d * float(s) * 0.62
+			for t in [-1.0, 1.0]:
+				effects.draw_line(tip, tip + (d * float(s)).rotated(float(t) * 0.7) * 0.32, col, 1.5, true)
 
 
 func _make_orb() -> void:
@@ -4659,7 +4725,7 @@ func _draw_compass() -> void:
 			if not wd.is_explored(de.x, de.y):
 				continue
 			var to_d := Vector3(de.x + 0.5, 0, de.y + 0.5) - Vector3(p.global_position.x, 0, p.global_position.z)
-			if to_d.length() < 8.0 or to_d.length() > 400.0:
+			if to_d.length() < 8.0 or to_d.length() > 100.0:   # Orte erst unter 100 m im Kompass
 				continue
 			var rel_d := wrapf(_bearing(to_d) - heading, -180.0, 180.0)
 			if absf(rel_d) > COMPASS_SPAN / 2.0 - 4.0:
@@ -5152,6 +5218,7 @@ func open_altar(alt: Node) -> void:
 	Game.set_ui_open(true)
 
 
+const ALTAR_RESEARCH := false   # Magie-Forschung im Altar-Menü ausgeblendet
 var altar_mana_l: Label
 var altar_bar: ProgressBar
 var altar_slot_l: Array = []
@@ -5199,7 +5266,7 @@ func _refresh_altar() -> void:
 	altar_box.add_child(row)
 	altar_slot_l = []
 	var ws: Array = a.altar_wands()
-	for i in a.ALTAR_SLOTS:
+	for i in maxi(a.ALTAR_SLOTS, ws.size()):   # ältere Stände mit mehr Stäben: die übrigen lassen sich noch herausnehmen
 		var f := _drop_field("empty slot" if i >= ws.size() else "", Vector2(130, 110), func(id): return id in Game.WANDS and a.altar_wands().size() < a.ALTAR_SLOTS, func(id): a.altar_put(id))
 		row.add_child(f)
 		if i < ws.size():
@@ -5225,18 +5292,20 @@ func _refresh_altar() -> void:
 	var mid := HBoxContainer.new()
 	mid.alignment = BoxContainer.ALIGNMENT_CENTER
 	altar_box.add_child(mid)
-	mid.add_child(_drop_field("drop to sacrifice", Vector2(240, 100), func(id): return id not in Game.WANDS and Game.count(id) > 0 and id != "gold", func(id): a.altar_sacrifice(id)))
+	mid.add_child(_drop_field("drop to sacrifice", Vector2(220, 80), func(id): return id not in Game.WANDS and Game.count(id) > 0 and id != "gold", func(id): a.altar_sacrifice(id)))
 	_label("Elements: %s" % Game.elements_text(Game.elements, false), 16, altar_box)
 	# dein Inventar zum Herausziehen
 	var g := GridContainer.new()
-	g.columns = 8
-	g.add_theme_constant_override("h_separation", 6)
-	g.add_theme_constant_override("v_separation", 6)
-	altar_box.add_child(g)
+	g.columns = 11   # kleine Kacheln: das ganze Inventar (samt Hotbar-Sachen) passt ins Fenster
+	g.add_theme_constant_override("h_separation", 5)
+	g.add_theme_constant_override("v_separation", 5)
+	var gc := CenterContainer.new()
+	gc.add_child(g)
+	altar_box.add_child(gc)
 	for id in Game.inventory:
 		if Game.inventory[id] > 0 and id != "gold":
-			g.add_child(_tile(id, Game.inventory[id]))
-	if Game.magic_unlocked():
+			g.add_child(_tile(id, Game.inventory[id], true))
+	if ALTAR_RESEARCH and Game.magic_unlocked():
 		_title("Magic research", 22, altar_box)
 		for id in Game.MAGIC_RESEARCH:
 			var r: Dictionary = Game.MAGIC_RESEARCH[id]

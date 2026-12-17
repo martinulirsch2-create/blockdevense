@@ -166,7 +166,40 @@ void fragment() {
 		// Detail-Normale aus den Höhen der Nachbartexel in Weltrichtung (dreht mit der Kachel mit)
 		vec3 d1 = ax == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
 		vec3 d2 = ax == 1 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
-		col = smooth_col(ax, wpos, rid, tile, abs(mtile - t_grass) < 0.5, n, d1, d2, px);
+		if (abs(mtile - t_grass) < 0.5) {
+			// Bodenarten weich überblenden: Art an vier Punkten eines 0,35-m-Rasters, dazwischen gemischt
+			const float G = 0.35;
+			vec2 ga = wpos.xz / G - 0.5;
+			vec2 gf = smoothstep(0.0, 1.0, fract(ga));
+			vec2 g0 = (floor(ga) + 0.5) * G;
+			float tt[4];
+			float ww[4];
+			float wt;
+			for (int j = 0; j < 4; j++) {
+				tt[j] = ground_tile(n, g0 + vec2(float(j % 2), float(j / 2)) * G, wt);
+				ww[j] = (j % 2 == 1 ? gf.x : 1.0 - gf.x) * (j / 2 == 1 ? gf.y : 1.0 - gf.y);
+			}
+			col = vec3(0.0);
+			px = vec3(0.0);
+			float best = -1.0;
+			for (int j = 0; j < 4; j++) {
+				float w = 0.0;
+				bool first = true;
+				for (int k = 0; k < 4; k++) {   // gleiche Art nur einmal abtasten
+					if (abs(tt[k] - tt[j]) < 0.5) {
+						if (k < j) { first = false; }
+						w += ww[k];
+					}
+				}
+				if (!first || w < 0.001) { continue; }
+				vec3 pj;
+				col += smooth_col(ax, wpos, rid, tt[j], false, n, d1, d2, pj) * w;
+				px += pj * w;
+				if (w > best) { best = w; tile = tt[j]; }
+			}
+		} else {
+			col = smooth_col(ax, wpos, rid, tile, false, n, d1, d2, px);
+		}
 		float e = 1.0 / texel;
 		float g1 = height_at(ax, wpos + d1 * e, tile, rid) - height_at(ax, wpos - d1 * e, tile, rid);
 		float g2 = height_at(ax, wpos + d2 * e, tile, rid) - height_at(ax, wpos - d2 * e, tile, rid);
@@ -197,6 +230,14 @@ void fragment() {
 			float sand_k = smoothstep(0.45, 0.6, bm.g + jit);
 			col = mix(col, vec3(0.66, 0.5, 0.3) * (0.9 + 0.7 * (lum - 0.3)) * (0.94 + 0.12 * fbm(wpos.xz * 0.05 + 7.0)), sand_k);
 			col = mix(col, col * vec3(0.9, 0.95, 1.04) + 0.04, winter * sand_k * 0.5);   // Winter: kühler, blasser Sand
+			// Ferne: dort ist das Gras (Karten) schon in den Boden gesunken; der Boden malt es als Bild weiter,
+			// mit Halm-Streifen und Farbe der Gras-Karten (world.gd GRASS_FADE 34-52 m)
+			if (tile == t_grass) {
+				float far = smoothstep(26.0, 48.0, length(VERTEX)) * (1.0 - smoothstep(0.05, 0.4, max(bm.r, bm.g)));
+				float streak = vnoise(vec2(wpos.x * 7.0, wpos.z * 7.0)) * 0.6 + vnoise(wpos.xz * 2.3 + 5.0) * 0.4;
+				vec3 gcol = vec3(0.085, 0.21, 0.03) * (0.72 + 0.5 * streak) * mix(vec3(1.0), vec3(1.2, 1.05, 0.7), dryk);
+				col = mix(col, gcol, far * 0.85);
+			}
 			float beach = smoothstep(2.2, 1.3, wpos.y) * step(world_half - 26.0, max(abs(wpos.x), abs(wpos.z)));   // Strand und Meeresgrund am Weltrand
 			col = mix(col, vec3(0.72, 0.62, 0.42) * (0.92 + 0.16 * fbm(wpos.xz * 0.3 + 3.0)), beach);
 		} else {
