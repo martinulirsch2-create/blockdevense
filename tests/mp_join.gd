@@ -19,9 +19,9 @@ func _ready() -> void:
 
 
 func _check() -> void:
-	get_tree().create_timer(160.0).timeout.connect(get_tree().quit)   # Test endet sicher
+	get_tree().create_timer(260.0).timeout.connect(get_tree().quit)   # Test endet sicher
 	var t := 0.0
-	while t < 90.0:
+	while t < 200.0:
 		await get_tree().create_timer(1.0).timeout
 		t += 1.0
 		var w := get_tree().current_scene

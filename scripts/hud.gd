@@ -1349,7 +1349,7 @@ func _map_lake_at(mp: Vector2) -> int:
 	var lakes: Array = get_parent().lakes
 	for i in lakes.size():
 		var l: Dictionary = lakes[i]
-		if get_parent().is_explored(floori(l.center.x), floori(l.center.y)) and _world_to_map(Vector2(l.center)).distance_to(mp) < 12.0:
+		if get_parent().is_explored(floori(l.center.x), floori(l.center.y)) and _world_to_map(Vector2(l.center)).distance_to(mp) < maxf(10.0, l.r * get_parent().LAKE_WOB * _map_k()):
 			return i
 	return -1
 
@@ -1532,13 +1532,32 @@ func _draw_map() -> void:
 		var cpm := _world_to_map(Vector2(car.global_position.x, car.global_position.z))
 		_sym_wagon(v, cpm)
 		_map_label(v, cpm, Vector2(9, -6), car.title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.9, 0.55))
-	# Teiche (erkundet): Bauern legen dort Felder an
-	for i in world.lakes.size():
-		var l: Dictionary = world.lakes[i]
-		if world.is_explored(floori(l.center.x), floori(l.center.y)):
-			var lp := _world_to_map(Vector2(l.center))
-			_sym_pond(v, lp, lp.distance_to(map_mouse) < 12.0)
-			_map_label(v, lp, Vector2(13, 5), l.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.8, 0.92, 1.0))
+	# Bäche als glatte Linien (skaliert mit dem Zoom): dunkler Rand, blaues Wasser, heller Glanz in der Mitte
+	var sk := _map_k()
+	var sw := maxf(1.6, sk * 1.8)
+	var smap := {}
+	for sc: Vector2i in world.stream_cells:
+		if world.is_explored(sc.x, sc.y):
+			var a := _world_to_map(Vector2(sc) + Vector2(0.5, 0.5))
+			if a.x > -20 and a.y > -20 and a.x < MAP_PX + 20 and a.y < MAP_PX + 20:
+				smap[sc] = a
+	for pass_i in 3:   # deckende Farben: Überlappungen bilden sonst Perlen
+		var col: Color = [Color(0.2, 0.36, 0.55), Color(0.27, 0.48, 0.77), Color(0.42, 0.62, 0.88)][pass_i]
+		var wd: float = [sw + 1.6, sw, maxf(0.7, sw * 0.35)][pass_i]
+		for sc: Vector2i in smap:
+			var a: Vector2 = smap[sc]
+			for d: Vector2i in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(1, -1)]:
+				if not smap.has(sc + d):
+					continue
+				if d.x != 0 and d.y != 0 and (smap.has(sc + Vector2i(d.x, 0)) or smap.has(sc + Vector2i(0, d.y))):
+					continue   # Ecke schon über die Nachbarn verbunden: keine Dreiecke
+				v.draw_line(a, smap[sc + d], col, wd, true)
+			v.draw_circle(a, wd * 0.5, col)
+	# Teiche (erkundet): kein Symbol mehr, der Name erscheint beim Darüberfahren
+	var hl := _map_lake_at(map_mouse) if map_mouse.x >= 0 else -1
+	if hl >= 0:
+		var l: Dictionary = world.lakes[hl]
+		_map_label(v, map_mouse, Vector2(12, -8), l.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.85, 0.95, 1.0))
 	# Höhlen mit Steinquelle (nur entdeckte): anklickbar
 	for i in world.mines.size():
 		var m: Dictionary = world.mines[i]

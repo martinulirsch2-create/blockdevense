@@ -23,8 +23,12 @@ func _ready() -> void:
 	cam.look_at(c, Vector3.UP)
 	await get_tree().create_timer(3.0).timeout
 	get_viewport().get_texture().get_image().save_png(S + "/quarry_top.png")
-	cam.global_position = c + Vector3(-22, 2.2, -10)
-	cam.look_at(c + Vector3(0, -1, 0), Vector3.UP)
+	cam.global_position = c + Vector3(-19, 2.0, 0)
+	cam.look_at(c + Vector3(0, -1.5, 0), Vector3.UP)
+	await get_tree().create_timer(1.5).timeout
+	get_viewport().get_texture().get_image().save_png(S + "/quarry_rim.png")
+	cam.global_position = c + Vector3(0, 30, 0.1)
+	cam.look_at(c, Vector3.UP)
 	await get_tree().create_timer(1.5).timeout
 	get_viewport().get_texture().get_image().save_png(S + "/quarry_edge.png")
 	cam.current = false
@@ -34,7 +38,7 @@ func _ready() -> void:
 	p.look_at(c + Vector3(0, p.global_position.y - c.y, 0), Vector3.UP)
 	p.cam.rotation.x = -0.3
 	await get_tree().create_timer(1.0).timeout
-	print("TEST player y=", snappedf(p.global_position.y, 0.1), " rim=", q.h, " floor~", snappedf(q.h - (main.QUARRY_RIM - 0.015 - main.QUARRY_PIT) * main.QUARRY_S, 0.1))
+	print("TEST player y=", snappedf(p.global_position.y, 0.1), " rim=", q.h, " floor~", snappedf(q.h - (main.QUARRY_RIM - main.QUARRY_PIT) * main.QUARRY_S, 0.1))
 	get_viewport().get_texture().get_image().save_png(S + "/quarry_pit.png")
 	print("TEST DONE")
 	get_tree().quit()

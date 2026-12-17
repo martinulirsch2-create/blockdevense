@@ -9,19 +9,21 @@ func _ready() -> void:
 	c.set_script(get_script())
 	c.checker = true
 	get_tree().root.add_child.call_deferred(c)
-	await get_tree().create_timer(20.0).timeout
+	await get_tree().create_timer(85.0).timeout   # Host baut die Welt ~70 s ohne Netz-Abfrage
 	Net.my_name = "Gast"
 	Net.join("127.0.0.1")
 
 func _check() -> void:
-	get_tree().create_timer(140.0).timeout.connect(get_tree().quit)
+	get_tree().create_timer(300.0).timeout.connect(get_tree().quit)
 	var t := 0.0
-	while t < 90.0:
+	while t < 200.0:
 		await get_tree().create_timer(1.0).timeout
 		t += 1.0
 		var w := get_tree().current_scene
 		if w and w.has_method("save_data") and w.player:
 			await get_tree().create_timer(14.0).timeout
+			w = get_tree().current_scene   # nach dem Warten neu holen (Szene kann gewechselt sein)
+			print("TEST world quarries=", w.quarries, " lakes=", w.lakes.map(func(l): return snappedf(l.r, 0.1)), " streams=", w.stream_cells.size())
 			var sts := get_tree().get_nodes_in_group("storages")
 			var st = sts[0] if not sts.is_empty() else null
 			var pal = w.structures.get(Vector3i(14, w.h_at(14, 3), 3))

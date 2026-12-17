@@ -328,7 +328,8 @@ const MINE_NAMES := {"stone": "Stone Cave", "copper": "Copper Cave", "iron": "Ir
 # Steinhöhlen werden offene Steinbrüche (Modell aus tools/make_quarry.py); Kupfer-/Eisenhöhlen bleiben Höhlen
 const QUARRY_MODEL := "res://assets/models/quarry.glb"
 const QUARRY_S := 16.0      # Maßstab: Modell ±0,94 -> ~30 m Durchmesser, Grube ~4,5 m tief
-const QUARRY_RIM := 0.085   # Höhe des Rands über dem Modell-Ursprung (Modellmaß)
+const QUARRY_RIM := 0.03    # Höhe der Außenkante über dem Modell-Ursprung (Modellmaß): liegt bündig auf dem Gelände
+const QUARRY_HALF := 13.5   # das Modell ist quadratisch (Rand 14,5–15 m): nur Zellen, die es sicher verdeckt, werden abgesenkt
 const QUARRY_PIT := -0.2    # Grubenboden (Modellmaß)
 var quarries: Array = []    # {center: Vector2i, h: int}
 const MINE_DEPTH := 14.7  # (vorher 32, dann 21, jetzt x0.7) so tief windet sich die Höhlenspirale hinab
@@ -2707,15 +2708,19 @@ func _make_heights() -> void:
 			for m in mines:
 				h = _mine_height(m, x, z, h)
 			var in_quarry := false
-			for q in quarries:   # Steinbruch: unter dem Modell tief weg, am Rand eben, außen sanft angeglichen
-				var qd := Vector2(q.center).distance_to(Vector2(x + 0.5, z + 0.5))
+			for q in quarries:   # Steinbruch: unter dem Modell abgesenkt (Grube tief), ringsum eben, außen sanft angeglichen
+				var qo := Vector2(x + 0.5, z + 0.5) - Vector2(q.center)
+				var qd := qo.length()
 				if qd < QUARRY_S * 0.86:
 					h = q.h - 7
 					in_quarry = true
-				elif qd < QUARRY_S + 2.0:
+				elif maxf(absf(qo.x), absf(qo.y)) < QUARRY_HALF:
+					h = q.h - 1   # knapp unter der Modelloberfläche: kein Block sticht durch
+					in_quarry = true
+				elif qd < QUARRY_S * 1.4:
 					h = q.h
 				else:
-					h = _slope_to(h, q.h, qd - QUARRY_S - 2.0)
+					h = _slope_to(h, q.h, qd - QUARRY_S * 1.4)
 			h = _dungeon_height(x, z, h)
 			var edge := coast_d(x + 0.5, z + 0.5)
 			var lowest := -99 if not mine_at(x, z).is_empty() or in_quarry else 1   # nur Höhlen, Steinbrüche (und der Meeresgrund) dürfen tiefer liegen
@@ -5709,11 +5714,11 @@ func _make_quarries() -> void:
 	var mat := _block_material()
 	for qi in quarries.size():
 		var q: Dictionary = quarries[qi]
-		var oy: float = q.h - (QUARRY_RIM - 0.015) * QUARRY_S   # Rand knapp über dem Boden ringsum
+		var oy: float = q.h - QUARRY_RIM * QUARRY_S
 		var body := StaticBody3D.new()
 		body.name = "Quarry%d" % (qi + 1)
 		body.position = Vector3(q.center.x, oy, q.center.y)
-		body.rotation.y = _hash01(q.center.x, 41, q.center.y) * TAU
+		body.rotation.y = floorf(_hash01(q.center.x, 41, q.center.y) * 4.0) * PI * 0.5   # Vierteldrehung: Quadrat passt aufs Raster
 		add_child(body)
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
@@ -5729,12 +5734,12 @@ func _make_quarries() -> void:
 			var vein := _rock_lump(mat, Vector3(q.center.x + o.x, fy, q.center.y + o.y), 0.9 if li == 0 else 0.62, "stone", li * 1.7)
 			vein.endless = true
 			vein.hp = 1000
-		var ro := ceili(QUARRY_S + 6.0)
+		var ro := ceili(QUARRY_S * 1.6)
 		for dz in range(-ro, ro + 1):
 			for dx in range(-ro, ro + 1):
 				var c := Vector2i(q.center.x + dx, q.center.y + dz)
 				var d := Vector2(dx, dz).length()
-				var v := snappedf(clampf(0.85 - (d - QUARRY_S * 0.9) * 0.14, 0.0, 0.85), 0.01)
+				var v := snappedf(clampf(0.85 - (d - QUARRY_S * 1.25) * 0.14, 0.0, 0.85), 0.01)
 				if v > 0.0 and d > QUARRY_S * 0.8:
 					var arr: Array = pad_g.get(c, [])
 					arr.append(v)
@@ -5748,7 +5753,7 @@ func _make_quarries() -> void:
 func _near_site(x: float, z: float) -> bool:
 	if road_cells.has(Vector2i(floori(x), floori(z))):
 		return true   # Karawanenstraße
-	if quarry_d(x, z) < QUARRY_S + 4.0:
+	if quarry_d(x, z) < QUARRY_S * 1.4 + 2.0:
 		return true   # Steinbruch
 	for m in mines:
 		if m.zone.has(Vector2i(floori(x), floori(z))):
@@ -5785,7 +5790,7 @@ func _grass_blocked(x: float, z: float) -> bool:
 	var c := Vector2i(floori(x), floori(z))
 	if stream_cells.has(c) or (coast_d(x, z) > HALF - SEA_BAND - 4 and h_at(c.x, c.y) <= 1):
 		return true   # Bach, Strand und Meeresgrund
-	if quarry_d(x, z) < QUARRY_S + 1.0:
+	if quarry_d(x, z) < QUARRY_S * 1.35:
 		return true   # Steinbruch (Rand und Grube haben eigenen Bewuchs)
 	for m in mines:
 		if m.cells.has(c) and not _mine_lid(m).has(c):
@@ -6669,7 +6674,7 @@ func _near_water(x: int, z: int, d: int) -> bool:
 func is_grass(x: int, z: int) -> bool:
 	if not mine_at(x, z).is_empty() or dug.has(Vector2i(x, z)) or pitch_soil(x, z) > 0 or stream_cells.has(Vector2i(x, z)):
 		return false
-	if quarry_d(x + 0.5, z + 0.5) < QUARRY_S + 1.0:
+	if quarry_d(x + 0.5, z + 0.5) < QUARRY_S * 1.35:
 		return false
 	for l in lakes:
 		if lake_d(l, x + 0.5, z + 0.5) < l.r + 1.0:
@@ -6865,8 +6870,8 @@ func _blossom_mesh(i: int) -> Mesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_normal(Vector3.UP)
-	const SH := 0.68   # über die Grasspitzen (Karten 0,5 m, bis 1,35 skaliert)
-	st.set_color(Color(0.07, 0.2, 0.04))
+	const SH := 0.48   # kurzer Stängel: Blüte sitzt zwischen den Grasspitzen, wirkt nicht wie ein Bild am Stab
+	st.set_color(Color(0.16, 0.42, 0.08))   # grasgrün: der Stängel geht zwischen den Halmen unter
 	for q in 2:
 		var s := Vector3(cos(q * PI / 2.0), 0, sin(q * PI / 2.0)) * 0.012
 		for p in [[-1.0, 0.0], [1.0, 0.0], [1.0, 1.0], [-1.0, 0.0], [1.0, 1.0], [-1.0, 1.0]]:
@@ -7040,7 +7045,7 @@ func _new_meadow_chunk(tmeshes: Array, fmeshes: Array, tufts: Array[Transform3D]
 	var fg := []
 	var blossoms := fmeshes.size() == 8
 	for m in fmeshes:
-		fg.append([m, [] as Array[Transform3D], [] as Array[Color], [], {"uv2h": 1.0, "height": 0.68, "square": 0.0, "blossom": blossoms}])
+		fg.append([m, [] as Array[Transform3D], [] as Array[Color], [], {"uv2h": 1.0, "height": 0.48, "square": 0.0, "blossom": blossoms}])
 	for i in flowers.size():
 		if fg.is_empty():
 			break

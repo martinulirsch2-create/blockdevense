@@ -27,7 +27,7 @@ func _ready() -> void:
 	Game.hotbar_changed.emit()
 	var pick = _nearest(main, "pickups", Vector3(3, 0, 3))   # den hebt der Gast gleich auf
 	var t := 0.0
-	while Net.remotes.is_empty() and t < 80.0:
+	while Net.remotes.is_empty() and t < 200.0:   # Mitspieler baut die Welt ~70 s
 		await get_tree().create_timer(0.5).timeout
 		t += 0.5
 	var heard := []
