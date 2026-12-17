@@ -1080,9 +1080,13 @@ func _map_image(world: Node) -> Image:
 			if sa > 0.0:
 				c = c.lerp(Color(0.84, 0.7, 0.44), sa * 0.65)
 			var bm: int = world.biome(wx, wz)
+			if bm == world.BIOME_MEADOW and ((wx * 73856093) ^ (wz * 19349663)) & 15 < 3 and world.veg_noise.get_noise_2d(wx, wz) < world.FOREST:
+				var bl: float = world.bloom_at(wx + 0.5, wz + 0.5)
+				if bl > 0.4:   # Blumenwiese: zarte bunte Tupfer
+					c = c.lerp(world.BLOSSOM_COLS[world.bloom_species(wx, wz, 0.0)], 0.45 * bl)
 			if (x + z) % 3 != 0 and (bm != world.biome(wx + 1, wz) or bm != world.biome(wx, wz + 1)):
 				c = c.darkened(0.45)
-			if h < world.SEA_Y and maxi(absi(wx), absi(wz)) > world.HALF - world.SEA_BAND:   # Meer: blau, nach außen tiefer
+			if h < world.SEA_Y and world.coast_d(wx + 0.5, wz + 0.5) > world.HALF - world.SEA_BAND:   # Meer (runde Inselecken wie im Gelände): blau, nach außen tiefer
 				c = Color(0.3, 0.5, 0.74).darkened(clampf((world.SEA_Y - h) * 0.05, 0.0, 0.3))
 				if h >= 0:
 					c = c.lightened(0.2)   # seichtes Wasser am Strand
@@ -1101,6 +1105,20 @@ func _map_image(world: Node) -> Image:
 						if ld > l.r - 1.2:
 							wc = wc.lightened(0.35)   # heller Uferrand
 						img.set_pixel(px, pz, wc)
+	for q in world.quarries:   # Steinbruch: graubrauner Krater mit hellem Rand
+		var qr: float = world.QUARRY_S
+		for dz in range(-int(qr), int(qr) + 1):
+			for dx in range(-int(qr), int(qr) + 1):
+				var d := Vector2(dx, dz).length()
+				var px: int = q.center.x + dx + half
+				var pz: int = q.center.y + dz + half
+				if d < qr and px >= 0 and pz >= 0 and px < n and pz < n:
+					img.set_pixel(px, pz, Color(0.62, 0.57, 0.48).darkened(0.35 * (1.0 - d / qr)) if d < qr - 1.5 else Color(0.78, 0.72, 0.6))
+	for sc in world.stream_cells:   # Bäche: schmale blaue Linie
+		var px: int = sc.x + half
+		var pz: int = sc.y + half
+		if px >= 0 and pz >= 0 and px < n and pz < n:
+			img.set_pixel(px, pz, Color(0.3, 0.5, 0.8))
 	for ps in world.pitch_spots:   # karger Boden um Pechquellen
 		for dz in range(-16, 17):
 			for dx in range(-16, 17):
@@ -4574,9 +4592,19 @@ func _active_effects() -> Array:
 		elif rate > 0.0 and p.temp_plateau < p.FREEZE_TEMP:
 			var s: float = (t - p.FREEZE_TEMP) / rate
 			txt = "Freezing in %d:%02d" % [int(s) / 60, int(s) % 60]
-		elif rate > 0.0:
-			txt = "Cooling to %.1f °C" % p.temp_plateau
 		out.append(["cold", txt, clampf((t - 30.0) / 7.0, 0.0, 1.0), col])
+	if Game.body_temp > 37.3:   # Hitze: ob und wie lange bis zum Hitzschlag
+		var t := Game.body_temp
+		var txt := "%.1f °C" % t
+		var col := Color(1, 0.8, 0.5)
+		var hr: float = p.heat_rate
+		if t > p.HEAT_TEMP:
+			txt = "Heatstroke! %.1f °C" % t
+			col = Color(1, 0.45, 0.4)
+		elif hr > 0.0 and p.heat_plateau > p.HEAT_TEMP:
+			var s: float = (p.HEAT_TEMP - t) / hr
+			txt = "Heatstroke in %d:%02d" % [int(s) / 60, int(s) % 60]
+		out.append(["heat", txt, clampf((42.0 - t) / 5.0, 0.0, 1.0), col])
 	return out
 
 
@@ -4620,6 +4648,12 @@ func _effect_icon(kind: String, c: Vector2) -> void:
 			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-6, 10), c + Vector2(-2, -4), c + Vector2(1, -9 - flick), c + Vector2(5, 0), c + Vector2(6, 10)]), Color(1, 0.75, 0.25))
 		"cold":   # Eiskristall mit Thermometer daneben
 			_snowflake(c + Vector2(-4, 0), 11.0, Color(0.75, 0.92, 1.0))
+			_draw_thermo(effects, c + Vector2(10, -13), (Game.body_temp - 30.0) / 7.0)
+		"heat":   # Sonne mit Thermometer daneben
+			effects.draw_circle(c + Vector2(-4, 0), 7, Color(1, 0.78, 0.25))
+			for i in 8:
+				var a := i * PI / 4.0 + time * 0.6
+				effects.draw_line(c + Vector2(-4, 0) + Vector2(cos(a), sin(a)) * 9.5, c + Vector2(-4, 0) + Vector2(cos(a), sin(a)) * 13.0, Color(1, 0.7, 0.2), 2.0, true)
 			_draw_thermo(effects, c + Vector2(10, -13), (Game.body_temp - 30.0) / 7.0)
 		"chill":   # Hauch eines Geists: Schneeflocke, bläulich verschwommen
 			effects.draw_circle(c, 14, Color(0.5, 0.75, 1, 0.15))

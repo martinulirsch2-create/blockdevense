@@ -1399,7 +1399,6 @@ func _cactus_check(delta: float) -> void:
 		if c and c is Node and c.is_in_group("cacti"):
 			_cactus_t = 0.9
 			take_damage(CACTUS_DMG, c.global_position)
-			Game.notify("Ouch – cactus spines!")
 			return
 		# oben auf einer Palisade (spitze Pfähle): steht man darauf, tut es weh
 		if c and c is Node and get_slide_collision(i).get_normal().y > 0.6:
@@ -1409,7 +1408,6 @@ func _cactus_check(delta: float) -> void:
 			if st and st.is_in_group("structures"):
 				_cactus_t = 0.9
 				take_damage(PALISADE_DMG, st.global_position)   # schubst einen herunter
-				Game.notify("Ouch – the palisade is sharp!")
 				return
 
 
@@ -1539,7 +1537,6 @@ func _step_sounds(delta: float, sprinting: bool) -> void:
 	if fall_v < -FALL_SAFE_V and not (world and global_position.y < world.water_level(global_position.x, global_position.z) + 0.2):
 		var dmg := (-fall_v - FALL_SAFE_V) * 2.5
 		take_damage(dmg)
-		Game.notify("Ouch! Fall: -%d health" % ceili(dmg))
 	fall_v = 0.0
 	var hv := Vector2(velocity.x, velocity.z).length()
 	if hv < 1.0:
@@ -1799,15 +1796,19 @@ func _hunger_thirst(delta: float, sprinting: bool) -> void:
 ## Unter FREEZE_TEMP Körpertemperatur kostet es Leben.
 const COMFORT_TEMP := 8.0   # Frühlingsnacht (14-6) gerade noch ohne Auskühlen
 const FREEZE_TEMP := 35.0
+const HOT_AIR := 26.0      # darüber heizt sich der Körper auf (Wüste am Tag)
+const HEAT_TEMP := 39.5    # darüber kostet Hitze Leben
 var cool_rate := 0.0       # °C je Sekunde, die man gerade auskühlt (Effektanzeige: Zeit bis zum Erfrieren)
 var temp_plateau := 37.0   # tiefer kühlt man hier gerade nicht aus
+var heat_rate := 0.0       # °C je Sekunde, die man sich gerade aufheizt (Wüste)
+var heat_plateau := 37.0
 var _freeze_t := 0.0
 
 
 func air_temp() -> float:
 	var t: float = [14.0, 24.0, 9.0, -4.0][world.season_index()]
 	t -= 16.0 * world.season_amount(global_position.x, global_position.z, world.BIOME_SNOW)
-	t += 12.0 * world.season_amount(global_position.x, global_position.z, world.BIOME_DESERT)
+	t += 18.0 * world.season_amount(global_position.x, global_position.z, world.BIOME_DESERT)   # tags heiß: im Frühling ~32 °C, im Sommer über 40
 	if world.is_night:
 		t -= 10.0   # nachts generell deutlich kälter
 	t -= {"rain": 3.0, "storm": 6.0}.get(world.weather, 0.0)
@@ -1832,13 +1833,27 @@ func _body_temp(delta: float) -> void:
 		Game.body_temp = maxf(Game.body_temp - rate * delta, plateau)
 	elif Game.body_temp < 37.0:
 		Game.body_temp = minf(Game.body_temp + (0.3 if _near_campfire() else 0.05) * delta, maxf(plateau, Game.body_temp) if cold > 0.0 else 37.0)
-	Game.body_temp = clampf(Game.body_temp, 30.0, 37.0)
-	if Game.body_temp < FREEZE_TEMP:
+	var hot := air - HOT_AIR if not _near_campfire() else 0.0
+	heat_rate = 0.0
+	if hot > 0.0:   # Hitze: steigt bis 37 + halbe Überhitze (Kleidung macht es schlimmer)
+		var top := minf(37.0 + hot * 0.5 + w * 0.15, 42.0)
+		if Game.body_temp < top:
+			heat_rate = hot * 0.0015 * (1.0 + w * 0.04)
+			Game.body_temp = minf(Game.body_temp + heat_rate * delta, top)
+		heat_plateau = top
+	elif Game.body_temp > 37.0:
+		Game.body_temp = maxf(Game.body_temp - 0.05 * delta, 37.0)
+	Game.body_temp = clampf(Game.body_temp, 30.0, 42.0)
+	if Game.body_temp > HEAT_TEMP:
 		_freeze_t += delta
 		if _freeze_t >= 3.0:
 			_freeze_t = 0.0
 			take_damage(2.0)
-			Game.notify("You are freezing! Warm yourself at the campfire or wear fur.")
+	elif Game.body_temp < FREEZE_TEMP:
+		_freeze_t += delta
+		if _freeze_t >= 3.0:
+			_freeze_t = 0.0
+			take_damage(2.0)
 	else:
 		_freeze_t = 0.0
 
@@ -2012,7 +2027,6 @@ func chill() -> void:
 	set_meta("chill_until", Time.get_ticks_msec() / 1000.0 + 4.0)   # Effektanzeige: so lange erholt sich die Ausdauer nicht
 	_use_stamina(60.0)
 	regen_wait = 4.0
-	Game.notify("Icy cold – your stamina is fading!")
 
 
 func _use_stamina(amount: float) -> void:
@@ -2054,7 +2068,6 @@ func _fire_tick(delta: float) -> void:
 	if _fire_t <= 0.0:
 		_fire_t = 0.5
 		take_damage(4.0)
-		Game.notify("Ouch – the fire burns!")
 
 
 func need_regen_mult() -> float:

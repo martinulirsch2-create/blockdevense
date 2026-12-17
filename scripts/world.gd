@@ -325,6 +325,12 @@ var last_reveal := Vector3(INF, 0, INF)
 const MINE_COUNT := 4
 const MINE_ORES := ["stone", "stone", "copper", "iron"]   # was unten in der Halle abgebaut wird
 const MINE_NAMES := {"stone": "Stone Cave", "copper": "Copper Cave", "iron": "Iron Cave", "silver": "Silver Cave"}
+# Steinhöhlen werden offene Steinbrüche (Modell aus tools/make_quarry.py); Kupfer-/Eisenhöhlen bleiben Höhlen
+const QUARRY_MODEL := "res://assets/models/quarry.glb"
+const QUARRY_S := 16.0      # Maßstab: Modell ±0,94 -> ~30 m Durchmesser, Grube ~4,5 m tief
+const QUARRY_RIM := 0.085   # Höhe des Rands über dem Modell-Ursprung (Modellmaß)
+const QUARRY_PIT := -0.2    # Grubenboden (Modellmaß)
+var quarries: Array = []    # {center: Vector2i, h: int}
 const MINE_DEPTH := 14.7  # (vorher 32, dann 21, jetzt x0.7) so tief windet sich die Höhlenspirale hinab
 const SPIRAL_R0 := 16.5   # Radius der Spirale am Eingang
 const SPIRAL_R1 := 6.5    # Radius am Ende (vor der Halle) – Windungen liegen weit genug auseinander, keine Klippen
@@ -449,6 +455,7 @@ func _ready() -> void:
 	_make_pitch_pits()
 	for i in mines.size():
 		_make_mine(mines[i], i)
+	_make_quarries()
 	_cave_pebbles()
 	_make_dungeons()
 	_apply_view_ranges.call_deferred()
@@ -486,7 +493,7 @@ func _make_environment() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_color = Color(0.55, 0.55, 0.55)
-	env.ambient_light_energy = 0.45
+	env.ambient_light_energy = 0.36
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.7, 0.75, 0.8)
@@ -566,7 +573,7 @@ func _update_daylight() -> void:
 	if cloud_mat:
 		cloud_mat.albedo_color = Color(0.16, 0.18, 0.26).lerp(Color.WHITE, day).lerp(Color(1, 0.62, 0.45), dusk * 0.75)   # angestrahlte Wolken
 	# in der Höhle kaum Himmelslicht: dunkel und grau statt bläulich
-	env.ambient_light_energy = lerpf(0.12, 0.45, day) * (1.0 - 0.7 * cave_dim)
+	env.ambient_light_energy = lerpf(0.12, 0.36, day) * (1.0 - 0.7 * cave_dim)
 	env.ambient_light_sky_contribution = 1.0 - 0.85 * cave_dim
 	env.fog_light_color = Color(0.04, 0.05, 0.1).lerp(Color(0.7, 0.75, 0.8), day)
 	if water_mat:   # Wasser spiegelt den Himmel und wird nachts dunkel
@@ -1846,13 +1853,18 @@ func _plan_ruins() -> void:
 		var ore: String = MINE_ORES[i]
 		var ring: Vector2 = {"stone": Vector2(60.0, 120.0), "copper": Vector2(120.0, 150.0), "iron": Vector2(150.0, 175.0)}[ore]
 		var m := {}
+		var qspot := Vector2.ZERO
 		for attempt in 60:
 			var spot := _free_spot(52.0, 66.0, 45.0) if i == 0 else _free_spot(_sp(ring.x), _sp(ring.y), 45.0)   # eine nah am Lager
+			qspot = spot
 			m = _gen_mine(Vector2i(roundi(spot.x), roundi(spot.y)))
 			if not m.is_empty() and _mine_inland(m) and m.cells.keys().all(func(q): return Vector2(q).length() > 17.0):
 				break   # nicht unter dem Lager hindurch
 			m = {}
 		if m.is_empty():
+			continue
+		if ore == "stone" and ResourceLoader.exists(QUARRY_MODEL):   # Welt-Zufall wie vorher verbraucht, nur statt Höhle ein Steinbruch
+			quarries.append({"center": Vector2i(roundi(qspot.x), roundi(qspot.y)), "h": 0})
 			continue
 		m.discovered = false
 		m.ore = ore
@@ -2535,8 +2547,8 @@ func _free_spot(rmin: float, rmax: float, gap: float) -> Vector2:
 		var p := Vector2(cos(a) * r, sin(a) * r)
 		best = p
 		var ok := true
-		for o in ruins + caves + camps + lakes + mines:
-			var extra := 16.0 if o in mines else (14.0 if o in caves else (6.0 if o in camps else 0.0))
+		for o in ruins + caves + camps + lakes + mines + quarries:
+			var extra := 16.0 if o in mines or o in quarries else (14.0 if o in caves else (6.0 if o in camps else 0.0))
 			if o.has("center") and Vector2(o.center).distance_to(p) < gap * 1.3 + extra:   # mehr Abstand: Orte verteilen sich
 				ok = false
 				break
@@ -2637,6 +2649,9 @@ func _make_heights() -> void:
 		m.h0 = maxi(CAMP_H, roundi(_noise_h(noise, m.start.x, m.start.y)))
 	for l in lakes:
 		l.h = maxi(3, roundi(_noise_h(noise, l.center.x, l.center.y, false)))
+	_grow_lakes(noise)
+	for q in quarries:
+		q.h = maxi(CAMP_H, roundi(_noise_h(noise, q.center.x, q.center.y, false)))
 	for dg in dungeons:
 		dg.h = maxi(9, roundi(_noise_h(noise, dg.center.x, dg.center.y)))
 	heights.resize(SIZE * SIZE)
@@ -2691,9 +2706,19 @@ func _make_heights() -> void:
 					h = _slope_to(h, l.h, ld - l.r - 3)
 			for m in mines:
 				h = _mine_height(m, x, z, h)
+			var in_quarry := false
+			for q in quarries:   # Steinbruch: unter dem Modell tief weg, am Rand eben, außen sanft angeglichen
+				var qd := Vector2(q.center).distance_to(Vector2(x + 0.5, z + 0.5))
+				if qd < QUARRY_S * 0.86:
+					h = q.h - 7
+					in_quarry = true
+				elif qd < QUARRY_S + 2.0:
+					h = q.h
+				else:
+					h = _slope_to(h, q.h, qd - QUARRY_S - 2.0)
 			h = _dungeon_height(x, z, h)
 			var edge := coast_d(x + 0.5, z + 0.5)
-			var lowest := -99 if not mine_at(x, z).is_empty() else 1   # nur Höhlen (und der Meeresgrund) dürfen tiefer liegen
+			var lowest := -99 if not mine_at(x, z).is_empty() or in_quarry else 1   # nur Höhlen, Steinbrüche (und der Meeresgrund) dürfen tiefer liegen
 			if edge > HALF - 40 and mine_at(x, z).is_empty():   # Küste: flacher Strand, der sanft ins Meer läuft
 				var beach := maxf(SEA_FLOOR, SEA_Y + 1.2 - (edge - (HALF - 22)) * 0.3)
 				var t := smoothstep(HALF - 40.0, HALF - 22.0, edge)   # höheres Land senkt sich vorher zum Strand ab
@@ -5130,6 +5155,7 @@ func _make_cacti(taken: Dictionary) -> void:
 				if sm is BaseMaterial3D:
 					sm = sm.duplicate()
 					sm.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+					sm.cull_mode = BaseMaterial3D.CULL_DISABLED   # vereinfachtes Modell hat umgedrehte Dreiecke: von nah sonst Löcher
 					mm.surface_set_material(si, sm)
 			var ab := mm.get_aabb()
 			models.append([mm, 1.0 / maxf(ab.size.y, 0.01), Vector3(-ab.get_center().x, -ab.position.y, -ab.get_center().z), []])
@@ -5659,9 +5685,71 @@ static func _hidden_sides(cells: Dictionary, c: Vector3i) -> int:
 
 
 ## Liegt der Punkt in einem See (mit Ufer) oder an einer Höhle?
+## Abstand zum nächsten Steinbruch (INF ohne).
+func quarry_d(x: float, z: float) -> float:
+	var best := INF
+	for q in quarries:
+		best = minf(best, Vector2(q.center).distance_to(Vector2(x, z)))
+	return best
+
+
+## Steinbruch: Modell mit Kollision (Treppen begehbar), Grube mit unerschöpflichen Steinen in der Mitte,
+## ringsum festgetretener, erdiger Boden als Übergang zum Gelände.
+func _make_quarries() -> void:
+	if quarries.is_empty():
+		return
+	var mesh := _glb_mesh(QUARRY_MODEL)
+	if mesh == null:
+		return
+	var faces := mesh.get_faces()
+	for i in faces.size():
+		faces[i] *= QUARRY_S
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(faces)
+	var mat := _block_material()
+	for qi in quarries.size():
+		var q: Dictionary = quarries[qi]
+		var oy: float = q.h - (QUARRY_RIM - 0.015) * QUARRY_S   # Rand knapp über dem Boden ringsum
+		var body := StaticBody3D.new()
+		body.name = "Quarry%d" % (qi + 1)
+		body.position = Vector3(q.center.x, oy, q.center.y)
+		body.rotation.y = _hash01(q.center.x, 41, q.center.y) * TAU
+		add_child(body)
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.scale = Vector3.ONE * QUARRY_S
+		body.add_child(mi)
+		var cs := CollisionShape3D.new()
+		cs.shape = shape
+		body.add_child(cs)
+		var fy := oy + QUARRY_PIT * QUARRY_S
+		for li in 5:   # Steinquelle wie früher in der Steinhöhle: nie leer
+			var a := li * TAU / 5.0 + body.rotation.y
+			var o := Vector2.from_angle(a) * (0.0 if li == 0 else 1.6)
+			var vein := _rock_lump(mat, Vector3(q.center.x + o.x, fy, q.center.y + o.y), 0.9 if li == 0 else 0.62, "stone", li * 1.7)
+			vein.endless = true
+			vein.hp = 1000
+		var ro := ceili(QUARRY_S + 6.0)
+		for dz in range(-ro, ro + 1):
+			for dx in range(-ro, ro + 1):
+				var c := Vector2i(q.center.x + dx, q.center.y + dz)
+				var d := Vector2(dx, dz).length()
+				var v := snappedf(clampf(0.85 - (d - QUARRY_S * 0.9) * 0.14, 0.0, 0.85), 0.01)
+				if v > 0.0 and d > QUARRY_S * 0.8:
+					var arr: Array = pad_g.get(c, [])
+					arr.append(v)
+					pad_g[c] = arr
+					_wear_pixel(c)
+	if splat_tex != null:
+		splat_tex.update(splat_img)
+		_wear_dirty = false
+
+
 func _near_site(x: float, z: float) -> bool:
 	if road_cells.has(Vector2i(floori(x), floori(z))):
 		return true   # Karawanenstraße
+	if quarry_d(x, z) < QUARRY_S + 4.0:
+		return true   # Steinbruch
 	for m in mines:
 		if m.zone.has(Vector2i(floori(x), floori(z))):
 			return true
@@ -5697,6 +5785,8 @@ func _grass_blocked(x: float, z: float) -> bool:
 	var c := Vector2i(floori(x), floori(z))
 	if stream_cells.has(c) or (coast_d(x, z) > HALF - SEA_BAND - 4 and h_at(c.x, c.y) <= 1):
 		return true   # Bach, Strand und Meeresgrund
+	if quarry_d(x, z) < QUARRY_S + 1.0:
+		return true   # Steinbruch (Rand und Grube haben eigenen Bewuchs)
 	for m in mines:
 		if m.cells.has(c) and not _mine_lid(m).has(c):
 			return true   # offener Gang (Eingang); über der Decke wächst Gras
@@ -5774,10 +5864,21 @@ func _make_sea() -> void:
 	# Meeresgrund außerhalb der Karte (sandig) und die Grenze
 	var fst := SurfaceTool.new()
 	fst.begin(Mesh.PRIMITIVE_TRIANGLES)
-	fst.set_normal(Vector3.UP)
-	for r in [[-outer, -outer, outer, -HALF], [-outer, HALF, outer, outer], [-outer, -HALF, -HALF, HALF], [HALF, -HALF, outer, HALF]]:
-		for v in [Vector3(r[0], SEA_FLOOR, r[1]), Vector3(r[2], SEA_FLOOR, r[1]), Vector3(r[2], SEA_FLOOR, r[3]), Vector3(r[0], SEA_FLOOR, r[1]), Vector3(r[2], SEA_FLOOR, r[3]), Vector3(r[0], SEA_FLOOR, r[3])]:
-			fst.add_vertex(v)
+	# außerhalb der Karte fällt der Grund schräg ab (nur zu sehen, die Grenze bleibt), weiter draußen flach und tief
+	var floor_y := func(x: float, z: float) -> float:
+		var d := maxf(absf(x), absf(z)) - HALF
+		return SEA_FLOOR - minf(maxf(d, 0.0) * 0.22, 45.0)
+	const FS := 16.0
+	var fn := ceili(outer / FS)
+	for iz in range(-fn, fn):
+		for ix in range(-fn, fn):
+			var x0 := ix * FS
+			var z0 := iz * FS
+			if x0 >= -HALF and x0 + FS <= HALF and z0 >= -HALF and z0 + FS <= HALF:
+				continue   # unter der Karte liegt das Gelände
+			for v in [Vector2(x0, z0), Vector2(x0 + FS, z0), Vector2(x0 + FS, z0 + FS), Vector2(x0, z0), Vector2(x0 + FS, z0 + FS), Vector2(x0, z0 + FS)]:
+				fst.add_vertex(Vector3(v.x, floor_y.call(v.x, v.y), v.y))
+	fst.generate_normals()
 	var floor_mi := MeshInstance3D.new()
 	floor_mi.mesh = fst.commit()
 	var fm := StandardMaterial3D.new()
@@ -6558,6 +6659,8 @@ func _near_water(x: int, z: int, d: int) -> bool:
 		for dz in range(-d, d + 1):
 			if stream_cells.has(Vector2i(x + dx, z + dz)):
 				return true
+			if coast_d(x + dx, z + dz) > HALF - SEA_BAND - 4.0 and h_at(x + dx, z + dz) < SEA_Y + 0.4:
+				return true   # Strand/Meer: keine Bäume unter Wasser
 	return false
 
 
@@ -6565,6 +6668,8 @@ func _near_water(x: int, z: int, d: int) -> bool:
 ## Grasboden: keine Höhle, nicht abgegraben, kein Pechboden, nicht im Wasser.
 func is_grass(x: int, z: int) -> bool:
 	if not mine_at(x, z).is_empty() or dug.has(Vector2i(x, z)) or pitch_soil(x, z) > 0 or stream_cells.has(Vector2i(x, z)):
+		return false
+	if quarry_d(x + 0.5, z + 0.5) < QUARRY_S + 1.0:
 		return false
 	for l in lakes:
 		if lake_d(l, x + 0.5, z + 0.5) < l.r + 1.0:
@@ -6735,6 +6840,47 @@ const GRASS_FADE := Vector2(34.0, 52.0)   # neues Gras wächst zwischen diesen A
 const GRASS_CARDS := true   # Rasen aus Gras-Karten (Shader zeichnet die Halme), false = Blender-Büschel
 const TUFT_GLBS := ["res://assets/models/grass_tuft_a.glb", "res://assets/models/grass_tuft_b.glb"]
 const FLOWER_GLBS := ["res://assets/models/flower_daisy.glb", "res://assets/models/flower_buttercup.glb", "res://assets/models/flower_poppy.glb"]
+const BLOSSOM_TEX := "res://assets/textures/blossoms.png"   # 8 Foto-Blüten (tools/make_blossoms.py): Margerite, Mohn, Löwenzahn, Kornblume, Klee, Hahnenfuß, Ringelblume, Stiefmütterchen
+const BLOSSOM_COLS := [Color(0.95, 0.95, 0.92), Color(0.9, 0.3, 0.2), Color(0.95, 0.85, 0.2), Color(0.4, 0.5, 0.95), Color(0.8, 0.5, 0.75), Color(0.97, 0.85, 0.15), Color(0.98, 0.6, 0.15), Color(0.55, 0.35, 0.8)]   # Kartenpunkte
+var bloom_noise: FastNoiseLite
+
+
+## 0..1: wie sehr hier eine Blumenwiese ist (außerhalb davon nur Gras). Eigener Zufall: Welt bleibt gleich.
+func bloom_at(x: float, z: float) -> float:
+	if bloom_noise == null:
+		bloom_noise = FastNoiseLite.new()
+		bloom_noise.seed = world_seed + 5150
+		bloom_noise.frequency = 0.02
+	return smoothstep(0.3, 0.45, bloom_noise.get_noise_2d(x, z))
+
+
+## Welche Blüte auf dieser Wiese vorherrscht (jede Wiese hat ihre zwei Hauptsorten).
+func bloom_species(x: float, z: float, r: float) -> int:
+	var s := int((bloom_noise.get_noise_2d(x * 0.37 + 900.0, z * 0.37) * 0.5 + 0.5) * 8.0) % 8
+	return s if r < 0.55 else ((s + 3) % 8 if r < 0.85 else int(r * 97.0) % 8)
+
+
+## Blume: Stiel aus zwei gekreuzten schmalen Flächen, oben eine schräge Blüte aus dem Atlas (Feld i von 8).
+func _blossom_mesh(i: int) -> Mesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	const SH := 0.68   # über die Grasspitzen (Karten 0,5 m, bis 1,35 skaliert)
+	st.set_color(Color(0.07, 0.2, 0.04))
+	for q in 2:
+		var s := Vector3(cos(q * PI / 2.0), 0, sin(q * PI / 2.0)) * 0.012
+		for p in [[-1.0, 0.0], [1.0, 0.0], [1.0, 1.0], [-1.0, 0.0], [1.0, 1.0], [-1.0, 1.0]]:
+			st.set_uv(Vector2(0.5, 0.5))
+			st.set_uv2(Vector2(p[1], 0.0))
+			st.add_vertex(s * p[0] + Vector3.UP * SH * p[1])
+	st.set_color(Color.WHITE)
+	var r := 0.07
+	var b := Basis(Vector3.RIGHT, -0.55)   # leicht zur Seite geneigt: von vorn und von oben gut zu sehen
+	for p in [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]:
+		st.set_uv(Vector2((i + (p[0] * 0.5 + 0.5)) / 8.0, p[1] * 0.5 + 0.5))
+		st.set_uv2(Vector2(1.0, 1.0))
+		st.add_vertex(Vector3(0, SH, 0) + b * Vector3(p[0] * r, 0, p[1] * r))
+	return st.commit()
 
 
 ## Globale Shaderwerte fürs Gras, falls project.godot sie (noch) nicht kennt.
@@ -6755,10 +6901,14 @@ func _make_meadows() -> void:
 			var m := _glb_mesh(p)
 			if m:
 				new_tufts.append(m)
-		for p in FLOWER_GLBS:
-			var m := _glb_mesh(p)
-			if m:
-				new_flowers.append(m)
+		if ResourceLoader.exists(BLOSSOM_TEX):   # Blumenwiesen mit Foto-Blüten statt der drei Blender-Blumen
+			for i in 8:
+				new_flowers.append(_blossom_mesh(i))
+		else:
+			for p in FLOWER_GLBS:
+				var m := _glb_mesh(p)
+				if m:
+					new_flowers.append(m)
 		if GRASS_CARDS:
 			new_tufts.append(_grass_card_mesh())
 		if new_tufts.is_empty():
@@ -6844,8 +6994,11 @@ func _make_meadows() -> void:
 						tufts.append(tr)
 						tcols.append(tint.lerp(Color(0.38, 0.62, 0.18), g.randf() * 0.45))
 						tcell.append(c)
-						if g.randf() < (0.07 if GRASS_CARDS else (0.025 if NEW_GRASS else 0.05)):   # dichteres Gras: gleich viele Blumen je Fläche
-							flowers.append(tr * up)
+						var fch := (0.07 if GRASS_CARDS else (0.025 if NEW_GRASS else 0.05))   # dichteres Gras: gleich viele Blumen je Fläche
+						if GRASS_CARDS and ResourceLoader.exists(BLOSSOM_TEX):   # Blumen nur auf Blumenwiesen, dort reichlich
+							fch = 1.1 * bloom_at(qx, qz) * (1.0 if v < FOREST else 0.0)
+						for fi in (2 if fch > 1.0 and g.randf() < fch - 1.0 else (1 if g.randf() < fch else 0)):
+							flowers.append(tr * up if fi == 0 else tr.translated_local(Vector3(-0.3, 0, 0.25)))
 							fcols.append(petals[g.randi() % petals.size()])
 							fcell.append(c)
 			if tufts.is_empty():
@@ -6885,12 +7038,14 @@ func _new_meadow_chunk(tmeshes: Array, fmeshes: Array, tufts: Array[Transform3D]
 		grp[2].append(tcols[i])
 		grp[3].append(tcell[i])
 	var fg := []
+	var blossoms := fmeshes.size() == 8
 	for m in fmeshes:
-		fg.append([m, [] as Array[Transform3D], [] as Array[Color], [], {"uv2h": 1.0, "height": 0.42, "square": 0.0}])
+		fg.append([m, [] as Array[Transform3D], [] as Array[Color], [], {"uv2h": 1.0, "height": 0.68, "square": 0.0, "blossom": blossoms}])
 	for i in flowers.size():
 		if fg.is_empty():
 			break
-		var grp: Array = fg[g.randi() % fg.size()]
+		var fo := flowers[i].origin
+		var grp: Array = fg[bloom_species(fo.x, fo.z, g.randf())] if blossoms else fg[g.randi() % fg.size()]
 		grp[1].append(flowers[i].scaled_local(Vector3.ONE * g.randf_range(0.85, 1.2)))
 		grp[2].append(Color.WHITE)
 		grp[3].append(fcell[i])
@@ -7012,10 +7167,12 @@ func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], 
 		mat = _grass_mat_cache[str(wind)]
 	else:
 		var gm := ShaderMaterial.new()
-		gm.shader = preload("res://shaders/grass_cards.gdshader") if wind.get("cards", false) else preload("res://shaders/grass.gdshader")
+		gm.shader = preload("res://shaders/grass_cards.gdshader") if wind.get("cards", false) else (preload("res://shaders/grass_blossom.gdshader") if wind.get("blossom", false) else preload("res://shaders/grass.gdshader"))
 		for k in wind:
-			if k != "cards":
+			if k != "cards" and k != "blossom":
 				gm.set_shader_parameter(k, wind[k])
+		if wind.get("blossom", false):
+			gm.set_shader_parameter("blossom_tex", load(BLOSSOM_TEX))
 		# Bodenkarten und Kachelnummern wie im Geländeshader: Gras nur, wo der Boden Gras zeigt
 		var tmat := _terrain_material()
 		for k in ["splat", "soil", "texel", "world_half", "world_size", "biome_map", "variation", "slope_dirt", "slope_rock",
@@ -7352,7 +7509,7 @@ func _wild_free(c: Vector2i, margin: float) -> bool:
 	var p := Vector2(c.x + 0.5, c.y + 0.5)
 	if p.length() < CAMP_FLAT + 10.0 + margin or coast_d(p.x, p.y) > HALF - 14:
 		return false
-	if _near_ruin(p.x, p.y, 12.0 + margin):
+	if _near_ruin(p.x, p.y, 12.0 + margin) or quarry_d(p.x, p.y) < QUARRY_S + 10.0 + margin:
 		return false
 	for cv in caves:
 		if maxf(absf(p.x - cv.center.x), absf(p.y - cv.center.y)) < castle_style(cv).r + 10.0 + margin:
@@ -7448,7 +7605,45 @@ func _plan_landmarks() -> void:
 					_set_h(n, roundi(lerpf(h0, h_at(n.x, n.y), (rd - r0) / 4.0)))
 
 
-## Bäche: jeder See ist mit seinem nächsten Nachbarn verbunden (wenn nah genug und der Weg frei ist).
+## Manche Seen werden größer (bis doppelt), wo Platz ist und das Gelände ringsum flach genug.
+## Entscheidung aus dem Platz (Hash), ohne den Welt-Zufall zu verstellen.
+func _grow_lakes(noise: FastNoiseLite) -> void:
+	for l in lakes:
+		var c: Vector2 = Vector2(l.center)
+		var hv := _hash01(roundi(c.x), 77, roundi(c.y))
+		if hv > 0.6 or c.length() < 70.0:
+			continue
+		var reach := 0.0
+		var nr: float = l.r
+		for f in [2.0, 1.75, 1.5, 1.3]:   # so groß, wie Platz ist (höchstens doppelt)
+			nr = l.r * f
+			reach = nr * LAKE_WOB
+			var free := true
+			for o in ruins + caves + camps + lakes + dungeons:
+				if o != l and o.has("center") and Vector2(o.center).distance_to(c) < reach + o.get("r", 6.0) * (LAKE_WOB if o in lakes else 1.0) + 6.0:
+					free = false
+			for m in mines:
+				if Vector2(m.start).distance_to(c) < reach + 12.0:
+					free = false
+			if quarry_d(c.x, c.y) < reach + QUARRY_S + 8.0:
+				free = false
+			if free:
+				break
+			nr = l.r
+		if nr <= l.r or coast_d(c.x, c.y) > HALF - SEA_BAND - 30.0 - reach:
+			continue
+		var lo := 999.0
+		var hi := -999.0
+		for k in 16:   # Ring um den neuen Uferrand: flach und kein Berg
+			var q := c + Vector2.from_angle(k * TAU / 16.0) * (reach + 3.0)
+			var hh := _noise_h(noise, q.x, q.y)
+			lo = minf(lo, hh)
+			hi = maxf(hi, hh)
+		if hi - lo <= 7.0 and hi <= l.h + 6.0:
+			l.r = nr
+
+
+## Bäche: jeder See ist mit seinen zwei nächsten Nachbarn verbunden (wenn nah genug und der Weg frei ist).
 ## Das Wasser fließt vom höheren See zum tieferen, folgt dem Gelände nach unten und stürzt
 ## an Stufen als kleiner Wasserfall hinab. Die Ufer werden flach abgeböscht (begehbar).
 func _carve_streams() -> void:
@@ -7457,16 +7652,16 @@ func _carve_streams() -> void:
 	stream_dir = {}
 	var pairs := []
 	for i in lakes.size():
-		var best := -1
-		var bd := 125.0
+		var near := []   # [Abstand, j]
 		for j in lakes.size():
 			if j == i:
 				continue
 			var d: float = Vector2(lakes[i].center).distance_to(Vector2(lakes[j].center))
-			if d < bd:
-				bd = d
-				best = j
-		if best >= 0:
+			if d < 210.0:   # längere Bäche als früher (125 m)
+				near.append([d, j])
+		near.sort_custom(func(p, q): return p[0] < q[0])
+		for k in mini(2, near.size()):
+			var best: int = near[k][1]
 			var pr := Vector2i(mini(i, best), maxi(i, best))
 			if not pr in pairs:
 				pairs.append(pr)

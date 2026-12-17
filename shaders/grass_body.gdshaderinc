@@ -1,6 +1,9 @@
 // Grashalme und Blumen: wiegen sich im Wind (Spitzen mehr als der Fuß), unten dunkler, oben heller.
 // Der Wind kommt einheitlich aus einer Richtung, Böen wandern als Wellen übers Feld.
 render_mode cull_disabled, specular_disabled;
+#ifdef BLOSSOM
+uniform sampler2D blossom_tex : source_color, filter_linear_mipmap, repeat_disable;   // assets/textures/blossoms.png (tools/make_blossoms.py)
+#endif
 
 uniform float wind = 0.3;        // 0 ruhig ... 1 Sturm (weather_k)
 uniform float wind_time = 0.0;
@@ -46,6 +49,7 @@ bool card_blades(vec2 uv, float seed, out float v) {
 #endif
 
 varying float hgt;
+varying float glow_k;   // Stärke des Gegenlicht-Glühens (im Fragment berechnet, im Licht mit Schatten angewandt)
 varying float wk;   // Winter an dieser Stelle (zur Wüste hin weniger)
 global uniform float winter;
 // Füße der Spieler (xyz, y = Fußhöhe): Halme in der Nähe biegen sich seitlich weg
@@ -130,6 +134,15 @@ void vertex() {
 
 void fragment() {
 	vec3 col = COLOR.rgb;
+#ifdef BLOSSOM
+	if (UV2.y > 0.5) {   // Blütenkopf: Foto-Blüte aus dem Atlas, Rand ausgestanzt
+		vec4 bt = texture(blossom_tex, UV);
+		if (bt.a < 0.5) {
+			discard;
+		}
+		col = bt.rgb;
+	}
+#endif
 #ifdef CARDS
 	float bv;
 	if (!card_blades(UV, cseed, bv)) {
@@ -158,8 +171,18 @@ void fragment() {
 	float cs = cloud_shade(wpos.xz);
 	ALBEDO *= 1.0 - cs * 0.45;
 	BACKLIGHT *= 1.0 - cs;   // im Wolkenschatten scheint nichts durch
-	// Gegenlicht-Glühen: schaut man Richtung Sonne, leuchten die dünnen Spitzen warm (Subsurface Scattering)
-	vec3 to_sun = normalize((VIEW_MATRIX * vec4(sun_glow.xyz, 0.0)).xyz);
-	float back = pow(clamp(dot(-VIEW, to_sun), 0.0, 1.0), 5.0);
-	EMISSION = col * vec3(1.2, 0.95, 0.4) * 4.0 * back * hgt * hgt * sun_glow.w * (1.0 - cs);
+	glow_k = hgt * hgt * sun_glow.w * (1.0 - cs);
+}
+
+// Eigenes Licht, damit Gegenlicht und Glühen im Schatten (Hügel, Bäume, Häuser) wegfallen: vorher leuchtete
+// das Gras als Emission auch dort, wo der Boden daneben im Schatten lag.
+void light() {
+	float nl = dot(NORMAL, LIGHT);
+	vec3 lc = LIGHT_COLOR * ATTENUATION / PI;
+	DIFFUSE_LIGHT += clamp(nl, 0.0, 1.0) * lc;
+	DIFFUSE_LIGHT += BACKLIGHT * clamp(-nl * 0.5 + 0.5, 0.0, 1.0) * lc;   // durchscheinend
+	if (LIGHT_IS_DIRECTIONAL) {   // Richtung Sonne geschaut: dünne Spitzen glühen warm (Subsurface-Ersatz)
+		float back = pow(clamp(dot(-VIEW, LIGHT), 0.0, 1.0), 5.0);
+		DIFFUSE_LIGHT += vec3(1.2, 0.95, 0.4) * 4.0 * back * glow_k * ATTENUATION * LIGHT_COLOR / 1.15;
+	}
 }
