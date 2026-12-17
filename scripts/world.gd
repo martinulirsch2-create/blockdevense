@@ -6701,6 +6701,7 @@ func _flower_head_mesh() -> ArrayMesh:
 ## Neues Gras (tools/make_grass_assets.py): Büschel aus gebogenen 3D-Halmen und drei Wiesenblumen aus Blender,
 ## Trampeln mit Zurückfedern, Wolkenschatten. false = das alte Gras (Büschel aus dem Code, Blumen aus Stiel + Blüte).
 const NEW_GRASS := true
+const GRASS_CARDS := true   # Rasen aus Gras-Karten (Shader zeichnet die Halme), false = Blender-Büschel
 const TUFT_GLBS := ["res://assets/models/grass_tuft_a.glb", "res://assets/models/grass_tuft_b.glb"]
 const FLOWER_GLBS := ["res://assets/models/flower_daisy.glb", "res://assets/models/flower_buttercup.glb", "res://assets/models/flower_poppy.glb"]
 
@@ -6719,7 +6720,7 @@ func _make_meadows() -> void:
 	var new_tufts: Array = []
 	var new_flowers: Array = []
 	if NEW_GRASS:
-		for p in TUFT_GLBS:
+		for p in ([] if GRASS_CARDS else TUFT_GLBS):
 			var m := _glb_mesh(p)
 			if m:
 				new_tufts.append(m)
@@ -6727,6 +6728,8 @@ func _make_meadows() -> void:
 			var m := _glb_mesh(p)
 			if m:
 				new_flowers.append(m)
+		if GRASS_CARDS:
+			new_tufts.append(_grass_card_mesh())
 		if new_tufts.is_empty():
 			new_flowers.clear()   # Modelle fehlen: altes Gras
 		else:
@@ -6796,6 +6799,8 @@ func _make_meadows() -> void:
 					var dens := 5 if v < MEADOW + 0.06 else (3 if v < FOREST else 1)   # Wiese dicht, offenes Land locker, Waldrand spärlich
 					if NEW_GRASS:
 						dens = 8 if v < MEADOW + 0.06 else (6 if v < FOREST else 2)   # neues Gras: dichter Rasen (feine Halme)
+						if GRASS_CARDS:
+							dens = 3 if v < FOREST else 1   # eine Karte deckt fast einen Quadratmeter
 					if rock_cells.has(Vector2i(x, z)) or water_level(mx, mz) > -INF or _grass_blocked(mx, mz) or _near_ruin(mx, mz, 4):
 						continue
 					var tint := Color(0.3, 0.55, 0.2).lerp(Color(0.5, 0.66, 0.24), g.randf())
@@ -6807,7 +6812,7 @@ func _make_meadows() -> void:
 						tufts.append(tr)
 						tcols.append(tint.lerp(Color(0.38, 0.62, 0.18), g.randf() * 0.45))
 						tcell.append(c)
-						if g.randf() < (0.025 if NEW_GRASS else 0.05):   # dichteres Gras: gleich viele Blumen je Fläche
+						if g.randf() < (0.07 if GRASS_CARDS else (0.025 if NEW_GRASS else 0.05)):   # dichteres Gras: gleich viele Blumen je Fläche
 							flowers.append(tr * up)
 							fcols.append(petals[g.randi() % petals.size()])
 							fcell.append(c)
@@ -6841,7 +6846,7 @@ func _new_meadow_chunk(tmeshes: Array, fmeshes: Array, tufts: Array[Transform3D]
 		flowers: Array[Transform3D], fcell: Array[Vector2i], g: RandomNumberGenerator) -> void:
 	var groups := []   # [Modell, Transformationen, Farben, Zellen, Shaderwerte]
 	for m in tmeshes:
-		groups.append([m, [] as Array[Transform3D], [] as Array[Color], [], {"uv2h": 1.0, "height": 0.5}])
+		groups.append([m, [] as Array[Transform3D], [] as Array[Color], [], {"uv2h": 1.0, "height": 0.5, "cards": GRASS_CARDS}])
 	for i in tufts.size():
 		var grp: Array = groups[i % tmeshes.size()]
 		grp[1].append(tufts[i])
@@ -6865,6 +6870,30 @@ func _new_meadow_chunk(tmeshes: Array, fmeshes: Array, tufts: Array[Transform3D]
 		mmi.visibility_range_end_margin = 8.0
 		for i in grp[3].size():
 			_grass_entry(grp[3][i], mmi, i)
+
+
+## Gras-Karte: drei senkrechte, über Kreuz stehende Flächen (je drei Abschnitte zum Biegen im Wind).
+## UV.x quer, UV.y und UV2.x = Höhe 0..1; die Halme selbst zeichnet shaders/grass_cards.gdshader.
+func _grass_card_mesh() -> Mesh:
+	const W := 0.5    # halbe Breite einer Fläche
+	const H := 0.5    # Höhe
+	const SEG := 3
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	st.set_color(Color.WHITE)
+	for q in 3:
+		var a := q * PI / 3.0 + 0.3
+		var side := Vector3(cos(a), 0, sin(a)) * W
+		for s in SEG:
+			var v0 := float(s) / SEG
+			var v1 := float(s + 1) / SEG
+			var quad := [[0.0, v0], [1.0, v0], [1.0, v1], [0.0, v0], [1.0, v1], [0.0, v1]]
+			for p in quad:
+				st.set_uv(Vector2(p[0], p[1]))
+				st.set_uv2(Vector2(p[1], 0))
+				st.add_vertex(side * (p[0] * 2.0 - 1.0) + Vector3.UP * p[1] * H)
+	return st.commit()
 
 
 func _grass_entry(c: Vector2i, mmi: MultiMeshInstance3D, i: int) -> void:
@@ -6949,9 +6978,10 @@ func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], 
 		mat = _grass_mat_cache[str(wind)]
 	else:
 		var gm := ShaderMaterial.new()
-		gm.shader = preload("res://shaders/grass.gdshader")
+		gm.shader = preload("res://shaders/grass_cards.gdshader") if wind.get("cards", false) else preload("res://shaders/grass.gdshader")
 		for k in wind:
-			gm.set_shader_parameter(k, wind[k])
+			if k != "cards":
+				gm.set_shader_parameter(k, wind[k])
 		# Bodenkarten und Kachelnummern wie im Geländeshader: Gras nur, wo der Boden Gras zeigt
 		var tmat := _terrain_material()
 		for k in ["splat", "soil", "texel", "world_half", "world_size", "biome_map", "variation", "slope_dirt", "slope_rock",
