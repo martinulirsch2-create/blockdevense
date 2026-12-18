@@ -14,6 +14,7 @@ func _ready() -> void:
 		print("TEST DONE")
 		get_tree().quit()
 		return
+	main.player.hud.visible = false
 	var q: Dictionary = main.quarries[0]
 	var c := Vector3(q.center.x, q.h, q.center.y)
 	var cam := Camera3D.new()
@@ -31,6 +32,19 @@ func _ready() -> void:
 	cam.look_at(c, Vector3.UP)
 	await get_tree().create_timer(1.5).timeout
 	get_viewport().get_texture().get_image().save_png(S + "/quarry_edge.png")
+	# frühere Löcher aus der Nähe (Modellmaß, Blender x/y): [Ziel, Kamera, Höhe]
+	var body: Node3D = main.get_node("Quarry1")
+	var views := {"stair_low": [Vector2(0.47, -0.36), Vector2(0.15, -0.15), 0.06], "stair_up": [Vector2(0.48, 0.17), Vector2(0.6, -0.12), 0.16],
+		"rim_s": [Vector2(-0.13, -0.75), Vector2(-0.1, -0.45), 0.22], "rim_e": [Vector2(0.85, 0.06), Vector2(0.6, 0.0), 0.25],
+		"corner": [Vector2(0.75, -0.75), Vector2(0.45, -0.6), 0.3], "corner2": [Vector2(-0.8, 0.7), Vector2(-1.2, 0.6), 0.2]}
+	for k in views:
+		var vw: Array = views[k]
+		cam.global_position = body.to_global(Vector3(vw[1].x, vw[2], -vw[1].y) * main.QUARRY_S)
+		cam.look_at(body.to_global(Vector3(vw[0].x, 0.0, -vw[0].y) * main.QUARRY_S), Vector3.UP)
+		await get_tree().create_timer(1.0).timeout
+		var im := get_viewport().get_texture().get_image()
+		im.resize(960, 540)
+		im.save_png(S + "/q_" + k + ".png")
 	cam.current = false
 	var p = main.player
 	p.global_position = c + Vector3(3.5, 0.5, 0)   # fällt in die Grube

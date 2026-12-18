@@ -328,7 +328,7 @@ const MINE_NAMES := {"stone": "Stone Cave", "copper": "Copper Cave", "iron": "Ir
 # Steinhöhlen werden offene Steinbrüche (Modell aus tools/make_quarry.py); Kupfer-/Eisenhöhlen bleiben Höhlen
 const QUARRY_MODEL := "res://assets/models/quarry.glb"
 const QUARRY_S := 16.0      # Maßstab: Modell ±0,94 -> ~30 m Durchmesser, Grube ~4,5 m tief
-const QUARRY_RIM := 0.03    # Höhe der Außenkante über dem Modell-Ursprung (Modellmaß): liegt bündig auf dem Gelände
+const QUARRY_RIM := 0.016   # Höhe der Außenkante über dem Modell-Ursprung (Modellmaß): liegt bündig auf dem Gelände
 const QUARRY_HALF := 13.5   # das Modell ist quadratisch (Rand 14,5–15 m): nur Zellen, die es sicher verdeckt, werden abgesenkt
 const QUARRY_PIT := -0.2    # Grubenboden (Modellmaß)
 var quarries: Array = []    # {center: Vector2i, h: int}
@@ -2711,11 +2711,11 @@ func _make_heights() -> void:
 			for q in quarries:   # Steinbruch: unter dem Modell abgesenkt (Grube tief), ringsum eben, außen sanft angeglichen
 				var qo := Vector2(x + 0.5, z + 0.5) - Vector2(q.center)
 				var qd := qo.length()
-				if qd < QUARRY_S * 0.86:
+				if qd < QUARRY_S * 0.8:
 					h = q.h - 7
 					in_quarry = true
-				elif maxf(absf(qo.x), absf(qo.y)) < QUARRY_HALF:
-					h = q.h - 1   # knapp unter der Modelloberfläche: kein Block sticht durch
+				elif (qo.abs() - Vector2.ONE * (QUARRY_HALF - 8.5)).max(Vector2.ZERO).length() < 8.5:   # Ecken rund wie das Modell
+					h = q.h - 2   # knapp unter der Modelloberfläche: kein Block sticht durch
 					in_quarry = true
 				elif qd < QUARRY_S * 1.4:
 					h = q.h

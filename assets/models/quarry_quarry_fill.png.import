@@ -2,24 +2,23 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b83xw055svdhq"
-path.s3tc="res://.godot/imported/quarry_Image_0.png-f3221cd87c5718697e1d5bf2dfad4743.s3tc.ctex"
+uid="uid://dhysc4j6aclbt"
+path="res://.godot/imported/quarry_quarry_fill.png-7cfb62c5e71b2eff2f820ddddb38d83d.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
-"vram_texture": true
+"vram_texture": false
 }
 generator_parameters={
-"md5": "514e8a744bef6c4cb9c03c59a773cd58"
+"md5": "ede3676a0046ba924664dce7d77b3b38"
 }
 
 [deps]
 
-source_file="res://assets/models/quarry_Image_0.png"
-dest_files=["res://.godot/imported/quarry_Image_0.png-f3221cd87c5718697e1d5bf2dfad4743.s3tc.ctex"]
+source_file="res://assets/models/quarry_quarry_fill.png"
+dest_files=["res://.godot/imported/quarry_quarry_fill.png-7cfb62c5e71b2eff2f820ddddb38d83d.ctex"]
 
 [params]
 
-compress/mode=2
+compress/mode=0
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -41,4 +40,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=0
+detect_3d/compress_to=1
