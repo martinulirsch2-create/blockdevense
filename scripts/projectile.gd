@@ -195,6 +195,8 @@ func _announce(from: Vector3, col: Color, radius: float, glow: bool, heavy: bool
 func _on_body(b: Node) -> void:
 	if b == source:
 		return
+	if b.is_in_group("structures") and b.id == "round_tower" and is_instance_valid(source) and source.has_method("own_tower") and source.own_tower() == b and global_position.distance_to(start) < 3.0:
+		return   # Geschütz auf dem Turm schießt durch die Scharten
 	if drop_bonus > 0.0:
 		if b.is_in_group("structures") and b.id in ["beam", "bracket", "hoarding", "railing", "rope_bridge"] and global_position.distance_to(start) < 4.5:
 			return   # durch den Spalt im Boden der Hurde und über das eigene Geländer

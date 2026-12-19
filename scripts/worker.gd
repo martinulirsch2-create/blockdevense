@@ -912,7 +912,7 @@ func _steer(wp: Vector3, delta: float) -> void:
 	if lad and wp.y > lad.cells[0].y + 0.5 and wp.y > global_position.y - 0.4:
 		velocity.y = 3.2   # Leiter hinauf, bis über die Mauerkante
 		climbing = true
-	elif wp.y > global_position.y + 0.45 and is_on_floor() and d < 1.4 and wp.y < global_position.y + 1.6:
+	elif wp.y > global_position.y + 0.45 and is_on_floor() and d < 1.4 and wp.y < global_position.y + 1.6 and not (get_parent().nav_stairs.has(Vector2i(floori(global_position.x), floori(global_position.z))) and not is_on_wall()):
 		velocity.y = 8.2   # eine Stufe hinauf springen
 	if d > 0.05:
 		var dir := to / d

@@ -136,6 +136,13 @@ func _ground_y(p: Vector3) -> float:
 	return hit.position.y if not hit.is_empty() else p.y
 
 
+## Rundturm, auf dem das Geschütz steht (sonst null).
+func own_tower() -> Node:
+	var c := Vector3i((global_position + Vector3.DOWN * 0.5).floor())
+	var n = get_parent().structures.get(c) if "structures" in get_parent() else null
+	return n if n != null and is_instance_valid(n) and n.id == "round_tower" else null
+
+
 ## Sieht das Geschütz diesen Gegner (kein Block, keine Mauer dazwischen)?
 func can_see(e: Node3D) -> bool:
 	var to: Vector3 = e.global_position + Vector3.UP * 1.0
@@ -144,6 +151,9 @@ func can_see(e: Node3D) -> bool:
 	var ex := [get_rid()]
 	if _box():
 		ex.append(ammo_box.get_rid())
+	var tower := own_tower()
+	if tower and from.y + dir.y / maxf(0.01, Vector2(dir.x, dir.z).length()) * 1.7 > global_position.y:
+		ex.append(tower.get_rid())   # zwischen den eigenen Zinnen hindurch, aber nicht durch den Turm selbst
 	var q := PhysicsRayQueryParameters3D.create(from + dir * 0.6, to, 1, ex)
 	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 

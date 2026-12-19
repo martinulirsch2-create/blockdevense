@@ -3051,6 +3051,8 @@ var nav_obst := {}     # Vector2i -> true (Bäume, Felsen, Leute)
 var nav_pitch := {}    # Vector2i -> true: Pech (Gegner laufen lieber außen herum)
 var nav_people := {}   # Vector2i -> true: nur Leute (für Gegner kein Hindernis, sie wollen ja zu ihnen)
 var nav_obst_t := -100.0
+var nav_deck := false  # Start oder Ziel liegt auf einem Balken oder einer Hängebrücke: dann zählt die Decke, nicht der Weg darunter
+var nav_stairs := {}   # Vector2i -> Laufrichtung der Treppe in dieser Säule (nur längs begehbar, seitlich ist das Geländer)
 
 
 func _nav_obstacles() -> void:
@@ -3139,6 +3141,7 @@ func quarry_at(p: Vector2, r := QUARRY_S) -> int:
 func nav_h(c: Vector2i) -> int:
 	if nav_cache.has(c):
 		return nav_cache[c]
+	nav_stairs.erase(c)
 	var h := h_at(c.x, c.y) if quarry_at(Vector2(c), QUARRY_S * 1.5) < 0 else roundi(_quarry_y(c * 2 + Vector2i.ONE))
 	var out := h
 	if c.x < -HALF or c.x >= HALF or c.y < -HALF or c.y >= HALF or nav_obst.has(c):
@@ -3150,9 +3153,19 @@ func nav_h(c: Vector2i) -> int:
 				continue
 			if n.id in NAV_PASS:
 				continue
-			if n.id in SPAN and k >= 2:
+			if n.id == "stairs":
+				out = high.stairs_y(n, c)
+				nav_stairs[c] = high.stairs_dir(n)
+				continue
+			if n.id == "round_tower":   # oben auf der Plattform, die Ecken gehören zum Zinnenkranz
+				var deck := Vector3i(c.x, n.cells[0].y + high.TOWER_H - 1, c.y)
+				out = deck.y + 1 if structures.get(deck) == n else NAV_BLOCK
+				if out == NAV_BLOCK:
+					break
+				continue
+			if n.id in SPAN and k >= 2 and not nav_deck:
 				break   # Balkendecke: man geht darunter durch
-			if n.id in WALK_TOP:
+			if n.id in WALK_TOP or n.id == "rope_bridge":
 				out = maxi(out, h + k + 1)
 			else:
 				out = NAV_BLOCK
@@ -3167,6 +3180,11 @@ func _nav_ladder(c: Vector2i, h: int) -> Dictionary:
 		var n = structures.get(Vector3i(c.x, h + k, c.y))
 		if n != null and is_instance_valid(n) and n.id == "ladder" and n.has_meta("dir"):
 			return {"dir": n.get_meta("dir"), "top": n.cells[0].y + n.cells.size()}
+	for d in PAL_DIRS:   # Leiter am Rundturm (vorn, +z des Turms)
+		var t = structures.get(Vector3i(c.x + d.x, h + 1, c.y + d.z))
+		if t != null and is_instance_valid(t) and t.id == "round_tower" and Vector3(d).dot(t.global_basis.z) < -0.7 \
+				and absf((Vector3(c.x + 0.5, 0, c.y + 0.5) - t.global_position).dot(t.global_basis.x)) < 0.5:
+			return {"dir": d, "top": t.cells[0].y + high.TOWER_H}
 	return {}
 
 
@@ -3179,6 +3197,10 @@ func _nav_step(a: Vector2i, ha: int, b: Vector2i) -> int:
 	if hb == NAV_BLOCK:
 		return NAV_BLOCK
 	var d := b - a
+	var da: Vector2i = nav_stairs.get(a, Vector2i.ZERO)
+	var db: Vector2i = nav_stairs.get(b, Vector2i.ZERO)
+	if da != Vector2i.ZERO and da != d and da != -d or db != Vector2i.ZERO and db != d and db != -d:
+		return NAV_BLOCK
 	if d.x != 0 and d.y != 0:   # schräg: nicht über Ecken schneiden, nur auf ebener Strecke
 		var h1 := nav_h(Vector2i(a.x + d.x, a.y))
 		var h2 := nav_h(Vector2i(a.x, a.y + d.y))
@@ -3205,6 +3227,26 @@ func _nav_step(a: Vector2i, ha: int, b: Vector2i) -> int:
 ## ist das Ziel unerreichbar, führt der Weg so nah wie möglich heran.
 func find_path(from: Vector3, to: Vector3, reach := 1.2) -> Array:
 	_nav_obstacles()
+	if _on_span(from) or _on_span(to):
+		nav_deck = true
+		nav_cache.clear()
+		var up := _find_path(from, to, reach)
+		nav_deck = false
+		nav_cache.clear()
+		return up
+	return _find_path(from, to, reach)
+
+
+## Steht der Punkt auf einem Balken, Träger oder einer Hängebrücke hoch über dem Boden?
+func _on_span(p: Vector3) -> bool:
+	for y in [-0.4, -1.1]:
+		var n = structures.get(Vector3i(floori(p.x), floori(p.y + y), floori(p.z)))
+		if n != null and is_instance_valid(n):
+			return n.id in SPAN and p.y > h_at(floori(p.x), floori(p.z)) + 1.5
+	return false
+
+
+func _find_path(from: Vector3, to: Vector3, reach: float) -> Array:
 	var start := Vector2i(floori(from.x), floori(from.z))
 	var goal2 := Vector2(to.x, to.z)
 	var sh := nav_h(start)

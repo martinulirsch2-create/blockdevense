@@ -347,7 +347,7 @@ func _stairs(front: Vector3i, i: int) -> Dictionary:
 		var fz: int = front.z - d.z * (n - 1)
 		var fl := _floor(fx, fz, floori(top - (n - 1) + 0.2))
 		var bot: float = fl[1]
-		if top - bot > n * 1.0:
+		if top - bot > n * 0.95:   # flacher als 45°, sonst rutscht man ab
 			continue
 		if bot > top - 0.2:
 			return {}
@@ -376,6 +376,20 @@ func _stairs_info(cell: Vector3i, rot: int) -> Dictionary:
 	for s in [-1.0, 1.0]:
 		shapes.append(_hull(_prism(n, b, t, 0.0, 0.95, s * 0.44, s * 0.5)))
 	return {"pos": Vector3(cell) + Vector3(0.5, 0, 0.5) + Vector3(d) * 0.5, "yaw": w._dir_yaw(d), "shapes": shapes, "cells": cells, "n": n, "top": t, "bot": b, "feet": feet}
+
+
+## Laufrichtung (zur Mauer hin) und Standhöhe in einer Säule, für die Wegsuche der Arbeiter.
+func stairs_dir(s: Node) -> Vector2i:
+	var d: Vector3i = w.PAL_DIRS[int(s.get_meta("hb")) & 3]
+	return Vector2i(d.x, d.z)
+
+
+func stairs_y(s: Node, c: Vector2i) -> int:
+	var rot: int = s.get_meta("hb")
+	var base: Vector3i = s.cells[0]
+	var n := maxi(1, rot >> 2 & 15)
+	var i := absi(c.x - base.x) + absi(c.y - base.z)
+	return roundi(base.y + lerpf((rot >> 6 & 255) / 20.0 - 4.0, (rot >> 14 & 255) / 20.0 - 4.0, (i + 0.5) / n))
 
 
 func _prism(n: int, b: float, t: float, lo: float, hi: float, z0: float, z1: float) -> Array:
