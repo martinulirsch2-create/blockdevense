@@ -30,17 +30,17 @@ const RECIPES := {
 	"sawmill": [["plank", "Planks", {"wood": 3}, {"plank": 1}], ["stick", "Sticks", {"wood": 1}, {"stick": 3}], ["beam", "Beams", {"wood": 5}, {"beam": 1}]],
 	"stonemason": [["stone_brick", "Stone Block", {"stone": 3}, {"stone_brick": 1}], ["stone_tip", "Stone Tips", {"stone": 1}, {"stone_tip": 3}], ["cobble", "Cobblestone", {"stone": 2}, {"cobble": 4}]],
 	"arrow_workshop": [["arrow", "Pebble Arrow", {"pebble": 3, "stick": 3}, {"arrow": 6}], ["feather_arrow", "Feather Arrow", {"stick": 3, "stone_tip": 3, "feather": 3}, {"feather_arrow": 6}],
-		["silver_arrow", "Silver Arrow", {"stick": 3, "silver_bar": 3, "feather": 3}, {"silver_arrow": 6}], ["fire_arrow", "Fire Arrow", {"pebble": 3, "stick": 3, "pitch": 2}, {"fire_arrow": 6}]],   # Brandpfeile nur mit Bauplan
+		["silver_arrow", "Silver Arrow", {"stick": 3, "silver_bar": 3, "feather": 3}, {"silver_arrow": 6}]],
 	"charcoal_kiln": [["coal", "Coal", {"wood": 2}, {"coal": 1}]],
 	"foundry": [["iron", "Iron", {"iron_ore": 2, "coal": 2}, {"iron": 1}], ["copper_bar", "Copper", {"copper_ore": 2, "coal": 2}, {"copper_bar": 1}], ["silver_bar", "Silver", {"silver_ore": 2, "coal": 2}, {"silver_bar": 1}]],
 }
 const CYCLE_S := 30.0   # Sekunden je Zyklus bei Handwerk 5 (war 60)
-const AMMO := ["arrow", "feather_arrow", "silver_arrow", "fire_arrow"]
+const AMMO := ["arrow", "feather_arrow", "silver_arrow"]
 
 
 ## Produktionsarten, die an diesem Gebäude wählbar sind.
 static func recipes_for(site_id: String) -> Array:
-	return RECIPES.get(site_id, []).filter(func(r): return (r[0] != "fire_arrow" or "fire_arrows" in Game.blueprints) and (r[0] != "beam" or "beam" in Game.blueprints))   # Balken erst nach der Forschung
+	return RECIPES.get(site_id, []).filter(func(r): return r[0] != "beam" or "beam" in Game.blueprints)   # Balken erst nach der Forschung
 
 
 ## Eingestellte Produktionsart eines Gebäudes (unbekannt/alt, z. B. "auto": die erste).
@@ -54,7 +54,7 @@ static func recipe_of(site: Node) -> Array:
 			return r
 	return rs[0]
 ## Pfeilart der Manufaktur (Meta "akind" am Gebäude, mit [E] umschalten): auto = Federpfeile, wenn Federn da sind
-const ARROW_KINDS := ["auto", "arrow", "feather_arrow", "fire_arrow"]
+const ARROW_KINDS := ["auto", "arrow", "feather_arrow"]
 const JOB_LOCK_H := 72.0   # nach einer Berufsvergabe 3 Spieltage kein Wechsel
 const WARRIOR_AGGRO := 13.0   # so weit sieht ein Krieger Gegner (um sich und um den Spieler)
 const WORK_RADIUS := {"hunt": 150.0, "wood": 60.0, "stone": 70.0, "farm": 200.0, "ballista": 120.0, "fish": 200.0, "cook": 60.0, "pitch": 260.0}
@@ -329,7 +329,7 @@ func _update_label() -> void:
 	label.text = "%s · %s" % [worker_name, JOB_NAMES[job]]
 	if tool_holder:
 		for k in tools:
-			tools[k].visible = k == job
+			tools[k].visible = k == job and not k in CRAFT_TOOLS
 		if farm_bucket:
 			farm_bucket.visible = job == "farm"
 	var extra := []
@@ -765,7 +765,7 @@ func _physics_process(delta: float) -> void:
 			_shoot_pose(delta)
 			_check_ammo(delta)
 			return
-	if bow_node.visible:
+	if bow_node.visible and job != "hunt":
 		bow_node.visible = false
 		pose.aim = 0.0
 	var world := get_parent()
@@ -816,7 +816,7 @@ func _physics_process(delta: float) -> void:
 				delivering = true   # nichts mehr zu tun: Rest abliefern
 		if target:
 			var tp := target.global_position
-			var reach: float = {"ballista": 1.3, "fish": 0.35, "cook": 1.3, "pitch": 3.3, "hunt": 13.0}.get(job, 1.5)
+			var reach: float = {"ballista": 1.3, "fish": 0.35, "cook": 1.3, "pitch": 3.3, "hunt": 13.0, "wood": 1.3}.get(job, 1.5)
 			if job == "hunt" and target.hp <= 0:
 				reach = 1.2   # erlegt: hin zum Tier, Beute einsammeln
 			if job in PROD:   # Werkstatt: bis an den Rand (wächst mit der Grundfläche)
@@ -1202,6 +1202,7 @@ func _make_tools() -> void:
 	skel = sk
 	pose = WorkPose.new()
 	sk.add_child(pose)
+	_act_n = 1
 	var att := BoneAttachment3D.new()
 	att.bone_name = "wrist.R"
 	sk.add_child(att)
@@ -1210,22 +1211,30 @@ func _make_tools() -> void:
 	att.add_child(tool_holder)
 	if model_key != "boy":   # Hand der neuen Figuren anders gedreht: Werkzeug wie beim Jungen halten
 		tool_holder.basis = _hand_fix(sk, "wrist.R")
+	pose.tool = tool_holder
 	var wood := Color(0.42, 0.28, 0.14)
 	var stone := Color(0.5, 0.5, 0.52)
-	tools["wood"] = _item_tool("axe", Vector3(0.06, 0.12, 0), 0.0, 0.62)
+	tools["wood"] = _item_tool("axe", Vector3(0.06, 0.12, 0), 0.0, 0.74)
 	tools["stone"] = _item_tool("pickaxe", Vector3(-0.38, 0.07, 0), 0.76, 0.6)
 	# Hacke: langer Stiel, flaches Blatt quer nach vorn
 	tools["farm"] = _tool([[Vector3(0.035, 1.0, 0.035), wood, Vector3(0, 0.3, 0)], [Vector3(0.16, 0.03, 0.16), stone, Vector3(0, 0.78, 0.09)], [Vector3(0.03, 0.05, 0.05), stone.darkened(0.2), Vector3(0, 0.79, 0.02)]])
 	tools["ballista"] = Node3D.new()
 	tool_holder.add_child(tools["ballista"])
 	# Angel: langer Stock schräg nach vorn, Schnur hängt herab
-	tools["fish"] = _tool([[Vector3(0.03, 1.5, 0.03), wood.lightened(0.1), Vector3(0, 0.6, 0.3)], [Vector3(0.006, 0.9, 0.006), Color(0.9, 0.9, 0.85), Vector3(0, 0.95, 0.95)]])
+	tools["fish"] = _tool([[Vector3(0.03, 1.5, 0.03), wood.lightened(0.1), Vector3(0, 0.6, 0.3)], [Vector3(0.006, 0.9, 0.006), Color(0.9, 0.9, 0.85), Vector3(0, 0.85, 0.915)]])
 	tools["fish"].get_child(0).rotation.x = 0.55
-	tools["fish"].get_child(1).rotation.x = -0.2
+	tools["fish"].get_child(1).rotation.x = -0.52   # hängt von der Rutenspitze senkrecht herab
 	# Pechsammler: Holzeimer mit Henkel, innen schwarz
 	tools["pitch"] = _tool([[Vector3(0.2, 0.22, 0.2), wood, Vector3(0, -0.12, 0.05)], [Vector3(0.21, 0.025, 0.21), Color(0.25, 0.25, 0.27), Vector3(0, -0.06, 0.05)], [Vector3(0.17, 0.01, 0.17), Color(0.03, 0.025, 0.02), Vector3(0, -0.005, 0.05)], [Vector3(0.015, 0.16, 0.015), Color(0.25, 0.25, 0.27), Vector3(0, 0.06, 0.05)]])
 	# Koch: Kochlöffel
 	tools["cook"] = _tool([[Vector3(0.03, 0.45, 0.03), wood, Vector3(0, 0.15, 0)], [Vector3(0.09, 0.03, 0.12), wood.lightened(0.1), Vector3(0, 0.38, 0.03)]])
+	# Werkstätten: Werkzeug nur während der Arbeit in der Hand
+	var iron := Color(0.45, 0.45, 0.48)
+	tools["mason"] = _tool([[Vector3(0.03, 0.36, 0.03), wood, Vector3(0, 0.1, 0)], [Vector3(0.06, 0.07, 0.15), iron, Vector3(0, 0.27, 0)]])
+	tools["smelt"] = _tool([[Vector3(0.03, 0.36, 0.03), wood, Vector3(0, 0.1, 0)], [Vector3(0.07, 0.08, 0.17), iron.darkened(0.2), Vector3(0, 0.27, 0)]])
+	tools["saw"] = _tool([[Vector3(0.03, 0.12, 0.12), wood, Vector3(0, 0, 0)], [Vector3(0.008, 0.5, 0.1), iron.lightened(0.25), Vector3(0, 0.3, 0.01)]])
+	tools["fletch"] = _tool([[Vector3(0.025, 0.11, 0.03), wood, Vector3(0, 0, 0)], [Vector3(0.007, 0.13, 0.025), iron.lightened(0.25), Vector3(0, 0.12, 0)]])
+	tools["coal"] = _tool([[Vector3(0.032, 0.95, 0.032), wood, Vector3(0, 0.25, 0)], [Vector3(0.2, 0.26, 0.02), iron.darkened(0.15), Vector3(0, 0.83, 0.0)]])
 	# Bogen in der linken Hand (nur am Bogenturm sichtbar)
 	var att_l := BoneAttachment3D.new()
 	att_l.bone_name = "wrist.L"
@@ -1788,7 +1797,7 @@ func _greet_tick(delta: float) -> void:
 		return
 	if _greet_cd > 0.0 or sleeping > 0 or not is_alive() or not visible or pose == null:
 		return
-	if pose.aim > 0.01 or absf(pose.swing) > 0.05 or manning:
+	if pose.aim > 0.01 or absf(pose.swing) > 0.05 or manning or pose.act != "":
 		return
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
@@ -2153,7 +2162,8 @@ func net_bag_take(id: String, n: int, peer: int) -> void:
 func snap() -> Array:
 	return [net_id, worker_name, global_position, rotation.y, job, hp, gear, carry, pose.swing if pose else 0.0,
 		pose.bend if pose else 0.0, hat_hue, hold, area, stats, sleeping, mood, thirst, hunger, water_q,
-		home.cells[0] if _has_home() and not home.cells.is_empty() else null, bag.slots, job_t]
+		home.cells[0] if _has_home() and not home.cells.is_empty() else null, bag.slots, job_t,
+		[pose.act, pose.phase, _act_rate * _act_n] if pose and pose.act != "" else (["aim", pose.draw, 0.0] if job == "hunt" and bow_node.visible else [])]
 
 
 func puppet_apply(s: Array) -> void:
@@ -2186,6 +2196,20 @@ func puppet_apply(s: Array) -> void:
 	if pose:
 		pose.swing = s[8]
 		pose.bend = s[9]
+		var ac: Array = s[22] if s.size() > 22 else []
+		if job == "hunt":
+			bow_node.visible = not ac.is_empty() and ac[0] == "aim"
+			pose.aim = 1.0 if bow_node.visible else 0.0
+			pose.draw = ac[1] if bow_node.visible else 0.0
+		if ac.is_empty() or ac[0] == "aim":
+			pose.act = ""
+		else:
+			if pose.act != ac[0]:
+				pose.phase = ac[1]
+			pose.act = ac[0]
+			_p_act_speed = ac[2]
+			pose.phase = fposmod(pose.phase + wrapf(ac[1] - pose.phase, -0.5, 0.5) * 0.3, 1.0)   # sanft angleichen
+		_show_craft_tool(pose.act != "")
 	if not is_equal_approx(hat_hue, s[10]):
 		hat_hue = s[10]
 		for c in get_children():
@@ -2228,6 +2252,8 @@ func _puppet(delta: float) -> void:
 	_p_speed = lerpf(_p_speed, sp, minf(1.0, delta * 6.0))
 	if sleeping == 0:
 		AnimUtil.loop(anim, "walk" if _p_speed > 0.4 else "idle")
+	if pose and pose.act != "":
+		pose.phase = fposmod(pose.phase + _p_act_speed * delta, 1.0)
 
 
 func remote_die() -> void:
@@ -2254,23 +2280,70 @@ func bow_tip() -> Vector3:
 ## Ausholen und Zuschlagen im Takt der Arbeit.
 func _update_pose(delta: float, moving: bool) -> void:
 	var working := target != null and not moving and not delivering and manning == null and job != "ballista" and velocity.length() < 0.1
-	var want := 0.0
-	var bend := 0.0
-	if working and job == "fish":
-		working = false
-		want = 0.25   # Angel ruhig vor sich halten
-	elif working:
-		var t := work_t
-		want = lerpf(0.0, 1.0, t / 0.75) if t < 0.75 else lerpf(1.0, -0.35, (t - 0.75) / 0.25)
-		bend = 1.0 if job == "farm" else 0.3
+	var act := _work_act() if working and _strike_t <= 0.0 else ""
+	if job == "hunt":   # Jäger spannt den Bogen und lässt los
+		var aiming: bool = working and is_instance_valid(target) and target.hp > 0
+		bow_node.visible = aiming
+		pose.aim = move_toward(pose.aim, 1.0 if aiming else 0.0, delta * 4.0)
+		pose.draw = clampf(work_t * 1.3, 0.0, 1.0)
+		bow_arrow.visible = work_t > 0.1
+		bow_string.position.z = -0.03 - pose.draw * 0.16
+	if act != "":
+		var step := work_t - _act_last
+		var fresh: bool = step < 0.0 or pose.act != act or _act_rate <= 0.0
+		if step > 0.0:
+			_act_rate = step / maxf(delta, 0.001)
+		if fresh and _act_rate > 0.0:   # neuer Arbeitsgang: wie viele Schläge passen hinein?
+			_act_n = maxi(1, roundi(1.0 / (_act_rate * ACT_TIME.get(act, 1.6))))
+		var ph := fposmod(work_t * _act_n, 1.0)
+		if ph < pose.phase - 0.5 and work_t > 0.02:   # Zwischenschlag (der letzte macht sein eigenes Geräusch)
+			_act_sound(act)
+		pose.phase = ph
+	_act_last = work_t
+	pose.act = act
+	_show_craft_tool(act != "")
 	if _strike_t > 0.0:   # Kampfhieb: kurz ausholen, dann kräftig nach vorn schlagen
 		_strike_t -= delta
 		var k := 1.0 - _strike_t / STRIKE_TIME
 		pose.swing = lerpf(0.0, 1.0, k / 0.45) if k < 0.45 else lerpf(1.0, -0.45, (k - 0.45) / 0.55)
 		pose.bend = move_toward(pose.bend, 0.15, delta * 3.0)
 		return
-	pose.swing = want if working else move_toward(pose.swing, 0.0, delta * 3.0)
-	pose.bend = move_toward(pose.bend, bend, delta * 3.0)
+	pose.swing = move_toward(pose.swing, 0.0, delta * 3.0)
+	pose.bend = move_toward(pose.bend, 0.0, delta * 3.0)
+
+
+# ---------------------------------------------------------------- Arbeitsbewegungen (scripts/work_pose.gd, ACTS)
+const ACT_TIME := {"chop": 2.1, "mine": 1.8, "hoe": 1.6, "pick": 1.5, "sow": 1.4, "angle": 9.0, "stir": 1.6, "scoop": 2.6,
+	"hammer": 0.9, "saw": 1.1, "carve": 0.9, "shovel": 2.0}   # so lange dauert ein Schlag ungefähr (Sekunden)
+const CRAFT_TOOLS := ["mason", "smelt", "saw", "fletch", "coal"]
+var _act_n := 1          # sichtbare Schläge je Arbeitsgang
+var _act_last := 0.0
+var _act_rate := 0.0     # Arbeitsgänge je Sekunde
+var _p_act_speed := 0.0  # Mitspieler: Schläge je Sekunde, dazwischen weitergerechnet
+
+
+func _work_act() -> String:
+	match job:
+		"farm":
+			if target.is_in_group("crops"):
+				return "pick"
+			return "sow" if target.is_in_group("farmland") else "hoe"
+		"hunt":
+			return "pick" if target.hp <= 0 else ""
+	return {"wood": "chop", "stone": "mine", "fish": "angle", "cook": "stir", "pitch": "scoop", "mason": "hammer", "smelt": "hammer",
+		"saw": "saw", "fletch": "carve", "coal": "shovel"}.get(job, "")
+
+
+func _act_sound(act: String) -> void:
+	var at := global_position + Vector3.UP
+	match act:
+		"chop", "saw": Sfx.play("hit_wood", at, -10.0 if act == "chop" else -16.0)
+		"mine", "hammer": Sfx.play("hit_stone", at, -10.0 if act == "mine" else -15.0)
+
+
+func _show_craft_tool(on: bool) -> void:
+	if job in CRAFT_TOOLS and tools.has(job) and tools[job].visible != on:
+		tools[job].visible = on
 
 
 ## Ziel aufgeben; ein geplanter Acker wird dabei wieder freigegeben.

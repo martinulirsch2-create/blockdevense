@@ -13,7 +13,7 @@ extends RefCounted
 const FPS := 30.0
 
 const ROLES := {
-	"hips": ["hips"], "chest": ["chest", "spine03", "spine"], "head": ["head"], "neck": ["neck"], "tail": ["tail"],
+	"hips": ["hips"], "back1": ["back01"], "back2": ["back02"], "chest": ["chest", "spine03", "spine"], "head": ["head"], "neck": ["neck"], "tail": ["tail"],
 	"upper.L": ["upperarm.L", "upperarm01.L"], "fore.L": ["forearm.L", "lowerarm01.L"],
 	"upper.R": ["upperarm.R", "upperarm01.R"], "fore.R": ["forearm.R", "lowerarm01.R"],
 	"thigh.L": ["thigh.L", "upperleg01.L", "thigh_L"], "shin.L": ["shin.L", "lowerleg01.L", "shin_L"], "foot.L": ["foot.L"],
@@ -135,6 +135,9 @@ static func _solve(r: Dictionary, p: Dictionary) -> Dictionary:
 		var c: Array = p.get("chest", [0, 0, 0])
 		chest = hips * _e(c[0], c[1], c[2])
 		tot[r.b.chest] = chest
+		for k in [["back1", 0.3], ["back2", 0.65]]:   # neues Rig: der Rumpf biegt sich über alle Wirbel
+			if r.b.has(k[0]):
+				tot[r.b[k[0]]] = hips * _e(c[0] * k[1], c[1] * k[1], c[2] * k[1])
 	var top := chest
 	if r.b.has("neck") and p.has("neck"):
 		var c: Array = p.neck
