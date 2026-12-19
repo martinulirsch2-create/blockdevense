@@ -47,11 +47,29 @@ func _check() -> void:
 			if pick:
 				pick.interact(p)
 			await get_tree().create_timer(12.0).timeout
+			for i in 60:   # langsamer Rechner: warten, bis der Host seine Bauten gesetzt hat
+				if w.structures.has(Vector3i(-12, w.h_at(-12, 4), 4)):
+					break
+				await get_tree().create_timer(1.0).timeout
 			var tr = _nearest(w, "harvest_wood", Vector3(10, 0, 10))
 			var box = w.structures.get(Vector3i(-12, w.h_at(-12, 4), 4))
 			print("TEST join sees host: stone_wall=", w.structures.has(Vector3i(16, w.h_at(16, 3), 3)),
 				" tree_felled=", tr == null or tr.global_position.distance_to(tree_pos) > 0.5 or tr.hp <= 0,
 				" dug=", w.dig_log.has(Vector2i(-20, 20)), " ammo_box_arrows=", box.inv.count("arrow") if box else -1)
+			# Balken des Hosts: gleiche Zellen und Lage; abreißen und einen eigenen legen
+			var by: int = maxi(w.h_at(20, 10), w.h_at(23, 13)) + 2
+			var bm = w.structures.get(Vector3i(21, by, 11))
+			print("TEST join beam=", bm.id if bm else "-", " cells=", bm.cells if bm else [], " pos=", bm.position if bm else Vector3.ZERO,
+				" block_on_beam=", w.structures.has(Vector3i(21, by + 1, 11)), " can_on_beam=", w.can_place("wood_block", Vector3i(22, by + 1, 12), Vector3.ZERO),
+				" can_float=", w.can_place("wood_block", Vector3i(22, by + 1, 11), Vector3.ZERO))
+			if bm:
+				w.remove_structure(bm)
+			w.place_structure("wood_block", Vector3i(20, by, 13), 0)
+			var bp2: Dictionary = w.beam_plan(Vector3i(20, by, 10), Vector3i(20, by, 13), Vector3.ZERO)
+			print("TEST join beam2 why='", bp2.why, "'")
+			w.place_structure("beam", bp2.cell, bp2.rot)
+			await get_tree().create_timer(2.0).timeout   # der Block auf dem abgerissenen Balken stürzt ein (entscheidet der Host)
+			print("TEST join block_fell=", not w.structures.has(Vector3i(21, by + 1, 11)))
 			print("TEST join seed=", w.world_seed, " structs=", w.structures.size(), " palisade=", pal != null,
 				" hour=", snappedf(w.hour, 0.1), " money=", Game.money, " wood=", Game.count("wood"), " axe=", Game.has_axe,
 				" client=", Net.is_client(), " player_at=", w.player.global_position.round())

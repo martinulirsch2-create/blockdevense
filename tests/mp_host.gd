@@ -54,14 +54,28 @@ func _ready() -> void:
 		if is_instance_valid(tree) and tree.hp > 0:
 			tree.chop("iron_axe", false, null, 2.0)
 	main.dig(-20, 20)
+	# Balken schräg zwischen zwei Blocktürmchen, ein Block darauf
+	var by: int = maxi(main.h_at(20, 10), main.h_at(23, 13)) + 2
+	for e in [Vector3i(20, by, 10), Vector3i(23, by, 13)]:
+		main.place_structure("wood_block", e, 0)
+	var plan: Dictionary = main.beam_plan(Vector3i(20, by, 10), Vector3i(23, by, 13), Vector3.ZERO)
+	print("TEST host beam why='", plan.why, "' n=", plan.n)
+	main.place_structure("beam", plan.cell, plan.rot)
+	main.place_structure("wood_block", Vector3i(21, by + 1, 11), 0)
 	main.place_structure("ammo_box", Vector3i(-12, main.h_at(-12, 4), 4), 0)
 	var box = main.structures.get(Vector3i(-12, main.h_at(-12, 4), 4))
 	box.inv.add("arrow", 7)
 	main.net_store(box)
 	print("TEST host did: wall, tree at ", tree_pos.round(), ", dig, ammo_box; guest pickup target ", pick.global_position.round() if is_instance_valid(pick) else "schon weg")
 	await get_tree().create_timer(14.0).timeout
+	for i in 40:   # bis der Gast den Balken abgerissen hat
+		if not main.structures.has(Vector3i(21, by, 11)):
+			break
+		await get_tree().create_timer(1.0).timeout
+	await get_tree().create_timer(1.0).timeout
 	print("TEST host sees guest: wood_block=", main.structures.has(Vector3i(16, main.h_at(16, 6), 6)), " palisade_removed=", not main.structures.has(Vector3i(14, main.h_at(14, 3), 3)),
 		" dug=", main.dig_log.has(Vector2i(18, -16)), " pickup_gone=", pick == null or not is_instance_valid(pick) or pick.is_queued_for_deletion())
+	print("TEST host guest_beam_removed=", not main.structures.has(Vector3i(21, by, 11)), " guest_beam2=", main.structures.has(Vector3i(20, by, 11)), " block_fell=", not main.structures.has(Vector3i(21, by + 1, 11)))
 	var tw := 0.0
 	var hurt := []
 	while hurt.is_empty() and tw < 12.0:

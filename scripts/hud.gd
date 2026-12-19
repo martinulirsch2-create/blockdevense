@@ -448,6 +448,8 @@ func _make_inventory() -> void:
 	inv_gear = VBoxContainer.new()
 	inv_gear.add_theme_constant_override("separation", 4)
 	row.add_child(inv_gear)
+	inv_char = preload("res://scripts/char_preview.gd").new()   # drehbare Figur mit Rüstung, darunter die Werte
+	row.add_child(inv_char)
 	center.add_child(row)
 	inv_items.add_child(center)
 	# Hotbar (beim Öffnen hierher verschoben): hineinziehen, herausziehen, tauschen
@@ -485,6 +487,7 @@ func _make_inventory() -> void:
 
 var inv_tab := "items"
 var inv_gear: VBoxContainer
+var inv_char: VBoxContainer
 
 
 ## Rüstungsplätze des Spielers: hineinziehen legt an, herausziehen oder Shift+Klick legt ab.
@@ -566,12 +569,14 @@ func _build_player_gear() -> void:
 	var wl := _label("+%d°" % roundi(Game.player_warmth()), 16, def)
 	wl.add_theme_color_override("font_color", Color(1.0, 0.72, 0.5))
 	inv_gear.add_child(def)
+	def.visible = false   # ausgeblendet: alle Werte stehen jetzt mit Symbol unter der Figur (char_preview.gd)
 	# health and stamina (current / maximum, talent tree raises the maximum)
 	var vit := _label("Health %d / %d   ·   Stamina %d / %d" % [ceili(Game.player_hp), roundi(Game.hp_max()), roundi(Game.player_stamina), roundi(Game.STAMINA_MAX * (1.0 + Game.ts("stam_max")))], 16, inv_gear)
 	vit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vit.tooltip_text = "Health and stamina: current / maximum"
 	vit.mouse_filter = Control.MOUSE_FILTER_PASS
 	vit.add_theme_color_override("font_color", Color(1.0, 0.85, 0.7))
+	vit.visible = false   # steht jetzt auch unter der Figur
 var inv_items: VBoxContainer
 var inv_skills: VBoxContainer
 var inv_hint: Label
@@ -2928,6 +2933,7 @@ func _refresh_inventory() -> void:
 	var cw := Game.carried_weight()
 	inv_info.text = "Gold: %d    Weight: %.1f / %.0f kg%s" % [Game.money, cw, Game.carry_max(), "  (too heavy – slower)" if cw > Game.carry_max() else ""]
 	_build_player_gear()
+	inv_char.refresh()
 	inv_items.visible = inv_tab == "items"
 	inv_skills.visible = inv_tab == "skills"
 	if inv_tab == "skills":
@@ -3030,7 +3036,7 @@ func _tile(id: String, amount: int, small := false) -> Panel:
 ## Aus dem Inventar (oder der Hotbar) neben das Fenster gezogen: ganzer Stapel fällt vor den Spieler.
 func _drop_to_ground(d: Dictionary) -> void:
 	var id: String = d.id
-	if d.has("from") and (Game.BLUEPRINTS.has(id) and not Game.BLUEPRINTS[id].has("item")):
+	if d.has("from") and id != "beam" and (Game.BLUEPRINTS.has(id) and not Game.BLUEPRINTS[id].has("item")):
 		Game.clear_hotbar_slot(d.from)   # Bauplan in der Hotbar: nur den Platz leeren
 		_refresh_inventory()
 		return
@@ -3059,7 +3065,7 @@ func _drag_data(src: Control, id: String, from: int) -> Variant:
 	if id == "":
 		return null
 	var prev: Control
-	if Game.BLUEPRINTS.has(id):
+	if Game.BLUEPRINTS.has(id) and id != "beam":
 		var l := _label(Game.slot_name(id), 16, null)
 		prev = l
 	else:
@@ -3082,7 +3088,7 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 ## Einfache gezeichnete Symbole für die Rohstoffe.
 ## Werkzeuge, Waffen und Bauwerke mit eigenem Modell: gerenderte Bilder der Modelle
 ## (tests/make_icons.tscn rendert sie nach assets/icons).
-const MODEL_ICONS := ["stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
+const MODEL_ICONS := ["beam", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
 	"hut", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
 	"palisade", "well", "storage", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
 	"stone_block", "plank", "stone_brick", "bread", "baked_potato", "food_storage", "ammo_box", "gate", "stone", "iron", "copper_bar", "iron_ore", "copper_ore", "torch", "mushroom", "wood", "silver_ore", "silver_bar", "silver_sword", "silver_arrow", "wand_arcane", "wand_fire", "wand_frost", "altar", "hide", "pitch", "magic_table", "charcoal_kiln", "foundry", "coal", "cobble", "stone_tip", "anvil"]

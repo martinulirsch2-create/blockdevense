@@ -552,6 +552,8 @@ func take_damage(amount: float) -> void:
 		Sfx.play("break", global_position + Vector3.UP * 0.8, 0.0)
 		if id == "spikes":
 			Spikes.shatter(self)
+		else:
+			preload("res://scripts/collapse.gd").crumble(get_parent(), self)
 		if inv != null and not Net.is_client():   # Inhalt fällt heraus und bleibt liegen
 			get_parent().drop_items(global_position + Vector3.UP * 0.6, inv.contents())
 		destroyed.emit(self)
@@ -574,6 +576,8 @@ func _shade() -> void:
 
 
 func get_demolish_refund() -> Dictionary:
+	if id == "beam":
+		return {"beam": maxi(1, get_parent().beam_cost(cells.size()).beam / 2)}
 	var cost: Dictionary = Game.BLUEPRINTS[id].cost
 	var refund := {}
 	for k in cost:

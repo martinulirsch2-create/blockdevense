@@ -1157,6 +1157,13 @@ func net_apply(kind: String, a: Array) -> void:
 			if s and is_instance_valid(s):
 				Sfx.play("demolish", s.global_position, -8.0)
 				remove_structure(s)
+		"fall":   # Host: diese Bauwerke haben keinen Halt mehr
+			for c in a[0]:
+				var s = net_struct(c)
+				if s and is_instance_valid(s):
+					_collapse(s)
+		"nohold":   # Mitspieler hat ohne Halt gebaut: der Host lässt es einstürzen
+			support_lost([a[0] + Vector3i.DOWN])
 		"shp":   # Host: Leben der Bauwerke (0 = zerstört)
 			for e in a[0]:
 				var s = net_struct(e[0])
@@ -1493,6 +1500,8 @@ func save_data() -> Dictionary:
 			continue
 		var e := {"id": s.id, "cell": s.cells[0], "hp": s.hp, "level": s.level, "rp": s.get_meta("rp", 0), "by": s.get_meta("by", "")}
 		e.rot = s.get_meta("axis", 0) + (2 if s.get_meta("axis", 0) >= 2 else 0) + (2 if s.get_meta("inner", 1) < 0 else 0) if s.id == "palisade" else (s.get_meta("diag") if s.has_meta("diag") else posmod(roundi(s.rotation.y / (PI / 2)), 4))
+		if s.has_meta("beam"):
+			e.rot = s.get_meta("beam")
 		if s.inv:
 			e.slots = s.inv.slots.duplicate(true)
 		if s.has_meta("water"):
@@ -3024,7 +3033,7 @@ func route(from: Vector3, to: Vector3) -> Vector3:
 ## Arbeiter planen ihren Weg über ein Raster: Stufen bis 1 Block hinauf (springen),
 ## bis 3 hinab, Mauern nur über Leitern. Bäume, Felsen, Geschütze usw. sind Hindernisse.
 const NAV_BLOCK := -9999
-const WALK_TOP := ["rampart", "stone_wall", "stone_block", "wood_block", "dirt_block"]
+const WALK_TOP := ["rampart", "stone_wall", "stone_block", "wood_block", "dirt_block", "beam"]
 const NAV_PASS := ["gate", "spikes", "torch", "pit_trap", "ladder", "storage", "ammo_box", "pitch_bucket"]
 var nav_cache := {}    # Vector2i -> Standhöhe (oder NAV_BLOCK)
 var nav_obst := {}     # Vector2i -> true (Bäume, Felsen, Leute)
@@ -3093,6 +3102,8 @@ func nav_h(c: Vector2i) -> int:
 				continue
 			if n.id in NAV_PASS:
 				continue
+			if n.id == "beam" and k >= 2:
+				break   # Balkendecke: man geht darunter durch
 			if n.id in WALK_TOP:
 				out = maxi(out, h + k + 1)
 			else:
@@ -3267,6 +3278,8 @@ func _enemy_col(c: Vector2i) -> Array:
 			var n = structures.get(Vector3i(c.x, h + k, c.y))
 			if n == null or not is_instance_valid(n) or n.id in ENEMY_PASS:
 				continue
+			if n.id == "beam" and k >= 2:
+				break   # unter der Balkendecke durch
 			if k == 0 and n.id in WALK_TOP and n.cells.size() == 1:
 				top = h + 1   # einzelner Block: draufsteigen
 				continue
@@ -4053,7 +4066,7 @@ const THIN := ["palisade", "spikes", "path", "fence"]
 
 
 func _pins(s) -> bool:
-	return s != null and is_instance_valid(s) and not (s.id in THIN)
+	return s != null and is_instance_valid(s) and not (s.id in THIN) and s.id != "beam"
 
 
 func _pinned_cell(x: int, z: int, h: int) -> bool:
@@ -4480,6 +4493,8 @@ func _dig_apply(x: int, z: int, new_h: int) -> void:
 	var had_tufts := _remove_grass(Vector2i(x, z))
 	last_dig_grass = had_tufts or not dug.has(Vector2i(x, z))
 	dug[Vector2i(x, z)] = true
+	if player:
+		support_lost([Vector3i(x, new_h, z)])   # Balken, die hier auf dem Boden lagen
 	if soil_img != null:
 		_soil_dug(Vector2i(x, z))
 		soil_tex.update(soil_img)
@@ -10242,6 +10257,8 @@ func upgrade_blocker(s: Node) -> String:
 	for c in s.cells:
 		mine[Vector2i(c.x, c.z)] = true
 	for c in _cells_for(to, cell):
+		if in_safe_zone(c):
+			return head + " – it would reach into the camp."
 		var o = structures.get(c)
 		if o != null and o != s:
 			return head + " – %s is in the way." % Game.BLUEPRINTS[o.id].name.get_slice(" (", 0)
@@ -10746,7 +10763,7 @@ func _add_foundation(s: Node3D, id: String, cell: Vector3i) -> void:
 
 
 # ---------------------------------------------------------------- Leitern
-const CLIMBABLE := ["rampart", "stone_wall", "palisade", "stone_block", "wood_block", "dirt_block", "crossbow_tower", "archer_tower", "gate"]
+const CLIMBABLE := ["rampart", "stone_wall", "palisade", "stone_block", "wood_block", "dirt_block", "crossbow_tower", "archer_tower", "gate", "beam"]
 
 
 ## Leiter an dieser Zelle: Richtung zur Mauer daneben (dir) und Höhe der Mauer (h).
@@ -10898,21 +10915,157 @@ func _bridge_posts(s: Node3D, span: Dictionary) -> void:
 				s.add_child(post)
 
 
-func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
+## Gesperrte Kachel: Schutzzone am Lager oder im Gewölbe (Türen und Gänge bleiben frei).
+func _no_build(c: Vector3i) -> bool:
+	if in_safe_zone(c):
+		return true
+	var dgc := dungeon_cell(c.x, c.z)
+	return not dgc.is_empty() and dgc.t != "wall" and c.y < dgc.d.h
+
+
+## Bauwerke, auf denen man weiterbauen kann und an denen Balken aufliegen.
+const CARRY := ["wood_block", "stone_block", "dirt_block", "stone_wall", "rampart", "palisade", "gate", "beam"]
+
+
+## Liegt unter dieser Zelle Boden oder ein tragendes Bauwerk?
+func carried(c: Vector3i) -> bool:
+	return c.y <= h_at(c.x, c.z) or beam_anchor(c + Vector3i.DOWN)
+
+
+# ---------------------------------------------------------------- Balken
+## Zwei parallele Balken zwischen zwei gleich hohen Auflagern (Block, Mauer, Boden, anderer Balken),
+## in jede Richtung, auch schräg. Sie belegen die Zellen dazwischen; die Oberkante ist bündig mit den
+## Auflagern, darauf stehen Blöcke wie auf einer Mauer.
+const BEAM_MAX := 10   # so viele Felder liegen Anfang und Ende höchstens auseinander
+const BEAM_PER := 3    # ein Balken aus dem Sägewerk reicht für so viele Felder
+
+
+## Kann ein Balken in dieser Zelle aufliegen (gewachsener Boden oder tragendes Bauwerk)?
+func beam_anchor(c: Vector3i) -> bool:
+	if c.y < h_at(c.x, c.z):
+		return true
+	var n = structures.get(c)
+	return n != null and is_instance_valid(n) and n.id in CARRY
+
+
+## Um so viel liegt die Oberkante dieser Zelle über dem Raster (Mauerkrone 0,3 m, auch was darauf steht).
+func top_lift(c: Vector3i) -> float:
+	var n = structures.get(c)
+	if n == null or not is_instance_valid(n):
+		return 0.0
+	if n.id in ["stone_wall", "rampart"]:
+		return WALL_TOP - 2.0 if structures.get(c + Vector3i.UP) != n else 0.0
+	return n.get_meta("lift", 0.0)
+
+
+func beam_cost(fields: int) -> Dictionary:
+	return {"beam": maxi(1, ceili(fields / float(BEAM_PER)))}
+
+
+## Zellen zwischen Anfang und Ende (ohne die beiden selbst).
+func _beam_path(a: Vector3i, b: Vector3i) -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
+	var n := maxi(absi(b.x - a.x), absi(b.z - a.z))
+	for i in range(1, n):
+		out.append(Vector3i(a.x + roundi((b.x - a.x) * i / float(n)), a.y, a.z + roundi((b.z - a.z) * i / float(n))))
+	return out
+
+
+## Balken von a nach b prüfen: {"why": "" oder Grund, "cell": erste freie Zelle, "rot": Lage als Zahl, "n": Felder}.
+## "rot" packt Anfang und Ende (relativ zu cell) und die Mauerkrone zusammen: so laufen Balken über dasselbe
+## Netz-Ereignis und denselben Spielstand wie alle anderen Bauwerke.
+func beam_plan(a: Vector3i, b: Vector3i, player_pos: Vector3) -> Dictionary:
+	var out := {"why": "", "cell": a, "rot": 0, "n": 0}
+	if not beam_anchor(a) or not beam_anchor(b) or a.y != b.y:
+		out.why = "A beam needs a support at the same height on both ends"
+		return out
+	if maxi(absi(b.x - a.x), absi(b.z - a.z)) > BEAM_MAX:
+		out.why = "Too long for a beam (max. %d fields)" % (BEAM_MAX - 1)
+		return out
+	var pc := Vector3i(floori(player_pos.x), floori(player_pos.y + 0.1), floori(player_pos.z))
+	for c in _beam_path(a, b):
+		if beam_anchor(c):
+			continue   # liegt unterwegs auf
+		if structures.has(c) or c == pc or c == pc + Vector3i.UP:
+			out.why = "Something is in the way"
+			return out
+		if _no_build(c):
+			out.why = "You can't build there"
+			return out
+		if c.y == h_at(c.x, c.z) and (farmland.has(Vector2i(c.x, c.z)) or till_marks.has(Vector2i(c.x, c.z))):
+			out.why = "There is a bed in the way"
+			return out
+		if out.n == 0:
+			out.cell = c
+		out.n += 1
+	if out.n == 0:
+		out.why = "Start and end are too close together"
+		return out
+	var f: Vector3i = out.cell
+	out.rot = (a.x - f.x + 16) | (a.z - f.z + 16) << 5 | (b.x - f.x + 16) << 10 | (b.z - f.z + 16) << 15 | (1 << 20 if top_lift(a) > 0.0 else 0)
+	return out
+
+
+## Lage eines Balkens aus Zelle und rot: {"a", "b", "pos" (Mitte der Oberkante), "yaw", "len", "lift"}.
+func beam_info(cell: Vector3i, rot: int) -> Dictionary:
+	var a := cell + Vector3i((rot & 31) - 16, 0, (rot >> 5 & 31) - 16)
+	var b := cell + Vector3i((rot >> 10 & 31) - 16, 0, (rot >> 15 & 31) - 16)
+	var lift := WALL_TOP - 2.0 if rot >> 20 & 1 else 0.0
+	var d := Vector3(b - a)
+	return {"a": a, "b": b, "lift": lift, "pos": (Vector3(a) + Vector3(b)) * 0.5 + Vector3(0.5, 1.0 + lift, 0.5),
+		"yaw": atan2(-d.z, d.x), "len": maxf(1.0, d.length() - 0.3)}
+
+
+## Zwei Balken entlang x, Oberkante auf y = 0, links und rechts etwas vom Rand eingerückt.
+func beam_visual(length: float, yaw := 0.0) -> Node3D:
+	var root := Node3D.new()
+	var off := 0.3 - 0.06 * absf(sin(yaw * 2.0))   # schräg liegen Nachbarreihen enger
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var seg := maxi(1, roundi(length))
+	var g := Color(0.8, 0.72, 0.62)
+	for s in [-1, 1]:
+		var z0: float = s * off - 0.1
+		var z1: float = s * off + 0.1
+		for i in seg:
+			var x0 := length * (i / float(seg) - 0.5)
+			var x1 := length * ((i + 1) / float(seg) - 0.5)
+			var t := -0.012   # knapp unter der Blockkante: flimmert nicht
+			var u := -0.26
+			_quad(st, Vector3(x0, t, z0), Vector3(x1, t, z0), Vector3(x1, t, z1), Vector3(x0, t, z1), Vector3.UP, g, Tex.PLANKS)
+			_quad(st, Vector3(x0, u, z1), Vector3(x1, u, z1), Vector3(x1, u, z0), Vector3(x0, u, z0), Vector3.DOWN, g * 0.6, Tex.PLANKS)
+			_quad(st, Vector3(x0, t, z1), Vector3(x1, t, z1), Vector3(x1, u, z1), Vector3(x0, u, z1), Vector3.BACK, g * 0.9, Tex.PLANKS)
+			_quad(st, Vector3(x1, t, z0), Vector3(x0, t, z0), Vector3(x0, u, z0), Vector3(x1, u, z0), Vector3.FORWARD, g * 0.85, Tex.PLANKS)
+			if i == seg - 1:
+				_quad(st, Vector3(x1, t, z1), Vector3(x1, t, z0), Vector3(x1, u, z0), Vector3(x1, u, z1), Vector3.RIGHT, g * 1.1, Tex.PLANKS)
+			if i == 0:
+				_quad(st, Vector3(x0, t, z0), Vector3(x0, t, z1), Vector3(x0, u, z1), Vector3(x0, u, z0), Vector3.LEFT, g * 1.1, Tex.PLANKS)
+	var mi := MeshInstance3D.new()
+	mi.name = "Beams"
+	mi.mesh = st.commit()
+	mi.material_override = _block_material().duplicate()
+	mi.set_meta("base", Color.WHITE)
+	root.add_child(mi)
+	return root
+
+
+## loose: auch ohne Halt erlauben (der Bau stürzt dann gleich ein, siehe support_lost).
+func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false) -> bool:
 	if id == "bridge":
 		return not bridge_span(cell).is_empty() and not structures.has(cell)
 	if id in PLOTS:   # Lager und Werkstätten: nur auf ihrem festen Platz, nur einmal
 		return cell == plot_cell(id) and not plot_built(id)
-	if in_safe_zone(cell):
-		return false
-	var dgc := dungeon_cell(cell.x, cell.z)
-	if not dgc.is_empty() and dgc.t != "wall" and cell.y < dgc.d.h:
-		return false   # nicht im Gewölbe bauen (Türen und Gänge bleiben frei)
+	if id == "beam":
+		return beam_anchor(cell)   # die ganze Strecke prüft beam_plan
 	var pc := Vector3i(floori(player_pos.x), floori(player_pos.y + 0.1), floori(player_pos.z))
 	var flat := flattens(id)
 	if flat and not footprint_ok(id, cell):
 		return false   # große Gebäude nur auf (fast) ebenem Grund
-	for c in _cells_for(id, cell):
+	for c in _cells_for(id, cell):   # jede Kachel der Grundfläche, nicht nur die unter dem Fadenkreuz
+		if _no_build(c):
+			return false
+		if not loose and not flat and c.y == cell.y and not carried(c):
+			return false   # nichts schwebt: Boden, Mauer, Block oder Balken darunter
 		if structures.has(c) or (c.y < h_at(c.x, c.z) and not (flat and c.y == cell.y)):
 			return false
 		if c == pc or c == pc + Vector3i.UP:
@@ -10925,11 +11078,6 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3) -> bool:
 			return false
 	if id in ["path", "fence"] and cell.y != h_at(cell.x, cell.z):
 		return false   # Weg und Zaun nur direkt auf den Boden
-	if id in ["palisade", "spikes", "torch", "gate", "pit_trap", "storage", "ladder", "ammo_box", "pitch_bucket"]:
-		# braucht festen Boden darunter
-		var below := cell + Vector3i.DOWN
-		if below.y >= h_at(cell.x, cell.z) and not structures.has(below):
-			return false
 	if Vector2(cell.x + 0.5, cell.z + 0.5).length() < 1.2:
 		return false   # nicht ins Lagerfeuer
 	if id == "ladder" and ladder_info(cell).dir == Vector3i.ZERO:
@@ -11304,6 +11452,9 @@ func make_visual(id: String, ghost := false) -> Node3D:
 	var root := Node3D.new()
 	var col: Color = Game.BLUEPRINTS[id].color
 	match id:
+		"beam":
+			root.free()
+			root = beam_visual(1.0 if ghost else 2.2)
 		"path":   # Platzhalter: vier unregelmäßige Pflastersteine, flach im Boden
 			for i in 4:
 				var sx := -0.24 + (i % 2) * 0.48
@@ -11633,13 +11784,18 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			root.add_child(hs)
 			_model_parts(hs, "res://assets/models/hut.glb")
 	if ghost:
-		for c in root.find_children("*", "MeshInstance3D", true, false):
-			var m := StandardMaterial3D.new()
-			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			m.no_depth_test = true
-			c.material_override = m
+		ghost_mats(root)
 	return root
+
+
+## Durchscheinendes Vorschaumaterial für alle Teile (Farbe setzt tint_ghost).
+func ghost_mats(root: Node3D) -> void:
+	for c in root.find_children("*", "MeshInstance3D", true, false):
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.no_depth_test = true
+		c.material_override = m
 
 
 ## Teile eines Modells (GLB) direkt unter root hängen; eigene Materialkopien, damit Schaden sie abdunkeln kann.
@@ -11975,8 +12131,10 @@ func _crossbow_parts(root: Node3D, at: Vector3) -> void:
 	root.get_node("Head").add_child(bolt)
 
 
-func tint_ghost(ghost: Node3D, ok: bool) -> void:
+func tint_ghost(ghost: Node3D, ok: bool, loose := false) -> void:
 	var c := Color(0.3, 1, 0.4, 0.4) if ok else Color(1, 0.25, 0.2, 0.4)
+	if loose:
+		c = Color(1, 0.62, 0.1, 0.45)   # lässt sich setzen, hat aber keinen Halt: stürzt gleich ein
 	for m in ghost.find_children("*", "MeshInstance3D", true, false):
 		if m.name != "DoorArrow":   # Türpfeil bleibt gelb
 			m.material_override.albedo_color = c
@@ -12218,16 +12376,21 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	s.hp = bp.hp * hp_mult
 	s.max_hp = bp.hp * hp_mult
 	s.position = structure_center(id, cell)
-	var under = structures.get(cell + Vector3i.DOWN)
-	if under != null and is_instance_valid(under) and under.id in ["stone_wall", "rampart"]:
-		s.position.y += WALL_TOP - 2.0   # Mauerkrone liegt 0,3 m über dem Raster
+	var beam := beam_info(cell, rot) if id == "beam" else {}
+	var lift: float = beam.lift if id == "beam" else top_lift(cell + Vector3i.DOWN)
+	if lift > 0.0:
+		s.set_meta("lift", lift)   # Mauerkrone liegt 0,3 m über dem Raster, alles darauf auch
+	s.position.y += lift
+	if id == "beam":
+		s.position = beam.pos
+		s.set_meta("beam", rot)
 	if id == "spikes" and cell.y == h_at(cell.x, cell.z):
 		s.position.y = ground_y(cell.x + 0.5, cell.z + 0.5) - 0.05   # auf dem glatten Hang
 	if id in ["path", "fence"]:
 		s.position.y = ground_y(cell.x + 0.5, cell.z + 0.5) - 0.02   # auf dem glatten Hang
 	if id == "path":
 		_remove_grass(Vector2i(cell.x, cell.z))   # kein Gras durchs Pflaster
-	var vis := make_visual(id)
+	var vis := beam_visual(beam.len, beam.yaw) if id == "beam" else make_visual(id)
 	for c in vis.get_children():
 		vis.remove_child(c)
 		s.add_child(c)
@@ -12245,6 +12408,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		"bridge":
 			box.size = Vector3(0.3, 0.3, 0.3)
 			cs.disabled = true   # Kollision kommt vom Modell
+		"beam":
+			box.size = Vector3(beam.len, 0.25, 0.9)   # begehbar
 		"palisade":
 			box.size = Vector3(1, 2, 0.5)
 		"stone_wall":
@@ -12313,7 +12478,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		_:
 			box.size = Vector3.ONE
 	cs.shape = box
-	cs.position.y = box.size.y / 2
+	cs.position.y = box.size.y / 2 if id != "beam" else -0.135
 	s.add_child(cs)
 	if id in RECT:   # Werkstätten: Hitbox genau nach dem Modell statt eines Kastens über die ganze Grundfläche
 		_mesh_hitbox(s, cs)
@@ -12336,6 +12501,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			elif ch is Node3D:
 				ch.position.x *= 1.414
 				ch.scale.x *= 1.414
+	elif id == "beam":
+		s.rotation.y = beam.yaw
 	elif rot >= 0:
 		s.rotation.y = (rot % 2) * PI if id in RECT else rot * PI / 2   # Rechteck: nur 0° oder 180°
 	if id in PLOTS:   # feste Plätze: immer zum Lagerfeuer gedreht
@@ -12474,6 +12641,10 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	if id in PLOTS:
 		plot_markers[id].visible = false
 	s.cells = _cells_for(id, cell)
+	if id == "beam":   # alle freien Zellen der Strecke; cell ist immer die erste
+		for c in _beam_path(beam.a, beam.b):
+			if c != cell and not beam_anchor(c) and not structures.has(c):
+				s.cells.append(c)
 	if id == "ladder":
 		# an die Mauer lehnen und so hoch wie sie machen
 		var li := ladder_info(cell)
@@ -12806,6 +12977,85 @@ func _on_structure_destroyed(s: Node) -> void:
 		_refresh_ramparts(s.cells[0])
 	nav_cache.clear()
 	enemy_nav.clear()
+	support_lost(s.cells)
+
+
+# ---------------------------------------------------------------- Einsturz
+## Was auf einem entfernten Bauwerk stand oder als Balken darauf auflag, stürzt ein, Schicht für Schicht.
+## Nur der Host (oder der Einzelspieler) entscheidet, alle sehen dieselben Bauten fallen. Geprüft wird nur,
+## was am entfernten Teil hing: alte Spielstände mit schwebenden Bauten bleiben stehen.
+const Collapse := preload("res://scripts/collapse.gd")
+const FALL_DELAY := 0.16   # Pause je Schicht; so lange darf ein Ausbau (weg und neu gesetzt) auch dauern
+var _lost: Array[Vector3i] = []
+
+
+## In diesen Zellen trägt nichts mehr: gleich prüfen, was daran hing.
+func support_lost(cells: Array) -> void:
+	if Net.is_client() or not is_inside_tree():
+		return
+	if _lost.is_empty():
+		get_tree().create_timer(FALL_DELAY).timeout.connect(_check_support)
+	_lost.append_array(cells)
+
+
+func _check_support() -> void:
+	var gone := {}
+	for c in _lost:
+		gone[c] = true
+	_lost.clear()
+	var ask := {}
+	for c: Vector3i in gone:
+		for d in [Vector3i.UP] + PAL_DIRS:
+			var n = structures.get(c + d)
+			if n != null and is_instance_valid(n) and (d == Vector3i.UP or n.id == "ladder"):
+				ask[n] = true
+	for n in structures.values():
+		if is_instance_valid(n) and n.has_meta("beam"):
+			var bi := beam_info(n.cells[0], n.get_meta("beam"))
+			if gone.has(bi.a) or gone.has(bi.b):
+				ask[n] = true
+	var fall := ask.keys().filter(func(n): return not n.is_queued_for_deletion() and not _stands(n))
+	if fall.is_empty():
+		return
+	net_send("fall", [fall.map(func(n): return n.cells[0])])
+	for n in fall:
+		var items: Dictionary = n.get_demolish_refund()   # wie beim Abreißen bleibt die Hälfte übrig
+		if n.inv != null:
+			var inside: Dictionary = n.inv.contents()
+			for k in inside:
+				items[k] = int(items.get(k, 0)) + int(inside[k])
+		drop_items(n.global_position + Vector3.UP * 0.4, items)
+		_collapse(n)
+
+
+## Hat dieses Bauwerk noch Halt? Balken brauchen beide Auflager, alles andere mindestens die halbe Grundfläche.
+func _stands(n: Node) -> bool:
+	if n.has_meta("flat") or n.id in PLOTS or n.id == "bridge" or n.cells.is_empty():
+		return true
+	if n.has_meta("beam"):
+		var bi := beam_info(n.cells[0], n.get_meta("beam"))
+		return beam_anchor(bi.a) and beam_anchor(bi.b)
+	if n.id == "ladder" and ladder_info(n.cells[0]).dir == Vector3i.ZERO:
+		return false   # die Mauer, an der sie lehnte, ist weg
+	var low := 1 << 20
+	for c in n.cells:
+		low = mini(low, c.y)
+	var all := 0
+	var held := 0
+	for c in n.cells:
+		if c.y == low:
+			all += 1
+			held += 1 if carried(c) else 0
+	return held > 0 and held * 2 >= all
+
+
+func _collapse(s: Node) -> void:
+	Collapse.crumble(self, s)
+	var q := net_quiet
+	net_quiet = true   # "fall" hat es schon allen gesagt
+	_on_structure_destroyed(s)
+	net_quiet = q
+	s.queue_free()
 
 
 # ---------------------------------------------------------------- Tierzaun
@@ -13080,6 +13330,7 @@ func _make_clouds() -> void:
 	cloud_mat = StandardMaterial3D.new()   # hält nur die Farbe (Tag/Nacht/Wetter), gezeichnet wird mit cloud.gdshader
 	cloud_shader = ShaderMaterial.new()
 	cloud_shader.shader = preload("res://shaders/cloud.gdshader")
+	cloud_shader.render_priority = -5   # vor Sternen/Mond (-8 … -10), aber hinter Namensschildern (Label3D: 0, Umriss -1)
 	cloud_shader.set_shader_parameter("puff", _cloud_puff_tex())
 	var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 	for i in 110:

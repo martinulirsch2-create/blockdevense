@@ -240,6 +240,7 @@ const TOOLS := ["hand_axe", "wood_axe", "wood_pickaxe", "axe", "pickaxe", "bow",
 ## Alle Baupläne. Sichtbar im Baumenü erst, wenn freigeschaltet.
 const BLUEPRINTS := {
 	"wood_block": {"name": "Wooden Block", "cat": "Material", "hidden": true, "cost": {"wood": 4}, "hp": 15.0, "color": Color(0.55, 0.38, 0.2)},
+	"beam": {"name": "Beams", "cat": "Material", "hidden": true, "cost": {"beam": 1}, "hp": 120.0, "color": Color(0.62, 0.45, 0.26)},   # Ware aus dem Sägewerk, in der Hand verlegbar (Kosten: world.beam_cost)
 	"dirt_block": {"name": "Dirt Block", "cat": "Material", "hidden": true, "cost": {"dirt": 4}, "hp": 8.0, "color": Color(0.45, 0.32, 0.2)},
 	"stone_block": {"name": "Stone Block", "cat": "Material", "hidden": true, "cost": {"stone": 4}, "hp": 25.0, "color": Color(0.5, 0.5, 0.52)},
 	"palisade": {"name": "Wooden Palisade", "cat": "Walls & Gates", "cost": {"wood": 8}, "hp": 150.0, "color": Color(0.45, 0.3, 0.15)},

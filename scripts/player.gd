@@ -39,6 +39,7 @@ var ghost: Node3D
 var ghost_id := ""
 var ghost_cell := Vector3i.ZERO
 var ghost_ok := false
+var ghost_loose := false   # Platz frei, aber ohne Halt: lässt sich setzen und stürzt ein
 ## Mauern ziehen: erster Linksklick setzt den Anfang, zweiter baut die ganze Reihe.
 const LINE_IDS := ["stone_wall", "rampart", "palisade"]
 const LINE_MAX := 24
@@ -1088,18 +1089,36 @@ func _place() -> void:
 	if ghost_id in LINE_IDS:
 		_place_line()
 		return
-	if not ghost_ok:
+	if ghost_id == "beam":
+		_place_beam()
+		return
+	if not ghost_ok and not ghost_loose:
 		return
 	var cost: Dictionary = Game.BLUEPRINTS[ghost_id].cost
 	if not Game.has_items(cost):
 		Game.notify("Missing: " + Game.cost_text(cost))
 		return
+	var id := ghost_id   # das Bezahlen kann die Hotbar leeren und damit die Vorschau wegräumen
+	var held := ghost_ok
 	Game.remove_items(cost)
-	world.place_structure(ghost_id, ghost_cell, 0 if ghost_id in world.PLOTS else build_rot)
-	world.build_fx(ghost_id, ghost_cell)
+	world.place_structure(id, ghost_cell, 0 if id in world.PLOTS else build_rot)
+	if not held:   # ohne Halt: bricht gleich zusammen
+		_no_hold(ghost_cell)
+		return
+	world.build_fx(id, ghost_cell)
 	Game.add_stat("built")
 	Game.add_xp("crafting", 1.5)   # Bauen
-	Sfx.play("place", ghost.global_position, -4.0)
+	Sfx.play("place", Vector3(ghost_cell) + Vector3(0.5, 0.5, 0.5), -4.0)
+
+
+## Ohne Halt gebaut: kurz steht es, dann bricht es zusammen (das entscheidet der Host).
+func _no_hold(c: Vector3i) -> void:
+	Game.notify("Nothing holds it up!")
+	Sfx.play("place", Vector3(c), -4.0)
+	if Net.is_client():
+		world.net_send("nohold", [c])
+	else:
+		world.support_lost([c + Vector3i.DOWN])
 
 
 ## Richtung der gezogenen Reihe, auf 8 Richtungen gerastet (gerade oder schräg).
@@ -1133,7 +1152,10 @@ func _line_cells() -> Array:
 	for st in steps.slice(0, LINE_MAX):
 		var x: int = a.x + st.x
 		var z: int = a.z + st.y
-		cells.append(Vector3i(x, int(world.h_at(x, z)) + off, z))
+		var y: int = int(world.h_at(x, z)) + off
+		if off > 0 and world.carried(Vector3i(x, a.y, z)):
+			y = a.y   # auf Balken/Mauern: gleiche Höhe halten, egal wie das Gelände darunter verläuft
+		cells.append(Vector3i(x, y, z))
 	return cells
 
 
@@ -1154,14 +1176,21 @@ func _place_line() -> void:
 		return
 	var cost: Dictionary = Game.BLUEPRINTS[ghost_id].cost
 	var n := 0
-	for c in _line_cells():
+	var line := _line_cells()
+	for c in line:
+		var loose := false
 		if not world.can_place(ghost_id, c, global_position):
-			continue
+			loose = line.size() == 1 and world.can_place(ghost_id, c, global_position, true)
+			if not loose:
+				continue   # in einer Reihe werden Stellen ohne Halt ausgelassen
 		if not Game.has_items(cost):
 			Game.notify("Missing: " + Game.cost_text(cost))
 			break
 		Game.remove_items(cost)
 		world.place_structure(ghost_id, c, _line_rot())
+		if loose:
+			_no_hold(c)
+			break
 		world.build_fx(ghost_id, c)
 		Game.add_stat("built")
 		Game.add_xp("crafting", 0.5)
@@ -1169,6 +1198,113 @@ func _place_line() -> void:
 	if n > 0:
 		Sfx.play("place", ghost.global_position, -4.0)
 	_cancel_line()
+
+
+## Balken verlegen: erster Klick = Auflager am Anfang, zweiter Klick = Auflager am Ende (gleiche Höhe).
+const BEAM_REACH := 14.0   # das Ende darf weiter weg sein als die Bauweite: man steht ja vor der Lücke
+var beam_end := Vector3i.ZERO
+var beam_key := []
+
+
+func _place_beam() -> void:
+	if not line_active:
+		if not ghost.visible:
+			return
+		if not ghost_ok:
+			Game.notify("Beams start on a block, a wall or the ground")
+			return
+		line_active = true
+		line_start = ghost_cell
+		Game.notify("Now click the other end at the same height (right click: cancel)")
+		return
+	var plan: Dictionary = world.beam_plan(line_start, beam_end, global_position)
+	if plan.why != "":
+		Game.notify(plan.why)
+		return
+	var cost: Dictionary = world.beam_cost(plan.n)
+	if not Game.has_items(cost):
+		Game.notify("Missing: " + Game.cost_text(cost))
+		return
+	var at: Vector3 = world.beam_info(plan.cell, plan.rot).pos
+	world.place_structure("beam", plan.cell, plan.rot)
+	world.upgrade_fx(at, 1.0, false)
+	Game.add_stat("built")
+	Game.add_xp("crafting", 1.5)
+	Sfx.play("place", at, -4.0)
+	_cancel_line()
+	Game.remove_items(cost)   # zuletzt: der letzte Balken räumt die Vorschau weg
+
+
+## Zelle, auf die der Blick zeigt (das Bauwerk oder der Boden selbst, nicht die Zelle davor).
+func _beam_aim(reach: float) -> Dictionary:
+	var from := cam.global_position
+	var dir := -cam.global_basis.z
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * reach, 1 | 8)
+	q.exclude = [get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		return {}
+	var p: Vector3 = hit.position
+	var n = hit.collider
+	var c := Vector3i((p - hit.normal * 0.3).floor())
+	if n.is_in_group("structures"):
+		var bd := INF
+		for sc: Vector3i in n.cells:
+			var d := (Vector3(sc) + Vector3(0.5, 0.5, 0.5)).distance_to(p)
+			if d < bd:
+				bd = d
+				c = sc
+	elif hit.normal.y > 0.5:
+		c = Vector3i(floori(p.x), world.h_at(floori(p.x), floori(p.z)) - 1, floori(p.z))
+	return {"cell": c, "dist": from.distance_to(p)}
+
+
+func _update_beam() -> void:
+	var aim := _beam_aim(BEAM_REACH if line_active else BUILD_REACH)
+	if not line_active:
+		ghost.visible = not aim.is_empty()
+		ghost_ok = false
+		if aim.is_empty():
+			return
+		ghost_cell = aim.cell
+		ghost.position = Vector3(ghost_cell) + Vector3(0.5, 1.0 + world.top_lift(ghost_cell), 0.5)
+		ghost.rotation.y = build_rot * PI / 2
+		ghost_ok = world.beam_anchor(ghost_cell)
+		world.tint_ghost(ghost, ghost_ok)
+		return
+	ghost.visible = false
+	var end: Vector3i = aim.cell if not aim.is_empty() else line_start
+	if aim.is_empty() or end.y != line_start.y:
+		# am Ziel vorbei oder auf anderer Höhe: wo der Blick die Höhe des Anfangs schneidet
+		var dir := -cam.global_basis.z
+		var top: float = line_start.y + 1.0 + world.top_lift(line_start)
+		var t := (top - cam.global_position.y) / dir.y if absf(dir.y) > 0.01 else -1.0
+		if t > 0.0 and t < BEAM_REACH and (aim.is_empty() or t < aim.dist):
+			var pp := cam.global_position + dir * t
+			end = Vector3i(floori(pp.x), line_start.y, floori(pp.z))
+		end.y = line_start.y
+	if not world.beam_anchor(end):   # knapp daneben: am Nachbarfeld einrasten
+		for d in world.PAL_DIRS + world.PAL_DIAG:
+			if end + d != line_start and world.beam_anchor(end + d):
+				end += d
+				break
+	beam_end = end
+	var plan: Dictionary = world.beam_plan(line_start, end, global_position)
+	var key := [line_start, end]
+	if line_ghosts.is_empty() or key != beam_key:
+		beam_key = key
+		for g in line_ghosts:
+			g.queue_free()
+		line_ghosts.clear()
+		var d := Vector3(end - line_start)
+		var yaw := atan2(-d.z, d.x)
+		var g: Node3D = world.beam_visual(maxf(1.0, d.length()), yaw)
+		world.ghost_mats(g)
+		world.add_child(g)
+		g.position = (Vector3(line_start) + Vector3(end)) * 0.5 + Vector3(0.5, 1.0 + world.top_lift(line_start), 0.5)
+		g.rotation.y = yaw
+		line_ghosts.append(g)
+	world.tint_ghost(line_ghosts[0], plan.why == "" and Game.has_items(world.beam_cost(plan.n)))
 
 
 func _cancel_line() -> void:
@@ -1195,16 +1331,17 @@ func _update_line_ghosts() -> void:
 		if not g.visible:
 			continue
 		var c: Vector3i = cells[i]
-		g.position = Vector3(c) + Vector3(0.5, 0, 0.5)
+		g.position = Vector3(c) + Vector3(0.5, world.top_lift(c + Vector3i.DOWN), 0.5)
 		var r := _line_rot()
 		g.rotation.y = r * PI / 2 if r < 4 else (-PI / 4 if r % 2 == 0 else PI / 4)
 		g.scale.x = 1.0 if r < 4 else 1.414
 		var ok: bool = world.can_place(ghost_id, c, global_position)
+		var loose: bool = not ok and cells.size() == 1 and world.can_place(ghost_id, c, global_position, true)
 		if ok:
 			for k in cost:
 				left[k] -= cost[k]
 				ok = ok and left[k] >= 0
-		world.tint_ghost(g, ok)
+		world.tint_ghost(g, ok, loose)
 	ghost.visible = false
 
 
@@ -1247,10 +1384,14 @@ func _demolish() -> void:
 func _update_ghost() -> void:
 	if ghost == null:
 		return
+	if ghost_id == "beam":
+		_update_beam()
+		return
 	var hit = ray.get_collider() if ray.is_colliding() else null
 	if hit == null or hit.is_in_group("enemies") or hit.is_in_group("inhabitants"):
 		ghost.visible = false
 		ghost_ok = false
+		ghost_loose = false
 		return
 	var p := ray.get_collision_point() + ray.get_collision_normal() * 0.5
 	ghost_cell = Vector3i(floori(p.x), floori(p.y), floori(p.z))
@@ -1258,7 +1399,7 @@ func _update_ghost() -> void:
 		# glattes Gelände: die Zelle unter dem Trefferpunkt, auf ihrer Rasterhöhe
 		var hp: Vector3 = ray.get_collision_point()
 		ghost_cell = Vector3i(floori(hp.x), world.h_at(floori(hp.x), floori(hp.z)), floori(hp.z))
-	ghost.position = world.structure_center(ghost_id, ghost_cell)
+	ghost.position = world.structure_center(ghost_id, ghost_cell) + Vector3.UP * world.top_lift(ghost_cell + Vector3i.DOWN)
 	ghost.basis = Basis()   # Hangscherung vom letzten Bild entfernen
 	ghost.rotation.y = (build_rot % 2) * PI if ghost_id in world.RECT else build_rot * PI / 2
 	if ghost_id in world.PLOTS:
@@ -1305,9 +1446,10 @@ func _update_ghost() -> void:
 			ghost.scale = Vector3.ONE
 	ghost.visible = true
 	ghost_ok = world.can_place(ghost_id, ghost_cell, global_position)
+	ghost_loose = not ghost_ok and world.can_place(ghost_id, ghost_cell, global_position, true)
 	world.set_build_grid(ghost_id, ghost_cell, ghost_ok)
 	var affordable := Game.has_items(Game.BLUEPRINTS[ghost_id].cost)
-	world.tint_ghost(ghost, ghost_ok and affordable)
+	world.tint_ghost(ghost, ghost_ok and affordable, ghost_loose and affordable)
 	if line_active:
 		_update_line_ghosts()
 
