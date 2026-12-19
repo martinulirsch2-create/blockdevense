@@ -1540,6 +1540,19 @@ func _draw_map_ground() -> void:
 				v.draw_circle(a, wd * 0.5, col)
 
 
+## Pulsierende rote Punkte: hier sind die letzten Wellengegner. rad > 0 (Minimap): außerhalb am Rand festhalten.
+func _draw_wave_left(v: Control, pts: PackedVector2Array, at: Callable, size: float, mid := Vector2.ZERO, rad := 0.0) -> void:
+	var t := fmod(Time.get_ticks_msec() / 1000.0, 1.2) / 1.2
+	for p in pts:
+		var m: Vector2 = at.call(p)
+		if rad > 0.0 and m.distance_to(mid) > rad:
+			m = mid + (m - mid).normalized() * rad
+		v.draw_circle(m, (4.0 + 12.0 * t) * size, Color(1, 0.15, 0.08, 0.45 * (1.0 - t)))
+		v.draw_arc(m, (4.0 + 12.0 * t) * size, 0, TAU, 24, Color(1, 0.3, 0.15, 1.0 - t), 1.5)
+		v.draw_circle(m, 4.0 * size, Color(0.95, 0.1, 0.05))
+		v.draw_arc(m, 4.0 * size, 0, TAU, 12, Color(0.15, 0, 0, 0.9), 1.0)
+
+
 func _draw_map() -> void:
 	var world := get_parent()
 	var v := map_view
@@ -1685,6 +1698,7 @@ func _draw_map() -> void:
 		v.draw_arc(wp, 5.0 if sel else 3.5, 0, TAU, 12, Color.WHITE if sel else Color.BLACK, 1.5)
 		if sel:
 			_map_label(v, wp, Vector2(7, -6), w.worker_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+	_draw_wave_left(v, world.wave_left, _world_to_map, 1.0)
 	# Spieler als Pfeil in Blickrichtung
 	var pl = world.player
 	if pl:
@@ -4293,6 +4307,7 @@ func _draw_minimap() -> void:
 		var cm: Vector2 = to_mini.call(Vector2(car.global_position.x, car.global_position.z))
 		if inside.call(cm):
 			_sym_wagon(v, cm)
+	_draw_wave_left(v, world.wave_left, to_mini, 0.8, c, rad - 6.0)
 	var font := UiStyle.body_font()
 	# Mitspieler: blaue Punkte mit Anfangsbuchstaben; außerhalb am Rand festgehalten
 	for r in Net.remotes.values():
@@ -5213,7 +5228,7 @@ func _process(delta: float) -> void:
 	if map_panel and map_panel.visible:
 		map_tick -= delta
 		if map_tick <= 0:
-			map_tick = 0.25
+			map_tick = 0.25 if get_parent().wave_left.is_empty() else 0.04   # Punkte pulsieren flüssig
 			map_view.queue_redraw()
 			_map_update_info()
 	if store_panel and store_panel.visible:

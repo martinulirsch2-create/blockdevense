@@ -310,7 +310,10 @@ func fire(dir: Vector3) -> bool:
 		var now := Time.get_ticks_msec()
 		if now - ammo_warned > 6000:
 			ammo_warned = now
-			Game.notify("%s: crate empty" % w.name)
+			if operator is CharacterBody3D and operator.is_in_group("workers"):
+				Game.notify_all("%s: crate empty" % w.name)
+			else:
+				Game.notify("%s: crate empty" % w.name)
 		return false
 	var shot := ammo_id()
 	_box().inv.take(shot, 1)

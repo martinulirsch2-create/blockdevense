@@ -401,51 +401,51 @@ var wave_dir := Vector3.INF   # Wachturm: woher die nächste Welle kommt (Kompas
 # Forschung beim Gelehrten: id -> {name, desc, cost (Gegenstände + "gold"), time (s), blueprint (optional)}
 ## Alles Nützliche (Kupfer, Eisen, Brandpfeile ...). Pläne, die man erkämpfen muss (Katapult, Kanone ...), gibt es hier nicht.
 const RESEARCH := {
-	"copper": {"name": "Copper Smithing", "desc": "Blueprints: copper helmet, breastplate, greaves and boots, plus the foundry (ore and coal into bars).", "cost": {"copper_bar": 6, "hide": 4, "wood": 20, "gold": 40}, "time": 60.0,
+	"copper": {"name": "Copper Smithing", "desc": "Copper armor and the foundry.", "cost": {"copper_bar": 6, "hide": 4, "wood": 20, "gold": 40}, "time": 60.0,
 		"blueprint": ["copper_helmet", "copper_armor", "copper_legs", "copper_boots", "foundry"]},
-	"iron_tools": {"name": "Iron Tools", "desc": "Blueprints: iron axe and iron pickaxe (twice as fast).", "cost": {"iron": 10, "wood": 20, "gold": 50}, "time": 60.0,
+	"iron_tools": {"name": "Iron Tools", "desc": "Iron axe and pickaxe.", "cost": {"iron": 10, "wood": 20, "gold": 50}, "time": 60.0,
 		"blueprint": ["iron_axe", "iron_pickaxe"]},
-	"iron_weapons": {"name": "Iron Weapons", "desc": "Blueprint: iron sword.", "cost": {"iron": 15, "wood": 20, "hide": 4, "gold": 80}, "time": 75.0, "blueprint": ["iron_sword"]},
-	"iron_armor": {"name": "Iron Armor", "desc": "Blueprints: iron helmet, breastplate, greaves and boots.", "cost": {"iron": 25, "copper_bar": 5, "gold": 120}, "time": 100.0,
+	"iron_weapons": {"name": "Iron Weapons", "desc": "Iron sword.", "cost": {"iron": 15, "wood": 20, "hide": 4, "gold": 80}, "time": 75.0, "blueprint": ["iron_sword"]},
+	"iron_armor": {"name": "Iron Armor", "desc": "Iron armor.", "cost": {"iron": 25, "copper_bar": 5, "gold": 120}, "time": 100.0,
 		"blueprint": ["armor"]},
-	"fire_arrows": {"name": "Braziers", "desc": "Blueprints: brazier and pitch bucket. Fill the brazier with pitch and hold your drawn bow into the flame to set the arrow on fire.", "cost": {"pitch": 8, "wood": 30, "arrow": 20}, "time": 60.0, "blueprint": ["brazier", "pitch_bucket"]},
-	"scouting": {"name": "Cartography", "desc": "All castles and enemy camps appear on the map.", "cost": {"wood": 20, "hide": 4, "gold": 60}, "time": 45.0},
+	"fire_arrows": {"name": "Braziers", "desc": "Brazier and pitch bucket for fire arrows.", "cost": {"pitch": 8, "wood": 30, "arrow": 20}, "time": 60.0, "blueprint": ["brazier", "pitch_bucket"]},
+	"scouting": {"name": "Cartography", "desc": "Shows castles and camps on the map.", "cost": {"wood": 20, "hide": 4, "gold": 60}, "time": 45.0},
 	"tools": {"name": "Toolcraft", "desc": "Tools last 25 % longer.", "cost": {"wood": 40, "stone": 30, "iron": 8}, "time": 60.0},
-	"farming": {"name": "Farmhouse", "desc": "Blueprint: farmhouse – farmers and hunters need it to work. What you sow also grows 15 % faster.", "cost": {"wood": 30, "seed_wheat": 10, "bread": 5}, "time": 60.0, "blueprint": ["farmhouse"]},
-	"masonry": {"name": "Masonry", "desc": "Your new stone buildings have 20 % more health.", "cost": {"stone": 80, "iron": 10}, "time": 90.0},
-	"medicine": {"name": "Medicine", "desc": "You heal 30 % faster, and so do the camp's workers (counts if anyone on the team has it).", "cost": {"cooked_meat": 10, "bread": 10, "hide": 5}, "time": 90.0},
-	"warcraft": {"name": "Art of War", "desc": "Workers and warriors hit 15 % harder (counts if anyone on the team has it).", "cost": {"iron": 20, "wood": 40, "gold": 150}, "time": 120.0},
+	"farming": {"name": "Farmhouse", "desc": "Farmhouse. Crops grow 15 % faster.", "cost": {"wood": 30, "seed_wheat": 10, "bread": 5}, "time": 60.0, "blueprint": ["farmhouse"]},
+	"masonry": {"name": "Masonry", "desc": "New stone buildings: +20 % health.", "cost": {"stone": 80, "iron": 10}, "time": 90.0},
+	"medicine": {"name": "Medicine", "desc": "Healing 30 % faster.", "cost": {"cooked_meat": 10, "bread": 10, "hide": 5}, "time": 90.0},
+	"warcraft": {"name": "Art of War", "desc": "Workers and warriors: +15 % damage.", "cost": {"iron": 20, "wood": 40, "gold": 150}, "time": 120.0},
 	# Verbesserungen bestehender Bauten und Waffen
-	"hardened_wood": {"name": "Hardened Wood", "desc": "Your wooden buildings (palisades, gates, towers ...) have 15 % more health – including those already standing.", "cost": {"wood": 60, "pitch": 6, "gold": 60}, "time": 75.0},
-	"sharp_bolts": {"name": "Sharper Projectiles", "desc": "Your turrets, towers, catapults and cannons hit 10 % harder.", "cost": {"iron": 12, "wood": 30, "gold": 80}, "time": 90.0},
-	"whetstone": {"name": "Whetstone", "desc": "Your swords, axes and pickaxes hit 10 % harder.", "cost": {"stone": 30, "iron": 6, "gold": 50}, "time": 60.0},
+	"hardened_wood": {"name": "Hardened Wood", "desc": "Wooden buildings: +15 % health.", "cost": {"wood": 60, "pitch": 6, "gold": 60}, "time": 75.0},
+	"sharp_bolts": {"name": "Sharper Projectiles", "desc": "Turrets and siege weapons: +10 % damage.", "cost": {"iron": 12, "wood": 30, "gold": 80}, "time": 90.0},
+	"whetstone": {"name": "Whetstone", "desc": "Swords, axes, pickaxes: +10 % damage.", "cost": {"stone": 30, "iron": 6, "gold": 50}, "time": 60.0},
 	# neue Baupläne
-	"fortification": {"name": "Fortification", "desc": "Blueprints: stone block, stone wall, rampart and ladder.", "cost": {"stone": 60, "wood": 30, "iron": 6, "gold": 80}, "time": 90.0,
+	"fortification": {"name": "Fortification", "desc": "Stone block, stone wall, rampart, ladder.", "cost": {"stone": 60, "wood": 30, "iron": 6, "gold": 80}, "time": 90.0,
 		"blueprint": ["stone_block"]},
 	# Bauen in der Höhe
-	"beams": {"name": "Beam Construction", "desc": "Lay beams from the sawmill between two supports of the same height (2 beams per meter). Wooden platforms on top make them walkable and buildable. The longer the span, the less it carries (load × length² / 8).", "cost": {"wood": 40, "plank": 10, "nail": 10, "gold": 50}, "time": 60.0, "blueprint": ["beam"]},
-	"railings": {"name": "Railings", "desc": "Blueprint: railing – for the edges of walls, beams and stairs, so that nobody falls off.", "cost": {"stick": 20, "nail": 8, "gold": 30}, "time": 45.0, "blueprint": ["railing"]},
-	"stairways": {"name": "Stairs", "desc": "Blueprint: stairs – lean against walls and beam walkways and fit themselves to the height.", "cost": {"plank": 16, "nail": 12, "gold": 50}, "time": 60.0, "blueprint": ["stairs"]},
-	"brackets": {"name": "Triangle Brackets", "desc": "Blueprint: triangle bracket – juts one block out of a wall and carries buildings without touching the ground.", "cost": {"beam": 4, "nail": 16, "iron": 4, "gold": 80}, "time": 75.0, "blueprint": ["bracket"]},
-	"wall_steps": {"name": "Wall Ramps", "desc": "Blueprint: wall ramp – snaps onto a stone wall and rises flush to the higher piece next to it.", "cost": {"stone": 40, "stone_brick": 10, "gold": 60}, "time": 60.0, "blueprint": ["wall_step"]},
-	"hoardings": {"name": "Hoardings", "desc": "Blueprints: hoarding – a roofed timber gallery for walls and beam walkways with an arrow slit and a gap to drop stones.", "cost": {"plank": 20, "beam": 4, "nail": 20, "gold": 90}, "time": 75.0, "blueprint": ["hoarding"]},
-	"stone_piles": {"name": "Throwing Stones", "desc": "Blueprint: pile of throwing stones – take one and throw it down on the attackers.", "cost": {"stone": 40, "wood": 10, "gold": 40}, "time": 45.0, "blueprint": ["stone_pile"]},
-	"rope_bridges": {"name": "Rope Bridges", "desc": "Blueprint: rope bridge – pick a start and an end point up to 30 fields apart, even at different heights.", "cost": {"plank": 20, "hide": 6, "stick": 30, "gold": 80}, "time": 75.0, "blueprint": ["rope_bridge"]},
-	"round_tower": {"name": "Round Stone Tower", "desc": "Blueprint: round stone tower – six fields high, with battlements and room for siege weapons on top.", "cost": {"stone": 120, "stone_brick": 60, "iron": 16, "gold": 350}, "time": 180.0, "blueprint": ["round_tower"]},
+	"beams": {"name": "Beam Construction", "desc": "Beams and platforms between two supports.", "cost": {"wood": 40, "plank": 10, "nail": 10, "gold": 50}, "time": 60.0, "blueprint": ["beam"]},
+	"railings": {"name": "Railings", "desc": "Railings against falling.", "cost": {"stick": 20, "nail": 8, "gold": 30}, "time": 45.0, "blueprint": ["railing"]},
+	"stairways": {"name": "Stairs", "desc": "Stairs for walls and beams.", "cost": {"plank": 16, "nail": 12, "gold": 50}, "time": 60.0, "blueprint": ["stairs"]},
+	"brackets": {"name": "Triangle Brackets", "desc": "Juts out of walls and carries buildings.", "cost": {"beam": 4, "nail": 16, "iron": 4, "gold": 80}, "time": 75.0, "blueprint": ["bracket"]},
+	"wall_steps": {"name": "Wall Ramps", "desc": "Ramp between wall heights.", "cost": {"stone": 40, "stone_brick": 10, "gold": 60}, "time": 60.0, "blueprint": ["wall_step"]},
+	"hoardings": {"name": "Hoardings", "desc": "Roofed gallery for walls.", "cost": {"plank": 20, "beam": 4, "nail": 20, "gold": 90}, "time": 75.0, "blueprint": ["hoarding"]},
+	"stone_piles": {"name": "Throwing Stones", "desc": "Stones to throw down.", "cost": {"stone": 40, "wood": 10, "gold": 40}, "time": 45.0, "blueprint": ["stone_pile"]},
+	"rope_bridges": {"name": "Rope Bridges", "desc": "Rope bridge up to 30 fields.", "cost": {"plank": 20, "hide": 6, "stick": 30, "gold": 80}, "time": 75.0, "blueprint": ["rope_bridge"]},
+	"round_tower": {"name": "Round Stone Tower", "desc": "Tall tower for siege weapons.", "cost": {"stone": 120, "stone_brick": 60, "iron": 16, "gold": 350}, "time": 180.0, "blueprint": ["round_tower"]},
 	# Produktionsgebäude
-	"sawmill": {"name": "Sawmill", "desc": "Blueprints: sawmill (wood into planks and sticks, later beams) and charcoal kiln (wood into coal).", "cost": {"wood": 60, "stone": 20, "iron": 4, "gold": 60}, "time": 75.0, "blueprint": ["sawmill", "charcoal_kiln"]},
-	"arrow_workshop": {"name": "Arrow Workshop", "desc": "Blueprint: arrow workshop – a fletcher makes arrows there for the ammo depot.", "cost": {"wood": 40, "stick": 30, "pebble": 20, "gold": 50}, "time": 60.0, "blueprint": ["arrow_workshop"]},
-	"altar": {"name": "Sacrificial Cult", "desc": "Blueprint: sacrificial altar – sacrifice items there and receive fire, water, air and earth – you pay for research with them.", "cost": {"stone": 40, "bread": 5, "gold": 60}, "time": 60.0, "blueprint": ["altar"]},
-	"stonemason": {"name": "Stonemason", "desc": "Blueprint: stonemason – turns stone into stone blocks.", "cost": {"stone": 60, "wood": 30, "iron": 4, "gold": 80}, "time": 90.0, "blueprint": ["stonemason"]},
+	"sawmill": {"name": "Sawmill", "desc": "Sawmill and charcoal kiln.", "cost": {"wood": 60, "stone": 20, "iron": 4, "gold": 60}, "time": 75.0, "blueprint": ["sawmill", "charcoal_kiln"]},
+	"arrow_workshop": {"name": "Arrow Workshop", "desc": "A fletcher makes arrows.", "cost": {"wood": 40, "stick": 30, "pebble": 20, "gold": 50}, "time": 60.0, "blueprint": ["arrow_workshop"]},
+	"altar": {"name": "Sacrificial Cult", "desc": "Sacrifice items for elements.", "cost": {"stone": 40, "bread": 5, "gold": 60}, "time": 60.0, "blueprint": ["altar"]},
+	"stonemason": {"name": "Stonemason", "desc": "Turns stone into blocks.", "cost": {"stone": 60, "wood": 30, "iron": 4, "gold": 80}, "time": 90.0, "blueprint": ["stonemason"]},
 	# Werkstatt-Verbesserungen (Forschungstisch): schneller arbeiten, zählt, wenn jemand im Team sie hat
-	"saw_fast1": {"name": "Sharp Saw Blades", "desc": "Sawmill and charcoal kiln work 15 % faster.", "cost": {"wood": 40, "iron": 4, "gold": 40}, "time": 0.0},
-	"saw_fast2": {"name": "Water Wheel", "desc": "Sawmill and charcoal kiln work another 15 % faster.", "cost": {"plank": 20, "iron": 8, "gold": 90}, "time": 0.0},
-	"mason_fast1": {"name": "Chisel Set", "desc": "Stonemason works 15 % faster.", "cost": {"stone": 40, "iron": 4, "gold": 40}, "time": 0.0},
-	"mason_fast2": {"name": "Stone Saw", "desc": "Stonemason works another 15 % faster.", "cost": {"stone_brick": 15, "iron": 8, "gold": 90}, "time": 0.0},
-	"fletch_fast1": {"name": "Fletching Jig", "desc": "Arrow workshop works 15 % faster.", "cost": {"stick": 30, "feather": 10, "gold": 40}, "time": 0.0},
-	"fletch_fast2": {"name": "Arrow Press", "desc": "Arrow workshop works another 15 % faster.", "cost": {"plank": 15, "iron": 6, "gold": 90}, "time": 0.0},
-	"smelt_fast1": {"name": "Bellows", "desc": "Foundry works 15 % faster.", "cost": {"hide": 6, "wood": 30, "gold": 50}, "time": 0.0},
-	"smelt_fast2": {"name": "Blast Furnace", "desc": "Foundry works another 15 % faster.", "cost": {"stone_brick": 20, "iron": 10, "gold": 100}, "time": 0.0},
+	"saw_fast1": {"name": "Sharp Saw Blades", "desc": "Sawmill and kiln 15 % faster.", "cost": {"wood": 40, "iron": 4, "gold": 40}, "time": 0.0},
+	"saw_fast2": {"name": "Water Wheel", "desc": "Another 15 % faster.", "cost": {"plank": 20, "iron": 8, "gold": 90}, "time": 0.0},
+	"mason_fast1": {"name": "Chisel Set", "desc": "Stonemason 15 % faster.", "cost": {"stone": 40, "iron": 4, "gold": 40}, "time": 0.0},
+	"mason_fast2": {"name": "Stone Saw", "desc": "Another 15 % faster.", "cost": {"stone_brick": 15, "iron": 8, "gold": 90}, "time": 0.0},
+	"fletch_fast1": {"name": "Fletching Jig", "desc": "Arrow workshop 15 % faster.", "cost": {"stick": 30, "feather": 10, "gold": 40}, "time": 0.0},
+	"fletch_fast2": {"name": "Arrow Press", "desc": "Another 15 % faster.", "cost": {"plank": 15, "iron": 6, "gold": 90}, "time": 0.0},
+	"smelt_fast1": {"name": "Bellows", "desc": "Foundry 15 % faster.", "cost": {"hide": 6, "wood": 30, "gold": 50}, "time": 0.0},
+	"smelt_fast2": {"name": "Blast Furnace", "desc": "Another 15 % faster.", "cost": {"stone_brick": 20, "iron": 10, "gold": 100}, "time": 0.0},
 }
 ## Forschungstisch: Werkstättenbaum. Je Werkstatt erst das Gebäude (Knoten in der Mitte des Asts), dann ihre Verbesserungen.
 ## Kennungen aus RESEARCH; bezahlt wird sofort mit Rohstoffen und Gold.
@@ -2327,7 +2327,18 @@ func alert(text: String) -> void:
 ## Warnung bei allen Spielern (z. B. Bewohner angegriffen: der Angriff läuft nur beim Host).
 func alert_all(text: String) -> void:
 	alert(text)
-	Net.send("alert", [text])
+	Net.world_event("alert", [text])   # nicht über die Welt: auch während ein Befehl des Mitspielers läuft
+
+
+## Randmeldung / große Ansage bei allen Spielern (für alles, was nur der Host rechnet: Arbeiter, Lager ...).
+func notify_all(text: String) -> void:
+	notify(text)
+	Net.world_event("report", [text])
+
+
+func announce_all(text: String) -> void:
+	announce(text)
+	Net.world_event("announce", [text, "", 0.0])
 
 
 # ------------------------------------------------------------ Einstellungen (user://settings.cfg)

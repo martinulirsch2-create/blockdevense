@@ -1411,7 +1411,7 @@ func take_damage(amount: float, trap := false) -> void:
 			get_parent().drop_items(global_position + Vector3.UP * 0.8, get_meta("drops"))
 			for id in get_meta("drops"):
 				if str(id).begins_with("key_"):
-					Game.announce("%s has dropped!" % Game.item_name(id))
+					Game.announce_all("%s has dropped!" % Game.item_name(id))
 		if has_meta("dungeon_boss") and get_parent().has_method("dungeon_boss_down"):
 			get_parent().dungeon_boss_down.call_deferred(get_meta("dungeon_boss"))
 		if has_meta("mine") and get_parent().has_method("mine_guard_down"):
@@ -1426,7 +1426,7 @@ func take_damage(amount: float, trap := false) -> void:
 
 func _drop_ring(id: String) -> void:
 	get_parent().drop_items(global_position + Vector3.UP * 0.8, {id: 1})
-	Game.announce("A %s has dropped!\n%s – pick it up and drag it to a ring slot in the inventory (Tab)" % [Game.item_name(id), Game.RINGS[id].desc])
+	Game.announce_all("A %s has dropped!\n%s – pick it up and drag it to a ring slot in the inventory (Tab)" % [Game.item_name(id), Game.RINGS[id].desc])
 	FxLib.burst(get_parent(), global_position + Vector3.UP * 1.5, Color(1, 0.85, 0.3), 30, 4.0, 0.07)
 
 

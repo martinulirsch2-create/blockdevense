@@ -12,11 +12,11 @@ func _ready() -> void:
 	print("TEST said=", said)
 	print("TEST wave_foes=", get_tree().get_nodes_in_group("wave_foes").size(), " alive=", main.wave_alive)
 	var g0 := Game.money
-	var n: int = main.clear_wave_foes()
+	var n: int = main.wave_dawn()
 	await get_tree().process_frame
 	print("TEST cleared=", n, " alive=", main.wave_alive, " left=", get_tree().get_nodes_in_group("wave_foes").size(), " said_last=", said[-1], " gold+=", Game.money - g0, " paid=", main.wave_paid)
 	var g1 := Game.money
-	main.clear_wave_foes()
+	main.wave_dawn()
 	print("TEST second_clear gold+=", Game.money - g1)
 	Sfx.play("headshot", null, 0.0)
 	print("TEST headshot ok")

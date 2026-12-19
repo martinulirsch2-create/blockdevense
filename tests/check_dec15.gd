@@ -63,14 +63,5 @@ func _ready() -> void:
 	w.set_area({"gun": [g2.x, g2.y, g2.z]})
 	await get_tree().create_timer(14.0).timeout
 	print("TEST shooter manning=", w.manning.cells[0] if w.manning else "none", " want=", g2, " act='", w.activity(), "'")
-	# Uhr hält
-	main.wave_alive = 10
-	main.wave_peak = 10
-	main.hour = 5.97
-	await get_tree().create_timer(3.0).timeout
-	print("TEST hold hour=", main.hour)
-	main.wave_alive = 1
-	await get_tree().create_timer(3.0).timeout
-	print("TEST release hour=", main.hour)
 	print("TEST DONE")
 	get_tree().quit()

@@ -66,7 +66,13 @@ const GROUPS := {"wood": "harvest_wood", "stone": "harvest_stone", "farm": "crop
 const CARRY_MAX := 20    # so viel trägt ein Arbeiter, dann geht er zum Lager (vorher 6)
 const SEEDS := ["seed_wheat", "seed_potato", "seed_carrot"]
 const FARM_JOBS := ["farm", "hunt"]   # brauchen einen Bauernhof
-var tool_wear := 0   # Einsätze des angelegten Werkzeugs; bei Game.DURABILITY zerbricht es
+var tool_wear := 0   # Einsätze des angelegten Werkzeugs; bei Game.DURABILITY * TOOL_LIFE zerbricht es
+const TOOL_LIFE := 4   # bei Arbeitern halten Werkzeuge so viel länger als beim Spieler
+# Mitspieler: Tätigkeit und Antwort auf "warum arbeitest du nicht" kommen vom Host ("wsay")
+var r_act := ""
+var r_idle := ""
+var _say_sent := ""
+var _say_n := 0
 const SEED_KEEP := 4   # so viele Samen je Sorte behält der Bauer, mehr bringt er ins Lager
 var _resow := ""   # gerade geerntete Sorte: gleich wieder auf denselben Acker
 const WorkPose := preload("res://scripts/work_pose.gd")
@@ -392,7 +398,7 @@ func _defend(delta: float) -> bool:
 		fleeing = true
 		if clock - _flee_msg_at > FLEE_MSG_CD:   # nicht bei jedem kurzen Weglaufen melden
 			_flee_msg_at = clock
-			Game.notify("%s is under attack and flees!" % worker_name)
+			Game.notify_all("%s is under attack and flees!" % worker_name)
 	var world := get_parent()
 	var camp := Vector3(0, world.CAMP_H, 0)
 	var away: Vector3 = global_position - foe.global_position
@@ -458,7 +464,9 @@ func get_prompt() -> String:
 
 ## Steht er mit Beruf untätig am Lagerfeuer? Dann seine Antwort, warum – sonst "".
 func idle_reason() -> String:
-	if puppet or job in ["", "warrior", "ballista", "craft"] or sleeping != 0 or _sleep_time() or delivering or fighting or fleeing:
+	if puppet:
+		return r_idle
+	if job in ["", "warrior", "ballista", "craft"] or sleeping != 0 or _sleep_time() or delivering or fighting or fleeing:
 		return ""
 	if not errand.is_empty() or target != null or manning != null:
 		return ""
@@ -498,11 +506,13 @@ func interact(p: Node) -> void:
 func activity() -> String:
 	if hp <= 0:
 		return "fallen"
+	if puppet and r_act != "":
+		return r_act
 	if sleeping == 1:
 		return "sleeps in the hut"
 	if sleeping == 2:
 		return "sleeps outside by the fire (no hut)"
-	if _sleep_time():
+	if _sleep_time() and not delivering:
 		return "goes to sleep"
 	if fleeing:
 		return "flees from enemies!"
@@ -746,6 +756,7 @@ func _physics_process(delta: float) -> void:
 		mood = move_toward(mood, mood_target(), 1.5)   # ändert sich langsam
 		_find_home()
 		_check_leave()
+		_share_state()
 	if _sleep(delta):
 		return
 	if sleeping == 0:
@@ -1046,7 +1057,7 @@ func _deliver() -> void:
 		var now := Time.get_ticks_msec()
 		if now - last_alert > 15000:
 			last_alert = now
-			Game.alert("%s full! %s is waiting – empty the storage or upgrade it (E at the storage)." % [Game.BLUEPRINTS[store.id].name.get_slice(" (", 0) if store else "Storage", worker_name])
+			Game.alert_all("%s full! %s is waiting – empty the storage or upgrade it (E at the storage)." % [Game.BLUEPRINTS[store.id].name.get_slice(" (", 0) if store else "Storage", worker_name])
 		return
 	delivering = false
 	_refresh_bundle()
@@ -1078,6 +1089,11 @@ func _restock() -> void:
 	if clock < restock_t:
 		return
 	restock_t = clock + 3.0
+	if not _has_tool():   # Werkzeug zerbrochen: Ersatz aus dem Werkstofflager holen
+		var sp := _spare_tool()
+		if not sp.is_empty():
+			errand = {"kind": "tool", "from": sp[0], "to": null, "id": sp[1], "n": 1, "stage": 0}
+		return
 	var want := []
 	if job == "farm" and not _can_sow():
 		want = SEEDS
@@ -1151,6 +1167,13 @@ func _do_errand(delta: float) -> void:
 			errand = {}
 			return
 		if _go(from.global_position, 1.7, delta):
+			if e.get("kind") == "tool":   # gleich anlegen (ist es inzwischen weg, sucht er beim nächsten Mal neu)
+				if gear.tool == "" and e.id in JOB_TOOLS.get(job, []) and from.inv.take(e.id, 1) > 0:
+					gear.tool = e.id
+					tool_wear = 0
+					_refresh_gear()
+				errand = {}
+				return
 			var got: int = from.inv.take(e.id, mini(e.n, bag.room(e.id)))
 			bag.add(e.id, got)
 			_errand_next()
@@ -1385,6 +1408,30 @@ func _refresh_bundle() -> void:
 
 
 ## Hat er das Werkzeug, das sein Beruf braucht? (Berufe ohne Werkzeug: immer ja)
+func _share_state() -> void:
+	if not Net.hosting or net_id == 0:
+		return
+	var a := activity()
+	var r := idle_reason()
+	_say_n += 1
+	if a + r == _say_sent and _say_n < 10:   # ab und zu wiederholen: für später Beigetretene
+		return
+	_say_n = 0
+	_say_sent = a + r
+	Net.world_event("wsay", [net_id, a, r])
+
+
+## Bestes passendes Werkzeug im Werkstofflager: [Lager, Gegenstand] oder [].
+func _spare_tool() -> Array:
+	var list: Array = JOB_TOOLS.get(job, []).duplicate()
+	list.reverse()   # das beste zuerst
+	for id in list:
+		for st in get_tree().get_nodes_in_group("storages"):
+			if st.inv.count(id) > 0:
+				return [st, id]
+	return []
+
+
 func _has_tool() -> bool:
 	return not JOB_TOOLS.has(job) or gear.tool in JOB_TOOLS[job]
 
@@ -1394,14 +1441,14 @@ func _wear_tool() -> void:
 	if gear.tool == "" or not Game.DURABILITY.has(gear.tool):
 		return
 	tool_wear += 1
-	if tool_wear < Game.max_wear(gear.tool):
+	if tool_wear < Game.max_wear(gear.tool) * TOOL_LIFE:
 		return
 	var broken: String = gear.tool
 	tool_wear = 0
 	gear.tool = ""
 	_refresh_gear()
 	_drop_target.call_deferred()   # erst nach diesem Arbeitsschritt: der Aufrufer benutzt target noch (sonst Absturz "chop in base Nil")
-	Game.alert("%s: %s broke – I'll wait at the campfire for a new tool." % [worker_name, Game.item_name(broken)])
+	Game.alert_all("%s: %s broke – %s" % [worker_name, Game.item_name(broken), "I'll wait at the campfire for a new tool." if _spare_tool().is_empty() else "I'll get a new one from the storage."])
 
 
 ## Passendes Werkzeug aus der Ausrüstung (Axt fürs Holz, Spitzhacke für Stein), sonst "".
@@ -1446,7 +1493,7 @@ func equip(id: String) -> bool:
 		_return_tool(slot)
 		Game.add_item(gear[slot], 1)
 	if slot == "tool":   # er nimmt das angebrauchte Stück aus dem Vorrat, der Rest des Stapels ist neu
-		tool_wear = int(Game.wear.get(id, 0))
+		tool_wear = int(Game.wear.get(id, 0)) * TOOL_LIFE
 		Game.wear[id] = 0
 	gear[slot] = id
 	_refresh_gear()
@@ -1475,7 +1522,7 @@ func unequip(slot: String) -> void:
 func _return_tool(slot: String) -> void:
 	if slot != "tool" or tool_wear <= 0:
 		return
-	Game.wear[gear.tool] = maxi(int(Game.wear.get(gear.tool, 0)), tool_wear)
+	Game.wear[gear.tool] = maxi(int(Game.wear.get(gear.tool, 0)), tool_wear / TOOL_LIFE)
 	tool_wear = 0
 
 
@@ -1893,7 +1940,7 @@ func _check_leave() -> void:
 	else:
 		unhappy_t = maxf(0.0, unhappy_t - 3.0)
 	if unhappy_t >= LEAVE_AFTER * 0.5 and unhappy_t < LEAVE_AFTER * 0.5 + 1.0:
-		Game.alert("⚠ %s is very unhappy and wants to leave the camp!" % worker_name)
+		Game.alert_all("⚠ %s is very unhappy and wants to leave the camp!" % worker_name)
 	if unhappy_t >= LEAVE_AFTER:
 		leave_camp()
 
@@ -1920,7 +1967,7 @@ func leave_camp(why := "") -> void:
 	collision_layer = 0
 	leaving = 25.0
 	home = null
-	Game.announce(why if why != "" else "%s is unhappy and leaves the camp!\nTheir belongings lie at the campfire." % worker_name)
+	Game.announce_all(why if why != "" else "%s is unhappy and leaves the camp!\nTheir belongings lie at the campfire." % worker_name)
 
 
 func _walk_away(delta: float) -> void:
@@ -1979,7 +2026,7 @@ func _sleep_time(ignore_threat := false) -> bool:
 		return false
 	var h: float = w.hour
 	if job in DEFENDER_JOBS:
-		return h >= 9.5 and h < 16.5 and w.wave_alive <= 0   # 30 min Puffer: vor Einbruch der Nacht schon wach, morgens noch eine halbe Stunde länger
+		return h >= 9.5 and h < 16.5 and not w.wave_near   # 30 min Puffer: vor Einbruch der Nacht schon wach, morgens noch eine halbe Stunde länger
 	return h >= 19.5 or h < 7.0   # 30 min vor der Nacht (20 Uhr) ins Bett, erst 30 min nach Tagesanbruch auf (vorher 20 / 6:30)
 
 
@@ -1991,7 +2038,12 @@ func _bed_spot() -> Vector3:
 
 ## Schlafen gehen / schlafen / aufwachen. true = mehr ist gerade nicht zu tun.
 func _sleep(delta: float) -> bool:
-	var want := _sleep_time() and errand.is_empty() and not fighting and not fleeing and not delivering
+	var want := _sleep_time() and errand.is_empty() and not fighting and not fleeing and (not delivering or store_full)
+	if want and sleeping == 0 and not carry.is_empty() and not store_full:   # erst die letzte Lieferung ablegen, dann ins Bett
+		_drop_target()
+		target = null
+		delivering = true
+		return false
 	if sleeping > 0:
 		# Wer schläft, bleibt liegen, auch wenn Gegner kommen (nur ein Treffer weckt ihn)
 		if not (_sleep_time(true) and errand.is_empty()) or (sleeping == 1 and not _has_home()):
@@ -2155,6 +2207,8 @@ func bag_take(id: String, n: int) -> void:
 func net_gear(slot: String, id: String, peer: int) -> void:
 	var old: String = gear.get(slot, "")
 	gear[slot] = id
+	if slot == "tool":
+		tool_wear = 0
 	_refresh_gear()
 	_drop_target()
 	Net.give_to(peer, old, 1)

@@ -121,7 +121,7 @@ func _check_camp_level(delta: float) -> void:
 	set_camp_level(camp_level + 1)
 	var gold: int = CAMP_LEVELS[camp_level - 1].get("gold", 0)
 	Game.add_money(gold)
-	Game.announce("Your camp is now a %s! +%d gold
+	Game.announce_all("Your camp is now a %s! +%d gold
 The trader brings more and better workers.%s" % [CAMP_LEVELS[camp_level - 1].name, gold,
 		{2: "
 New: house – huts can be upgraded (E at the hut).", 3: "
@@ -351,27 +351,27 @@ var wave_alive := 0
 var _wave_on_remote := false   # Mitspieler: läuft beim Host gerade eine Welle (für die Kampfmusik)
 var _wave_on_sent := false
 var _wtext_sent := ""
-var wave_peak := 0             # meiste Wellengegner dieser Nacht (für die 10-%-Regel)
-var _wave_hold_t := 0.0        # so lange (s) hält die Welle schon die Uhr auf 5:59
-var _wave_hold_said := false
-var _wave_hold_sent := false
-var _wave_hold_remote := false  # Mitspieler: Host hält die Uhr an
-const WAVE_HOLD_MAX := 600.0   # shortcut: Sicherheitsgrenze (10 min), falls ein Gegner unerreichbar feststeckt
+## Letzte Wellengegner (Weltpunkte x/z) für die pulsierenden Punkte auf der Karte; Mitspieler bekommen sie vom Host ("wleft").
+var wave_left := PackedVector2Array()
+var wave_near := false   # Wellengegner nah am Lager: Schützen bleiben auch tagsüber wach
+const WAVE_FEW := 5      # nachts erscheinen die Punkte erst, wenn nur noch so wenige übrig sind
 
 
-## Um 6 Uhr: Morgen erst, wenn höchstens 10 % der Welle übrig sind und kein Boss mehr lebt.
-func _wave_holds(delta: float) -> bool:
-	var boss := false
+## Host: Punkte der übrigen Wellengegner sammeln (alle bei Tag, nachts nur die letzten).
+func _update_wave_left() -> void:
+	var pts := PackedVector2Array()
+	wave_near = false
 	for e in get_tree().get_nodes_in_group("wave_foes"):
-		if is_instance_valid(e) and e.hp > 0 and e.is_in_group("bosses"):
-			boss = true
-	var hold := wave_alive > 0 and (boss or wave_alive > wave_peak * 0.1) and _wave_hold_t < WAVE_HOLD_MAX
-	if hold:
-		_wave_hold_t += delta
-		if not _wave_hold_said:
-			_wave_hold_said = true
-			announce_all("Morning only comes once the wave is beaten back!" + ("\nThe leader is still alive." if boss else "\n%d enemies left." % wave_alive), "horn", -6.0)
-	return hold
+		if e.hp <= 0 or e.is_queued_for_deletion():
+			continue
+		var p := Vector2(e.global_position.x, e.global_position.z)
+		wave_near = wave_near or p.length() < 70.0
+		pts.append(p)
+	if is_night and wave_alive > WAVE_FEW:
+		pts.clear()
+	if not (pts.is_empty() and wave_left.is_empty()):
+		net_send("wleft", [pts])
+	wave_left = pts
 var trickle_timer := 90.0
 var trickle_alive := 0
 var trickle_foes: Array = []   # nachts gekommene Streuner: verschwinden bei Tag, wenn kein Spieler nah ist
@@ -1254,10 +1254,13 @@ func net_apply(kind: String, a: Array) -> void:
 				Game.add_group_xp(a[1])
 		"wavemus":   # Host: Welle läuft / ist vorbei (Kampfmusik beim Mitspieler)
 			_wave_on_remote = a[0]
-		"whold":   # Host hält die Uhr auf 5:59 (Welle noch nicht geschlagen)
-			_wave_hold_remote = a[0]
-			if a[0] and hour < 5.98:
-				hour = 5.0 + 59.0 / 60.0
+		"wleft":   # Host: wo die letzten Wellengegner sind (Punkte auf der Karte)
+			wave_left = a[0]
+		"wsay":   # Host: was ein Arbeiter tut und warum er nicht arbeitet [id, Tätigkeit, Grund]
+			var ww = net_nodes.get(a[0])
+			if ww and is_instance_valid(ww) and ww.puppet:
+				ww.r_act = a[1]
+				ww.r_idle = a[2]
 		"yday":   # Host: Tagesbilanz der Arbeiter (Produktionsübersicht)
 			yield_days.append([a[0], a[1]])
 		"wtext":   # Host: Wellen-Ansage oben
@@ -1484,6 +1487,7 @@ func save_data() -> Dictionary:
 	d.pitch_found = pitch_spots.map(func(ps): return ps.found)
 	d.scholar = has_node("Camp/Scholar")
 	d.yield_days = yield_days
+	d.wave_foes = get_tree().get_nodes_in_group("wave_foes").filter(func(e): return e.hp > 0 and not e.is_queued_for_deletion()).map(func(e): return [e.kind, e.global_position, e.hp, e.level])
 	d.day_yield = day_yield
 	var gd := []
 	for i in castle_guns.size():
@@ -1758,6 +1762,11 @@ func _load_rest_inner(d: Dictionary) -> void:
 		player.rotation.y = p.rot
 		player.hp = p.hp
 		Game.player_hp = p.hp
+	if not Net.is_client():   # übrige Wellengegner wieder hinstellen (Mitspieler bekommen Abbilder)
+		for wf in d.get("wave_foes", []):
+			var foe := _wave_spawn(wf[0], wf[1] + Vector3.UP * 0.3)
+			foe.set_level(wf[3])
+			foe.hp = wf[2]
 	_update_daylight()
 	if Net.is_client():
 		Game.announce("Playing with %s – day %d" % [Net.last_ip, day_count])
@@ -1769,8 +1778,6 @@ func _advance_time(delta: float) -> void:
 	var before := hour
 	var night_fast := 2.0 if (hour >= 20.0 or hour < 6.0) else 1.0   # Nacht vergeht doppelt so schnell
 	hour += delta * Game.rule("tempo") * night_fast * ((24.0 - 8.0) / FIRST_DAY if day_count == 1 else 24.0 / DAY_LENGTH)
-	if before < 6.0 and hour >= 6.0 and (_wave_hold_remote if Net.is_client() else _wave_holds(delta)):
-		hour = before   # Welle noch nicht zurückgeschlagen: die Nacht endet erst danach (5:59). Nicht auf 5:59:00 zurück, sonst zählt _wave_hold_t nur einmal je Spielminute
 	if hour >= 24.0:
 		hour -= 24.0
 		_circle_midnight()   # Steinkreise: Blitz, neue Wächter
@@ -1782,7 +1789,7 @@ func _advance_time(delta: float) -> void:
 		_ring_bell()
 	if before < 6.0 and hour >= 6.0:
 		if not Net.is_client():
-			clear_wave_foes()   # hängengebliebene Wellengegner verschwinden bei Tagesanbruch
+			wave_dawn()
 		day_count += 1
 		Game.announce("Day %d dawns" % day_count)
 		if not Net.is_client():
@@ -8504,7 +8511,7 @@ func chest_ambush(at: Vector3, fw: Vector3, chest_pos: Vector3, mine: bool) -> v
 		if mine:
 			e.alerted = true
 			e.provoked = 30.0
-	Game.announce("Skeletons and spiders are coming from outside!")
+	Game.announce_all("Skeletons and spiders are coming from outside!")
 
 
 ## Truhen und Wächter der Wüstenbauten (nach dem Spieler: Wächter brauchen ihn als Ziel).
@@ -10378,7 +10385,7 @@ func spawn_worker(wname: String, wstats: Dictionary, quiet := false) -> Node:
 	if not _puppet_spawn:   # Abbilder bekommen die Nummer vom Host
 		net_register(w)
 	if not quiet:
-		Game.announce("%s now waits at the campfire for work (G)" % wname)
+		Game.announce_all("%s now waits at the campfire for work (G)" % wname)
 	return w
 
 
@@ -14150,19 +14157,12 @@ func _process(delta: float) -> void:
 	_advance_time(delta)
 	_update_weather(delta)
 	if int(t * 2.0) != int((t - delta) * 2.0):   # Musik passend zur Lage (halbe Sekunde reicht)
-		var fighting := wave_alive > 0 or (Net.is_client() and _wave_on_remote)   # Mitspieler: Welle zählt nur der Host
+		if not Net.is_client():
+			_update_wave_left()
+		var fighting := (wave_alive > 0 and (is_night or wave_near)) or (Net.is_client() and _wave_on_remote)   # Mitspieler: Welle zählt nur der Host
 		if Net.hosting and fighting != _wave_on_sent:
 			_wave_on_sent = fighting
 			net_send("wavemus", [fighting])
-		wave_peak = maxi(wave_peak, wave_alive)
-		if wave_alive <= 0:
-			wave_peak = 0
-			_wave_hold_t = 0.0
-			_wave_hold_said = false
-		var holding := wave_alive > 0 and hour > 5.98 and hour < 6.0
-		if Net.hosting and holding != _wave_hold_sent:   # Mitspieler: Uhr ebenfalls anhalten
-			_wave_hold_sent = holding
-			net_send("whold", [holding])
 		if Net.hosting and Game.wave_text != _wtext_sent:   # Wellen-Ansage ("Heute Nacht: ...") auch beim Mitspieler
 			_wtext_sent = Game.wave_text
 			net_send("wtext", [Game.wave_text])
@@ -14640,7 +14640,7 @@ func _boss_fight() -> bool:
 func _wave_spawn(kind: String, pos: Vector3) -> Node:
 	var e = _spawn_enemy(kind, pos)
 	e.set_level(wave_level(wave))
-	e.add_to_group("wave_foes")   # um 6 Uhr wird übrig Gebliebenes weggeräumt (clear_wave_foes)
+	e.add_to_group("wave_foes")   # bleibt auch nach 6 Uhr am Leben (wave_dawn)
 	e.killed.connect(_on_wave_enemy_killed)
 	wave_alive += 1
 	return e
@@ -14689,17 +14689,15 @@ func announce_all(text: String, snd := "", vol := 0.0) -> void:
 	net_send("announce", [text, snd, vol])
 
 
-## Um 6 Uhr: alle noch lebenden Wellengegner entfernen (bleiben sonst oft irgendwo hängen).
-## Sie zählen als abgewehrt, damit die Welle abgeschlossen wird.
-func clear_wave_foes() -> int:
+## Um 6 Uhr: die Nacht ist überstanden, es gibt den Wellenlohn. Übrige Gegner leben weiter (Punkte auf der Karte).
+func wave_dawn() -> int:
 	var n := 0
 	for e in get_tree().get_nodes_in_group("wave_foes"):
-		if is_instance_valid(e) and not e.is_queued_for_deletion() and e.hp > 0:
-			e.remove_from_group("wave_foes")
-			e.queue_free()
+		if e.hp > 0 and not e.is_queued_for_deletion():
 			n += 1
-	wave_alive = 0
-	_pay_wave()   # wer die Nacht übersteht, bekommt die Belohnung – falls noch nicht ausgezahlt
+	_pay_wave()
+	if n > 0:
+		Game.notify_all("%d enemies are still alive – see the pulsing dots on the map (M)" % n)
 	return n
 
 
