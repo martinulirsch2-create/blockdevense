@@ -1185,6 +1185,8 @@ func net_apply(kind: String, a: Array) -> void:
 					s.set_barrel(a[2])
 				else:
 					s.set_meta(a[1], a[2])
+					if a[1] == "stones":
+						high.show_stones(s)
 		"store":
 			var s = net_struct(a[0])
 			if s and is_instance_valid(s) and s.inv:
@@ -1504,6 +1506,10 @@ func save_data() -> Dictionary:
 			e.rot = s.get_meta("beam")
 		elif s.has_meta("step") or s.has_meta("bracket"):
 			e.rot = s.get_meta("step", s.get_meta("bracket", 0))
+		if s.has_meta("hb"):
+			e.rot = s.get_meta("hb")
+		if s.has_meta("stones"):
+			e.stones = s.get_meta("stones")
 		if s.inv:
 			e.slots = s.inv.slots.duplicate(true)
 		if s.has_meta("water"):
@@ -1692,6 +1698,9 @@ func _load_rest_inner(d: Dictionary) -> void:
 			s.inv.changed.emit()
 		if e.has("water"):
 			s.set_barrel(e.water)
+		if e.has("stones"):
+			s.set_meta("stones", int(e.stones))
+			high.show_stones(s)
 		if e.has("pitch"):
 			s.set_meta("pitch", e.pitch)
 		if e.get("grass", false):
@@ -3036,7 +3045,7 @@ func route(from: Vector3, to: Vector3) -> Vector3:
 ## bis 3 hinab, Mauern nur über Leitern. Bäume, Felsen, Geschütze usw. sind Hindernisse.
 const NAV_BLOCK := -9999
 const WALK_TOP := ["rampart", "stone_wall", "stone_block", "wood_block", "dirt_block", "beam", "bracket"]
-const NAV_PASS := ["wall_step", "gate", "spikes", "torch", "pit_trap", "ladder", "storage", "ammo_box", "pitch_bucket"]
+const NAV_PASS := ["wall_step", "railing", "hoarding", "gate", "spikes", "torch", "pit_trap", "ladder", "storage", "ammo_box", "pitch_bucket"]
 var nav_cache := {}    # Vector2i -> Standhöhe (oder NAV_BLOCK)
 var nav_obst := {}     # Vector2i -> true (Bäume, Felsen, Leute)
 var nav_pitch := {}    # Vector2i -> true: Pech (Gegner laufen lieber außen herum)
@@ -3257,7 +3266,7 @@ func _nav_clear(a: Vector2, b: Vector2, h: int, enemy: bool, half_w := 0.3) -> b
 # ---------------------------------------------------------------- Wegfindung der Gegner
 ## Gegner wägen ab: um eine Mauer herumlaufen oder sie zerschlagen. Ein Bauwerk im Weg kostet
 ## so viele Felder, wie der Gegner in der Zeit laufen könnte, die er zum Zerschlagen braucht.
-const ENEMY_PASS := ["spikes", "torch", "pit_trap", "ladder"]
+const ENEMY_PASS := ["railing", "hoarding", "spikes", "torch", "pit_trap", "ladder"]
 var enemy_nav := {}   # Vector2i -> [Standhöhe oder NAV_BLOCK, Bauwerk im Weg oder null]
 var path_frame := -1  # pro Physik-Bild rechnet nur ein Gegner einen Weg
 var path_next_ms := 0  # Zeitbudget: nach einer teuren Wegsuche wartet der nächste Gegner kurz
@@ -4070,7 +4079,7 @@ const THIN := ["palisade", "spikes", "path", "fence"]
 ## Steinmauern stehen wie die Palisaden auf dem glatten Hang (kleine Höhensprünge statt 1-m-Stufen).
 const FOLLOW := ["stone_wall", "rampart"]
 ## Tragwerke ohne Boden darunter
-const SPAN := ["beam", "bracket"]
+const SPAN := ["beam", "bracket", "rope_bridge"]
 
 
 func _pins(s) -> bool:
@@ -10620,6 +10629,14 @@ func _cells_for(id: String, cell: Vector3i) -> Array[Vector3i]:
 		cells.append(cell + Vector3i.UP * 2)
 	elif id == "rampart":
 		cells.append(cell + Vector3i.UP)
+	elif id == "hoarding":
+		cells.append(cell + Vector3i.UP)
+	elif id == "round_tower":   # 3x3; oben zählen die Ecken nicht mehr zur runden Plattform
+		for y in high.TOWER_H:
+			for dx in 3:
+				for dz in 3:
+					if (dx or y or dz) and (y < high.TOWER_H - 1 or dx == 1 or dz == 1):
+						cells.append(cell + Vector3i(dx, y, dz))
 	elif id in Game.HOUSE_BEDS:   # Hütte/Wohnhaus 2x2, Langhaus 3x3 Felder, 3 hoch
 		cells.clear()
 		var n: int = BIG[id]
@@ -10811,6 +10828,8 @@ func ladder_at(p: Vector3) -> Node:
 			var t = structures.get(c - d + Vector3i.DOWN * k)
 			if t == null or not is_instance_valid(t):
 				continue
+			if t.id == "round_tower" and Vector3(d).dot(t.global_basis.z) > 0.7 and absf((p - t.global_position).dot(t.global_basis.x)) < 0.55 and p.y < t.global_position.y + high.TOWER_H + 0.3:
+				return t
 			if t.id == "watchtower" and Vector3(d).dot(t.global_basis.z) > 0.7 and p.y < t.global_position.y + TOWER_DECK + 0.3:
 				return t
 			# Bogen-/Armbrustturm: Leiter vorn bis zur Plattform (2,28 m)
@@ -10932,7 +10951,9 @@ func _no_build(c: Vector3i) -> bool:
 
 
 ## Bauwerke, auf denen man weiterbauen kann und an denen Balken aufliegen.
-const CARRY := ["wood_block", "stone_block", "dirt_block", "stone_wall", "rampart", "palisade", "gate", "beam", "bracket"]
+const CARRY := ["wood_block", "stone_block", "dirt_block", "stone_wall", "rampart", "palisade", "gate", "beam", "bracket", "round_tower"]
+## Bauten für oben (Geländer, Treppe, Hängebrücke, Hurde, Wandfackel, Rundturm)
+var high = preload("res://scripts/high_build.gd").new(self)
 
 
 ## Liegt unter dieser Zelle Boden oder ein tragendes Bauwerk?
@@ -11015,6 +11036,18 @@ func beam_plan(a: Vector3i, b: Vector3i, player_pos: Vector3) -> Dictionary:
 	var f: Vector3i = out.cell
 	out.rot = (a.x - f.x + 16) | (a.z - f.z + 16) << 5 | (b.x - f.x + 16) << 10 | (b.z - f.z + 16) << 15 | clampi(roundi((maxf(top_lift(a), top_lift(b)) + 2.0) * 40.0), 2, 255) << 20
 	return out
+
+
+## Was zwischen zwei Auflagern gespannt wird (Balken, Hängebrücke): gleicher Ablauf beim Verlegen.
+const SPANNERS := ["beam", "rope_bridge"]
+
+
+func span_plan(id: String, a: Vector3i, b: Vector3i, p: Vector3) -> Dictionary:
+	return beam_plan(a, b, p) if id == "beam" else high.rope_plan(a, b, p)
+
+
+func span_cost(id: String, n: int) -> Dictionary:
+	return beam_cost(n) if id == "beam" else high.rope_cost(n)
 
 
 ## Lage eines Balkens aus Zelle und rot: {"a", "b", "pos" (Mitte der Oberkante), "yaw", "len", "lift"}.
@@ -11129,7 +11162,7 @@ const PLOTS := {
 	"altar": {"cell": Vector2i(-6, -1), "size": 1, "label": "Sacrificial Altar", "rot": 1},   # links vom Feuer
 }
 ## Frei baubare Bauwerke, die mehr als ein Feld groß sind (Kantenlänge).
-const BIG := {"hut": 2, "house": 2, "big_house": 3}
+const BIG := {"round_tower": 3, "hut": 2, "house": 2, "big_house": 3}
 ## Rechteckige Produktionsgebäude: Felder in x und z (2 hoch). Drehen nur um 180°, die Fläche bleibt gleich.
 const RECT := {"farmhouse": Vector2i(5, 4), "sawmill": Vector2i(6, 5), "stonemason": Vector2i(4, 4), "arrow_workshop": Vector2i(5, 4), "charcoal_kiln": Vector2i(4, 4), "foundry": Vector2i(5, 4)}
 const PROD_H := {"farmhouse": 3.8, "sawmill": 4.4, "stonemason": 4.0, "arrow_workshop": 3.6, "charcoal_kiln": 2.6, "foundry": 4.6}   # höchstens so hoch (Steinmetz 4x4x4)
@@ -11468,6 +11501,9 @@ func make_visual(id: String, ghost := false) -> Node3D:
 	var root := Node3D.new()
 	var col: Color = Game.BLUEPRINTS[id].color
 	match id:
+		"railing", "hoarding", "stairs", "rope_bridge", "round_tower", "stone_pile":
+			root.free()
+			root = high.sample(id)
 		"beam":
 			root.free()
 			root = beam_visual(1.0 if ghost else 2.2)
@@ -12417,6 +12453,10 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	if id == "beam":
 		s.position = beam.pos
 		s.set_meta("beam", rot)
+	var hb: Dictionary = high.info(id, cell, rot) if high.handles(id, rot) else {}
+	if not hb.is_empty():
+		s.position = hb.pos
+		s.set_meta("hb", rot)
 	if id == "spikes" and cell.y == h_at(cell.x, cell.z):
 		s.position.y = ground_y(cell.x + 0.5, cell.z + 0.5) - 0.05   # auf dem glatten Hang
 	if id in ["path", "fence"]:
@@ -12427,7 +12467,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	match id:
 		"beam": vis = beam_visual(beam.len, beam.yaw)
 		"wall_step": vis = step_visual(step.h, step.len)
-		_: vis = make_visual(id)
+		_: vis = make_visual(id) if hb.is_empty() else high.visual(id, hb, rot)
 	for c in vis.get_children():
 		vis.remove_child(c)
 		s.add_child(c)
@@ -12524,6 +12564,19 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		wedge.points = PackedVector3Array([Vector3(-sl, 0, -0.5), Vector3(-sl, 0, 0.5), Vector3(sl, 0, -0.5), Vector3(sl, 0, 0.5), Vector3(sl, step.h, -0.5), Vector3(sl, step.h, 0.5)])
 		cs.shape = wedge
 		cs.position.y = 0.0
+	if not hb.is_empty():
+		cs.shape = hb.shapes[0][0]
+		cs.transform = hb.shapes[0][1]
+		for e in hb.shapes.slice(1):
+			var more := CollisionShape3D.new()
+			more.shape = e[0]
+			more.transform = e[1]
+			s.add_child(more)
+		s.collision_layer = hb.get("layer", 1)
+	if id == "stone_pile":
+		box.size = Vector3(0.92, 0.5, 0.92)
+		cs.position.y = 0.25
+		s.set_meta("stones", high.STONES_MAX)
 	s.add_child(cs)
 	if id in FOLLOW and cell.y == h_at(cell.x, cell.z):   # Fuß bis unter den tiefsten Geländepunkt verlängern
 		var drop := maxf(0.0, s.position.y - ground_min(cell.x, cell.z)) + 0.04
@@ -12558,6 +12611,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		s.rotation.y = step.yaw
 	elif id == "bracket":
 		s.rotation.y = _dir_yaw(PAL_DIRS[posmod(rot, 4)])
+	elif not hb.is_empty():
+		s.rotation.y = hb.yaw
 	elif rot >= 0:
 		s.rotation.y = (rot % 2) * PI if id in RECT else rot * PI / 2   # Rechteck: nur 0° oder 180°
 	if id in PLOTS:   # feste Plätze: immer zum Lagerfeuer gedreht
@@ -12665,7 +12720,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		light.light_color = Color(1, 0.65, 0.3)
 		light.light_energy = 1.4
 		light.omni_range = 7
-		light.position.y = 1.4
+		light.position = Vector3(0, 1.4, 0) if hb.is_empty() else Vector3(-0.62, 0.95, 0)
 		s.add_child(light)
 		var fl := s.find_child("Flame", true, false)
 		if fl:
@@ -12696,6 +12751,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	if id in PLOTS:
 		plot_markers[id].visible = false
 	s.cells = _cells_for(id, cell)
+	if hb.has("cells"):
+		s.cells.assign(hb.cells.filter(func(c): return c == cell or not structures.has(c)))
 	if id == "beam":   # alle freien Zellen der Strecke; cell ist immer die erste
 		for c in _beam_path(beam.a, beam.b):
 			if c != cell and not beam_anchor(c) and not structures.has(c):
@@ -13125,9 +13182,13 @@ func _check_support() -> void:
 	for c: Vector3i in gone:
 		for d in [Vector3i.UP] + PAL_DIRS:
 			var n = structures.get(c + d)
-			if n != null and is_instance_valid(n) and (d == Vector3i.UP or n.id in ["ladder", "bracket"]):
+			if n != null and is_instance_valid(n) and (d == Vector3i.UP or n.id in ["ladder", "bracket", "stairs"] or n.has_meta("hb")):
 				ask[n] = true
 	for n in get_tree().get_nodes_in_group("span"):
+		if n.id == "rope_bridge":
+			var ri: Dictionary = high.rope_info(n.cells[0], n.get_meta("hb"))
+			if gone.has(ri.a) or gone.has(ri.b):
+				ask[n] = true
 		if n.has_meta("beam"):
 			var bi := beam_info(n.cells[0], n.get_meta("beam"))
 			if gone.has(bi.a) or gone.has(bi.b):
@@ -13162,6 +13223,8 @@ func _fall(fall: Array) -> void:
 func _stands(n: Node) -> bool:
 	if n.has_meta("flat") or n.id in PLOTS or n.id == "bridge" or n.cells.is_empty():
 		return true
+	if n.has_meta("hb"):
+		return high.stands(n)
 	if n.has_meta("beam"):
 		var bi := beam_info(n.cells[0], n.get_meta("beam"))
 		return beam_anchor(bi.a) and beam_anchor(bi.b)
@@ -13519,7 +13582,7 @@ func bracket_visual() -> Node3D:
 # ---------------------------------------------------------------- Last
 ## Gewichte in kN, grob wie in echt.
 const WEIGHT := {"wood_block": 4.0, "stone_block": 12.0, "dirt_block": 10.0, "stone_wall": 24.0, "rampart": 28.0, "palisade": 7.0, "gate": 6.0,
-	"beam": 0.4, "bracket": 0.5, "wall_step": 6.0, "ladder": 0.5, "torch": 0.2, "ballista": 5.0, "wall_crossbow": 5.0, "catapult": 9.0, "cannon": 12.0,
+	"beam": 0.4, "rope_bridge": 0.2, "railing": 0.3, "hoarding": 3.5, "stairs": 2.0, "stone_pile": 4.0, "bracket": 0.5, "wall_step": 6.0, "ladder": 0.5, "torch": 0.2, "ballista": 5.0, "wall_crossbow": 5.0, "catapult": 9.0, "cannon": 12.0,
 	"crossbow_tower": 14.0, "archer_tower": 12.0, "watchtower": 15.0, "ammo_box": 3.0, "pitch_nose": 4.0, "pitch_bucket": 1.5}
 const PERSON := 0.8          # ein Mensch (80 kg): spürbar nur, wenn es schon knapp ist
 const BEAM_M := 40.0         # Biegemoment, das ein Balkenpaar aushält (kNm)
@@ -13529,7 +13592,7 @@ const PRESS := {"wood_block": 110.0, "dirt_block": 60.0, "stone_block": 300.0, "
 
 
 func weight_of(id: String, fields := 1) -> float:
-	return float(WEIGHT.get(id, 6.0)) * (fields if id == "beam" else 1)
+	return float(WEIGHT.get(id, 6.0)) * (fields if id in ["beam", "rope_bridge"] else 1)
 
 
 func _struct_at(c: Vector3i) -> Node:
@@ -13544,6 +13607,11 @@ func _rests_on(n: Node) -> Array:
 	if n.has_meta("beam"):
 		var bi := beam_info(n.cells[0], n.get_meta("beam"))
 		at = [bi.a, bi.b]
+	elif n.id == "rope_bridge":
+		var ri: Dictionary = high.rope_info(n.cells[0], n.get_meta("hb"))
+		at = [ri.a, ri.b]
+	elif n.has_meta("hb") and n.id in ["torch", "stairs"]:
+		return []   # hängt an der Wand bzw. steht mit eigenen Stützen auf dem Boden
 	elif n.has_meta("bracket"):
 		at = [n.cells[0] + PAL_DIRS[posmod(n.get_meta("bracket"), 4)]]
 	else:
@@ -13608,7 +13676,7 @@ func _load_of(n: Node, ctx: Dictionary) -> float:
 		seen.append(m)
 		t += _load_of(m, ctx) / maxf(1.0, _rests_on(m).size())
 	for b in ctx.hang.get(n, []):
-		t += _load_of(b, ctx) * (0.5 if b.id == "beam" else 1.0)
+		t += _load_of(b, ctx) * (0.5 if b.id in ["beam", "rope_bridge"] else 1.0)
 	ctx.memo[n] = t
 	return t
 
@@ -13621,6 +13689,8 @@ func _strain(n: Node, ctx: Dictionary) -> float:
 		var bi := beam_info(n.cells[0], n.get_meta("beam"))
 		var l := maxf(1.0, Vector3(bi.b - bi.a).length() - 1.0)
 		return (g / l) * l * l / 8.0 / BEAM_M
+	if n.id == "rope_bridge":
+		return g / 14.0   # gut ein Dutzend Leute
 	if n.has_meta("bracket"):
 		return g / 2.0 / BRACKET_M   # l = 1 Feld
 	return g / float(PRESS.get(n.id, 1.0e9))
@@ -13641,7 +13711,7 @@ func _load_path(roots: Array) -> Array:
 
 ## Höchste Auslastung, wenn dieses Bauwerk hier dazukäme (Balken: rot = Lage aus beam_plan).
 func load_at(id: String, cell: Vector3i, rot := 0) -> float:
-	if flattens(id) or id in PLOTS or id == "bridge":
+	if flattens(id) or id == "stairs" or id in PLOTS or id == "bridge":
 		return 0.0
 	var at := []
 	var fields := 1
@@ -13649,6 +13719,10 @@ func load_at(id: String, cell: Vector3i, rot := 0) -> float:
 		var bi := beam_info(cell, rot)
 		at = [bi.a, bi.b]
 		fields = maxi(1, roundi(Vector3(bi.b - bi.a).length()) - 1)
+	elif id == "rope_bridge":
+		var ri: Dictionary = high.rope_info(cell, rot)
+		at = [ri.a, ri.b]
+		fields = ri.cells.size()
 	elif id == "bracket":
 		at = [cell + PAL_DIRS[posmod(rot, 4)]]
 	else:

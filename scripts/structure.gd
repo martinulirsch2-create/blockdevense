@@ -139,6 +139,11 @@ func get_prompt() -> String:
 		return "[E] Research" + ("  (damaged %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
 	if id == "workbench":
 		return "[E] Use workbench" + ("  (damaged %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
+	if id == "stone_pile":
+		var n := int(get_meta("stones", 0))
+		if n > 0 and Game.count("cobble") < High.STONES_TAKE:
+			return "[E] Take throwing stones  (%d/%d)" % [n, High.STONES_MAX]
+		return "[E] Refill – %s  (%d/%d)" % [Game.cost_text(STONE_FILL), n, High.STONES_MAX] if n < High.STONES_MAX else "Throwing stones  (%d/%d)" % [n, n]
 	if hp >= max_hp - 0.5:
 		return ""
 	return "[E] Repair (%d %%) – %s" % [int(hp / max_hp * 100.0), Game.cost_text(repair_cost())]
@@ -215,10 +220,40 @@ func set_mode(k: String) -> void:
 	Sfx.ui("ui_click")
 
 
+const High := preload("res://scripts/high_build.gd")
+const STONE_FILL := {"stone": 5}
+
+
+## Wurfsteinhaufen: Steine in die Hand nehmen; wer schon genug hat, füllt ihn mit Stein auf.
+func _use_stones() -> void:
+	var n := int(get_meta("stones", 0))
+	var have := Game.count("cobble")
+	if n > 0 and have < High.STONES_TAKE:
+		var k := mini(n, High.STONES_TAKE - have)
+		Game.add_item("cobble", k)
+		Game.put_in_hotbar("cobble")
+		n -= k
+	elif n < High.STONES_MAX:
+		if not Game.has_items(STONE_FILL):
+			Game.notify("Missing: " + Game.cost_text(STONE_FILL))
+			return
+		Game.remove_items(STONE_FILL)
+		n = mini(High.STONES_MAX, n + 10)
+	else:
+		return
+	Sfx.play("step_stone", global_position, -2.0)
+	set_meta("stones", n)
+	get_parent().high.show_stones(self)
+	Net.send("meta", [cells[0], "stones", n])
+
+
 func interact(p: Node) -> void:
 	if inv != null:
 		if p.get("hud"):
 			p.hud.open_store(self)
+		return
+	if id == "stone_pile":
+		_use_stones()
 		return
 	if id == "workbench":
 		if p.get("hud"):
@@ -578,7 +613,7 @@ func _shade() -> void:
 func get_demolish_refund() -> Dictionary:
 	if id == "beam":
 		return {"beam": maxi(1, get_parent().beam_cost(cells.size()).beam / 2)}
-	var cost: Dictionary = Game.BLUEPRINTS[id].cost
+	var cost: Dictionary = Game.BLUEPRINTS[id].cost if id != "rope_bridge" else get_parent().high.rope_cost(cells.size())
 	var refund := {}
 	for k in cost:
 		var n := int(cost[k] / 2)

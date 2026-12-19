@@ -139,6 +139,7 @@ func _make_axe() -> void:
 	tools["sword"] = sword
 	tools["iron_sword"] = _tool_root("sword", "iron")
 	tools["silver_sword"] = _tool_root("sword", "silver")
+	tools["cobble"] = _stone_tool()
 	tools["hoe"] = _hoe_model()
 	tools["shovel"] = _shovel_model()
 	tools["fishing_rod"] = _rod_model()
@@ -512,6 +513,8 @@ func _on_hotbar_changed() -> void:
 			ghost = null
 		_cancel_line()
 		ghost_id = bp
+		ghost_hb = {}
+		_hb_key = []
 		if bp != "" and world:
 			ghost = world.make_visual(bp, true)
 			if bp in Game.HOUSE_BEDS:
@@ -695,7 +698,7 @@ func _hold_mine() -> void:
 	if Game.SPELLS.has(item):   # Stab gedrückt halten: Dauerfeuer, solange Mana reicht
 		_cast(item, true)
 		return
-	if not tools.has(item) or not tools[item].visible or item.ends_with("sword"):
+	if not tools.has(item) or not tools[item].visible or item.ends_with("sword") or item == "cobble":
 		return
 	var n: Node = ray.get_collider() if ray.is_colliding() and _hit_distance() <= 2.8 else null
 	while n and not n.has_method("chop"):
@@ -712,6 +715,9 @@ func _attack() -> void:
 	if item == "ak47":
 		if Game.count("ak47") > 0:
 			_fire_ak()
+		return
+	if item == "cobble":
+		_throw_stone()
 		return
 	if Game.SPELLS.has(item):
 		_cast(item)
@@ -1037,6 +1043,52 @@ func _fire_ak() -> void:
 	cam.rotation.x += 0.006   # leichter Rückstoß
 
 
+## Wurfstein: fliegt im Bogen, trifft umso härter, je tiefer er fällt.
+const STONE_DAMAGE := 12.0
+const STONE_DROP := 6.0
+
+
+func _throw_stone() -> void:
+	if attack_cd > 0 or Game.count("cobble") <= 0 or stamina < SWING_COST or blocking:
+		return
+	attack_cd = 0.7
+	cooldown_max = 0.7
+	swing_n += 1
+	_use_stamina(SWING_COST)
+	Sfx.play("swing", global_position + Vector3.UP, -5.0)
+	var fwd := -cam.global_transform.basis.z
+	var from := cam.global_position + fwd * 0.5
+	var p := Area3D.new()
+	p.set_script(preload("res://scripts/projectile.gd"))
+	p.hit_enemies = true
+	p.source = self
+	get_tree().current_scene.add_child(p)
+	p.fall = 14.0
+	p.drop_bonus = STONE_DROP
+	p.xp_skill = "archery"
+	p.setup(from, from + (fwd + Vector3.UP * 0.12 * maxf(0.0, 1.0 + fwd.y)) * 50.0, 15.0, STONE_DAMAGE, Color(0.45, 0.44, 0.43), 0.11, false, true)
+	var t: Node3D = tools["cobble"]
+	var tw := create_tween()
+	tw.tween_property(t, "rotation:x", -1.0, 0.08)
+	tw.tween_property(t, "rotation:x", 0.2, 0.3)
+	Game.remove_items({"cobble": 1})
+
+
+func _stone_tool() -> Node3D:
+	var n := _tool_root()
+	var mi := MeshInstance3D.new()
+	mi.mesh = world.high.rock_mesh() if world else SphereMesh.new()
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.42, 0.41, 0.4)
+	m.roughness = 0.95
+	mi.material_override = m
+	mi.scale = Vector3(0.24, 0.2, 0.23)
+	mi.position = Vector3(0, 0.2, 0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	n.add_child(mi)
+	return n
+
+
 func _cancel_draw() -> void:
 	draw_t = -1.0
 
@@ -1092,7 +1144,7 @@ func _place() -> void:
 	if ghost_id in LINE_IDS:
 		_place_line()
 		return
-	if ghost_id == "beam":
+	if ghost_id in world.SPANNERS:
 		_place_beam()
 		return
 	if not ghost_ok and not ghost_loose:
@@ -1100,6 +1152,24 @@ func _place() -> void:
 	var cost: Dictionary = Game.BLUEPRINTS[ghost_id].cost
 	if not Game.has_items(cost):
 		Game.notify("Missing: " + Game.cost_text(cost))
+		return
+	if not ghost_hb.is_empty():   # Geländer, Hurde, Treppe, Wandfackel: eingerastete Lage
+		var hid := ghost_id
+		var hc: Vector3i = ghost_hb.cell
+		var hr: int = ghost_hb.rot
+		var old = world.structures.get(hc)
+		if hid == "railing" and old != null and is_instance_valid(old) and old.id == "railing":   # weiterer Rand an derselben Stelle
+			hr |= int(old.get_meta("hb"))
+			world.remove_structure(old)
+		Game.remove_items(cost)
+		world.place_structure(hid, hc, hr)
+		if not ghost_ok:
+			_no_hold(hc)
+			return
+		world.build_fx(hid, hc)
+		Game.add_stat("built")
+		Game.add_xp("crafting", 1.5)
+		Sfx.play("place", Vector3(hc) + Vector3(0.5, 0.5, 0.5), -4.0)
 		return
 	var id := ghost_id   # das Bezahlen kann die Hotbar leeren und damit die Vorschau wegräumen
 	var held := ghost_ok
@@ -1226,29 +1296,30 @@ func _place_beam() -> void:
 	if not line_active:
 		if not ghost.visible:
 			return
-		if not "beam" in Game.blueprints:
+		if ghost_id == "beam" and not "beam" in Game.blueprints:
 			Game.notify("Learn Beam Construction at the research table first")
 			return
 		if not ghost_ok:
-			Game.notify("Beams start on a block, a wall or the ground")
+			Game.notify("%s start on a block, a wall or the ground" % ("Beams" if ghost_id == "beam" else "Rope bridges"))
 			return
 		line_active = true
 		line_start = ghost_cell
-		Game.notify("Now click the other end at the same height (right click: cancel)")
+		Game.notify("Now click the other end%s (right click: cancel)" % (" at the same height" if ghost_id == "beam" else ""))
 		return
-	var plan: Dictionary = world.beam_plan(line_start, beam_end, global_position)
+	var id := ghost_id
+	var plan: Dictionary = world.span_plan(id, line_start, beam_end, global_position)
 	if plan.why != "":
 		Game.notify(plan.why)
 		return
-	if world.load_at("beam", plan.cell, plan.rot) > 1.0:
+	if world.load_at(id, plan.cell, plan.rot) > 1.0:
 		Game.notify("The supports can't carry that")
 		return
-	var cost: Dictionary = world.beam_cost(plan.n)
+	var cost: Dictionary = world.span_cost(id, plan.n)
 	if not Game.has_items(cost):
 		Game.notify("Missing: " + Game.cost_text(cost))
 		return
-	var at: Vector3 = world.beam_info(plan.cell, plan.rot).pos
-	world.place_structure("beam", plan.cell, plan.rot)
+	var at: Vector3 = world.beam_info(plan.cell, plan.rot).pos if id == "beam" else world.high.rope_info(plan.cell, plan.rot).pos
+	world.place_structure(id, plan.cell, plan.rot)
 	world.upgrade_fx(at, 1.0, false)
 	Game.add_stat("built")
 	Game.add_xp("crafting", 1.5)
@@ -1282,7 +1353,8 @@ func _beam_aim(reach: float) -> Dictionary:
 
 
 func _update_beam() -> void:
-	var aim := _beam_aim(BEAM_REACH if line_active else BUILD_REACH)
+	var rope := ghost_id == "rope_bridge"
+	var aim := _beam_aim((26.0 if rope else BEAM_REACH) if line_active else BUILD_REACH)
 	if not line_active:
 		ghost.visible = not aim.is_empty()
 		ghost_ok = false
@@ -1296,7 +1368,7 @@ func _update_beam() -> void:
 		return
 	ghost.visible = false
 	var end: Vector3i = aim.cell if not aim.is_empty() else line_start
-	if aim.is_empty() or end.y != line_start.y:
+	if aim.is_empty() or end.y != line_start.y and not rope:
 		# am Ziel vorbei oder auf anderer Höhe: wo der Blick die Höhe des Anfangs schneidet
 		var dir := -cam.global_basis.z
 		var top: float = line_start.y + 1.0 + world.top_lift(line_start)
@@ -1311,7 +1383,7 @@ func _update_beam() -> void:
 				end += d
 				break
 	beam_end = end
-	var plan: Dictionary = world.beam_plan(line_start, end, global_position)
+	var plan: Dictionary = world.span_plan(ghost_id, line_start, end, global_position)
 	var key := [line_start, end]
 	if line_ghosts.is_empty() or key != beam_key:
 		beam_key = key
@@ -1320,14 +1392,19 @@ func _update_beam() -> void:
 		line_ghosts.clear()
 		var d := Vector3(end - line_start)
 		var yaw := atan2(-d.z, d.x)
-		var g: Node3D = world.beam_visual(maxf(1.0, d.length()), yaw)
+		var ri: Dictionary = world.high.rope_info(plan.cell, plan.rot) if rope and plan.why == "" else {}
+		var g: Node3D = world.beam_visual(maxf(1.0, d.length()), yaw) if ri.is_empty() else world.high.visual("rope_bridge", ri, plan.rot)
 		world.ghost_mats(g)
 		world.add_child(g)
 		g.position = (Vector3(line_start) + Vector3(end)) * 0.5 + Vector3(0.5, 1.0 + world.top_lift(line_start), 0.5)
 		g.rotation.y = yaw
+		if not ri.is_empty():
+			g.position = ri.pos
+		elif rope:   # passt (noch) nicht: gerade Linie zum anderen Ende
+			g.rotation.z = atan2(d.y, Vector2(d.x, d.z).length())
 		line_ghosts.append(g)
-	var strain: float = _load_for("beam", plan.cell, plan.rot) if plan.why == "" else 0.0
-	world.tint_ghost(line_ghosts[0], plan.why == "" and strain <= 1.0 and Game.has_items(world.beam_cost(plan.n)), false, strain)
+	var strain: float = _load_for(ghost_id, plan.cell, plan.rot) if plan.why == "" else 0.0
+	world.tint_ghost(line_ghosts[0], plan.why == "" and strain <= 1.0 and Game.has_items(world.span_cost(ghost_id, plan.n)), false, strain)
 
 
 func _cancel_line() -> void:
@@ -1441,10 +1518,84 @@ func _snap_ghost() -> void:
 		ghost.rotation.y = world._dir_yaw(all[snap_rot])
 
 
+## Bauten für oben: rasten am Rand, an der Wand oder an der Kante ein, die Vorschau wird passend gebaut.
+var ghost_hb := {}     # eingerastete Lage {"cell", "rot"}
+var _hb_key := []
+
+
+func _update_high(hit: Node) -> bool:
+	ghost_hb = {}
+	var high = world.high
+	if not (ghost_id in ["railing", "hoarding", "stairs", "torch"]):
+		return false
+	var n: Vector3 = ray.get_collision_normal()
+	var q: Vector3 = ray.get_collision_point()
+	var p := q + n * 0.5
+	var c := Vector3i(p.floor())
+	if hit.is_in_group("structures") and n.y > 0.5 and hit.id in world.CARRY:
+		var best := INF
+		for sc: Vector3i in hit.cells:
+			var d := Vector2(sc.x + 0.5 - q.x, sc.z + 0.5 - q.z).length() - sc.y * 0.001
+			if d < best:
+				best = d
+				c = sc + Vector3i.UP
+	elif not hit.is_in_group("structures") and n.y > 0.5:
+		c.y = maxi(c.y - 1, world.h_at(c.x, c.z))
+	var e: Dictionary = high.snap(ghost_id, c, {"point": q, "normal": n, "node": hit}, -cam.global_basis.z)
+	if e.is_empty():
+		if ghost_id == "torch":
+			if _hb_key != []:   # wieder die normale Standfackel zeigen
+				_swap_ghost(world.make_visual("torch", true))
+				_hb_key = []
+			return false
+		_show_sample(c)
+		return true
+	ghost_cell = e.cell
+	var key := [ghost_id, e.cell, e.rot]
+	if key != _hb_key or ghost == null:
+		var info: Dictionary = high.info(ghost_id, e.cell, e.rot)
+		var v: Node3D = high.visual(ghost_id, info, e.rot)
+		world.ghost_mats(v)
+		_swap_ghost(v)
+		ghost.position = info.pos
+		ghost.rotation.y = info.yaw
+		_hb_key = key
+	ghost_hb = e
+	ghost.visible = true
+	ghost_loose = false
+	var strain: float = _load_for(ghost_id, e.cell, e.rot) if ghost_id in ["railing", "hoarding"] else 0.0
+	var free: bool = high.block(ghost_id, e.cell, e.rot, global_position) == ""
+	ghost_ok = free and strain <= 1.0
+	ghost_loose = free and not ghost_ok   # zu schwer: bricht gleich ein
+	var pay := Game.has_items(Game.BLUEPRINTS[ghost_id].cost)
+	world.tint_ghost(ghost, ghost_ok and pay, ghost_loose and pay, strain)
+	world.set_build_grid(ghost_id, ghost_cell, ghost_ok)
+	return true
+
+
+func _swap_ghost(v: Node3D) -> void:
+	if ghost:
+		ghost.queue_free()
+	ghost = v
+	world.add_child(ghost)
+
+
+func _show_sample(c: Vector3i) -> void:
+	if _hb_key != [ghost_id]:
+		_swap_ghost(world.make_visual(ghost_id, true))
+		_hb_key = [ghost_id]
+	ghost_cell = c
+	ghost.position = Vector3(c) + Vector3(0.5, 0, 0.5)
+	ghost.visible = true
+	ghost_ok = false
+	ghost_loose = false
+	world.tint_ghost(ghost, false)
+
+
 func _update_ghost() -> void:
 	if ghost == null:
 		return
-	if ghost_id == "beam":
+	if ghost_id in world.SPANNERS:
 		_update_beam()
 		return
 	var hit = ray.get_collider() if ray.is_colliding() else null
@@ -1452,6 +1603,8 @@ func _update_ghost() -> void:
 		ghost.visible = false
 		ghost_ok = false
 		ghost_loose = false
+		return
+	if _update_high(hit):
 		return
 	var p := ray.get_collision_point() + ray.get_collision_normal() * 0.5
 	ghost_cell = Vector3i(floori(p.x), floori(p.y), floori(p.z))

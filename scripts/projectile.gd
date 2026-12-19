@@ -20,6 +20,7 @@ var burn := 0.0            # > 0: Brandpfeil, setzt das Ziel in Brand (Schaden p
 var silver := false        # Silberpfeil: mehr Schaden an Untoten
 var visual := false        # Mehrspieler: nur zum Ansehen (der Schütze rechnet den Schaden)
 var start := Vector3.ZERO
+var drop_bonus := 0.0      # geworfener Stein: Schaden je Meter Fallhöhe dazu (Hurde, Mauer, Turm)
 var glowing := false       # Leuchtkugel (Zauber der Kultisten usw.)
 var clear_dist := 0.0      # Geschosse der Gegner fliegen auf den ersten Metern durch Zinnen und eigene Blöcke
 
@@ -194,6 +195,11 @@ func _announce(from: Vector3, col: Color, radius: float, glow: bool, heavy: bool
 func _on_body(b: Node) -> void:
 	if b == source:
 		return
+	if drop_bonus > 0.0:
+		if b.is_in_group("structures") and b.id in ["beam", "bracket", "hoarding", "railing", "rope_bridge"] and global_position.distance_to(start) < 4.5:
+			return   # durch den Spalt im Boden der Hurde und über das eigene Geländer
+		damage += maxf(0.0, start.y - global_position.y) * drop_bonus
+		drop_bonus = 0.0
 	# kurz nach dem Abschuss nur Spieler und Bewohner treffen, nicht die Mauer, hinter der der Schütze steht
 	if clear_dist > 0.0 and global_position.distance_to(start) < clear_dist 			and not (b.is_in_group("player") or b.is_in_group("inhabitants") or b.is_in_group("workers")):
 		return
