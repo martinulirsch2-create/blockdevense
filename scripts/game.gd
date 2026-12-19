@@ -241,6 +241,8 @@ const TOOLS := ["hand_axe", "wood_axe", "wood_pickaxe", "axe", "pickaxe", "bow",
 const BLUEPRINTS := {
 	"wood_block": {"name": "Wooden Block", "cat": "Material", "hidden": true, "cost": {"wood": 4}, "hp": 15.0, "color": Color(0.55, 0.38, 0.2)},
 	"beam": {"name": "Beams", "cat": "Material", "hidden": true, "cost": {"beam": 1}, "hp": 120.0, "color": Color(0.62, 0.45, 0.26)},   # Ware aus dem Sägewerk, in der Hand verlegbar (Kosten: world.beam_cost)
+	"bracket": {"name": "Triangle Bracket", "cat": "Walls & Gates", "cost": {"beam": 1, "nail": 4}, "hp": 90.0, "color": Color(0.62, 0.45, 0.26)},   # ragt ein Feld aus dem Mauerwerk, ohne Boden darunter
+	"wall_step": {"name": "Wall Ramp", "cat": "Walls & Gates", "cost": {"stone": 4, "stone_brick": 2}, "hp": 250.0, "color": Color(0.52, 0.52, 0.54)},   # Steigung auf der Mauerkrone zum höheren Mauerstück
 	"dirt_block": {"name": "Dirt Block", "cat": "Material", "hidden": true, "cost": {"dirt": 4}, "hp": 8.0, "color": Color(0.45, 0.32, 0.2)},
 	"stone_block": {"name": "Stone Block", "cat": "Material", "hidden": true, "cost": {"stone": 4}, "hp": 25.0, "color": Color(0.5, 0.5, 0.52)},
 	"palisade": {"name": "Wooden Palisade", "cat": "Walls & Gates", "cost": {"wood": 8}, "hp": 150.0, "color": Color(0.45, 0.3, 0.15)},
@@ -409,8 +411,12 @@ const RESEARCH := {
 	# neue Baupläne
 	"fortification": {"name": "Fortification", "desc": "Blueprints: stone block, stone wall, rampart and ladder.", "cost": {"stone": 60, "wood": 30, "iron": 6, "gold": 80}, "time": 90.0,
 		"blueprint": ["stone_block"]},
+	# Bauen in der Höhe
+	"beams": {"name": "Beam Construction", "desc": "Lay beams from the sawmill between two supports of the same height and build on them. The longer the span, the less it carries (load × length² / 8).", "cost": {"wood": 40, "plank": 10, "nail": 10, "gold": 50}, "time": 60.0, "blueprint": ["beam"]},
+	"brackets": {"name": "Triangle Brackets", "desc": "Blueprint: triangle bracket – juts one block out of a wall and carries buildings without touching the ground.", "cost": {"beam": 4, "nail": 16, "iron": 4, "gold": 80}, "time": 75.0, "blueprint": ["bracket"]},
+	"wall_steps": {"name": "Wall Ramps", "desc": "Blueprint: wall ramp – snaps onto a stone wall and rises flush to the higher piece next to it.", "cost": {"stone": 40, "stone_brick": 10, "gold": 60}, "time": 60.0, "blueprint": ["wall_step"]},
 	# Produktionsgebäude
-	"sawmill": {"name": "Sawmill", "desc": "Blueprints: sawmill (wood into planks, sticks, beams) and charcoal kiln (wood into coal).", "cost": {"wood": 60, "stone": 20, "iron": 4, "gold": 60}, "time": 75.0, "blueprint": ["sawmill", "charcoal_kiln"]},
+	"sawmill": {"name": "Sawmill", "desc": "Blueprints: sawmill (wood into planks and sticks, later beams) and charcoal kiln (wood into coal).", "cost": {"wood": 60, "stone": 20, "iron": 4, "gold": 60}, "time": 75.0, "blueprint": ["sawmill", "charcoal_kiln"]},
 	"arrow_workshop": {"name": "Arrow Workshop", "desc": "Blueprint: arrow workshop – a fletcher makes arrows there for the ammo depot.", "cost": {"wood": 40, "stick": 30, "pebble": 20, "gold": 50}, "time": 60.0, "blueprint": ["arrow_workshop"]},
 	"altar": {"name": "Sacrificial Cult", "desc": "Blueprint: sacrificial altar – sacrifice items there and receive fire, water, air and earth – you pay for research with them.", "cost": {"stone": 40, "bread": 5, "gold": 60}, "time": 60.0, "blueprint": ["altar"]},
 	"stonemason": {"name": "Stonemason", "desc": "Blueprint: stonemason – turns stone into stone blocks.", "cost": {"stone": 60, "wood": 30, "iron": 4, "gold": 80}, "time": 90.0, "blueprint": ["stonemason"]},
@@ -427,8 +433,8 @@ const RESEARCH := {
 ## Forschungstisch: Werkstättenbaum. Je Werkstatt erst das Gebäude (Knoten in der Mitte des Asts), dann ihre Verbesserungen.
 ## Kennungen aus RESEARCH; bezahlt wird sofort mit Rohstoffen und Gold.
 const WORKSHOP_TREE := [
-	{"hub": "sawmill", "icon": "sawmill", "branches": [["saw_fast1", "saw_fast2"], ["hardened_wood", "sharp_bolts"]]},
-	{"hub": "stonemason", "icon": "stonemason", "branches": [["mason_fast1", "mason_fast2"], ["fortification", "masonry"]]},
+	{"hub": "sawmill", "icon": "sawmill", "branches": [["saw_fast1", "saw_fast2"], ["hardened_wood", "sharp_bolts"], ["beams", "brackets"]]},
+	{"hub": "stonemason", "icon": "stonemason", "branches": [["mason_fast1", "mason_fast2"], ["fortification", "masonry"], ["wall_steps"]]},
 	{"hub": "arrow_workshop", "icon": "arrow_workshop", "branches": [["fletch_fast1", "fletch_fast2"], ["fire_arrows"]]},
 	{"hub": "copper", "icon": "foundry", "branches": [["smelt_fast1", "smelt_fast2"], ["iron_tools", "tools", "whetstone"], ["iron_weapons", "iron_armor", "warcraft"]]},
 	{"hub": "farming", "icon": "seed_wheat", "branches": [["medicine", "scouting"]]},   # Lager & Leben: kein eigenes Gebäude
@@ -489,7 +495,7 @@ const RESEARCH_TREE := {
 	"Weapons": ["fire_arrows", "whetstone", "iron_weapons", "warcraft"],
 	"Armor": ["copper", "iron_armor"],
 	"Tool": ["iron_tools", "tools"],
-	"Defense": ["hardened_wood", "sharp_bolts", "fortification", "masonry"],
+	"Defense": ["hardened_wood", "sharp_bolts", "fortification", "masonry", "beams", "brackets", "wall_steps"],
 	"Camp & Living": ["farming", "medicine", "scouting"],
 	"Production Buildings": ["sawmill", "stonemason"],
 	"Ammunition": ["arrow_workshop"],
@@ -987,6 +993,7 @@ const RESEARCH_REQ := {
 	"farming": {"lv": 2, "req": []}, "medicine": {"lv": 4, "req": ["farming"]}, "scouting": {"lv": 5, "req": ["medicine"]},
 	"sawmill": {"lv": 3, "req": []}, "stonemason": {"lv": 5, "req": ["sawmill"]}, "fortification": {"lv": 6, "req": ["stonemason"]}, "masonry": {"lv": 8, "req": ["fortification"]},
 	"altar": {"lv": 4, "req": []},
+	"beams": {"lv": 4, "req": ["sawmill"]}, "brackets": {"lv": 6, "req": ["beams"]}, "wall_steps": {"lv": 6, "req": ["stonemason"]},
 	"hardened_wood": {"lv": 3, "req": []}, "sharp_bolts": {"lv": 6, "req": ["hardened_wood"]},
 }
 

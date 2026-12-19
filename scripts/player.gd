@@ -39,6 +39,9 @@ var ghost: Node3D
 var ghost_id := ""
 var ghost_cell := Vector3i.ZERO
 var ghost_ok := false
+var ghost_load := 0.0      # Auslastung des Tragwerks, wenn der Bau dazukommt (1 = Grenze)
+var _load_key := []
+var _load_t := 0
 var ghost_loose := false   # Platz frei, aber ohne Halt: lässt sich setzen und stürzt ein
 ## Mauern ziehen: erster Linksklick setzt den Anfang, zweiter baut die ganze Reihe.
 const LINE_IDS := ["stone_wall", "rampart", "palisade"]
@@ -1101,7 +1104,7 @@ func _place() -> void:
 	var id := ghost_id   # das Bezahlen kann die Hotbar leeren und damit die Vorschau wegräumen
 	var held := ghost_ok
 	Game.remove_items(cost)
-	world.place_structure(id, ghost_cell, 0 if id in world.PLOTS else build_rot)
+	world.place_structure(id, ghost_cell, 0 if id in world.PLOTS else (snap_rot if id in ["bracket", "wall_step"] else build_rot))
 	if not held:   # ohne Halt: bricht gleich zusammen
 		_no_hold(ghost_cell)
 		return
@@ -1111,14 +1114,27 @@ func _place() -> void:
 	Sfx.play("place", Vector3(ghost_cell) + Vector3(0.5, 0.5, 0.5), -4.0)
 
 
+var snap_rot := 0   # Richtung, in die Dreieckträger und Mauerstufe eingerastet sind
+
+
+## Auslastung für die Vorschau; neu gerechnet nur bei neuem Platz oder alle 0,3 s.
+func _load_for(id: String, c: Vector3i, rot := 0) -> float:
+	var key := [id, c, rot]
+	if key != _load_key or Time.get_ticks_msec() - _load_t > 300:
+		_load_key = key
+		_load_t = Time.get_ticks_msec()
+		ghost_load = world.load_at(id, c, rot)
+	return ghost_load
+
+
 ## Ohne Halt gebaut: kurz steht es, dann bricht es zusammen (das entscheidet der Host).
 func _no_hold(c: Vector3i) -> void:
-	Game.notify("Nothing holds it up!")
+	Game.notify("Too heavy – it gives way!" if world.carried(c) else "Nothing holds it up!")
 	Sfx.play("place", Vector3(c), -4.0)
 	if Net.is_client():
 		world.net_send("nohold", [c])
 	else:
-		world.support_lost([c + Vector3i.DOWN])
+		world.support_lost([c + Vector3i.DOWN], [c])
 
 
 ## Richtung der gezogenen Reihe, auf 8 Richtungen gerastet (gerade oder schräg).
@@ -1179,7 +1195,7 @@ func _place_line() -> void:
 	var line := _line_cells()
 	for c in line:
 		var loose := false
-		if not world.can_place(ghost_id, c, global_position):
+		if not world.can_place(ghost_id, c, global_position) or world.load_at(ghost_id, c) > 1.0:
 			loose = line.size() == 1 and world.can_place(ghost_id, c, global_position, true)
 			if not loose:
 				continue   # in einer Reihe werden Stellen ohne Halt ausgelassen
@@ -1210,6 +1226,9 @@ func _place_beam() -> void:
 	if not line_active:
 		if not ghost.visible:
 			return
+		if not "beam" in Game.blueprints:
+			Game.notify("Learn Beam Construction at the research table first")
+			return
 		if not ghost_ok:
 			Game.notify("Beams start on a block, a wall or the ground")
 			return
@@ -1220,6 +1239,9 @@ func _place_beam() -> void:
 	var plan: Dictionary = world.beam_plan(line_start, beam_end, global_position)
 	if plan.why != "":
 		Game.notify(plan.why)
+		return
+	if world.load_at("beam", plan.cell, plan.rot) > 1.0:
+		Game.notify("The supports can't carry that")
 		return
 	var cost: Dictionary = world.beam_cost(plan.n)
 	if not Game.has_items(cost):
@@ -1304,7 +1326,8 @@ func _update_beam() -> void:
 		g.position = (Vector3(line_start) + Vector3(end)) * 0.5 + Vector3(0.5, 1.0 + world.top_lift(line_start), 0.5)
 		g.rotation.y = yaw
 		line_ghosts.append(g)
-	world.tint_ghost(line_ghosts[0], plan.why == "" and Game.has_items(world.beam_cost(plan.n)))
+	var strain: float = _load_for("beam", plan.cell, plan.rot) if plan.why == "" else 0.0
+	world.tint_ghost(line_ghosts[0], plan.why == "" and strain <= 1.0 and Game.has_items(world.beam_cost(plan.n)), false, strain)
 
 
 func _cancel_line() -> void:
@@ -1332,16 +1355,20 @@ func _update_line_ghosts() -> void:
 			continue
 		var c: Vector3i = cells[i]
 		g.position = Vector3(c) + Vector3(0.5, world.top_lift(c + Vector3i.DOWN), 0.5)
+		if ghost_id in world.FOLLOW and c.y == world.h_at(c.x, c.z):
+			g.position.y += world.wall_off(c)
 		var r := _line_rot()
 		g.rotation.y = r * PI / 2 if r < 4 else (-PI / 4 if r % 2 == 0 else PI / 4)
 		g.scale.x = 1.0 if r < 4 else 1.414
 		var ok: bool = world.can_place(ghost_id, c, global_position)
+		var strain: float = world.load_at(ghost_id, c) if ok and c.y > world.h_at(c.x, c.z) else 0.0
+		ok = ok and strain <= 1.0
 		var loose: bool = not ok and cells.size() == 1 and world.can_place(ghost_id, c, global_position, true)
 		if ok:
 			for k in cost:
 				left[k] -= cost[k]
 				ok = ok and left[k] >= 0
-		world.tint_ghost(g, ok, loose)
+		world.tint_ghost(g, ok, loose, strain)
 	ghost.visible = false
 
 
@@ -1381,6 +1408,39 @@ func _demolish() -> void:
 		world.remove_structure(n)
 
 
+## Dreieckträger hängt sich an die Mauer, Mauerstufe legt sich auf die Krone und steigt zur höheren Mauer an.
+## Gibt es mehrere Richtungen, zählt die Blickrichtung.
+func _snap_ghost() -> void:
+	var look := -cam.global_basis.z
+	var all: Array = world.PAL_DIRS + world.PAL_DIAG
+	ghost.scale = Vector3.ONE
+	if ghost_id == "wall_step":
+		ghost_cell = world.snap_step(ghost_cell)
+		var best := -9.0
+		for e in world.step_dirs(ghost_cell):
+			var k := Vector3(all[e[0]]).normalized().dot(look)
+			if k > best:
+				best = k
+				snap_rot = world.step_rot(e)
+		if best < -8.0:
+			return
+		var si: Dictionary = world.step_info(ghost_cell, snap_rot)
+		ghost.position = Vector3(ghost_cell) + Vector3(0.5, world.top_lift(ghost_cell + Vector3i.DOWN), 0.5)
+		ghost.rotation.y = si.yaw
+		ghost.scale = Vector3(si.len, si.h / 0.5, 1.0)
+		return
+	var most := -9.0
+	for i in world.bracket_dirs(ghost_cell):
+		var k := Vector3(all[i]).dot(look)
+		if k > most:
+			most = k
+			snap_rot = i
+	ghost.position = Vector3(ghost_cell) + Vector3(0.5, 1.0, 0.5)
+	if most > -8.0:
+		ghost.position.y += world.bracket_lift(ghost_cell, snap_rot)
+		ghost.rotation.y = world._dir_yaw(all[snap_rot])
+
+
 func _update_ghost() -> void:
 	if ghost == null:
 		return
@@ -1395,6 +1455,16 @@ func _update_ghost() -> void:
 		return
 	var p := ray.get_collision_point() + ray.get_collision_normal() * 0.5
 	ghost_cell = Vector3i(floori(p.x), floori(p.y), floori(p.z))
+	if hit.is_in_group("structures") and (hit.id in world.FOLLOW and ghost_id == "wall_step" or hit.id in world.CARRY and ray.get_collision_normal().y > 0.5):
+		# oben drauf: die Zelle über dem Bauwerk, auch wenn es am Hang nicht genau im Raster steht
+		# (Mauerstufe: auch beim Zielen auf die Seite der Mauer)
+		var q := ray.get_collision_point() - ray.get_collision_normal() * 0.1
+		var best := INF
+		for c: Vector3i in hit.cells:
+			var d := Vector2(c.x + 0.5 - q.x, c.z + 0.5 - q.z).length() - c.y * 0.001
+			if d < best:
+				best = d
+				ghost_cell = c + Vector3i.UP
 	if hit is StaticBody3D and hit.get_parent() is MeshInstance3D and hit.get_parent().get_parent() and hit.get_parent().get_parent().name == "Terrain" 			and ray.get_collision_normal().y > 0.5:
 		# glattes Gelände: die Zelle unter dem Trefferpunkt, auf ihrer Rasterhöhe
 		var hp: Vector3 = ray.get_collision_point()
@@ -1423,6 +1493,10 @@ func _update_ghost() -> void:
 		var li: Dictionary = world.ladder_info(ghost_cell)
 		if li.dir != Vector3i.ZERO:
 			ghost.rotation.y = atan2(-float(li.dir.x), -float(li.dir.z))
+	if ghost_id in world.FOLLOW and ghost_cell.y == world.h_at(ghost_cell.x, ghost_cell.z):
+		ghost.position.y += world.wall_off(ghost_cell)
+	if ghost_id in ["bracket", "wall_step"]:
+		_snap_ghost()
 	if world.flattens(ghost_id) and not ghost_id in world.PLOTS:
 		# große Gebäude: mittig unter dem Fadenkreuz, auf die mittlere Höhe des Fußabdrucks (darunter planiert)
 		var fs: Vector2i = world.RECT[ghost_id] if ghost_id in world.RECT else Vector2i(world.BIG.get(ghost_id, 1), world.BIG.get(ghost_id, 1))
@@ -1447,9 +1521,15 @@ func _update_ghost() -> void:
 	ghost.visible = true
 	ghost_ok = world.can_place(ghost_id, ghost_cell, global_position)
 	ghost_loose = not ghost_ok and world.can_place(ghost_id, ghost_cell, global_position, true)
+	var strain := 0.0
+	if ghost_ok:
+		strain = _load_for(ghost_id, ghost_cell, snap_rot if ghost_id == "bracket" else 0)
+		if strain > 1.0:   # zu schwer für das, was darunter ist
+			ghost_ok = false
+			ghost_loose = true
 	world.set_build_grid(ghost_id, ghost_cell, ghost_ok)
 	var affordable := Game.has_items(Game.BLUEPRINTS[ghost_id].cost)
-	world.tint_ghost(ghost, ghost_ok and affordable, ghost_loose and affordable)
+	world.tint_ghost(ghost, ghost_ok and affordable, ghost_loose and affordable, strain)
 	if line_active:
 		_update_line_ghosts()
 

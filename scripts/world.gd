@@ -1163,7 +1163,7 @@ func net_apply(kind: String, a: Array) -> void:
 				if s and is_instance_valid(s):
 					_collapse(s)
 		"nohold":   # Mitspieler hat ohne Halt gebaut: der Host lässt es einstürzen
-			support_lost([a[0] + Vector3i.DOWN])
+			support_lost([a[0] + Vector3i.DOWN], [a[0]])
 		"shp":   # Host: Leben der Bauwerke (0 = zerstört)
 			for e in a[0]:
 				var s = net_struct(e[0])
@@ -1502,6 +1502,8 @@ func save_data() -> Dictionary:
 		e.rot = s.get_meta("axis", 0) + (2 if s.get_meta("axis", 0) >= 2 else 0) + (2 if s.get_meta("inner", 1) < 0 else 0) if s.id == "palisade" else (s.get_meta("diag") if s.has_meta("diag") else posmod(roundi(s.rotation.y / (PI / 2)), 4))
 		if s.has_meta("beam"):
 			e.rot = s.get_meta("beam")
+		elif s.has_meta("step") or s.has_meta("bracket"):
+			e.rot = s.get_meta("step", s.get_meta("bracket", 0))
 		if s.inv:
 			e.slots = s.inv.slots.duplicate(true)
 		if s.has_meta("water"):
@@ -3033,8 +3035,8 @@ func route(from: Vector3, to: Vector3) -> Vector3:
 ## Arbeiter planen ihren Weg über ein Raster: Stufen bis 1 Block hinauf (springen),
 ## bis 3 hinab, Mauern nur über Leitern. Bäume, Felsen, Geschütze usw. sind Hindernisse.
 const NAV_BLOCK := -9999
-const WALK_TOP := ["rampart", "stone_wall", "stone_block", "wood_block", "dirt_block", "beam"]
-const NAV_PASS := ["gate", "spikes", "torch", "pit_trap", "ladder", "storage", "ammo_box", "pitch_bucket"]
+const WALK_TOP := ["rampart", "stone_wall", "stone_block", "wood_block", "dirt_block", "beam", "bracket"]
+const NAV_PASS := ["wall_step", "gate", "spikes", "torch", "pit_trap", "ladder", "storage", "ammo_box", "pitch_bucket"]
 var nav_cache := {}    # Vector2i -> Standhöhe (oder NAV_BLOCK)
 var nav_obst := {}     # Vector2i -> true (Bäume, Felsen, Leute)
 var nav_pitch := {}    # Vector2i -> true: Pech (Gegner laufen lieber außen herum)
@@ -3102,7 +3104,7 @@ func nav_h(c: Vector2i) -> int:
 				continue
 			if n.id in NAV_PASS:
 				continue
-			if n.id == "beam" and k >= 2:
+			if n.id in SPAN and k >= 2:
 				break   # Balkendecke: man geht darunter durch
 			if n.id in WALK_TOP:
 				out = maxi(out, h + k + 1)
@@ -3278,7 +3280,7 @@ func _enemy_col(c: Vector2i) -> Array:
 			var n = structures.get(Vector3i(c.x, h + k, c.y))
 			if n == null or not is_instance_valid(n) or n.id in ENEMY_PASS:
 				continue
-			if n.id == "beam" and k >= 2:
+			if n.id in SPAN and k >= 2:
 				break   # unter der Balkendecke durch
 			if k == 0 and n.id in WALK_TOP and n.cells.size() == 1:
 				top = h + 1   # einzelner Block: draufsteigen
@@ -4065,8 +4067,14 @@ func _hard_cell(x: int, z: int) -> bool:
 const THIN := ["palisade", "spikes", "path", "fence"]
 
 
+## Steinmauern stehen wie die Palisaden auf dem glatten Hang (kleine Höhensprünge statt 1-m-Stufen).
+const FOLLOW := ["stone_wall", "rampart"]
+## Tragwerke ohne Boden darunter
+const SPAN := ["beam", "bracket"]
+
+
 func _pins(s) -> bool:
-	return s != null and is_instance_valid(s) and not (s.id in THIN) and s.id != "beam"
+	return s != null and is_instance_valid(s) and not (s.id in THIN) and not (s.id in FOLLOW) and not (s.id in SPAN)
 
 
 func _pinned_cell(x: int, z: int, h: int) -> bool:
@@ -10924,7 +10932,7 @@ func _no_build(c: Vector3i) -> bool:
 
 
 ## Bauwerke, auf denen man weiterbauen kann und an denen Balken aufliegen.
-const CARRY := ["wood_block", "stone_block", "dirt_block", "stone_wall", "rampart", "palisade", "gate", "beam"]
+const CARRY := ["wood_block", "stone_block", "dirt_block", "stone_wall", "rampart", "palisade", "gate", "beam", "bracket"]
 
 
 ## Liegt unter dieser Zelle Boden oder ein tragendes Bauwerk?
@@ -10953,8 +10961,8 @@ func top_lift(c: Vector3i) -> float:
 	var n = structures.get(c)
 	if n == null or not is_instance_valid(n):
 		return 0.0
-	if n.id in ["stone_wall", "rampart"]:
-		return WALL_TOP - 2.0 if structures.get(c + Vector3i.UP) != n else 0.0
+	if n.id in FOLLOW and structures.get(c + Vector3i.UP) != n:
+		return n.position.y + WALL_TOP - (c.y + 1.0)   # am Hang steht die Mauer etwas höher oder tiefer als das Raster
 	return n.get_meta("lift", 0.0)
 
 
@@ -10979,6 +10987,9 @@ func beam_plan(a: Vector3i, b: Vector3i, player_pos: Vector3) -> Dictionary:
 	if not beam_anchor(a) or not beam_anchor(b) or a.y != b.y:
 		out.why = "A beam needs a support at the same height on both ends"
 		return out
+	if absf(top_lift(a) - top_lift(b)) > 0.35:
+		out.why = "One end is %d cm higher than the other" % roundi(absf(top_lift(a) - top_lift(b)) * 100.0)
+		return out
 	if maxi(absi(b.x - a.x), absi(b.z - a.z)) > BEAM_MAX:
 		out.why = "Too long for a beam (max. %d fields)" % (BEAM_MAX - 1)
 		return out
@@ -11002,7 +11013,7 @@ func beam_plan(a: Vector3i, b: Vector3i, player_pos: Vector3) -> Dictionary:
 		out.why = "Start and end are too close together"
 		return out
 	var f: Vector3i = out.cell
-	out.rot = (a.x - f.x + 16) | (a.z - f.z + 16) << 5 | (b.x - f.x + 16) << 10 | (b.z - f.z + 16) << 15 | (1 << 20 if top_lift(a) > 0.0 else 0)
+	out.rot = (a.x - f.x + 16) | (a.z - f.z + 16) << 5 | (b.x - f.x + 16) << 10 | (b.z - f.z + 16) << 15 | clampi(roundi((maxf(top_lift(a), top_lift(b)) + 2.0) * 40.0), 2, 255) << 20
 	return out
 
 
@@ -11010,7 +11021,8 @@ func beam_plan(a: Vector3i, b: Vector3i, player_pos: Vector3) -> Dictionary:
 func beam_info(cell: Vector3i, rot: int) -> Dictionary:
 	var a := cell + Vector3i((rot & 31) - 16, 0, (rot >> 5 & 31) - 16)
 	var b := cell + Vector3i((rot >> 10 & 31) - 16, 0, (rot >> 15 & 31) - 16)
-	var lift := WALL_TOP - 2.0 if rot >> 20 & 1 else 0.0
+	var lq := rot >> 20 & 255   # Höhe über dem Raster in 1/40 m (0/1: ältere Stände)
+	var lift := lq / 40.0 - 2.0 if lq > 1 else (WALL_TOP - 2.0) * lq
 	var d := Vector3(b - a)
 	return {"a": a, "b": b, "lift": lift, "pos": (Vector3(a) + Vector3(b)) * 0.5 + Vector3(0.5, 1.0 + lift, 0.5),
 		"yaw": atan2(-d.z, d.x), "len": maxf(1.0, d.length() - 0.3)}
@@ -11055,6 +11067,10 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false) 
 		return not bridge_span(cell).is_empty() and not structures.has(cell)
 	if id in PLOTS:   # Lager und Werkstätten: nur auf ihrem festen Platz, nur einmal
 		return cell == plot_cell(id) and not plot_built(id)
+	if id == "bracket" and bracket_dirs(cell).is_empty():
+		return false   # Dreieckträger: nur an Mauerwerk, das selbst bis zum Boden reicht
+	if id == "wall_step" and step_dirs(cell).is_empty():
+		return false   # Mauerstufe: nur auf eine Mauer, neben der eine etwas höhere steht
 	if id == "beam":
 		return beam_anchor(cell)   # die ganze Strecke prüft beam_plan
 	var pc := Vector3i(floori(player_pos.x), floori(player_pos.y + 0.1), floori(player_pos.z))
@@ -11064,7 +11080,7 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false) 
 	for c in _cells_for(id, cell):   # jede Kachel der Grundfläche, nicht nur die unter dem Fadenkreuz
 		if _no_build(c):
 			return false
-		if not loose and not flat and c.y == cell.y and not carried(c):
+		if not loose and not flat and id != "bracket" and c.y == cell.y and not carried(c):
 			return false   # nichts schwebt: Boden, Mauer, Block oder Balken darunter
 		if structures.has(c) or (c.y < h_at(c.x, c.z) and not (flat and c.y == cell.y)):
 			return false
@@ -11455,6 +11471,12 @@ func make_visual(id: String, ghost := false) -> Node3D:
 		"beam":
 			root.free()
 			root = beam_visual(1.0 if ghost else 2.2)
+		"bracket":
+			root.free()
+			root = bracket_visual()
+		"wall_step":
+			root.free()
+			root = step_visual(0.5, 1.0)
 		"path":   # Platzhalter: vier unregelmäßige Pflastersteine, flach im Boden
 			for i in 4:
 				var sx := -0.24 + (i % 2) * 0.48
@@ -12131,8 +12153,9 @@ func _crossbow_parts(root: Node3D, at: Vector3) -> void:
 	root.get_node("Head").add_child(bolt)
 
 
-func tint_ghost(ghost: Node3D, ok: bool, loose := false) -> void:
-	var c := Color(0.3, 1, 0.4, 0.4) if ok else Color(1, 0.25, 0.2, 0.4)
+## strain: Auslastung 0..1 – je näher an der Grenze, desto hellgrüner.
+func tint_ghost(ghost: Node3D, ok: bool, loose := false, strain := 0.0) -> void:
+	var c := Color(0.08, 0.6, 0.2, 0.45).lerp(Color(0.85, 1.0, 0.62, 0.7), clampf(strain, 0.0, 1.0)) if ok else Color(1, 0.25, 0.2, 0.4)
 	if loose:
 		c = Color(1, 0.62, 0.1, 0.45)   # lässt sich setzen, hat aber keinen Halt: stürzt gleich ein
 	for m in ghost.find_children("*", "MeshInstance3D", true, false):
@@ -12378,9 +12401,19 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	s.position = structure_center(id, cell)
 	var beam := beam_info(cell, rot) if id == "beam" else {}
 	var lift: float = beam.lift if id == "beam" else top_lift(cell + Vector3i.DOWN)
-	if lift > 0.0:
+	if lift != 0.0:
 		s.set_meta("lift", lift)   # Mauerkrone liegt 0,3 m über dem Raster, alles darauf auch
 	s.position.y += lift
+	if id in FOLLOW and cell.y == h_at(cell.x, cell.z):
+		s.position.y += wall_off(cell)
+	var step := step_info(cell, rot) if id == "wall_step" else {}
+	if id == "wall_step":
+		s.set_meta("step", rot)
+	if id == "bracket":
+		lift = bracket_lift(cell, rot)
+		s.set_meta("lift", lift)
+		s.set_meta("bracket", rot)
+		s.position.y = cell.y + 1.0 + lift
 	if id == "beam":
 		s.position = beam.pos
 		s.set_meta("beam", rot)
@@ -12390,7 +12423,11 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		s.position.y = ground_y(cell.x + 0.5, cell.z + 0.5) - 0.02   # auf dem glatten Hang
 	if id == "path":
 		_remove_grass(Vector2i(cell.x, cell.z))   # kein Gras durchs Pflaster
-	var vis := beam_visual(beam.len, beam.yaw) if id == "beam" else make_visual(id)
+	var vis: Node3D
+	match id:
+		"beam": vis = beam_visual(beam.len, beam.yaw)
+		"wall_step": vis = step_visual(step.h, step.len)
+		_: vis = make_visual(id)
 	for c in vis.get_children():
 		vis.remove_child(c)
 		s.add_child(c)
@@ -12410,6 +12447,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			cs.disabled = true   # Kollision kommt vom Modell
 		"beam":
 			box.size = Vector3(beam.len, 0.25, 0.9)   # begehbar
+		"bracket":
+			box.size = Vector3(1.0, 0.25, 0.9)
 		"palisade":
 			box.size = Vector3(1, 2, 0.5)
 		"stone_wall":
@@ -12478,8 +12517,20 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		_:
 			box.size = Vector3.ONE
 	cs.shape = box
-	cs.position.y = box.size.y / 2 if id != "beam" else -0.135
+	cs.position.y = box.size.y / 2 if not id in SPAN else -0.135
+	if id == "wall_step":   # Keil: unten bündig mit der eigenen Krone, oben mit der höheren Mauer
+		var wedge := ConvexPolygonShape3D.new()
+		var sl: float = step.len / 2.0
+		wedge.points = PackedVector3Array([Vector3(-sl, 0, -0.5), Vector3(-sl, 0, 0.5), Vector3(sl, 0, -0.5), Vector3(sl, 0, 0.5), Vector3(sl, step.h, -0.5), Vector3(sl, step.h, 0.5)])
+		cs.shape = wedge
+		cs.position.y = 0.0
 	s.add_child(cs)
+	if id in FOLLOW and cell.y == h_at(cell.x, cell.z):   # Fuß bis unter den tiefsten Geländepunkt verlängern
+		var drop := maxf(0.0, s.position.y - ground_min(cell.x, cell.z)) + 0.04
+		s.set_meta("drop", drop)
+		_wall_skirt(s, drop)
+		box.size.y += drop
+		cs.position.y -= drop / 2.0
 	if id in RECT:   # Werkstätten: Hitbox genau nach dem Modell statt eines Kastens über die ganze Grundfläche
 		_mesh_hitbox(s, cs)
 	if id == "watchtower":   # Brüstung oben: links, rechts, hinten zu; vorn (Leiterseite, +Z) offen
@@ -12503,6 +12554,10 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 				ch.scale.x *= 1.414
 	elif id == "beam":
 		s.rotation.y = beam.yaw
+	elif id == "wall_step":
+		s.rotation.y = step.yaw
+	elif id == "bracket":
+		s.rotation.y = _dir_yaw(PAL_DIRS[posmod(rot, 4)])
 	elif rot >= 0:
 		s.rotation.y = (rot % 2) * PI if id in RECT else rot * PI / 2   # Rechteck: nur 0° oder 180°
 	if id in PLOTS:   # feste Plätze: immer zum Lagerfeuer gedreht
@@ -12658,6 +12713,13 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			if ch is CollisionShape3D:
 				ch.shape.size = Vector3(0.9, li.h, 0.25)
 				ch.position = Vector3(0, li.h / 2.0, -0.38)
+		var wn := _wall_near(cell + li.dir)
+		if wn != null:   # bis zur wirklichen Krone (am Hang nicht genau im Raster)
+			var lk := clampf((wn.position.y + WALL_TOP - s.position.y) / (li.h + 0.3), 0.6, 1.5)
+			for ch in s.get_children():
+				if ch is Node3D and not ch is CollisionShape3D:
+					ch.position.y *= lk
+					ch.scale.y *= lk
 		s.add_to_group("ladders")
 	for c in s.cells:
 		structures[c] = s
@@ -12665,6 +12727,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		_flatten(s, id, cell)
 	_terrain_cells_changed(s.cells)
 	s.destroyed.connect(_on_structure_destroyed)
+	if id in SPAN:
+		s.add_to_group("span")
 	add_child(s)
 	if flattens(id):
 		_add_foundation(s, id, cell)
@@ -12679,6 +12743,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	else:
 		merge_parts(s)
 	_refresh_ramparts(cell)
+	if id in FOLLOW:
+		_refresh_wall_arms(cell)
 	nav_cache.clear()
 	enemy_nav.clear()
 
@@ -12777,6 +12843,14 @@ func _pal_axis(axis: int) -> Array:
 	return [v, -v]
 
 
+## Seite, auf der eine Palisade ihre Querlatten hat.
+func _pal_inner(n: Node) -> Vector3:
+	var axis: int = n.get_meta("axis", 0)
+	var ax: Vector3i = _pal_axis(axis)[0]
+	var perp := Vector3(-ax.z, 0, ax.x).normalized() if axis >= 2 else Vector3(absi(ax.z), 0, absi(ax.x))
+	return perp * float(n.get_meta("inner", 1))
+
+
 func _refresh_palisades(cell: Vector3i) -> void:
 	for d in [Vector3i.ZERO] + PAL_DIRS + PAL_DIAG:
 		var n = structures.get(cell + d)
@@ -12816,13 +12890,11 @@ func _rebuild_palisade(s: Node) -> void:
 	# Modell (assets/models/palisade.glb): gerade Reihe ein ganzes Stück, sonst je Arm ein halbes
 	var perp := Vector3(-ax.z, 0, ax.x).normalized() if axis >= 2 else Vector3(absi(ax.z), 0, absi(ax.x))
 	var inner := perp * float(s.get_meta("inner", 1))
-	if not side.is_empty():
-		inner = Vector3(side[0]).normalized()
 	if side.is_empty() and axis < 2:
 		_pal_piece(s, "palisade", Vector3(ax), inner)
 	else:
-		for d in arms:
-			_pal_piece(s, "palisade_half", Vector3(d), inner)
+		for d in arms:   # jeder Arm hat die Latten auf derselben Seite wie die Reihe, die dort weiterläuft
+			_pal_piece(s, "palisade_half", Vector3(d), _pal_inner(structures[c + d]) if _pal_along(c + d, d) else inner)
 	_pal_hitbox(s, arms)
 	if c.y == h_at(c.x, c.z):
 		# am Hang: Pfähle folgen der Steigung (Scherung), statt in 1-m-Stufen zu springen
@@ -12864,6 +12936,49 @@ func _low_tower(root: Node3D) -> void:
 
 ## Ein Palisadenstück aus dem Modell, längs dv ausgerichtet (schräg: gestreckt bis in die Zellecke).
 ## Latten (Modellseite +Z) zeigen zur Innenseite. Schräg: nicht gestreckt, sondern bis in die Zellecke verschoben.
+var _mirrored := {}   # Netz -> in z gespiegeltes Netz
+
+
+## Teile in z spiegeln. Als echtes Netz statt mit negativer Skalierung: sonst stimmt das Licht nicht (dunkle Pfähle).
+func _mirror_z(root: Node3D) -> void:
+	var m := Basis.from_scale(Vector3(1, 1, -1))
+	for mi in root.get_children():
+		if not mi is MeshInstance3D or mi.mesh == null:
+			continue
+		mi.transform = Transform3D(m * mi.transform.basis * m, m * mi.transform.origin)
+		if not _mirrored.has(mi.mesh):
+			var out := ArrayMesh.new()
+			for i in mi.mesh.get_surface_count():
+				var a: Array = mi.mesh.surface_get_arrays(i)
+				var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+				for k in v.size():
+					v[k].z = -v[k].z
+				a[Mesh.ARRAY_VERTEX] = v
+				if a[Mesh.ARRAY_NORMAL] != null:
+					var n: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
+					for k in n.size():
+						n[k].z = -n[k].z
+					a[Mesh.ARRAY_NORMAL] = n
+				if a[Mesh.ARRAY_TANGENT] != null:
+					var tg: PackedFloat32Array = a[Mesh.ARRAY_TANGENT]
+					for k in range(0, tg.size(), 4):
+						tg[k + 2] = -tg[k + 2]
+						tg[k + 3] = -tg[k + 3]
+					a[Mesh.ARRAY_TANGENT] = tg
+				var idx = a[Mesh.ARRAY_INDEX]
+				if idx == null or idx.is_empty():
+					idx = PackedInt32Array(range(v.size()))
+				for k in range(0, idx.size() - 2, 3):   # Umlaufsinn mitdrehen
+					var h: int = idx[k + 1]
+					idx[k + 1] = idx[k + 2]
+					idx[k + 2] = h
+				a[Mesh.ARRAY_INDEX] = idx
+				out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+				out.surface_set_material(i, mi.mesh.surface_get_material(i))
+			_mirrored[mi.mesh] = out
+		mi.mesh = _mirrored[mi.mesh]
+
+
 func _pal_piece(s: Node3D, file: String, dv: Vector3, inner: Vector3) -> void:
 	var holder := Node3D.new()
 	holder.set_meta("pal", true)
@@ -12872,7 +12987,7 @@ func _pal_piece(s: Node3D, file: String, dv: Vector3, inner: Vector3) -> void:
 	holder.rotation.y = atan2(-dn.z, dn.x)
 	var rail_side := Vector3(sin(holder.rotation.y), 0, cos(holder.rotation.y))
 	if rail_side.dot(inner) < -0.01:
-		holder.scale.z = -1.0
+		_mirror_z(holder)
 	if dv.length() > 1.2:
 		holder.position = dn * 0.207
 	s.add_child(holder)
@@ -12975,6 +13090,7 @@ func _on_structure_destroyed(s: Node) -> void:
 		_refresh_fences(s.cells[0], s)
 	if s.id in ["rampart", "ladder", "stone_wall"]:
 		_refresh_ramparts(s.cells[0])
+		_refresh_wall_arms(s.cells[0])
 	nav_cache.clear()
 	enemy_nav.clear()
 	support_lost(s.cells)
@@ -12987,12 +13103,14 @@ func _on_structure_destroyed(s: Node) -> void:
 const Collapse := preload("res://scripts/collapse.gd")
 const FALL_DELAY := 0.16   # Pause je Schicht; so lange darf ein Ausbau (weg und neu gesetzt) auch dauern
 var _lost: Array[Vector3i] = []
+var _heavy: Array = []   # hier kam gerade etwas dazu, das vielleicht zu schwer ist
 
 
 ## In diesen Zellen trägt nichts mehr: gleich prüfen, was daran hing.
-func support_lost(cells: Array) -> void:
+func support_lost(cells: Array, heavy := []) -> void:
 	if Net.is_client() or not is_inside_tree():
 		return
+	_heavy.append_array(heavy)
 	if _lost.is_empty():
 		get_tree().create_timer(FALL_DELAY).timeout.connect(_check_support)
 	_lost.append_array(cells)
@@ -13007,14 +13125,26 @@ func _check_support() -> void:
 	for c: Vector3i in gone:
 		for d in [Vector3i.UP] + PAL_DIRS:
 			var n = structures.get(c + d)
-			if n != null and is_instance_valid(n) and (d == Vector3i.UP or n.id == "ladder"):
+			if n != null and is_instance_valid(n) and (d == Vector3i.UP or n.id in ["ladder", "bracket"]):
 				ask[n] = true
-	for n in structures.values():
-		if is_instance_valid(n) and n.has_meta("beam"):
+	for n in get_tree().get_nodes_in_group("span"):
+		if n.has_meta("beam"):
 			var bi := beam_info(n.cells[0], n.get_meta("beam"))
 			if gone.has(bi.a) or gone.has(bi.b):
 				ask[n] = true
 	var fall := ask.keys().filter(func(n): return not n.is_queued_for_deletion() and not _stands(n))
+	var pressed := _heavy.map(func(c): return _struct_at(c)).filter(func(n): return n != null)
+	_heavy.clear()
+	if not pressed.is_empty():
+		var ctx := _load_ctx()
+		for n in _load_path(pressed):
+			if _strain(n, ctx) > 1.0 and not n in fall:
+				fall.append(n)
+	_fall(fall)
+
+
+## Diese Bauwerke stürzen bei allen Spielern ein.
+func _fall(fall: Array) -> void:
 	if fall.is_empty():
 		return
 	net_send("fall", [fall.map(func(n): return n.cells[0])])
@@ -13035,6 +13165,9 @@ func _stands(n: Node) -> bool:
 	if n.has_meta("beam"):
 		var bi := beam_info(n.cells[0], n.get_meta("beam"))
 		return beam_anchor(bi.a) and beam_anchor(bi.b)
+	if n.has_meta("bracket"):
+		var w: Vector3i = n.cells[0] + PAL_DIRS[posmod(n.get_meta("bracket"), 4)]
+		return w.y < h_at(w.x, w.z) or _grounded(structures.get(w))
 	if n.id == "ladder" and ladder_info(n.cells[0]).dir == Vector3i.ZERO:
 		return false   # die Mauer, an der sie lehnte, ist weg
 	var low := 1 << 20
@@ -13146,8 +13279,426 @@ func _ladder_below(c: Vector3i) -> bool:
 	return false
 
 
+## Wie hoch die Mauermitte über (oder unter) ihrer Rasterhöhe liegt: sie folgt dem glatten Boden.
+func wall_off(c: Vector3i) -> float:
+	return ground_y(c.x + 0.5, c.z + 0.5) - c.y
+
+
+## Mauerfuß um drop nach unten verlängern, die Krone bleibt.
+func _wall_skirt(root: Node3D, drop: float) -> void:
+	var k := (WALL_TOP + drop) / WALL_TOP
+	for ch in root.get_children():
+		if ch is Node3D and not ch is CollisionShape3D and not ch.has_meta("merlon"):
+			ch.position.y = ch.position.y * k - drop
+			ch.scale.y *= k
+
+
+func _dir_yaw(d: Vector3i) -> float:
+	return atan2(-float(d.z), float(d.x))
+
+
+## Richtungen, in denen eine Mauer anders weiterläuft als sie selbst (gerade trifft schräg, schräg trifft schräg):
+## dort klafft sonst ein Keil, ein halbes Stück von der Mitte bis zum Anschluss füllt ihn.
+func _wall_arms(s: Node) -> Array:
+	var out := []
+	var c: Vector3i = s.cells[0]
+	var own: int = s.get_meta("diag", -1)
+	for d in PAL_DIAG:
+		var n := _wall_near(c + d)
+		if n == null or not n.has_meta("diag"):
+			continue
+		var along: int = 0 if d.x == d.z else 1   # Achse des Nachbarn muss auf diese Mauer zeigen
+		if int(n.get_meta("diag")) % 2 == along and (own < 0 or own % 2 != along):
+			out.append(d)
+	if own >= 0:
+		for d in PAL_DIRS:
+			var n := _wall_near(c + d)
+			if n != null and not n.has_meta("diag"):
+				out.append(d)
+	return out
+
+
+func _refresh_wall_arms(cell: Vector3i) -> void:
+	for d in [Vector3i.ZERO] + PAL_DIRS + PAL_DIAG:
+		var n := _wall_near(cell + d)
+		if n:
+			_rebuild_wall_arms(n)
+
+
+func _rebuild_wall_arms(s: Node) -> void:
+	for ch in s.get_children():
+		if ch.has_meta("arm"):
+			s.remove_child(ch)
+			ch.queue_free()
+	var arms := _wall_arms(s)
+	var drop: float = s.get_meta("drop", 0.0)
+	var back := Basis(Vector3.UP, -s.rotation.y)
+	for i in arms.size():
+		var d: Vector3i = arms[i]
+		var length := 0.707 if d.x != 0 and d.z != 0 else 0.5
+		var holder := make_visual("stone_wall")
+		_wall_skirt(holder, drop)
+		var at := Vector3(d) * 0.25 + Vector3(0, -0.006 * (i + 1), 0)   # knapp tiefer: die Kronen flimmern nicht ineinander
+		var turn := Basis(Vector3.UP, _dir_yaw(d))
+		holder.transform = Transform3D(back * turn * Basis.from_scale(Vector3(length, 1, 1)), back * at)
+		holder.set_meta("arm", true)
+		s.add_child(holder)
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(length, WALL_TOP + drop, 1)
+		cs.shape = box
+		cs.transform = Transform3D(back * turn, back * (at + Vector3(0, (WALL_TOP - drop) / 2.0, 0)))
+		cs.set_meta("arm", true)
+		s.add_child(cs)
+	if not arms.is_empty() and s.is_inside_tree():
+		s._shade()
+
+
+# ---------------------------------------------------------------- Mauerstufe
+const STEP_MIN := 0.04
+const STEP_MAX := 1.35
+
+
+## Mögliche Steigungen auf dieser Mauer: [[Richtung (Nummer in PAL_DIRS + PAL_DIAG), Höhe], ...]
+func step_dirs(cell: Vector3i) -> Array:
+	var own = structures.get(cell + Vector3i.DOWN)
+	if own == null or not is_instance_valid(own) or not own.id in FOLLOW or structures.has(cell):
+		return []
+	var out := []
+	var dirs := PAL_DIRS + PAL_DIAG
+	for i in dirs.size():
+		if i >= 4 and (not own.has_meta("diag") or int(own.get_meta("diag")) % 2 != (0 if dirs[i].x == dirs[i].z else 1)):
+			continue   # schräg nur auf schrägen Mauern
+		var n := _wall_near(own.cells[0] + dirs[i])
+		if n == null:
+			continue
+		var h: float = n.position.y - own.position.y
+		if h > STEP_MIN and h <= STEP_MAX:
+			out.append([i, h])
+	return out
+
+
+## Richtung und Höhe in einer Zahl: so läuft die Stufe über dasselbe Netz-Ereignis und denselben Spielstand.
+func step_rot(e: Array) -> int:
+	return int(e[0]) | maxi(1, roundi(float(e[1]) * 100.0)) << 4
+
+
+## Lage einer Mauerstufe: {"h": Höhe bis zur höheren Krone, "yaw", "len"}
+func step_info(cell: Vector3i, rot: int) -> Dictionary:
+	if rot < 16:
+		var all := step_dirs(cell)
+		rot = step_rot(all[0]) if not all.is_empty() else 50 << 4
+	var i := rot & 15
+	return {"h": (rot >> 4) / 100.0, "yaw": _dir_yaw((PAL_DIRS + PAL_DIAG)[i]), "len": 1.0 if i < 4 else 1.414}
+
+
+## Auf welche Mauer die Stufe einrastet, wenn man auf diese Zelle (oder die Mauer daneben) zielt.
+func snap_step(cell: Vector3i) -> Vector3i:
+	for k in [0, 1, 2, -1]:
+		if not step_dirs(cell + Vector3i.UP * k).is_empty():
+			return cell + Vector3i.UP * k
+	return cell
+
+
+## Keil aus dem Mauermodell selbst (gleicher Stein): die Krone wird schräg gestellt, alles darunter abgeschnitten.
+func step_visual(h: float, length: float) -> Node3D:
+	var root := make_visual("stone_wall")
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		var tr := Transform3D.IDENTITY
+		var up: Node = mi
+		while up != root:
+			tr = up.transform * tr
+			up = up.get_parent()
+		var out := ArrayMesh.new()
+		for i in mi.mesh.get_surface_count():
+			var a: Array = mi.mesh.surface_get_arrays(i)
+			var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+			var n: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
+			for k in v.size():
+				var q: Vector3 = tr * v[k]
+				var nn := (tr.basis * n[k]).normalized()
+				var rise := h * clampf(q.x + 0.5, 0.0, 1.0)
+				v[k] = Vector3(q.x * length, maxf(-0.02, q.y - WALL_TOP + rise), q.z)
+				n[k] = Vector3(nn.x - nn.y * h / length, nn.y, nn.z).normalized()
+			a[Mesh.ARRAY_VERTEX] = v
+			a[Mesh.ARRAY_NORMAL] = n
+			a[Mesh.ARRAY_TANGENT] = null
+			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+			out.surface_set_material(i, mi.mesh.surface_get_material(i))
+		mi.mesh = out
+		mi.transform = Transform3D.IDENTITY
+	for c in root.get_children():
+		if c is Node3D and not c is MeshInstance3D:
+			c.transform = Transform3D.IDENTITY
+	return root
+
+
+func _block_part(root: Node3D, st: SurfaceTool, part_name: String) -> Node3D:
+	var mi := MeshInstance3D.new()
+	mi.name = part_name
+	mi.mesh = st.commit()
+	mi.material_override = _block_material().duplicate()
+	mi.set_meta("base", Color.WHITE)
+	root.add_child(mi)
+	return root
+
+
+# ---------------------------------------------------------------- Dreieckträger
+## Ragt ein Feld aus dem Mauerwerk heraus und trägt ohne Verbindung zum Boden.
+const BRACKET_ON := ["stone_wall", "rampart", "stone_block", "wood_block"]
+
+
+## Steht dieses Bauwerk über eigenes Mauerwerk auf dem Boden (also nicht auf Balken oder Trägern)?
+func _grounded(n) -> bool:
+	for i in 40:
+		if n == null or not is_instance_valid(n) or n.cells.is_empty() or not n.id in CARRY or n.id in SPAN:
+			return false
+		var c: Vector3i = n.cells[0] + Vector3i.DOWN
+		if c.y < h_at(c.x, c.z):
+			return true
+		n = structures.get(c)
+	return false
+
+
+## Richtungen (Nummer in PAL_DIRS), in denen Mauerwerk zum Anhängen steht.
+func bracket_dirs(cell: Vector3i) -> Array:
+	var out := []
+	if structures.has(cell) or cell.y < h_at(cell.x, cell.z):
+		return out
+	for i in 4:
+		var w := cell + PAL_DIRS[i]
+		var n = structures.get(w)
+		if w.y < h_at(w.x, w.z) or (n != null and is_instance_valid(n) and n.id in BRACKET_ON and not n.has_meta("diag") and _grounded(n)):
+			out.append(i)
+	return out
+
+
+## Oberkante des Trägers über dem Raster: bündig mit dem Mauerstück, an dem er hängt.
+func bracket_lift(cell: Vector3i, rot: int) -> float:
+	var w := cell + PAL_DIRS[posmod(rot, 4)]
+	var n = structures.get(w)
+	if n == null or not is_instance_valid(n):
+		return 0.0
+	return n.position.y - n.cells[0].y if n.id in FOLLOW and structures.get(w + Vector3i.UP) == n else top_lift(w)
+
+
+## Kantholz mit quadratischem Querschnitt von a nach b (in der x-y-Ebene).
+func _timber(st: SurfaceTool, a: Vector3, b: Vector3, w: float, g: Color) -> void:
+	var dir := (b - a).normalized()
+	var up := Vector3(-dir.y, dir.x, 0) * w * 0.5
+	if up.y < 0.0:
+		up = -up
+	var sd := Vector3(0, 0, w * 0.5)
+	for f in [[up, sd, 1.0], [-up, -sd, 0.6], [sd, -up, 0.9], [-sd, up, 0.85]]:
+		var o: Vector3 = f[0]
+		var q: Vector3 = f[1]
+		_quad(st, a + o - q, b + o - q, b + o + q, a + o + q, o.normalized(), g * float(f[2]), Tex.PLANKS)
+	_quad(st, b + up + sd, b + up - sd, b - up - sd, b - up + sd, dir, g, Tex.PLANKS)
+	_quad(st, a + up - sd, a + up + sd, a - up + sd, a - up - sd, -dir, g, Tex.PLANKS)
+
+
+## Zwei Holzdreiecke nebeneinander (Mauer auf +x), Oberkante auf y = 0.
+func bracket_visual() -> Node3D:
+	var root := Node3D.new()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var g := Color(0.8, 0.72, 0.62)
+	for z in [-0.3, 0.3]:
+		_timber(st, Vector3(-0.49, -0.112, z), Vector3(0.49, -0.112, z), 0.2, g)
+		_timber(st, Vector3(0.4, -0.98, z), Vector3(0.4, -0.21, z), 0.17, g * 0.92)
+		_timber(st, Vector3(0.36, -0.9, z), Vector3(-0.36, -0.2, z), 0.15, g * 0.86)
+	for x in [-0.38, 0.34]:   # Querhölzer halten die beiden Dreiecke zusammen
+		for y in [-0.05, -0.17]:
+			_quad(st, Vector3(x - 0.07, y, -0.3), Vector3(x + 0.07, y, -0.3), Vector3(x + 0.07, y, 0.3), Vector3(x - 0.07, y, 0.3), Vector3.UP if y > -0.1 else Vector3.DOWN, g * 0.85, Tex.PLANKS)
+		for s in [-1.0, 1.0]:
+			var xs: float = x + s * 0.07
+			_quad(st, Vector3(xs, -0.05, s * 0.3), Vector3(xs, -0.05, -s * 0.3), Vector3(xs, -0.17, -s * 0.3), Vector3(xs, -0.17, s * 0.3), Vector3(s, 0, 0), g * 0.8, Tex.PLANKS)
+	return _block_part(root, st, "Bracket")
+
+
+# ---------------------------------------------------------------- Last
+## Gewichte in kN, grob wie in echt.
+const WEIGHT := {"wood_block": 4.0, "stone_block": 12.0, "dirt_block": 10.0, "stone_wall": 24.0, "rampart": 28.0, "palisade": 7.0, "gate": 6.0,
+	"beam": 0.4, "bracket": 0.5, "wall_step": 6.0, "ladder": 0.5, "torch": 0.2, "ballista": 5.0, "wall_crossbow": 5.0, "catapult": 9.0, "cannon": 12.0,
+	"crossbow_tower": 14.0, "archer_tower": 12.0, "watchtower": 15.0, "ammo_box": 3.0, "pitch_nose": 4.0, "pitch_bucket": 1.5}
+const PERSON := 0.8          # ein Mensch (80 kg): spürbar nur, wenn es schon knapp ist
+const BEAM_M := 40.0         # Biegemoment, das ein Balkenpaar aushält (kNm)
+const BRACKET_M := 14.0      # dasselbe am Dreieckträger (Kragarm)
+## Was eine Säule tragen kann, bevor das unterste Teil zerdrückt wird
+const PRESS := {"wood_block": 110.0, "dirt_block": 60.0, "stone_block": 300.0, "stone_wall": 320.0, "rampart": 420.0, "palisade": 45.0, "gate": 45.0}
+
+
+func weight_of(id: String, fields := 1) -> float:
+	return float(WEIGHT.get(id, 6.0)) * (fields if id == "beam" else 1)
+
+
+func _struct_at(c: Vector3i) -> Node:
+	var n = structures.get(c)
+	return n if n != null and is_instance_valid(n) and not n.is_queued_for_deletion() else null
+
+
+## Worauf ein Bauwerk steht (Balken: beide Auflager, Dreieckträger: die Mauer).
+func _rests_on(n: Node) -> Array:
+	var out := []
+	var at := []
+	if n.has_meta("beam"):
+		var bi := beam_info(n.cells[0], n.get_meta("beam"))
+		at = [bi.a, bi.b]
+	elif n.has_meta("bracket"):
+		at = [n.cells[0] + PAL_DIRS[posmod(n.get_meta("bracket"), 4)]]
+	else:
+		var low := 1 << 20
+		for c in n.cells:
+			low = mini(low, c.y)
+		for c in n.cells:
+			if c.y == low:
+				at.append(c + Vector3i.DOWN)
+	for c in at:
+		var m := _struct_at(c)
+		if m != null and m != n and not m in out:
+			out.append(m)
+	return out
+
+
+## Momentaufnahme für eine Lastrechnung: wer hängt seitlich woran, wo stehen Leute, was käme dazu.
+func _load_ctx(extra := {}) -> Dictionary:
+	var hang := {}   # Bauwerk -> Balken/Träger, die daran aufliegen
+	for n in get_tree().get_nodes_in_group("span"):
+		if n.is_queued_for_deletion():
+			continue
+		for m in _rests_on(n):
+			if not hang.has(m):
+				hang[m] = []
+			hang[m].append(n)
+	var add: Dictionary = extra.duplicate()
+	for p in _people():
+		var m := _under_foot(p)
+		if m != null:
+			add[m] = float(add.get(m, 0.0)) + PERSON
+	return {"hang": hang, "add": add, "memo": {}}
+
+
+func _people() -> Array:
+	var out: Array = get_tree().get_nodes_in_group("workers").duplicate()
+	if player and is_instance_valid(player):
+		out.append(player)
+	out.append_array(Net.remotes.values())
+	return out.filter(func(p): return is_instance_valid(p) and p is Node3D and p.is_inside_tree())
+
+
+func _under_foot(p: Node3D) -> Node:
+	for y in [0.15, 0.6]:
+		var n := _struct_at(Vector3i((p.global_position - Vector3(0, y, 0)).floor()))
+		if n != null:
+			return n
+	return null
+
+
+## Gesamtes Gewicht, das durch dieses Bauwerk geht (es selbst und alles darüber).
+func _load_of(n: Node, ctx: Dictionary) -> float:
+	if ctx.memo.has(n):
+		return ctx.memo[n]
+	ctx.memo[n] = 0.0   # gegen Kreise
+	var t: float = weight_of(n.id, n.cells.size()) + float(ctx.add.get(n, 0.0))
+	var seen := []
+	for c in n.cells:
+		var m := _struct_at(c + Vector3i.UP)
+		if m == null or m == n or m in seen or m.id in SPAN:
+			continue
+		seen.append(m)
+		t += _load_of(m, ctx) / maxf(1.0, _rests_on(m).size())
+	for b in ctx.hang.get(n, []):
+		t += _load_of(b, ctx) * (0.5 if b.id == "beam" else 1.0)
+	ctx.memo[n] = t
+	return t
+
+
+## Auslastung eines Bauwerks (1 = Grenze). Balken: M = q·l²/8, Dreieckträger: M = q·l²/2 – die Beanspruchung
+## wächst also mit dem Quadrat der Entfernung zwischen den festen Auflagern.
+func _strain(n: Node, ctx: Dictionary) -> float:
+	var g := _load_of(n, ctx)
+	if n.has_meta("beam"):
+		var bi := beam_info(n.cells[0], n.get_meta("beam"))
+		var l := maxf(1.0, Vector3(bi.b - bi.a).length() - 1.0)
+		return (g / l) * l * l / 8.0 / BEAM_M
+	if n.has_meta("bracket"):
+		return g / 2.0 / BRACKET_M   # l = 1 Feld
+	return g / float(PRESS.get(n.id, 1.0e9))
+
+
+## Alles, was unter diesen Bauwerken Last abbekommt (sie selbst eingeschlossen).
+func _load_path(roots: Array) -> Array:
+	var out := []
+	var todo := roots.duplicate()
+	while not todo.is_empty():
+		var n: Node = todo.pop_back()
+		if n in out:
+			continue
+		out.append(n)
+		todo.append_array(_rests_on(n))
+	return out
+
+
+## Höchste Auslastung, wenn dieses Bauwerk hier dazukäme (Balken: rot = Lage aus beam_plan).
+func load_at(id: String, cell: Vector3i, rot := 0) -> float:
+	if flattens(id) or id in PLOTS or id == "bridge":
+		return 0.0
+	var at := []
+	var fields := 1
+	if id == "beam":
+		var bi := beam_info(cell, rot)
+		at = [bi.a, bi.b]
+		fields = maxi(1, roundi(Vector3(bi.b - bi.a).length()) - 1)
+	elif id == "bracket":
+		at = [cell + PAL_DIRS[posmod(rot, 4)]]
+	else:
+		for c in _cells_for(id, cell):
+			if c.y == cell.y:
+				at.append(c + Vector3i.DOWN)
+	var roots := []
+	for c in at:
+		var n := _struct_at(c)
+		if n != null and not n in roots:
+			roots.append(n)
+	if roots.is_empty():
+		return 0.0
+	var extra := {}
+	for n in roots:
+		extra[n] = weight_of(id, fields) / roots.size()
+	var ctx := _load_ctx(extra)
+	var worst := 0.0
+	for n in _load_path(roots):
+		worst = maxf(worst, _strain(n, ctx))
+	return worst
+
+
+## Leute gehen über Balken und Träger: wird es zu viel, bricht es unter ihnen weg (nur Host / allein).
+var _walk_t := 0.0
+
+
+func _walk_load(delta: float) -> void:
+	_walk_t -= delta
+	if _walk_t > 0.0 or Net.is_client():
+		return
+	_walk_t = 0.4
+	if get_tree().get_first_node_in_group("span") == null:
+		return
+	var under := []
+	for p in _people():
+		var n := _under_foot(p)
+		if n != null and not n in under:
+			under.append(n)
+	if under.is_empty():
+		return
+	var hit := _load_path(under).filter(func(n): return n.id in SPAN)
+	if hit.is_empty():
+		return
+	var ctx := _load_ctx()
+	_fall(hit.filter(func(n): return _strain(n, ctx) > 1.0))
+
+
 func _refresh_ramparts(cell: Vector3i) -> void:
-	for d in [Vector3i.ZERO] + PAL_DIRS:
+	for d in [Vector3i.ZERO] + PAL_DIRS + PAL_DIAG:
 		var r := _rampart_near(cell + d)
 		if r:
 			_rebuild_rampart(r)
@@ -13161,10 +13712,13 @@ func _rebuild_rampart(s: Node) -> void:
 			s.remove_child(ch)
 			ch.queue_free()
 	var open := []
-	if s.has_meta("diag"):   # schräges Stück: Zinnen nur an den beiden Längsseiten
-		open = [Vector3i(0, 0, -1), Vector3i(0, 0, 1)]
+	if s.has_meta("diag"):   # schräges Stück: Zinnen nur an den beiden Längsseiten, nicht vor einem Anschluss
+		open = [Vector3i(0, 0, -1), Vector3i(0, 0, 1)].filter(func(o):
+			return not _wall_arms(s).any(func(a): return Vector3(o).rotated(Vector3.UP, s.rotation.y).dot(Vector3(a)) > 0.3))
 	else:
 		for d in PAL_DIRS:
+			if _wall_arms(s).any(func(a): return (d.x != 0 and a.x == d.x) or (d.z != 0 and a.z == d.z)):
+				continue   # hier geht es schräg weiter
 			if _wall_near(s.cells[0] + d) == null and not _ladder_below(s.cells[0] + d):
 				open.append(d)   # an einer Leiter oder anschließenden Mauer bleibt die Brüstung offen
 	_rampart_merlons(s, open, Game.BLUEPRINTS.rampart.color, 1.414 if s.has_meta("diag") else 1.0)
@@ -13270,6 +13824,7 @@ func _process(delta: float) -> void:
 			_paths_wait = 0.3
 			rebuild_house_paths()
 	_regen_tick(delta)
+	_walk_load(delta)
 	# alle paar Minuten still speichern (nur Host / allein, nicht in Tests)
 	_check_camp_level(delta)
 	if Game.camp_name == "":

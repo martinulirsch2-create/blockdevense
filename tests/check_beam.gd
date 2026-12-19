@@ -65,6 +65,7 @@ func _ready() -> void:
 	print("TEST why height: ", main.beam_plan(Vector3i(gx, top, gz), Vector3i(gx + 6, top - 1, gz), far).why, " | none: ", main.beam_plan(Vector3i(gx, top, gz), Vector3i(gx + 4, top, gz), far).why)
 	# gerade Balken per Klick wie im Spiel
 	Game.add_item("beam", 5)
+	Game.unlock_blueprint("beam")
 	Game.put_in_hotbar("beam")
 	Game.selected = Game.hotbar.find("beam")
 	Game.hotbar_changed.emit()

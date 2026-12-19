@@ -40,7 +40,7 @@ const AMMO := ["arrow", "feather_arrow", "silver_arrow", "fire_arrow"]
 
 ## Produktionsarten, die an diesem Gebäude wählbar sind.
 static func recipes_for(site_id: String) -> Array:
-	return RECIPES.get(site_id, []).filter(func(r): return r[0] != "fire_arrow" or "fire_arrows" in Game.blueprints)
+	return RECIPES.get(site_id, []).filter(func(r): return (r[0] != "fire_arrow" or "fire_arrows" in Game.blueprints) and (r[0] != "beam" or "beam" in Game.blueprints))   # Balken erst nach der Forschung
 
 
 ## Eingestellte Produktionsart eines Gebäudes (unbekannt/alt, z. B. "auto": die erste).
