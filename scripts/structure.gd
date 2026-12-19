@@ -440,13 +440,14 @@ func _altar_visual() -> void:
 func altar_put(it: String) -> bool:
 	if altar_wands().size() >= ALTAR_SLOTS or Game.count(it) <= 0:
 		return false
-	altar_wands().append([it, float(Game.wear.get(it, 0))])
+	altar_wands().append([it, float(Game.wear.get(it, 0)), int(Game.wand_wear.get(it, 0))])
 	Game.remove_items({it: 1})
 	if Game.count(it) <= 0:
 		Game.wear.erase(it)
+		Game.wand_wear.erase(it)
 	_altar_sync()
 	Sfx.play("magic", global_position + Vector3.UP, -6.0)
-	Game.notify("%s lies in the altar and recharges with its mana" % Game.item_name(it))
+	Game.notify("%s lies in the altar and fills up with its mana" % Game.item_name(it))
 	return true
 
 
@@ -459,9 +460,10 @@ func altar_take(i: int) -> void:
 	var ch := slot_charge(i)
 	if Game.count(w) <= 0:
 		Game.wear[w] = float(ws[i][1])
+		Game.wand_wear[w] = int(ws[i][2]) if ws[i].size() > 2 else 0
 	Game.add_item(w, 1)
 	Game.quick_to_hotbar(w)
-	Game.notify("%s taken out (charge %d %%)" % [Game.item_name(w), roundi(ch * 100.0)])
+	Game.notify("%s taken out (mana %d %%)" % [Game.item_name(w), roundi(ch * 100.0)])
 	ws.remove_at(i)
 	_altar_sync()
 	Game.hotbar_changed.emit()

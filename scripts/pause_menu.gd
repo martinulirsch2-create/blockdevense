@@ -108,7 +108,7 @@ func _ready() -> void:
 	death_button = death_b
 	_death_text(death_b)
 	col.add_child(death_b)
-	var cheat := UI.button("Unlock everything + 10000 gold + 100 of everything", _unlock_all)
+	var cheat := UI.button("Unlock everything + 10000 gold + 100 of everything + unlimited carrying", _unlock_all)
 	cheat.add_theme_font_size_override("font_size", 18)
 	col.add_child(cheat)
 	var ak := UI.button("Get AK-47", _give_ak47)
@@ -270,7 +270,7 @@ func _unlock_all() -> void:
 		world.net_send("cheat", [])   # Mitspieler bekommen die Sachen auch (Pläne und Gold teilen sich ohnehin)
 	if world.has_method("_spawn_merchant") and world.get_node_or_null("Haendler") == null:
 		world._spawn_merchant()
-	Game.announce("Everything unlocked\nLevel 50, introduction complete, 10000 gold")
+	Game.announce("Everything unlocked\nLevel 100, introduction complete, 10000 gold")
 	close()
 
 
@@ -286,18 +286,19 @@ func _give_ak47() -> void:
 
 ## Die Gegenstände aus "Alles bekommen" (auch bei Mitspielern, über das Netz-Ereignis "cheat").
 static func cheat_items() -> void:
+	Game.cheat_carry = true   # ab jetzt unendlich tragen
 	if not Game.has_axe:
 		Game.give_axe()
 	# nur das Wichtige, damit das Inventar (4 Reihen) nicht überläuft: keine Samen, Setzlinge, Rohwaren
 	for id in ["wood", "stone", "iron", "stick", "pebble", "copper_bar", "arrow", "stone_ball", "nail",
-			"silver_ore", "silver_bar", "pitch", "hide"]:   # auch was neuere Baupläne brauchen (Stäbe, Altar ...); 24 Plätze, je Sorte einer
+			"silver_ore", "silver_bar", "pitch", "hide", "beam", "plank", "stone_brick"]:   # auch was neuere Baupläne brauchen (Stäbe, Altar ...); 24 Plätze, je Sorte einer
 		Game.add_item(id, 100)
 	for id in ["iron_pickaxe", "iron_sword", "bow", "silver_sword", "wand_arcane", "wand_fire", "wand_frost"]:
 		Game.add_item(id, 1)
 	Game.mana = Game.mana_max()
 	for id in ["bread", "cooked_meat"]:
 		Game.add_item(id, 20)
-	# Einleitung als durchgespielt (Junge und alter Mann) und Stufe 50 mit den Talentpunkten dafür
+	# Einleitung als durchgespielt (Junge und alter Mann) und Stufe 100 mit den Talentpunkten dafür
 	if Game.intro_stage("Boy") < Game.INTRO_BOY:
 		Game.npc_progress["Boy"] = [Game.INTRO_BOY, false]
 		Game.set_quest("Boy", {})
@@ -308,9 +309,9 @@ static func cheat_items() -> void:
 	for r in Game.MAGIC_RESEARCH:   # auch die ganze Magie-Forschung
 		Game.learn_magic_research(r, true)
 	Game.quest_changed.emit()   # Einleitungsliste oben rechts verschwindet
-	if Game.level < 50:
-		Game.talent_points += 50 - Game.level
-		Game.level = 50
+	if Game.level < Game.MAX_LEVEL:
+		Game.talent_points += Game.MAX_LEVEL - Game.level
+		Game.level = Game.MAX_LEVEL
 		Game.xp = 0.0
 		if not "wand_arcane" in Game.blueprints:
 			Game.unlock_blueprint("wand_arcane", false)

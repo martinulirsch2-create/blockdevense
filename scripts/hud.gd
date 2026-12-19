@@ -1,6 +1,7 @@
 extends CanvasLayer
 const UiStyle := preload("res://scripts/ui_style.gd")
 const Inv := preload("res://scripts/inv.gd")
+const Piles := preload("res://scripts/piles.gd")
 # HUD-Teile aus dem Bild des Spielers (tools/cut_ui.gd schneidet sie aus assets/ui/vorlage)
 const UI_PARCHMENT := preload("res://assets/ui/parchment.png")
 const UI_COMPASS := preload("res://assets/ui/compass.png")
@@ -328,7 +329,10 @@ func _make_hotbar() -> void:
 		slot.gui_input.connect(func(ev):
 			# Shift+Linksklick: zurück ins Inventar
 			if Game.ui_open and ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT and ev.shift_pressed:
-				Game.clear_hotbar_slot(idx))
+				Game.clear_hotbar_slot(idx)
+			elif inv_panel.visible and ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT:
+				Piles.split_main(Game.hotbar[idx])   # halber Stapel zurück in den Rucksack
+				_refresh())
 		slot.set_drag_forwarding(
 			func(_p): return _drag_data(slot, Game.hotbar[idx], idx) if Game.ui_open else null,
 			func(_p, d): return d is Dictionary and d.has("id"),
@@ -2962,37 +2966,18 @@ func _refresh_inventory() -> void:
 	_fit_inv_panel.call_deferred()
 	for c in inv_grid.get_children():
 		c.queue_free()
-	# feste Plätze (Game.inv_order): neue Sachen auf den ersten freien Platz, weg ist weg; per Ziehen tauschen
-	var order: Array = Game.inv_order
-	var present := {}
-	for id in Game.inventory:
-		if Game.inventory[id] > 0 and not Game.hotbar.has(id):   # liegt schon in der Hotbar
-			present[id] = true
-	for i in order.size():
-		if order[i] != "" and (not present.has(order[i]) or order.find(order[i]) != i):
-			order[i] = ""
-	for id in present:
-		if id not in order:
-			var j := order.find("")
-			if j == -1:
-				order.append(id)
-			else:
-				order[j] = id
-	while order.size() > Game.INV_SLOTS and order[-1] == "":
-		order.pop_back()
-	var n := maxi(Game.INV_SLOTS, ceili(order.size() / 6.0) * 6)
-	while order.size() < n:
-		order.append("")
-	for i in n:
-		var id: String = order[i]
-		var t := _tile(id, Game.inventory.get(id, 0))
+	# feste Plätze (scripts/piles.gd): neue Sachen auf den ersten freien Platz, weg ist weg; per Ziehen tauschen
+	Piles.sync()
+	for i in Game.inv_order.size():
+		var id: String = Game.inv_order[i]
+		var t := _tile(id, Piles.amount(i), false, i)
 		t.set_drag_forwarding(
-			_inv_drag.bind(t, id) if id != "" else Callable(),
+			_inv_drag.bind(t, id, i) if id != "" else Callable(),
 			func(_p, d): return d is Dictionary and d.has("id") and (d.has("inv") or d.has("from") or d.has("gear")),
 			func(_p, d): _drop_on_inv(i, d))
 		inv_grid.add_child(t)
 	var cw := Game.carried_weight()
-	inv_info.text = "Gold: %d    Weight: %.1f / %.0f kg%s" % [Game.money, cw, Game.carry_max(), "  (too heavy – slower)" if cw > Game.carry_max() else ""]
+	inv_info.text = "Gold: %d    Weight: %.1f kg (no limit)" % [Game.money, cw] if Game.cheat_carry else "Gold: %d    Weight: %.1f / %.0f kg%s" % [Game.money, cw, Game.carry_max(), "  (too heavy – slower)" if cw > Game.carry_max() else ""]
 	_build_player_gear()
 	inv_char.refresh()
 	inv_items.visible = inv_tab == "items"
@@ -3005,36 +2990,25 @@ func _refresh_inventory() -> void:
 	inv_hint.visible = inv_hint.text != ""   # leere Zeile nimmt sonst Platz weg
 
 
-func _inv_drag(_p: Vector2, t: Control, id: String) -> Variant:
+func _inv_drag(_p: Vector2, t: Control, id: String, slot: int) -> Variant:
 	var d = _drag_data(t, id, -1)
 	if d:
 		d["inv"] = true
+		d["slot"] = slot
 	return d
 
 
-## Auf einen Inventarplatz gezogen: Plätze tauschen (aus der Hotbar: dorthin zurücklegen).
+## Auf einen Inventarplatz gezogen: Plätze tauschen, gleiche Sorte vereinen (aus der Hotbar: dorthin zurücklegen).
 func _drop_on_inv(i: int, d: Dictionary) -> void:
-	var order: Array = Game.inv_order
 	var id: String = d.id
 	if d.has("gear"):
 		Game.unequip_player(d.gear)
 	elif d.has("from"):
 		Game.clear_hotbar_slot(d.from)
-	if Game.count(id) <= 0:   # Bauplan aus der Hotbar: nur den Platz geleert
-		_refresh_inventory()
-		return
-	var j := order.find(id)
-	if j == -1:   # kam aus der Hotbar/Ausrüstung: der bisherige Inhalt rückt auf einen freien Platz
-		if order[i] != "":
-			var k := order.find("")
-			if k == -1:
-				order.append(order[i])
-			else:
-				order[k] = order[i]
-		order[i] = id
-	elif j != i:
-		order[j] = order[i]
-		order[i] = id
+	Piles.sync()
+	var from: int = d.get("slot", Piles.main_slot(id))
+	if from >= 0 and i < Game.inv_order.size():   # -1: Bauplan aus der Hotbar, nur der Platz wurde geleert
+		Piles.move(from, i)
 	_refresh_inventory()
 
 
@@ -3052,14 +3026,21 @@ func set_demolish(k: float) -> void:
 
 ## Eine Inventarkachel: Symbol, Name, Anzahl oben rechts.
 ## small: kleine Kachel ohne Namen (Name im Tooltip), z. B. im Opferaltar.
-func _tile(id: String, amount: int, small := false) -> Panel:
+func _tile(id: String, amount: int, small := false, slot := -1) -> Panel:
 	var t := Panel.new()
 	t.custom_minimum_size = Vector2(66, 66) if small else Vector2(92, 92)
 	var filled := id != ""
 	t.add_theme_stylebox_override("panel", _style(Color(0.2, 0.16, 0.11) if filled else Color(0.13, 0.11, 0.08, 0.8), Color(0.5, 0.4, 0.25) if filled else Color(0.25, 0.2, 0.14)))
 	if not filled:
 		return t
-	t.tooltip_text = Game.item_name(id) + _armor_tip(id)
+	t.tooltip_text = Game.item_name(id) + _armor_tip(id) + _wand_tip(id)
+	if slot >= 0:
+		t.tooltip_text += "\nQ: drop one" + ("  ·  Right click: halve the stack" if amount > 1 else "")
+		t.set_meta("slot", slot)
+		t.gui_input.connect(func(ev):
+			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT:
+				Piles.split(slot)
+				_refresh_inventory())
 	t.set_drag_forwarding(func(_p): return _drag_data(t, id, -1), Callable(), Callable())
 	t.gui_input.connect(func(ev):
 		# Shift+Linksklick: auf den ersten freien Hotbarplatz
@@ -3068,11 +3049,16 @@ func _tile(id: String, amount: int, small := false) -> Panel:
 				Game.equip_player(id)
 				_refresh_inventory()
 			else:
-				Game.quick_to_hotbar(id))
+				if slot >= 0 and (id in Game.hotbar or "" in Game.hotbar):
+					Piles.to_hotbar(slot)
+				Game.quick_to_hotbar(id)
+				_refresh())
 	var icon := Control.new()
 	_place(icon, Control.PRESET_CENTER_TOP, -24, 10, 24, 58)
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	icon.draw.connect(_draw_icon.bind(icon, id))
+	icon.draw.connect(func():
+		_draw_icon(icon, id)
+		_draw_wear(icon, id))
 	t.add_child(icon)
 	if small:
 		_place(icon, Control.PRESET_CENTER, -24, -22, 24, 26)
@@ -3087,21 +3073,35 @@ func _tile(id: String, amount: int, small := false) -> Panel:
 	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_place(name_l, Control.PRESET_BOTTOM_WIDE, 2, -24, -2, -4)
 	t.add_child(name_l)
-	if id not in Game.TOOLS:
+	if id not in Game.TOOLS or amount > 1:
 		var n := _label(str(amount), 18, t)
 		n.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		_place(n, Control.PRESET_TOP_RIGHT, -50, 2, -6, 26)
 	return t
 
 
-## Aus dem Inventar (oder der Hotbar) neben das Fenster gezogen: ganzer Stapel fällt vor den Spieler.
+## Q im Inventar: ein Stück von dem, worauf die Maus zeigt (Rucksack oder Hotbar), fallen lassen.
+func drop_one(m := get_viewport().get_mouse_position()) -> void:
+	for t in inv_grid.get_children():
+		if t.has_meta("slot") and not t.is_queued_for_deletion() and t.get_global_rect().has_point(m):
+			var i: int = t.get_meta("slot")
+			_drop_to_ground({"id": Game.inv_order[i], "slot": i, "n": 1})
+			return
+	for i in hotbar_slots.size():
+		if Game.count(Game.hotbar[i]) > 0 and hotbar_slots[i].get_global_rect().has_point(m):
+			_drop_to_ground({"id": Game.hotbar[i], "from": i, "n": 1})
+			return
+
+
+## Aus dem Inventar (oder der Hotbar) neben das Fenster gezogen: der Stapel (oder d.n Stück) fällt vor den Spieler.
 func _drop_to_ground(d: Dictionary) -> void:
 	var id: String = d.id
 	if d.has("from") and id != "beam" and (Game.BLUEPRINTS.has(id) and not Game.BLUEPRINTS[id].has("item")):
 		Game.clear_hotbar_slot(d.from)   # Bauplan in der Hotbar: nur den Platz leeren
 		_refresh_inventory()
 		return
-	var n := Game.count(id)
+	var pile := Piles.amount(d.slot) if d.has("slot") else (Piles.main_amount(id) if d.has("from") else Game.count(id))
+	var n := mini(d.get("n", pile), pile)
 	if n <= 0 or id == "gold":
 		return
 	var w = get_tree().current_scene
@@ -3109,10 +3109,15 @@ func _drop_to_ground(d: Dictionary) -> void:
 		w = Net.world()
 	if w == null or w.player == null:
 		return
-	var wr := float(Game.wear.get(id, 0))   # das ganze Werkzeug fällt: seine Abnutzung geht mit
+	var wr := 0.0
+	if n >= Game.count(id):   # das letzte Stück fällt: seine Abnutzung geht mit
+		wr = Game.pack_wear(id)
+		Game.wear.erase(id)
+		Game.wand_wear.erase(id)
+	if d.has("slot"):
+		Piles.take(d.slot, n)
 	Game.remove_items({id: n})
-	Game.wear.erase(id)
-	if d.has("from"):
+	if d.has("from") and n >= pile:
 		Game.clear_hotbar_slot(d.from)
 	var pl: Node3D = w.player
 	var fwd: Vector3 = -pl.global_transform.basis.z
@@ -3143,13 +3148,15 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 	if d.has("from"):
 		Game.swap_hotbar(d.from, idx)
 	else:
+		if d.has("slot"):
+			Piles.to_hotbar(d.slot)
 		Game.set_hotbar_slot(idx, d.id)
 
 
 ## Einfache gezeichnete Symbole für die Rohstoffe.
 ## Werkzeuge, Waffen und Bauwerke mit eigenem Modell: gerenderte Bilder der Modelle
 ## (tests/make_icons.tscn rendert sie nach assets/icons).
-const MODEL_ICONS := ["brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
+const MODEL_ICONS := ["farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
 	"hut", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
 	"palisade", "well", "storage", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
 	"stone_block", "plank", "stone_brick", "bread", "baked_potato", "food_storage", "ammo_box", "gate", "stone", "iron", "copper_bar", "iron_ore", "copper_ore", "torch", "mushroom", "wood", "silver_ore", "silver_bar", "silver_sword", "silver_arrow", "wand_arcane", "wand_fire", "wand_frost", "altar", "hide", "pitch", "magic_table", "charcoal_kiln", "foundry", "coal", "cobble", "stone_tip", "anvil"]
@@ -3178,9 +3185,21 @@ static func model_icon(id: String) -> Texture2D:
 const ICON_DARKEN := {"stone": 0.78}
 
 
-## Haltbarkeitsbalken unter einem Werkzeug (nur wenn schon abgenutzt).
+## Zauberstab: Mana und Haltbarkeit als Text für den Tooltip.
+static func _wand_tip(id: String) -> String:
+	if id not in Game.WANDS or Game.count(id) <= 0:
+		return ""
+	return "\nMana: %d / %d  (refill it in the sacrificial altar)\nDurability: %d %%" % [roundi(Game.wand_mana(id) * Game.max_wear(id)), Game.max_wear(id), ceili(Game.durability(id) * 100.0)]
+
+
+## Haltbarkeitsbalken unter einem Werkzeug (nur wenn schon abgenutzt). Zauberstäbe: immer, darunter das Mana in Blau.
 func _draw_wear(c: Control, id: String) -> void:
 	var f := Game.durability(id)
+	if id in Game.WANDS and Game.count(id) > 0:
+		c.draw_rect(Rect2(2, 44, 44, 11), Color(0, 0, 0, 0.75))
+		c.draw_rect(Rect2(3, 45, 42 * f, 4), Color(1.0 - f, 0.2 + 0.7 * f, 0.15))
+		c.draw_rect(Rect2(3, 50, 42 * Game.wand_mana(id), 4), Color(0.3, 0.6, 1.0))
+		return
 	if f >= 0.999 or Game.count(id) <= 0:
 		return
 	c.draw_rect(Rect2(2, 50, 44, 5), Color(0, 0, 0, 0.75))
@@ -3225,7 +3244,7 @@ func _draw_ring(c: Control, id: String) -> void:
 
 
 func _draw_icon(c: Control, id: String) -> void:
-	if (id in Game.HOUSE_BEDS or id == "farmhouse") and model_icon("hut"):   # Bauernhof: vorerst Hütten-Symbol   # alle Wohnhäuser wie die Hütte, je nach Größe größer
+	if id in Game.HOUSE_BEDS and model_icon("hut"):   # alle Wohnhäuser wie die Hütte, je nach Größe größer
 		var k: float = {"hut": 0.68, "house": 0.84}.get(id, 1.0)
 		c.draw_texture_rect(model_icon("hut"), Rect2(24 - 28 * k, 52 - 56 * k - 4 * (1.0 - k) * 0.0, 56 * k, 56 * k), false)
 		return
@@ -3758,7 +3777,7 @@ func _build_tile(id: String, bp: Dictionary, info: RichTextLabel) -> Button:
 	b.add_theme_stylebox_override("normal", _style(Color(0.2, 0.16, 0.11), Color(0.5, 0.4, 0.25) if ok else Color(0.55, 0.2, 0.15)))
 	b.add_theme_stylebox_override("hover", _style(Color(0.3, 0.24, 0.15), Color(0.95, 0.8, 0.45)))
 	b.add_theme_stylebox_override("pressed", _style(Color(0.35, 0.28, 0.18), Color(1, 0.9, 0.5)))
-	var lines := ["[b]%s[/b]" % bp.name]
+	var lines := ["[b]%s[/b]" % bp.name + ("  (%s)" % bp.per_m if bp.has("per_m") else "")]
 	var plain := [bp.name]
 	for res in bp.cost:
 		var have := Game.count(res)
@@ -3906,6 +3925,7 @@ func _gold_text() -> String:
 
 
 func _refresh() -> void:
+	Piles.sync()
 	gold.text = _gold_text()
 	var q := []
 	if not Game.xp_unlocked:   # Fortschritt der Einleitung, je Bewohner
@@ -3931,8 +3951,8 @@ func _refresh() -> void:
 		var inner: Control = slot.get_child(0)
 		var cnt: Label = inner.get_node("Count")
 		var tool: bool = id == "axe" or id in Game.TOOLS
-		cnt.text = "" if id == "" or (tool and Game.count(id) < 2) or (not tool and Game.BLUEPRINTS.has(id) and Game.count(id) == 0) else str(Game.count(id))   # mehrere gleiche Werkzeuge: Anzahl zeigen
-		slot.tooltip_text = "" if id == "" else Game.slot_name(id).replace("\n", " ")
+		cnt.text = "" if id == "" or (tool and Game.count(id) < 2) or (not tool and Game.BLUEPRINTS.has(id) and Game.count(id) == 0) else str(Piles.main_amount(id))   # mehrere gleiche Werkzeuge: Anzahl zeigen
+		slot.tooltip_text = "" if id == "" else Game.slot_name(id).replace("\n", " ") + _wand_tip(id)
 		inner.get_node("Icon").queue_redraw()
 	if inv_panel.visible:
 		_refresh_inventory()
@@ -4656,6 +4676,8 @@ func _active_effects() -> Array:
 	var now := Time.get_ticks_msec() / 1000.0
 	if p.has_method("_near_campfire") and p._near_campfire():
 		out.append(["fire", "+%d ♥/min" % roundi(p.heal_per_min()), -1.0, Color(1, 0.85, 0.6)])   # Lagerfeuer zuerst = ganz links
+	if p.dash_cd > 0.0:   # Sprint-Stoß lädt nach
+		out.append(["dash", "Dash %.1fs" % p.dash_cd, clampf(p.dash_cd / p.dash_time(), 0.0, 1.0), Color(1, 0.93, 0.7)])
 	var b = p.get_node_or_null("Burning")
 	if b != null:
 		out.append(["burn", "Burning %ds" % ceili(b.left), clampf(b.left / 6.0, 0.0, 1.0), Color(1, 0.6, 0.35)])
@@ -4749,6 +4771,10 @@ func _effect_icon(kind: String, c: Vector2) -> void:
 			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-8, 1), c + Vector2(0, -14), c + Vector2(8, 1)]), Color(0.3, 0.65, 0.12))
 			effects.draw_circle(c + Vector2(-3, 2), 2.5, Color(0.75, 1, 0.55, 0.9))
 			effects.draw_circle(c + Vector2(4, 11), 2, Color(0.3, 0.65, 0.12, 0.7))
+		"dash":   # drei Pfeilspitzen nach vorn, hinten verblassend
+			for i in 3:
+				var o := c + Vector2(-10.0 + i * 8.0, 0)
+				effects.draw_polyline(PackedVector2Array([o + Vector2(-3, -9), o + Vector2(5, 0), o + Vector2(-3, 9)]), Color(1, 0.9, 0.6, 0.4 + i * 0.3), 3.5, true)
 		"tar":   # Pechklumpen
 			effects.draw_circle(c + Vector2(0, 4), 11, Color(0.09, 0.07, 0.06))
 			effects.draw_circle(c + Vector2(-4, 0), 3, Color(0.35, 0.3, 0.28, 0.8))
@@ -5783,10 +5809,10 @@ func _book_magic_page() -> void:
 	book_nodes.add_child(v)
 	var ink := Color(0.26, 0.13, 0.04)
 	var lines := ["Mana: %d / %d  " % [Game.mana, Game.mana_max()] + ("(+%.1f per second)" % Game.mana_regen() if Game.mana_regen() > 0.0 else "(only refills at the sacrificial altar – Mana Flow research)")]
-	lines.append("Staffs – base damage (grade), charge:")
+	lines.append("Staffs – base damage (grade), mana:")
 	var ws := []
 	for w in Game.SPELLS:
-		ws.append("%s %d (%d) %d %%%s" % [Game.item_name(w), Game.WAND_DMG[w], Game.WAND_TIER[w], roundi(Game.durability(w) * 100.0), "" if w in Game.blueprints else "*"])
+		ws.append("%s %d (%d) %d %%%s" % [Game.item_name(w), Game.WAND_DMG[w], Game.WAND_TIER[w], roundi(Game.wand_mana(w) * 100.0), "" if w in Game.blueprints else "*"])
 	lines.append("   " + " · ".join(ws))
 	lines.append("Spells – bonus damage, mana (R switches):")
 	for sid in Game.SPELL_ORDER:
@@ -5797,7 +5823,7 @@ func _book_magic_page() -> void:
 		if d.tier > 1:
 			need.append("Grade %d" % d.tier)
 		lines.append("%s%s +%d, %d – %s%s" % ["► " if sid == Game.spell_pick else "   ", d.name, roundi(d.bonus), d.mana, d.short, (" · needs " + ", ".join(need)) if not need.is_empty() else ""])
-	lines.append("You learn spells in the talent tree (K); they work with any staff – better staffs hit harder. Recharge empty staffs in the sacrificial altar. * Blueprint still missing.")
+	lines.append("You learn spells in the talent tree (K); they work with any staff – better staffs hit harder. Refill empty staffs in the sacrificial altar. * Blueprint still missing.")
 	for t in lines:
 		var l := Label.new()   # schlichte Tinte wie das Klassenblatt (ohne HUD-Umriss)
 		l.text = t

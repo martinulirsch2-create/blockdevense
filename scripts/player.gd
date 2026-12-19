@@ -66,6 +66,7 @@ const DASH_COST := 25.0
 var ice_v := Vector2.ZERO   # Gleiten auf einem Eissee
 var slip_t := 0.0           # ausgerutscht: so lange keine Kontrolle
 var ice_t := 0.0            # so lange schon auf dem Eis
+var build_diag := false   # Rundturm: dazwischen auch schräg (45°)
 var build_rot := 0   # Drehung des Bauplans in 90°-Schritten (R)
 var fishing := {}    # ausgeworfene Angel: {"node": Schwimmer, "t": Wartezeit, "from": Standort}
 var starve_t := 0.0  # Hunger/Durst bei 0: kostet regelmäßig Leben
@@ -79,8 +80,6 @@ const BOOTS := Color(0.2, 0.14, 0.09)
 var skin_mat: StandardMaterial3D
 var sleeve_mat: StandardMaterial3D
 var hand: Node3D   # leere Hand (kein Werkzeug ausgewählt)
-var body: Node3D
-var legs: Array[Node3D] = []
 var walk_phase := 0.0
 var walk_amount := 0.0
 
@@ -109,7 +108,7 @@ func _ready() -> void:
 	cam.current = true
 	ray = RayCast3D.new()
 	ray.target_position = Vector3(0, 0, -BUILD_REACH)
-	ray.collision_mask = 1 | 2 | 4 | 8 | 64   # 8 = Tore, 64 = Tierzäune
+	ray.collision_mask = 1 | 2 | 4 | 8 | 16 | 64   # 8 = Tore, 64 = Tierzäune
 	ray.add_exception(self)
 	cam.add_child(ray)
 	skin_mat = _mat(SKIN)
@@ -257,41 +256,15 @@ func _add_arm(parent: Node3D, grip_local: Vector3, shoulder: Vector3, grip := ""
 	parent.add_child(arm)
 
 
-## Rumpf, Beine und (nur als Schatten) Kopf und Arme des Spielers.
+## Eigener Körper: nur der Schatten, geworfen von der echten Spielerfigur (gehen, rennen, ausholen, Werkzeug).
 func _make_body() -> void:
-	body = Node3D.new()
-	body.name = "Body"
-	add_child(body)
-	var torso := _box(Vector3(0.44, 0.62, 0.26), SHIRT, Vector3(0, 1.08, 0.1))
-	torso.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY   # würde beim Runterschauen die Sicht verdecken
-	body.add_child(torso)
-	for sx in [-1, 1]:
-		var hip := Node3D.new()
-		hip.position = Vector3(sx * 0.12, 0.78, -0.02)
-		hip.add_child(_box(Vector3(0.19, 0.62, 0.19), PANTS, Vector3(0, -0.31, 0)))
-		hip.add_child(_box(Vector3(0.2, 0.08, 0.2), Color(0.25, 0.17, 0.1), Vector3(0, -0.04, 0)))   # Gürtel
-		hip.add_child(_box(Vector3(0.21, 0.18, 0.3), BOOTS, Vector3(0, -0.69, -0.05)))
-		for leg_part in hip.get_children():   # Beine/Füße beim Runterschauen nicht zeigen, nur ihr Schatten bleibt
-			leg_part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-		body.add_child(hip)
-		legs.append(hip)
-		var arm := _box(Vector3(0.14, 0.62, 0.14), SHIRT, Vector3(sx * 0.3, 1.07, 0.1))
-		arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-		body.add_child(arm)
-	var head := _box(Vector3(0.32, 0.34, 0.32), SKIN, Vector3(0, 1.58, 0.1))
-	head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-	body.add_child(head)
-
-
-## Beine schwingen beim Laufen.
-func _animate_legs(delta: float) -> void:
-	var flat := Vector2(velocity.x, velocity.z).length()
-	var moving := flat > 0.5 and is_on_floor()
-	walk_amount = move_toward(walk_amount, 1.0 if moving else 0.0, delta * 5.0)
-	walk_phase += delta * flat * 1.9
-	var swing := sin(walk_phase) * 0.6 * walk_amount
-	legs[0].rotation.x = swing
-	legs[1].rotation.x = -swing
+	var fig := Node3D.new()
+	fig.set_script(preload("res://scripts/player_shadow.gd"))
+	add_child(fig)
+	fig.setup_shadow(self)
+	# Hände und Werkzeug der Ich-Ansicht werfen keinen Schatten mehr: das Werkzeug hält die Schattenfigur
+	for mi in cam.find_children("*", "GeometryInstance3D", true, false):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _hoe_model() -> Node3D:
@@ -331,13 +304,13 @@ func _cast(item: String, quiet := false) -> void:
 		if not quiet:
 			Game.notify("Magic only from level %d" % Game.magic_level())
 		return
-	if Game.durability(item) <= 0.0:
+	if Game.wand_mana(item) <= 0.0:
 		if not quiet:
-			Game.notify("%s is empty – put it in the sacrificial altar to recharge" % Game.item_name(item))
+			Game.notify("%s has no mana left – put it in the sacrificial altar to refill it" % Game.item_name(item))
 		return
 	attack_cd = sp.cd
 	cooldown_max = sp.cd
-	Game.use_tool(item, maxi(1, roundi(Game.spell_mana(sid) / 4.0)))   # Zauber zehren von der Ladung des Stabs (kein eigenes Mana mehr)
+	Game.use_wand(item, maxi(1, roundi(Game.spell_mana(sid) / 4.0)))   # Zauber zehren vom Mana im Stab (kein eigenes Mana mehr)
 	var fwd := -cam.global_transform.basis.z
 	var from := cam.global_position + fwd * 1.2
 	var s := Area3D.new()
@@ -612,6 +585,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e.is_action_pressed("production"):
 		hud.toggle_production()
 		return
+	if e is InputEventKey and e.pressed and e.physical_keycode == KEY_Q and hud.inv_panel.visible:   # Inventar: ein Stück unter der Maus fallen lassen
+		hud.drop_one()
+		return
 	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_Q and not Game.ui_open:
 		var q = _target()
 		if q and q.is_in_group("workers") and q.has_method("idle_reason") and q.idle_reason() != "":
@@ -681,7 +657,10 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif line_active:
 			_cancel_line()
 		elif not ghost_id in world.PLOTS:   # Lagergebäude stehen fest
-			build_rot = (build_rot + 1) % 4   # Rechtsklick dreht das Bauwerk
+			if ghost_id in ["round_tower", "hoarding"]:   # auch schräg
+				build_diag = not build_diag
+			if not ghost_id in ["round_tower", "hoarding"] or not build_diag:
+				build_rot = (build_rot + 1) % 4   # Rechtsklick dreht das Bauwerk
 
 
 func _hit_distance() -> float:
@@ -1210,6 +1189,9 @@ func _place() -> void:
 		_place_beam()
 		return
 	if not ghost_ok and not ghost_loose:
+		var why: String = world.high.block(ghost_id, ghost_hb.cell, ghost_hb.rot, global_position) if not ghost_hb.is_empty() else ("Platforms go on beams" if ghost_id == "platform" else (world.high.NEED_DECK if world.bare_beam(ghost_cell + Vector3i.DOWN) else ""))
+		if why != "":
+			Game.notify(why)
 		return
 	var cost: Dictionary = Game.BLUEPRINTS[ghost_id].cost
 	if not Game.has_items(cost):
@@ -1228,6 +1210,8 @@ func _place() -> void:
 		if not ghost_ok:
 			_no_hold(hc)
 			return
+		if hid == "platform":
+			hc -= world.high.DECK
 		world.build_fx(hid, hc)
 		Game.add_stat("built")
 		Game.add_xp("crafting", 1.5)
@@ -1236,7 +1220,7 @@ func _place() -> void:
 	var id := ghost_id   # das Bezahlen kann die Hotbar leeren und damit die Vorschau wegräumen
 	var held := ghost_ok
 	Game.remove_items(cost)
-	world.place_structure(id, ghost_cell, 0 if id in world.PLOTS else (snap_rot if id in ["bracket", "wall_step"] else build_rot))
+	world.place_structure(id, ghost_cell, 0 if id in world.PLOTS else (snap_rot if id in ["bracket", "wall_step"] else (build_rot | 4 if id == "round_tower" and build_diag else build_rot)))
 	if not held:   # ohne Halt: bricht gleich zusammen
 		_no_hold(ghost_cell)
 		return
@@ -1349,6 +1333,7 @@ func _place_line() -> void:
 
 
 ## Balken verlegen: erster Klick = Auflager am Anfang, zweiter Klick = Auflager am Ende (gleiche Höhe).
+const ROPE_REACH := 36.0
 const BEAM_REACH := 14.0   # das Ende darf weiter weg sein als die Bauweite: man steht ja vor der Lücke
 var beam_end := Vector3i.ZERO
 var beam_key := []
@@ -1394,13 +1379,13 @@ func _place_beam() -> void:
 func _beam_aim(reach: float) -> Dictionary:
 	var from := cam.global_position
 	var dir := -cam.global_basis.z
-	var q := PhysicsRayQueryParameters3D.create(from, from + dir * reach, 1 | 8)
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * reach, 1 | 8 | world.BEAM_LAYER)
 	q.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	if hit.is_empty():
 		return {}
 	var p: Vector3 = hit.position
-	var n = hit.collider
+	var n = world.deck_host(hit.collider)
 	var c := Vector3i((p - hit.normal * 0.3).floor())
 	if n.is_in_group("structures"):
 		var bd := INF
@@ -1411,12 +1396,15 @@ func _beam_aim(reach: float) -> Dictionary:
 				c = sc
 	elif hit.normal.y > 0.5:
 		c = Vector3i(floori(p.x), world.h_at(floori(p.x), floori(p.z)) - 1, floori(p.z))
+	if ghost_id == "rope_bridge":   # Hängebrücken liegen immer oben auf, auch wenn man auf die Mauerseite zielt
+		while world.structures.has(c) and world.structures.has(c + Vector3i.UP) and world.beam_anchor(c + Vector3i.UP):
+			c.y += 1
 	return {"cell": c, "dist": from.distance_to(p)}
 
 
 func _update_beam() -> void:
 	var rope := ghost_id == "rope_bridge"
-	var aim := _beam_aim((26.0 if rope else BEAM_REACH) if line_active else BUILD_REACH)
+	var aim := _beam_aim((ROPE_REACH if rope else BEAM_REACH) if line_active else BUILD_REACH)
 	if not line_active:
 		ghost.visible = not aim.is_empty()
 		ghost_ok = false
@@ -1435,7 +1423,7 @@ func _update_beam() -> void:
 		var dir := -cam.global_basis.z
 		var top: float = line_start.y + 1.0 + world.top_lift(line_start)
 		var t := (top - cam.global_position.y) / dir.y if absf(dir.y) > 0.01 else -1.0
-		if t > 0.0 and t < BEAM_REACH and (aim.is_empty() or t < aim.dist):
+		if t > 0.0 and t < (ROPE_REACH if rope else BEAM_REACH) and (aim.is_empty() or t < aim.dist):
 			var pp := cam.global_position + dir * t
 			end = Vector3i(floori(pp.x), line_start.y, floori(pp.z))
 		end.y = line_start.y
@@ -1465,6 +1453,18 @@ func _update_beam() -> void:
 		elif rope:   # passt (noch) nicht: gerade Linie zum anderen Ende
 			g.rotation.z = atan2(d.y, Vector2(d.x, d.z).length())
 		line_ghosts.append(g)
+		var tag := Label3D.new()   # Länge und Kosten, bzw. warum es nicht geht
+		tag.text = "%d m  ·  %s" % [plan.n, Game.cost_text(world.span_cost(ghost_id, plan.n))] if plan.why == "" else plan.why
+		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		tag.no_depth_test = true
+		tag.fixed_size = true
+		tag.pixel_size = 0.0011
+		tag.font_size = 30
+		tag.outline_size = 10
+		tag.modulate = Color(1, 0.95, 0.8) if plan.why == "" else Color(1, 0.6, 0.5)
+		world.add_child(tag)
+		tag.position = Vector3(end) + Vector3(0.5, 2.2, 0.5)
+		line_ghosts.append(tag)
 	var strain: float = _load_for(ghost_id, plan.cell, plan.rot) if plan.why == "" else 0.0
 	world.tint_ghost(line_ghosts[0], plan.why == "" and strain <= 1.0 and Game.has_items(world.span_cost(ghost_id, plan.n)), false, strain)
 
@@ -1588,13 +1588,15 @@ var _hb_key := []
 func _update_high(hit: Node) -> bool:
 	ghost_hb = {}
 	var high = world.high
-	if not (ghost_id in ["railing", "hoarding", "stairs", "torch"]):
+	if not (ghost_id in ["platform", "railing", "hoarding", "stairs", "torch"]):
 		return false
+	hit = world.deck_host(hit)
 	var n: Vector3 = ray.get_collision_normal()
 	var q: Vector3 = ray.get_collision_point()
 	var p := q + n * 0.5
 	var c := Vector3i(p.floor())
-	if hit.is_in_group("structures") and n.y > 0.5 and hit.id in world.CARRY:
+	var edge: bool = ghost_id in ["railing", "hoarding"] and hit.is_in_group("structures") and hit.id in ["beam", "bracket"]   # auch von der Seite oder von unten
+	if hit.is_in_group("structures") and (n.y > 0.5 or edge) and hit.id in world.CARRY:
 		var best := INF
 		for sc: Vector3i in hit.cells:
 			var d := Vector2(sc.x + 0.5 - q.x, sc.z + 0.5 - q.z).length() - sc.y * 0.001
@@ -1604,6 +1606,8 @@ func _update_high(hit: Node) -> bool:
 	elif not hit.is_in_group("structures") and n.y > 0.5:
 		c.y = maxi(c.y - 1, world.h_at(c.x, c.z))
 	var e: Dictionary = high.snap(ghost_id, c, {"point": q, "normal": n, "node": hit}, -cam.global_basis.z)
+	if ghost_id == "hoarding" and build_diag and not e.is_empty():   # Rechtsklick: um 45° gedreht
+		e.rot |= 8
 	if e.is_empty():
 		if ghost_id == "torch":
 			if _hb_key != []:   # wieder die normale Standfackel zeigen
@@ -1612,7 +1616,7 @@ func _update_high(hit: Node) -> bool:
 			return false
 		_show_sample(c)
 		return true
-	ghost_cell = e.cell
+	ghost_cell = e.cell - high.DECK if ghost_id == "platform" else e.cell
 	var key := [ghost_id, e.cell, e.rot]
 	if key != _hb_key or ghost == null:
 		var info: Dictionary = high.info(ghost_id, e.cell, e.rot)
@@ -1660,7 +1664,7 @@ func _update_ghost() -> void:
 	if ghost_id in world.SPANNERS:
 		_update_beam()
 		return
-	var hit = ray.get_collider() if ray.is_colliding() else null
+	var hit = world.deck_host(ray.get_collider()) if ray.is_colliding() else null
 	if hit == null or hit.is_in_group("enemies") or hit.is_in_group("inhabitants"):
 		ghost.visible = false
 		ghost_ok = false
@@ -1687,6 +1691,8 @@ func _update_ghost() -> void:
 	ghost.position = world.structure_center(ghost_id, ghost_cell) + Vector3.UP * world.top_lift(ghost_cell + Vector3i.DOWN)
 	ghost.basis = Basis()   # Hangscherung vom letzten Bild entfernen
 	ghost.rotation.y = (build_rot % 2) * PI if ghost_id in world.RECT else build_rot * PI / 2
+	if ghost_id == "round_tower" and build_diag:
+		ghost.rotation.y += PI / 4
 	if ghost_id in world.PLOTS:
 		# Lager und Werkstätten: schnappen auf ihren festen Platz, wenn man in die Nähe zielt
 		var pc: Vector3i = world.plot_cell(ghost_id)
@@ -1708,6 +1714,8 @@ func _update_ghost() -> void:
 		var li: Dictionary = world.ladder_info(ghost_cell)
 		if li.dir != Vector3i.ZERO:
 			ghost.rotation.y = atan2(-float(li.dir.x), -float(li.dir.z))
+			var wn = world._wall_near(ghost_cell + li.dir)   # Vorschau so lang wie die Mauer hoch
+			world.fit_ladder(ghost, wn.position.y + world.WALL_TOP - ghost.position.y if wn != null else li.h + 0.3)
 	if ghost_id in world.FOLLOW and ghost_cell.y == world.h_at(ghost_cell.x, ghost_cell.z):
 		ghost.position.y += world.wall_off(ghost_cell)
 	if ghost_id in ["bracket", "wall_step"]:
@@ -2119,7 +2127,6 @@ func _physics_process(delta: float) -> void:
 	if world and is_on_floor():
 		world.track(self, 1.0, 0.7)   # Fußspuren im Schnee
 	_step_sounds(delta, sprinting)
-	_animate_legs(delta)
 	if global_position.y < -70:   # durch die Welt gefallen (Höhlen reichen bis etwa -35)
 		fall_v = 0.0
 		global_position = SPAWN
@@ -2520,6 +2527,11 @@ func stamina_max() -> float:
 	return STAMINA_MAX * (1.0 + Game.ts("stam_max"))
 
 
+## So lange dauert es bis zum nächsten Sprint-Stoß.
+func dash_time() -> float:
+	return 2.5 / (1.0 + Game.ts("dash_cd"))
+
+
 ## Sprint-Stoß (Talentbaum, Taste V): kurzer Satz in Laufrichtung (ohne Eingabe nach vorn).
 func _dash_tick(dir: Vector2, delta: float) -> void:
 	dash_cd = maxf(0.0, dash_cd - delta)
@@ -2531,7 +2543,7 @@ func _dash_tick(dir: Vector2, delta: float) -> void:
 	var dd: Vector3 = transform.basis * Vector3(dir.x, 0, dir.y) if dir != Vector2.ZERO else -transform.basis.z
 	dd.y = 0.0
 	knock = dd.normalized() * 14.0
-	dash_cd = 2.5 / (1.0 + Game.ts("dash_cd"))
+	dash_cd = dash_time()
 	_use_stamina(DASH_COST)
 	Sfx.play("swing", global_position + Vector3.UP, -4.0, 0.1, 0.1)
 

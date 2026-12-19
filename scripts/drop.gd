@@ -135,7 +135,7 @@ func _take() -> void:
 		var before := Game.count(item)
 		Game.add_item(item, amount)
 		if wear > 0.0 and Game.count(item) > before:
-			Game.wear[item] = maxf(float(Game.wear.get(item, 0)), wear)
+			Game.unpack_wear(item, wear)
 			Game.hotbar_changed.emit()
 		Sfx.ui("pickup", -8.0)
 		Game.notify("+%d %s" % [amount, Game.item_name(item)])

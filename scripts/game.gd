@@ -239,12 +239,13 @@ const TOOLS := ["hand_axe", "wood_axe", "wood_pickaxe", "axe", "pickaxe", "bow",
 ## Alle Baupläne. Sichtbar im Baumenü erst, wenn freigeschaltet.
 const BLUEPRINTS := {
 	"wood_block": {"name": "Wooden Block", "cat": "Material", "hidden": true, "cost": {"wood": 4}, "hp": 15.0, "color": Color(0.55, 0.38, 0.2)},
-	"beam": {"name": "Beams", "cat": "Material", "hidden": true, "cost": {"beam": 1}, "hp": 120.0, "color": Color(0.62, 0.45, 0.26)},   # Ware aus dem Sägewerk, in der Hand verlegbar (Kosten: world.beam_cost)
+	"beam": {"name": "Beams", "cat": "Walls & Gates", "per_m": "per meter", "cost": {"beam": 2}, "hp": 120.0, "color": Color(0.62, 0.45, 0.26)},   # Ware aus dem Sägewerk; über F oder in der Hand verlegbar (Kosten je Meter: world.beam_cost)
+	"platform": {"name": "Wooden Platform", "cat": "Walls & Gates", "cost": {"plank": 2, "nail": 2}, "hp": 60.0, "color": Color(0.62, 0.45, 0.26)},   # 1x1 m Boden auf Balken: erst damit begehbar und bebaubar
 	"bracket": {"name": "Triangle Bracket", "cat": "Walls & Gates", "cost": {"beam": 1, "nail": 4}, "hp": 90.0, "color": Color(0.62, 0.45, 0.26)},   # ragt ein Feld aus dem Mauerwerk, ohne Boden darunter
 	"wall_step": {"name": "Wall Ramp", "cat": "Walls & Gates", "cost": {"stone": 4, "stone_brick": 2}, "hp": 250.0, "color": Color(0.52, 0.52, 0.54)},   # Steigung auf der Mauerkrone zum höheren Mauerstück
 	"railing": {"name": "Railing", "cat": "Walls & Gates", "cost": {"stick": 4, "nail": 2}, "hp": 40.0, "color": Color(0.62, 0.45, 0.26)},   # am Rand von Mauern und Balken
 	"stairs": {"name": "Stairs", "cat": "Walls & Gates", "cost": {"wood": 6, "plank": 8, "nail": 8}, "hp": 140.0, "color": Color(0.62, 0.45, 0.26)},   # lehnt an Mauer oder Balken, Länge nach Höhe
-	"rope_bridge": {"name": "Rope Bridge", "cat": "Walls & Gates", "cost": {"plank": 6, "stick": 6, "hide": 1}, "hp": 120.0, "color": Color(0.62, 0.45, 0.26)},   # Kosten je Länge: high_build.rope_cost
+	"rope_bridge": {"name": "Rope Bridge", "cat": "Walls & Gates", "per_m": "per meter, hide every 3 m", "cost": {"plank": 2, "stick": 2, "hide": 1}, "hp": 120.0, "color": Color(0.62, 0.45, 0.26)},   # Kosten je Länge: high_build.rope_cost
 	"hoarding": {"name": "Hoarding", "cat": "Walls & Gates", "cost": {"plank": 8, "stick": 4, "nail": 8}, "hp": 220.0, "color": Color(0.62, 0.45, 0.26)},   # überdachter Wehrgang mit Scharte und Wurfspalt
 	"stone_pile": {"name": "Throwing Stones", "cat": "Walls & Gates", "cost": {"stone": 10, "wood": 2}, "hp": 80.0, "color": Color(0.5, 0.5, 0.52)},   # [E] Steine nehmen, Linksklick wirft
 	"round_tower": {"name": "Round Stone Tower", "cat": "Walls & Gates", "cost": {"stone": 60, "stone_brick": 40, "beam": 6, "nail": 20, "iron": 6}, "hp": 3200.0, "color": Color(0.56, 0.56, 0.58)},
@@ -318,11 +319,11 @@ const BLUEPRINTS := {
 	"storage": {"name": "Material Storage", "cat": "Settlement", "cost": {"wood": 16}, "hp": 300.0, "color": Color(0.5, 0.35, 0.18)},
 	"ammo_depot": {"name": "Ammo Depot", "cat": "Siege Weapons", "cost": {"wood": 24, "stone": 12, "nail": 4}, "hp": 300.0, "color": Color(0.45, 0.32, 0.18)},
 	"ammo_box": {"name": "Ammo Crate", "cat": "Siege Weapons", "cost": {"wood": 8}, "hp": 90.0, "color": Color(0.55, 0.4, 0.2)},
-	"farmhouse": {"name": "Farmhouse", "cat": "Settlement", "cost": {"wood": 40, "stone": 10, "nail": 6}, "hp": 400.0, "color": Color(0.6, 0.45, 0.25)},   # Bauer und Jäger brauchen ihn
+	"farmhouse": {"name": "Farmhouse", "cat": "Workshops", "cost": {"wood": 40, "stone": 10, "nail": 6}, "hp": 400.0, "color": Color(0.6, 0.45, 0.25)},   # Bauer und Jäger brauchen ihn
 	"food_storage": {"name": "Food Storage", "cat": "Settlement", "cost": {"wood": 20, "nail": 4}, "hp": 250.0, "color": Color(0.55, 0.4, 0.22)},
 	"oven": {"name": "Oven", "cat": "Workshops", "cost": {"stone": 20, "wood": 4}, "hp": 300.0, "color": Color(0.55, 0.5, 0.48)},
 	"fishing_rod": {"name": "Fishing Rod", "cat": "Tool", "cost": {"stick": 6, "wood": 2}, "item": "fishing_rod"},
-	"fine_rod": {"name": "Fine Fishing Rod", "cat": "Tool", "cost": {"stick": 4, "iron_bar": 1, "hide": 1}, "item": "fine_rod"},   # Talentbaum (Angeln)
+	"fine_rod": {"name": "Fine Fishing Rod", "cat": "Tool", "cost": {"stick": 4, "iron": 1, "hide": 1}, "item": "fine_rod"},   # Talentbaum (Angeln)
 	"mushroom_soup": {"name": "Mushroom Soup", "cat": "Food", "cost": {"mushroom": 3, "water_bucket": 1}, "item": "mushroom_soup", "oven": true, "returns": {"bucket": 1}},
 	"cooked_fish": {"name": "Fried Fish", "cat": "Food", "cost": {"fish": 2, "wood": 2}, "item": "cooked_fish", "oven": true},
 	"cooked_meat": {"name": "Cooked Meat", "cat": "Food", "cost": {"meat": 2, "wood": 2}, "item": "cooked_meat", "oven": true},
@@ -363,7 +364,10 @@ var has_axe := false
 ## Haltbarkeit: so viele Einsätze hält ein Werkzeug / eine Waffe, dann zerbricht es (das nächste gleiche ist neu).
 const DURABILITY := {"hand_axe": 60, "wood_axe": 45, "wood_pickaxe": 45, "axe": 160, "pickaxe": 160, "shovel": 160, "hoe": 130, "sword": 140, "bow": 120, "fishing_rod": 60, "fine_rod": 160,
 	"iron_axe": 520, "iron_pickaxe": 520, "iron_sword": 460, "silver_sword": 380,
-	"wand_arcane": 150, "wand_fire": 220, "wand_frost": 300}   # Stäbe: Ladung in Zaubern, leer = am Opferaltar aufladen
+	"wand_arcane": 150, "wand_fire": 220, "wand_frost": 300}   # Stäbe: so viel Mana fasst der Stab, leer = am Opferaltar auffüllen
+## Stäbe nutzen sich daneben auch ab: nach so vielen Zaubern zerbrechen sie.
+const WAND_LIFE := {"wand_arcane": 400, "wand_fire": 600, "wand_frost": 900}
+var wand_wear := {}   # Stab -> Zauber, die das benutzte Stück schon gewirkt hat
 const WANDS := ["wand_arcane", "wand_fire", "wand_frost"]
 ## Silber trifft Untote besonders hart (Silberschwert, Silberpfeile).
 const UNDEAD := ["skeleton", "skeleton_small", "wraith"]
@@ -378,6 +382,8 @@ var wear := {}   # Gegenstands-ID -> schon verbrauchte Einsätze des gerade benu
 var blueprints: Array[String] = []
 var hotbar: Array[String] = []
 var inv_order: Array = []   # Reihenfolge der Inventarplätze ("" = leer), per Ziehen sortierbar
+var cheat_carry := false     # "Alles bekommen": unendlich tragen (Gewicht und Plätze)
+var inv_n: Array = []       # je Platz: Größe eines abgeteilten Stapels, 0 = Hauptstapel (scripts/piles.gd)
 var selected := 0
 var quests: Dictionary = {}
 var npc_progress: Dictionary = {}   # Bewohner-Name -> [Auftrag, schon angesprochen]; pro Spieler
@@ -405,7 +411,7 @@ const RESEARCH := {
 	"fire_arrows": {"name": "Braziers", "desc": "Blueprints: brazier and pitch bucket. Fill the brazier with pitch and hold your drawn bow into the flame to set the arrow on fire.", "cost": {"pitch": 8, "wood": 30, "arrow": 20}, "time": 60.0, "blueprint": ["brazier", "pitch_bucket"]},
 	"scouting": {"name": "Cartography", "desc": "All castles and enemy camps appear on the map.", "cost": {"wood": 20, "hide": 4, "gold": 60}, "time": 45.0},
 	"tools": {"name": "Toolcraft", "desc": "Tools last 25 % longer.", "cost": {"wood": 40, "stone": 30, "iron": 8}, "time": 60.0},
-	"farming": {"name": "Agriculture", "desc": "What you sow grows 15 % faster.", "cost": {"wood": 30, "seed_wheat": 10, "bread": 5}, "time": 60.0},
+	"farming": {"name": "Farmhouse", "desc": "Blueprint: farmhouse – farmers and hunters need it to work. What you sow also grows 15 % faster.", "cost": {"wood": 30, "seed_wheat": 10, "bread": 5}, "time": 60.0, "blueprint": ["farmhouse"]},
 	"masonry": {"name": "Masonry", "desc": "Your new stone buildings have 20 % more health.", "cost": {"stone": 80, "iron": 10}, "time": 90.0},
 	"medicine": {"name": "Medicine", "desc": "You heal 30 % faster, and so do the camp's workers (counts if anyone on the team has it).", "cost": {"cooked_meat": 10, "bread": 10, "hide": 5}, "time": 90.0},
 	"warcraft": {"name": "Art of War", "desc": "Workers and warriors hit 15 % harder (counts if anyone on the team has it).", "cost": {"iron": 20, "wood": 40, "gold": 150}, "time": 120.0},
@@ -417,11 +423,14 @@ const RESEARCH := {
 	"fortification": {"name": "Fortification", "desc": "Blueprints: stone block, stone wall, rampart and ladder.", "cost": {"stone": 60, "wood": 30, "iron": 6, "gold": 80}, "time": 90.0,
 		"blueprint": ["stone_block"]},
 	# Bauen in der Höhe
-	"beams": {"name": "Beam Construction", "desc": "Lay beams from the sawmill between two supports of the same height and build on them. The longer the span, the less it carries (load × length² / 8). Also: railing and stairs.", "cost": {"wood": 40, "plank": 10, "nail": 10, "gold": 50}, "time": 60.0, "blueprint": ["beam"]},
+	"beams": {"name": "Beam Construction", "desc": "Lay beams from the sawmill between two supports of the same height (2 beams per meter). Wooden platforms on top make them walkable and buildable. The longer the span, the less it carries (load × length² / 8).", "cost": {"wood": 40, "plank": 10, "nail": 10, "gold": 50}, "time": 60.0, "blueprint": ["beam"]},
+	"railings": {"name": "Railings", "desc": "Blueprint: railing – for the edges of walls, beams and stairs, so that nobody falls off.", "cost": {"stick": 20, "nail": 8, "gold": 30}, "time": 45.0, "blueprint": ["railing"]},
+	"stairways": {"name": "Stairs", "desc": "Blueprint: stairs – lean against walls and beam walkways and fit themselves to the height.", "cost": {"plank": 16, "nail": 12, "gold": 50}, "time": 60.0, "blueprint": ["stairs"]},
 	"brackets": {"name": "Triangle Brackets", "desc": "Blueprint: triangle bracket – juts one block out of a wall and carries buildings without touching the ground.", "cost": {"beam": 4, "nail": 16, "iron": 4, "gold": 80}, "time": 75.0, "blueprint": ["bracket"]},
 	"wall_steps": {"name": "Wall Ramps", "desc": "Blueprint: wall ramp – snaps onto a stone wall and rises flush to the higher piece next to it.", "cost": {"stone": 40, "stone_brick": 10, "gold": 60}, "time": 60.0, "blueprint": ["wall_step"]},
-	"hoardings": {"name": "Hoardings", "desc": "Blueprints: hoarding – a roofed timber gallery for walls and beam walkways with an arrow slit and a gap to drop stones – and throwing stones.", "cost": {"plank": 20, "beam": 4, "nail": 20, "gold": 90}, "time": 75.0, "blueprint": ["hoarding"]},
-	"rope_bridges": {"name": "Rope Bridges", "desc": "Blueprint: rope bridge – spans up to 20 fields between two walls or towers, even at different heights.", "cost": {"plank": 20, "hide": 6, "stick": 30, "gold": 80}, "time": 75.0, "blueprint": ["rope_bridge"]},
+	"hoardings": {"name": "Hoardings", "desc": "Blueprints: hoarding – a roofed timber gallery for walls and beam walkways with an arrow slit and a gap to drop stones.", "cost": {"plank": 20, "beam": 4, "nail": 20, "gold": 90}, "time": 75.0, "blueprint": ["hoarding"]},
+	"stone_piles": {"name": "Throwing Stones", "desc": "Blueprint: pile of throwing stones – take one and throw it down on the attackers.", "cost": {"stone": 40, "wood": 10, "gold": 40}, "time": 45.0, "blueprint": ["stone_pile"]},
+	"rope_bridges": {"name": "Rope Bridges", "desc": "Blueprint: rope bridge – pick a start and an end point up to 30 fields apart, even at different heights.", "cost": {"plank": 20, "hide": 6, "stick": 30, "gold": 80}, "time": 75.0, "blueprint": ["rope_bridge"]},
 	"round_tower": {"name": "Round Stone Tower", "desc": "Blueprint: round stone tower – six fields high, with battlements and room for siege weapons on top.", "cost": {"stone": 120, "stone_brick": 60, "iron": 16, "gold": 350}, "time": 180.0, "blueprint": ["round_tower"]},
 	# Produktionsgebäude
 	"sawmill": {"name": "Sawmill", "desc": "Blueprints: sawmill (wood into planks and sticks, later beams) and charcoal kiln (wood into coal).", "cost": {"wood": 60, "stone": 20, "iron": 4, "gold": 60}, "time": 75.0, "blueprint": ["sawmill", "charcoal_kiln"]},
@@ -441,11 +450,12 @@ const RESEARCH := {
 ## Forschungstisch: Werkstättenbaum. Je Werkstatt erst das Gebäude (Knoten in der Mitte des Asts), dann ihre Verbesserungen.
 ## Kennungen aus RESEARCH; bezahlt wird sofort mit Rohstoffen und Gold.
 const WORKSHOP_TREE := [
-	{"hub": "sawmill", "icon": "sawmill", "branches": [["saw_fast1", "saw_fast2"], ["hardened_wood", "sharp_bolts"], ["beams", "brackets", "hoardings", "rope_bridges"]]},
-	{"hub": "stonemason", "icon": "stonemason", "branches": [["mason_fast1", "mason_fast2"], ["fortification", "masonry"], ["wall_steps", "round_tower"]]},
+	{"hub": "sawmill", "icon": "sawmill", "branches": [["saw_fast1", "saw_fast2"], ["hardened_wood", "sharp_bolts"]]},
+	{"hub": "stonemason", "icon": "stonemason", "branches": [["mason_fast1", "mason_fast2"], ["fortification", "masonry"]]},
 	{"hub": "arrow_workshop", "icon": "arrow_workshop", "branches": [["fletch_fast1", "fletch_fast2"], ["fire_arrows"]]},
 	{"hub": "copper", "icon": "foundry", "branches": [["smelt_fast1", "smelt_fast2"], ["iron_tools", "tools", "whetstone"], ["iron_weapons", "iron_armor", "warcraft"]]},
-	{"hub": "farming", "icon": "seed_wheat", "branches": [["medicine", "scouting"]]},   # Lager & Leben: kein eigenes Gebäude
+	{"hub": "farming", "icon": "farmhouse", "branches": [["medicine", "scouting"]]},
+	{"hub": "beams", "icon": "beam", "branches": [["railings", "stairways"], ["brackets", "hoardings", "stone_piles"], ["rope_bridges"], ["wall_steps", "round_tower"]]},   # Bauen in der Höhe
 ]
 ## Gebäude -> Verbesserungen, die es schneller machen (je +15 %)
 const WORKSHOP_SPEED := {"sawmill": ["saw_fast1", "saw_fast2"], "charcoal_kiln": ["saw_fast1", "saw_fast2"], "stonemason": ["mason_fast1", "mason_fast2"],
@@ -503,7 +513,7 @@ const RESEARCH_TREE := {
 	"Weapons": ["fire_arrows", "whetstone", "iron_weapons", "warcraft"],
 	"Armor": ["copper", "iron_armor"],
 	"Tool": ["iron_tools", "tools"],
-	"Defense": ["hardened_wood", "sharp_bolts", "fortification", "masonry", "beams", "brackets", "wall_steps", "hoardings", "rope_bridges", "round_tower"],
+	"Defense": ["hardened_wood", "sharp_bolts", "fortification", "masonry", "beams", "railings", "stairways", "brackets", "wall_steps", "hoardings", "stone_piles", "rope_bridges", "round_tower"],
 	"Camp & Living": ["farming", "medicine", "scouting"],
 	"Production Buildings": ["sawmill", "stonemason"],
 	"Ammunition": ["arrow_workshop"],
@@ -1001,7 +1011,7 @@ const RESEARCH_REQ := {
 	"farming": {"lv": 2, "req": []}, "medicine": {"lv": 4, "req": ["farming"]}, "scouting": {"lv": 5, "req": ["medicine"]},
 	"sawmill": {"lv": 3, "req": []}, "stonemason": {"lv": 5, "req": ["sawmill"]}, "fortification": {"lv": 6, "req": ["stonemason"]}, "masonry": {"lv": 8, "req": ["fortification"]},
 	"altar": {"lv": 4, "req": []},
-	"beams": {"lv": 4, "req": ["sawmill"]}, "brackets": {"lv": 6, "req": ["beams"]}, "wall_steps": {"lv": 6, "req": ["stonemason"]},
+	"beams": {"lv": 4, "req": ["sawmill"]}, "railings": {"lv": 4, "req": ["beams"]}, "stairways": {"lv": 5, "req": ["beams"]}, "stone_piles": {"lv": 8, "req": ["hoardings"]}, "brackets": {"lv": 6, "req": ["beams"]}, "wall_steps": {"lv": 6, "req": ["stonemason"]},
 	"hoardings": {"lv": 8, "req": ["brackets"]}, "rope_bridges": {"lv": 9, "req": ["hoardings"]}, "round_tower": {"lv": 14, "req": ["masonry", "wall_steps"]},
 	"hardened_wood": {"lv": 3, "req": []}, "sharp_bolts": {"lv": 6, "req": ["hardened_wood"]},
 }
@@ -1033,6 +1043,9 @@ var talent_points := 0    # noch nicht verteilte Punkte
 var talents := {}         # Talent -> Rang (0..TALENT_MAX)
 signal level_up(level: int)
 signal xp_gained(amount: float)   # für die aufsteigenden +XP-Zahlen
+
+
+const MAX_LEVEL := 100
 
 
 func xp_need(lv: int) -> float:
@@ -1389,12 +1402,17 @@ func add_group_xp(amount: float) -> void:
 
 
 func _gain_xp(gain: float) -> void:
+	if level >= MAX_LEVEL:
+		xp = 0.0
+		return
 	xp += gain
 	xp_gained.emit(gain)
 	while xp >= xp_need(level):
 		xp -= xp_need(level)
 		level += 1
 		talent_points += 1
+		if level >= MAX_LEVEL:
+			xp = 0.0
 		notify("Level %d reached! +1 talent point (talent tree: K)" % level)
 		level_up.emit(level)
 		Sfx.ui("levelup", -4.0)
@@ -1454,6 +1472,8 @@ func _ready() -> void:
 func reset() -> void:
 	Net.guest_saves.clear()
 	inv_order = []
+	inv_n = []
+	cheat_carry = false
 	opened_chests = []
 	stats = {}
 	research = {}
@@ -1468,6 +1488,7 @@ func reset() -> void:
 	camp_name = ""
 	inventory.clear()
 	wear.clear()
+	wand_wear.clear()
 	money = 0
 	has_axe = false
 	waves_done = 0
@@ -1603,17 +1624,19 @@ func carried_weight() -> float:
 
 
 func carry_max() -> float:
-	return CARRY_MAX * (1.0 + ts("carry"))   # Talentbaum kann sie erhöhen (falls es einen "carry"-Knoten gibt)
+	return CARRY_MAX * (1.0 + ts("carry"))   # Talentbaum: Nebenast an "Second Wind"
 
 
 ## Tempo-Faktor durch Last: bis zur Traglast 1, darüber sinkt es, bei doppelter Last 0,4.
 func weight_mult() -> float:
+	if cheat_carry:
+		return 1.0
 	var over := carried_weight() / carry_max() - 1.0
 	return 1.0 if over <= 0.0 else clampf(1.0 - over * 0.6, 0.4, 1.0)
 
 
 func has_room(id: String) -> bool:
-	return count(id) > 0 or hotbar.has(id) or used_slots() < INV_SLOTS
+	return cheat_carry or count(id) > 0 or hotbar.has(id) or used_slots() < INV_SLOTS
 
 
 func add_item(id: String, amount: int = 1) -> void:
@@ -1644,6 +1667,7 @@ func lose_inventory() -> Dictionary:
 			lost[id] = inventory[id]
 	inventory.clear()
 	wear.clear()
+	wand_wear.clear()
 	for i in hotbar.size():
 		if lost.has(hotbar[i]):
 			hotbar[i] = ""
@@ -1793,7 +1817,7 @@ func save_state() -> Dictionary:
 		"xp_unlocked": xp_unlocked, "quest_ver": QUEST_VER,
 		"research": research.duplicate(), "research_active": research_active, "research_left": research_left, "research_paid": research_paid.duplicate(true),
 		"player_gear": player_gear.duplicate(), "axe_item": true, "wear": wear.duplicate(), "chests": opened_chests.duplicate(),
-		"achievements": achievements.duplicate(), "inv_order": inv_order.duplicate(), "npc_progress": npc_progress.duplicate(true)}
+		"achievements": achievements.duplicate(), "inv_order": inv_order.duplicate(), "inv_n": inv_n.duplicate(), "cheat_carry": cheat_carry, "wand_wear": wand_wear.duplicate(), "npc_progress": npc_progress.duplicate(true)}
 
 
 ## Ältere Spielstände: fertige Feuerpfeile werden überall (Rucksack, Lager, Arbeiter, Mitspieler) zu normalen Pfeilen.
@@ -1827,6 +1851,9 @@ func load_state(d: Dictionary) -> void:
 	opened_chests = d.get("chests", []).duplicate()
 	achievements = d.get("achievements", []).duplicate()
 	inv_order = d.get("inv_order", []).duplicate()
+	inv_n = d.get("inv_n", []).duplicate()
+	cheat_carry = d.get("cheat_carry", false)
+	wand_wear = d.get("wand_wear", {}).duplicate()
 	blueprints.assign(d.get("blueprints", []))
 	if "arrows" in blueprints and "feather_arrows" not in blueprints:   # ältere Spielstände: Federpfeile gehören dazu
 		blueprints.append("feather_arrows")
@@ -1864,6 +1891,10 @@ func load_state(d: Dictionary) -> void:
 		research_active = d.get("research_active", "")
 		research_left = d.get("research_left", 0.0)
 		research_paid = d.get("research_paid", {}).duplicate(true)
+	if "beam" in blueprints and not "platform" in blueprints:   # ältere Spielstände: Boden gehört zu den Balken
+		blueprints.append("platform")
+	if "farmhouse" in blueprints:   # ältere Spielstände: der Bauernhof kam vom Händler, jetzt ist er eine Forschung
+		research["farming"] = true
 	if int(d.get("quest_ver", 1)) < QUEST_VER:
 		_convert_quests()
 	xp_unlocked = d.get("xp_unlocked", false)
@@ -1980,12 +2011,6 @@ func use_tool(id: String, n := 1) -> void:
 	if randf() < minf(0.8, ts("craft_dur") + (ts("fish_dur") if id in ["fishing_rod", "fine_rod"] else 0.0)):
 		return   # Talentbaum: weniger Abnutzung
 	wear[id] = wear.get(id, 0) + n
-	if id in WANDS:   # Stäbe zerbrechen nicht: leer bleiben sie, bis man sie im Opferaltar auflädt
-		wear[id] = minf(wear[id], max_wear(id))
-		if wear[id] >= max_wear(id):
-			notify("%s is empty – put it in the sacrificial altar to recharge" % item_name(id))
-		hotbar_changed.emit()
-		return
 	if wear[id] >= max_wear(id):
 		wear[id] = 0
 		remove_items({id: 1})
@@ -1995,8 +2020,46 @@ func use_tool(id: String, n := 1) -> void:
 		hotbar_changed.emit()   # Haltbarkeitsbalken neu zeichnen
 
 
+## Zauber gewirkt: kostet Mana aus dem Stab (am Opferaltar wieder auffüllbar) und nutzt ihn ein wenig ab.
+func use_wand(id: String, cost: int) -> void:
+	if count(id) <= 0:
+		return
+	if randf() >= ts("charge_save"):
+		wear[id] = minf(float(wear.get(id, 0)) + cost, max_wear(id))
+		if wand_mana(id) <= 0.0:
+			notify("%s has no mana left – put it in the sacrificial altar to refill it" % item_name(id))
+	if randf() >= minf(0.8, ts("craft_dur")):
+		wand_wear[id] = int(wand_wear.get(id, 0)) + 1
+	if wand_wear.get(id, 0) >= WAND_LIFE[id]:
+		wand_wear.erase(id)
+		wear.erase(id)
+		remove_items({id: 1})
+		notify("%s broke!" % item_name(id))
+		Sfx.ui("demolish", -4.0)
+	hotbar_changed.emit()
+
+
+## Mana im Stab 0..1.
+func wand_mana(id: String) -> float:
+	return 1.0 - float(wear.get(id, 0)) / max_wear(id)
+
+
+## Abnutzung eines Stücks als eine Zahl, um sie beim Fallenlassen mitzugeben (Stäbe: Zauber × 1000 + verbrauchtes Mana).
+func pack_wear(id: String) -> float:
+	return float(wear.get(id, 0)) + 1000.0 * int(wand_wear.get(id, 0))
+
+
+func unpack_wear(id: String, w: float) -> void:
+	if id in WANDS:
+		wand_wear[id] = maxi(int(wand_wear.get(id, 0)), floori(w / 1000.0))
+		w = fmod(w, 1000.0)
+	wear[id] = maxf(float(wear.get(id, 0)), w)
+
+
 ## Rest-Haltbarkeit 0..1 (1 = neu).
 func durability(id: String) -> float:
+	if id in WANDS:
+		return 1.0 - float(wand_wear.get(id, 0)) / WAND_LIFE[id]
 	if not DURABILITY.has(id):
 		return 1.0
 	return 1.0 - float(wear.get(id, 0)) / max_wear(id)
@@ -2159,6 +2222,7 @@ const HOUSE_BEDS := {"hut": 1, "house": 2, "big_house": 4}
 
 
 const BLUEPRINT_EXTRAS := {
+	"beam": ["platform"],
 	"workbench": ["sticks", "pebbles", "nails", "planks_hand", "stone_bricks_hand", "path", "fence", "bridge", "shovel", "dirt_block", "hoe", "fur_vest", "fur_boots", "fur_helmet", "fur_legs", "water_barrel", "bucket"],
 	"armor": ["iron_helmet", "iron_legs", "iron_boots", "forge", "anvil"],
 	"iron_axe": ["forge", "anvil"],
@@ -2168,8 +2232,6 @@ const BLUEPRINT_EXTRAS := {
 	"copper_helmet": ["anvil"],
 	"palisade": ["gate", "archer_tower", "spikes"],
 	"pitch_nose": ["pitch_bucket"],
-	"beam": ["railing", "stairs"],
-	"hoarding": ["stone_pile"],
 	"oven": ["iron_bar", "mushroom_soup"],
 	"copper_bar": ["iron_bar"],
 	"forge": ["iron_bar", "copper_bar", "anvil"],   # Barren schmilzt man nur in der Schmiede, geschmiedet wird am Amboss

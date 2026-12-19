@@ -58,6 +58,24 @@ func _ready() -> void:
 	print("TEST still standing diff=", Set.diff(s1, Set.sig(main)))
 	main.player.hud.hide()
 	await _shot("hs_loaded", o + Vector3(-3.0, 4.0, 9.5), o + Vector3(5, -0.5, 1.0))
+	# derselbe Stand, wie ihn eine ältere Fassung geschrieben hätte: Balken ohne eigenen Boden
+	var f := FileAccess.open(FILE, FileAccess.READ)
+	var d = f.get_var()
+	f.close()
+	var want: int = d.structures.filter(func(e): return e.id == "platform").size()
+	d.structures = d.structures.filter(func(e): return e.id != "platform")
+	d.erase("decks")
+	f = FileAccess.open(FILE, FileAccess.WRITE)
+	f.store_var(d)
+	f.close()
+	main.free()
+	Game.load_pending = true
+	Game.load_path = FILE
+	await _world()
+	print("TEST old save: platforms=", get_tree().get_nodes_in_group("structures").filter(func(e): return e.id == "platform").size(), " want=", want, " diff=", Set.diff(s1, Set.sig(main)))
+	await get_tree().create_timer(1.5).timeout
+	print("TEST old save stands diff=", Set.diff(s1, Set.sig(main)))
+	main.player.hud.hide()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(FILE))
 	# begehen: schräger Balken an Geländer und Hurde entlang
 	var p = main.player

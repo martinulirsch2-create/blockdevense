@@ -19,6 +19,7 @@ const STATS := {
 	"farm_double": ["chance for a double harvest", "pct", "wheat"], "grow_speed": ["growth of your plants", "pct", "seed_wheat"],
 	"cook_extra": ["chance for an extra portion when cooking", "pct", "bread"], "food_eff": ["saturation from food", "pct", "baked_potato"], "food_hp": ["healing from food", "pct", "cooked_meat"],
 	"bow_stam": ["less stamina when drawing a bow", "pct", "feather_arrow"], "bow_acc": ["bow accuracy and draw speed", "pct", "arrow"], "headshot": ["headshot damage", "pct", "silver_arrow"],
+	"carry": ["carry capacity", "pct", "wood"],
 	"stam_regen": ["stamina regeneration", "pct", "@bolt"], "dash": ["Dash (key V)", "flag", "fur_boots"], "dash_cd": ["faster dash cooldown", "pct", "fur_boots"],
 	"move_speed": ["movement speed", "pct", "copper_boots"], "sprint_cost": ["less stamina when sprinting", "pct", "fur_legs"],
 	"fish_speed": ["fish bite faster", "pct", "fish"], "fish_better": ["chance for a second fish", "pct", "fish"],
@@ -115,7 +116,7 @@ static func _research_icon(id: String, r: Dictionary) -> String:
 	if not bps.is_empty():
 		return bps[0]
 	return {"tools": "pickaxe", "whetstone": "sword", "warcraft": "iron_sword", "hardened_wood": "palisade", "sharp_bolts": "ballista",
-		"masonry": "stone_wall", "medicine": "cooked_meat", "scouting": "torch", "farming": "seed_wheat"}.get(id, "@star")
+		"masonry": "stone_wall", "medicine": "cooked_meat", "scouting": "torch"}.get(id, "@star")
 
 
 ## Curly side branches: "<cluster>_<branch>" -> [after which node of the branch, nodes]
@@ -123,6 +124,7 @@ const SIDE := {
 	"xp_0": [1, [["xp_kill", 0.03], ["xp_kill", 0.03], ["xp_kill", 0.03], ["xp_kill", 0.1, "War Glory"]]],
 	"fish_0": [1, [["fish_speed", 0.03], ["fish_dur", 0.04], ["rod_bp", 1.0, "Fine Fishing Rod"]]],
 	"bow_2": [1, [["headshot", 0.04], ["headshot", 0.04], ["ghost_hit", 1.0, "Spirit Arrows"]]],
+	"move_0": [1, [["carry", 0.1], ["carry", 0.1], ["carry", 0.3, "Pack Mule"]]],
 }
 const MAGIC_INDEX := 5   # position of Magic in CLUSTERS (bottom); 1..4 right side, 6..9 left side
 

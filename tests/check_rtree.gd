@@ -26,7 +26,11 @@ func _ready() -> void:
 	await get_tree().create_timer(1.0).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/rtree.png")
 	hud.close_menus(); hud._open_tree()
-	hud.tree_panel.offset = Vector2(250, 250)
+	for k in td:   # Bewegungs-Ast ganz zeigen (Tragkraft zweigt an der Ausdauer ab)
+		if str(k).begins_with("move"):
+			Game.tree[k] = true
+	print("TEST carry nodes=", td.keys().filter(func(k): return td[k].stat == "carry"), " carry_max=", Game.carry_max())
+	hud.tree_panel.offset = -td.move_hub.pos * hud.tree_panel.zoom if "zoom" in hud.tree_panel else -td.move_hub.pos
 	await get_tree().create_timer(1.0).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/stree.png")
 	hud.close_menus()

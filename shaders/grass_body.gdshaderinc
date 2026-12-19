@@ -23,6 +23,9 @@ varying vec3 wpos;
 // Gras-Karten: wenige senkrechte Flächen, auf die der Shader in drei Schichten viele spitze Halme zeichnet
 // (der Rest der Fläche wird verworfen). Ein Rasen aus ~18 Dreiecken je Stück statt hunderten.
 varying float cseed;
+uniform float far_card = 0.0;   // 1: Ferngras, fertig gemaltes Bild statt gerechneter Halme (tools/make_grass_far.py)
+uniform vec2 fade_in = vec2(-2.0, -1.0);   // Ferngras wächst zwischen diesen Abständen hoch, während das nahe Gras versinkt
+uniform sampler2D far_tex : filter_linear_mipmap, repeat_enable;
 float h1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
 bool card_blades(vec2 uv, float seed, out float v) {
 	const float N[3] = float[](11.0, 17.0, 25.0);   // Halme je Fläche und Schicht
@@ -115,7 +118,13 @@ void vertex() {
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * push;
 	// weich ein- und ausblenden: je Stück nach Abstand zur Kamera flacher, statt am Sichtweitenrand aufzuploppen
 	float fd = 1.0 - smoothstep(fade.x, fade.y, length(base - CAMERA_POSITION_WORLD));
+#ifdef CARDS
+	fd *= smoothstep(fade_in.x, fade_in.y, length(base - CAMERA_POSITION_WORLD));
+#endif
 	VERTEX.y *= fd;
+	if (fd <= 0.0) {
+		VERTEX = vec3(0.0);
+	}
 	// Winter: die meisten Halme liegen unter dem Schnee, der Rest ist niedrig und bereift; am Wüstenrand bleibt das trockene Gras
 	// Schnee- oder Wüstengrenze ist hergewandert: Halme verschwinden unter Schnee bzw. im Sand, der Rest ist bereift/dürr
 	vec2 sc = season_cover(base.xz);
@@ -145,7 +154,14 @@ void fragment() {
 #endif
 #ifdef CARDS
 	float bv;
-	if (!card_blades(UV, cseed, bv)) {
+	if (far_card > 0.5) {
+		vec2 fuv = vec2(UV.x + cseed * 0.37, 1.0 - UV.y);
+		vec4 ft = texture(far_tex, fuv);
+		if (ft.a * (1.0 + textureQueryLod(far_tex, fuv).x * 0.35) < 0.5) {   // kleiner gerechnete Stufen: Halme nicht ausdünnen
+			discard;
+		}
+		bv = ft.r * 1.2;
+	} else if (!card_blades(UV, cseed, bv)) {
 		discard;
 	}
 	col *= bv * mix(0.45, 1.0, sqrt(UV.y));   // unten im Rasen dunkel (Eigenschatten), Spitzen hell

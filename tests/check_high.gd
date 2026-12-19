@@ -96,6 +96,7 @@ func _ready() -> void:
 	var top := g + 3
 	var pl: Dictionary = main.beam_plan(Vector3i(x, top - 1, z), Vector3i(x + 6, top - 1, z), Vector3.ZERO)
 	main.place_structure("beam", pl.cell, pl.rot)
+	preload("res://tests/high_set.gd").floor_on(main, pl.cell)
 	await get_tree().physics_frame
 	var o := Vector3(x, top, z)
 	await _hand("railing", o + Vector3(1.5, 2.2, 3.4), o + Vector3(1.5, 0.0, 0.8), "h_rail_ghost")
@@ -178,7 +179,8 @@ func _ready() -> void:
 	print("TEST pile ", pile.get_prompt())
 	pile.interact(p)
 	print("TEST cobble=", Game.count("cobble"), " pile=", pile.get_meta("stones"), " hand=", Game.selected_item())
-	var orc = main._spawn_enemy("orc", Vector3(x + 3.5, main.ground_y(x + 3.5, z + 1.3), z + 1.3))
+	var oz: float = z + 0.9 + (o.y + 0.75 - main.ground_y(x + 3.5, z + 5.0)) / 0.8   # flach genug für den Schlitz der Hurde
+	var orc = main._spawn_enemy("orc", Vector3(x + 3.5, main.ground_y(x + 3.5, oz), oz))
 	orc.set_physics_process(false)
 	var hp0: float = orc.hp
 	await get_tree().physics_frame

@@ -25,6 +25,12 @@ static func put(main, id: String, cell: Vector3i, rot: int) -> void:
 	main.place_structure(id, cell, rot)
 
 
+## Boden auf alle Felder eines Balkens.
+static func floor_on(main, beam: Vector3i) -> void:
+	for c in main.structures[beam].cells.duplicate():
+		main.place_structure("platform", c + main.high.DECK, 0)
+
+
 static func build(main) -> Dictionary:
 	var t := top(main)
 	for e in [Vector2i(X, Z), Vector2i(X + 6, Z), Vector2i(X + 6, Z + 6)]:
@@ -35,10 +41,12 @@ static func build(main) -> Dictionary:
 	var pl: Dictionary = main.beam_plan(a, Vector3i(X + 6, t - 1, Z), FAR)
 	main.place_structure("beam", pl.cell, pl.rot)
 	out.beam = pl.cell
+	floor_on(main, pl.cell)
 	pl = main.beam_plan(a, Vector3i(X + 6, t - 1, Z + 6), FAR)
 	print("TEST set slanted why='", pl.why, "'")
 	main.place_structure("beam", pl.cell, pl.rot)
 	out.slant = pl.cell
+	floor_on(main, pl.cell)
 	put(main, "railing", Vector3i(X + 1, t, Z), 8)
 	put(main, "hoarding", Vector3i(X + 3, t, Z), 3)
 	main.place_structure("stone_pile", Vector3i(X + 5, t, Z), 0)

@@ -64,7 +64,7 @@ func _ready() -> void:
 		print("TEST ", id, " beside=", main.can_place(id, Vector3i(gx + 1, top, gz), far), " on_top=", main.can_place(id, Vector3i(gx, top + 1, gz), far), " ground=", main.can_place(id, Vector3i(gx + 3, main.h_at(gx + 3, gz + 2), gz + 2), far))
 	print("TEST why height: ", main.beam_plan(Vector3i(gx, top, gz), Vector3i(gx + 6, top - 1, gz), far).why, " | none: ", main.beam_plan(Vector3i(gx, top, gz), Vector3i(gx + 4, top, gz), far).why)
 	# gerade Balken per Klick wie im Spiel
-	Game.add_item("beam", 5)
+	Game.add_item("beam", 30)
 	Game.unlock_blueprint("beam")
 	Game.put_in_hotbar("beam")
 	Game.selected = Game.hotbar.find("beam")
@@ -90,7 +90,11 @@ func _ready() -> void:
 	p.look_at(Vector3(gx + 3, p.global_position.y, gz + 2))
 	p.cam.look_at(Vector3(gx + 3, top, gz + 2.5))
 	await _shot("beams_bare")
-	# Blöcke darauf
+	# Blöcke darauf: auf blanken Balken nicht, mit Boden schon
+	print("TEST block_on_bare=", main.can_place("wood_block", Vector3i(gx + 3, top + 1, gz), far))
+	for s in get_tree().get_nodes_in_group("structures"):
+		if s.id == "beam":
+			preload("res://tests/high_set.gd").floor_on(main, s.cells[0])
 	var ok := 0
 	for s in get_tree().get_nodes_in_group("structures"):
 		if s.id == "beam":
@@ -112,6 +116,7 @@ func _ready() -> void:
 	print("TEST wall beam why='", pl.why, "'")
 	if pl.why == "":
 		main.place_structure("beam", pl.cell, pl.rot)
+		preload("res://tests/high_set.gd").floor_on(main, pl.cell)
 		p.set_physics_process(true)
 		p.global_position = Vector3(22.5, wy + 2.5, 16.5)
 		await get_tree().create_timer(1.0).timeout

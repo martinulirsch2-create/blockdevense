@@ -6,14 +6,16 @@ extends RefCounted
 ##   info()  -> aus Zelle und rot: {"pos", "yaw", "shapes": [[Shape3D, Transform3D]], "layer", "cells", ...}
 ##   visual()-> Modell dazu
 
-const IDS := ["railing", "stairs", "rope_bridge", "hoarding", "round_tower"]
+const IDS := ["platform", "railing", "stairs", "rope_bridge", "hoarding", "round_tower"]
 const WOOD := Color(1.0, 1.07, 1.14)   # Farbe kommt aus der Dielentextur, hier nur heller/dunkler
 const TOWER_R := 1.6
 const TOWER_H := 6      # Höhe der Turmplattform in Feldern
 const TOWER_SEG := 12
 const STAIR_MAX := 8
-const ROPE_MIN := 3
-const ROPE_MAX := 20
+const ROPE_MIN := 1
+const ROPE_MAX := 30
+## Boden auf Balken steht im Raster weit über der Balkenzelle: so bleibt die Zelle über dem Balken für Bauten frei.
+const DECK := Vector3i(0, 1000, 0)
 const ROPE_SAG := 0.05  # Durchhang je Meter Länge
 const STONES_MAX := 20
 const STONES_TAKE := 10
@@ -195,6 +197,8 @@ func snap(id: String, cell: Vector3i, hit: Dictionary, look: Vector3) -> Diction
 	match id:
 		"torch":
 			return _snap_torch(hit)
+		"platform":
+			return _snap_deck(hit)
 		"railing", "hoarding":
 			if not _platform(cell):
 				return {}
@@ -216,12 +220,18 @@ func block(id: String, cell: Vector3i, rot: int, player_pos: Vector3) -> String:
 	match id:
 		"torch":
 			return "" if torch_wall(cell, rot) != null and w._struct_at(cell) == null else "No wall to hang it on"
+		"platform":
+			return "" if w.bare_beam(cell - DECK) else "Platforms go on beams"
 		"railing":
+			if w.bare_beam(cell + Vector3i.DOWN):
+				return NEED_DECK
 			if not _platform(cell):
 				return "Railings go on top of walls and beams"
 			var old: Node = w._struct_at(cell)
 			return "" if old == null or old.id == "railing" and int(old.get_meta("hb", 0)) & rot == 0 else "Something is in the way"
 		"hoarding":
+			if w.bare_beam(cell + Vector3i.DOWN):
+				return NEED_DECK
 			if not _platform(cell):
 				return "The hoarding goes on top of walls and beams"
 			for c in [cell, cell + Vector3i.UP]:
@@ -234,6 +244,34 @@ func block(id: String, cell: Vector3i, rot: int, player_pos: Vector3) -> String:
 					return "Something is in the way"
 			return ""
 	return ""
+
+
+const NEED_DECK := "Put a wooden platform on the beam first"
+
+
+# ---------------------------------------------------------------- Boden auf Balken
+## Nächstes Balkenfeld ohne Boden am getroffenen Balken.
+func _snap_deck(hit: Dictionary) -> Dictionary:
+	var n: Node = hit.node
+	if n == null or not n.is_in_group("structures") or n.id != "beam":
+		return {}
+	var best := {}
+	var bd := 2.2
+	for c: Vector3i in n.cells:
+		var d: float = (Vector3(c) + Vector3(0.5, 1.0, 0.5)).distance_to(hit.point)
+		if d < bd and w.bare_beam(c):
+			bd = d
+			best = {"cell": c + DECK, "rot": 0}
+	return best
+
+
+func deck_visual(l := 1.0) -> Node3D:
+	var st := _begin()
+	var n := 5
+	for i in n:   # Bretter quer über die beiden Balken
+		var x := -l / 2.0 + l * (i + 0.5) / n
+		_bar(st, Vector3(x, 0.018, -0.49), Vector3(x, 0.018, 0.49), l / n - 0.012, 0.05, WOOD * (1.0 if i % 2 == 0 else 0.88))
+	return wood_part(Node3D.new(), st, "Deck")
 
 
 # ---------------------------------------------------------------- Wandfackel
@@ -400,7 +438,7 @@ func _stairs(front: Vector3i, i: int) -> Dictionary:
 	for y in range(cell.y - 1, cell.y + STAIR_MAX):
 		var c := Vector3i(front.x + d.x, y, front.z + d.z)
 		var n: Node = w._struct_at(c)
-		if n == null or not n.id in w.CARRY or n.id in ["palisade", "gate"]:
+		if n == null or not n.id in w.CARRY or n.id in ["palisade", "gate"] or w.bare_beam(c):
 			continue
 		var over: Node = w._struct_at(c + Vector3i.UP)
 		if over != null and over.id in w.CARRY:
@@ -442,6 +480,10 @@ func _stairs_info(cell: Vector3i, rot: int) -> Dictionary:
 			if c != cell:
 				cells.append(c)
 	var shapes := [_hull(_prism(n, b, t, -0.3, 0.0, -0.48, 0.48))]
+	var ramp := []   # fällt das Gelände vor der Treppe ab, stünde die Unterkante sonst als Stufe im Weg
+	for z in [-0.43, 0.43]:
+		ramp.append_array([Vector3(-n, b, z), Vector3(-n, b - 0.8, z), Vector3(-n - 0.9, b - 0.8, z)])
+	shapes.append(_hull(ramp))
 	for s in [-1.0, 1.0]:
 		shapes.append(_hull(_prism(n, b, t, 0.0, 0.95, s * 0.44, s * 0.5)))
 	return {"pos": Vector3(cell) + Vector3(0.5, 0, 0.5) + Vector3(d) * 0.5, "yaw": w._dir_yaw(d), "shapes": shapes, "cells": cells, "n": n, "top": t, "bot": b, "feet": feet}
@@ -498,6 +540,15 @@ func _stairs_visual(e: Dictionary) -> Node3D:
 
 
 # ---------------------------------------------------------------- Hängebrücke
+## Vorschau vor dem ersten Klick: nur die beiden Pfosten am Anfang (die Länge ergibt erst das andere Ende).
+func rope_start() -> Node3D:
+	var st := _begin()
+	for s in [-0.48, 0.48]:
+		_bar(st, Vector3(0, -0.2, s), Vector3(0, 1.1, s), 0.11, 0.11, WOOD * 0.85)
+	_bar(st, Vector3(0, 0.02, -0.48), Vector3(0, 0.02, 0.48), 0.2, 0.06, WOOD)
+	return wood_part(Node3D.new(), st, "Posts")
+
+
 func rope_cost(fields: int) -> Dictionary:
 	return {"plank": fields * 2, "stick": fields * 2, "hide": maxi(1, ceili(fields / 3.0))}
 
@@ -509,6 +560,9 @@ func rope_plan(a: Vector3i, b: Vector3i, player_pos: Vector3) -> Dictionary:
 	var n := maxi(absi(d.x), absi(d.z))
 	if not w.beam_anchor(a) or not w.beam_anchor(b):
 		out.why = "A rope bridge needs a wall, a beam or the ground on both ends"
+		return out
+	if w.bare_beam(a) or w.bare_beam(b):
+		out.why = NEED_DECK
 		return out
 	if n - 1 < ROPE_MIN:
 		out.why = "Too short for a rope bridge (min. %d fields)" % ROPE_MIN
@@ -714,6 +768,14 @@ func tower_visual(ghost := false) -> Node3D:
 	return root
 
 
+## Ecke des Turms, an der bei schräger Stellung die Leiter oben ankommt (sonst weit weg).
+func tower_gap(t: Node) -> Vector2i:
+	if not int(t.get_meta("hb", 0)) & 4:
+		return Vector2i(-99999, 0)
+	var f: Vector3 = t.basis.z
+	return Vector2i(t.cells[0].x + 1 + int(signf(f.x)), t.cells[0].z + 1 + int(signf(f.z)))
+
+
 func _tower_shapes() -> Array:
 	var body := CylinderShape3D.new()
 	body.radius = TOWER_R
@@ -797,6 +859,11 @@ func info(id: String, cell: Vector3i, rot: int) -> Dictionary:
 		"torch":
 			var t := _torch_at(cell, rot)
 			return {"pos": t.pos, "yaw": t.yaw, "shapes": [_box(Vector3(0.6, 0.95, 0.3), Vector3(-0.3, 0.45, 0))], "layer": 2}
+		"platform":
+			var f := frame(cell - DECK + Vector3i.UP)
+			var bm: Node = w._struct_at(cell - DECK)
+			var yaw: float = w.beam_info(bm.cells[0], bm.get_meta("beam")).yaw if bm != null and bm.has_meta("beam") else 0.0
+			return {"pos": f.pos, "yaw": yaw, "shapes": [_box(Vector3(f.len, 0.16, 0.98), Vector3(0, -0.037, 0))], "len": f.len}
 		"railing":
 			var f := frame(cell)
 			var shapes := []
@@ -809,23 +876,25 @@ func info(id: String, cell: Vector3i, rot: int) -> Dictionary:
 			return {"pos": f.pos, "yaw": f.yaw, "shapes": shapes, "frame": f}
 		"hoarding":
 			var f := frame(cell)
-			var l: float = f.len
+			var l: float = 1.414 if rot & 8 and not f.slant else f.len   # rot 8: um 45° gedreht, quer über das Feld
 			var roof := Basis(Vector3.RIGHT, atan2(0.64, 1.44))
 			var shapes := [_box(Vector3(l, 1.4, 0.08), Vector3(0, 0.34, 0.47)), _box(Vector3(l, 0.66, 0.08), Vector3(0, 1.83, 0.47)), _box(Vector3(l, 0.08, 1.5), Vector3(0, 2.42, 0.1), roof)]
 			for s in [-1.0, 1.0]:
 				shapes.append(_box(Vector3(l / 3.0, 0.5, 0.08), Vector3(s * l / 3.0, 1.26, 0.47)))
-			return {"pos": f.pos, "yaw": _side_yaw(f, rot & 3), "shapes": shapes, "len": l}
+			return {"pos": f.pos, "yaw": _side_yaw(f, rot & 3) + (PI / 4 if rot & 8 else 0.0), "shapes": shapes, "len": l}
 		"stairs":
 			return _stairs_info(cell, rot)
 		"rope_bridge":
 			return rope_info(cell, rot)
 		"round_tower":
-			return {"pos": w.structure_center(id, cell), "yaw": (rot & 3) * PI / 2, "shapes": _tower_shapes()}
+			return {"pos": w.structure_center(id, cell), "yaw": (rot & 3) * PI / 2 + (PI / 4 if rot & 4 else 0.0), "shapes": _tower_shapes()}
 	return {}
 
 
 func visual(id: String, e: Dictionary, rot: int) -> Node3D:
 	match id:
+		"platform":
+			return deck_visual(e.len)
 		"torch":
 			return torch_visual()
 		"railing":
@@ -847,6 +916,8 @@ func visual(id: String, e: Dictionary, rot: int) -> Node3D:
 ## Ohne Ort: fürs Symbol und als Vorschau, solange nichts einrastet.
 func sample(id: String) -> Node3D:
 	match id:
+		"platform":
+			return deck_visual()
 		"railing":
 			var st := _begin()
 			_rail(st, 1.0, Basis())
@@ -870,6 +941,9 @@ func sample(id: String) -> Node3D:
 func stands(s: Node) -> bool:
 	var rot: int = s.get_meta("hb")
 	match s.id:
+		"platform":
+			var bm: Node = w._struct_at(s.cells[0] - DECK)
+			return bm != null and bm.id == "beam"
 		"torch":
 			return torch_wall(s.cells[0], rot) != null
 		"rope_bridge":

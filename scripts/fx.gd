@@ -34,15 +34,20 @@ static func burst(at: Node, pos: Vector3, color: Color, amount := 14, speed := 3
 	p.initial_velocity_min = speed * 0.5
 	p.initial_velocity_max = speed
 	p.gravity = Vector3(0, -12, 0)
-	p.scale_amount_min = 0.6
-	p.scale_amount_max = 1.2
-	var mesh := BoxMesh.new()
-	mesh.size = Vector3.ONE * size
+	p.particle_flag_rotate_y = true
+	p.angular_velocity_min = -300.0
+	p.angular_velocity_max = 300.0
+	p.scale_amount_min = 0.5 * size * 1.25
+	p.scale_amount_max = 1.2 * size * 1.25
+	_shrink(p)
+	p.color_initial_ramp = _ramp([color.darkened(0.18), color, color.lightened(0.12)])
 	var m := StandardMaterial3D.new()
-	m.albedo_color = color
+	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mesh.material = m
-	p.mesh = mesh
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	p.mesh = _bit("lump")
+	p.material_override = m
 	at.get_tree().current_scene.add_child(p)
 	p.global_position = pos
 	p.emitting = true
@@ -66,41 +71,108 @@ static func flash(model: Node, color := Color(1, 0.15, 0.1, 0.6), time := 0.12) 
 				mi.material_overlay = null)
 
 
-## Staubwölkchen am Boden (Schritte, Landen): breitet sich flach aus, steigt leicht und schrumpft weg.
+## Staubwölkchen am Boden (Schritte, Landen): weiche Ballen, die flach auseinandertreiben, aufquellen und verblassen.
 static func puff(at: Node, pos: Vector3, color: Color, amount := 6, speed := 0.9, size := 0.09) -> void:
+	color = color.lerp(Color(0.55, 0.53, 0.5), 0.3)   # Staub ist blasser als der Boden
 	var p := CPUParticles3D.new()
-	p.one_shot = true
-	p.emitting = false
 	p.amount = amount
-	p.lifetime = 0.7
-	p.explosiveness = 0.9
+	p.lifetime = 0.8
 	p.direction = Vector3.UP
 	p.spread = 80.0
 	p.flatness = 0.6
 	p.initial_velocity_min = speed * 0.4
 	p.initial_velocity_max = speed
-	p.gravity = Vector3(0, -1.5, 0)
+	p.gravity = Vector3(0, 0.15, 0)
 	p.damping_min = 1.5
 	p.damping_max = 3.0
 	p.scale_amount_min = 0.7
-	p.scale_amount_max = 1.4
+	p.scale_amount_max = 1.5
 	var curve := Curve.new()
-	curve.add_point(Vector2(0, 0.6))
-	curve.add_point(Vector2(0.25, 1.0))
-	curve.add_point(Vector2(1, 0))
+	curve.add_point(Vector2(0, 0.45))
+	curve.add_point(Vector2(1, 1))
 	p.scale_amount_curve = curve
-	var mesh := BoxMesh.new()
-	mesh.size = Vector3.ONE * size
+	p.color_ramp = _ramp([Color(color, 0.26), Color(color, 0.16), Color(color, 0.0)])
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE   # nicht alle aus einem Punkt: lockere Wolke
+	p.emission_sphere_radius = size * 1.2
+	p.mesh = _soft_quad(size * 2.6)
+	_emit(at, p, pos)
+
+
+## Weicher, runder Fleck, der zur Kamera schaut (Staub, Funken).
+static func _soft_quad(size: float, add := false) -> QuadMesh:
+	var q := QuadMesh.new()
+	q.size = Vector2.ONE * size
 	var m := StandardMaterial3D.new()
-	m.albedo_color = color
-	m.roughness = 1.0
-	mesh.material = m
-	p.mesh = mesh
-	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	at.get_tree().current_scene.add_child(p)
-	p.global_position = pos
-	p.emitting = true
-	at.get_tree().create_timer(p.lifetime + 0.3).timeout.connect(p.queue_free)
+	m.albedo_texture = preload("res://scripts/torch_flame.gd").soft_dot()
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true   # sonst wirken Staub und Splitter viel zu blass
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.billboard_keep_scale = true   # sonst gilt die Teilchengröße nicht, und noch nicht geborene erscheinen als schwarzer Fleck
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if add:
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	q.material = m
+	return q
+
+
+## Form eines Bröckchens (statt eines Würfels), Größe etwa 1:
+## "lump" = unregelmäßiger, abgerundeter Brocken (Stein, Erde), "splinter" = langer, spitzer Holzspan, "leaf" = Blatt.
+static var _bits := {}
+
+static func _bit(kind: String) -> Mesh:
+	if _bits.has(kind):
+		return _bits[kind]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	if kind == "leaf":
+		var rim := [Vector3(-0.5, 0, 0), Vector3(-0.2, 0.06, 0.26), Vector3(0.18, 0.06, 0.2), Vector3(0.5, 0, 0), Vector3(0.18, 0.06, -0.2), Vector3(-0.2, 0.06, -0.26)]
+		for i in range(1, 5):
+			for v in [rim[0], rim[i], rim[i + 1]]:
+				st.set_normal(Vector3.UP)
+				st.add_vertex(v)
+		_bits[kind] = st.commit()
+		return _bits[kind]
+	const RINGS := 4
+	const SEG := 7
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77
+	var pts := []
+	for r in RINGS + 1:
+		var row := []
+		var th := PI * r / RINGS
+		for s in SEG:
+			var ph := TAU * (s + 0.5 * (r % 2)) / SEG
+			var v := Vector3(sin(th) * cos(ph), cos(th), sin(th) * sin(ph)) * 0.5
+			if kind == "splinter":
+				v = Vector3(v.x * 0.32, v.y * 2.0 * rng.randf_range(0.8, 1.15), v.z * 0.2)
+			elif r > 0 and r < RINGS:
+				v *= Vector3(1.0, 0.75, 1.15) * rng.randf_range(0.72, 1.15)
+			row.append(v)
+		pts.append(row)
+	for r in RINGS:
+		for s in SEG:
+			var a: Vector3 = pts[r][s]
+			var b: Vector3 = pts[r][(s + 1) % SEG]
+			var c: Vector3 = pts[r + 1][s]
+			var d: Vector3 = pts[r + 1][(s + 1) % SEG]
+			for v in ([a, b, c, b, d, c] if r % 2 == 1 else [a, b, d, a, d, c]):
+				st.set_smooth_group(0)
+				st.add_vertex(v)
+	st.index()
+	st.generate_normals()
+	_bits[kind] = st.commit()
+	return _bits[kind]
+
+
+## Bröckchen werden am Ende kleiner, statt plötzlich zu verschwinden.
+static func _shrink(p: CPUParticles3D) -> void:
+	var c := Curve.new()
+	c.add_point(Vector2(0, 1))
+	c.add_point(Vector2(0.65, 1))
+	c.add_point(Vector2(1, 0))
+	p.scale_amount_curve = c
 
 
 ## Abbau-Effekt je Material: "wood" (Späne, Blätter), "stone" (Splitter, Staub, Funken),
@@ -110,7 +182,7 @@ static func mine_hit(at: Node, pos: Vector3, mat: String, big := true, sparks :=
 	var n := 1.0 if big else 0.45
 	match mat:
 		"wood":
-			_chips(at, pos, [Color(0.62, 0.43, 0.22), Color(0.48, 0.32, 0.16), Color(0.78, 0.6, 0.38)], int(12 * n), 2.6, 0.05)
+			_chips(at, pos, [Color(0.62, 0.43, 0.22), Color(0.48, 0.32, 0.16), Color(0.78, 0.6, 0.38)], int(12 * n), 2.6, 0.06, "splinter")
 			_dust(at, pos, Color(0.62, 0.5, 0.36, 0.45), int(5 * n), 0.35)
 			if big:
 				_leaves(at, pos + Vector3.UP * 1.2, 6)
@@ -152,8 +224,8 @@ static func _ramp(cols: Array) -> Gradient:
 	return g
 
 
-## Splitter/Späne: kleine Würfel in zufälligen Farbtönen, fallen mit Schwerkraft und drehen sich.
-static func _chips(at: Node, pos: Vector3, cols: Array, amount: int, speed: float, size: float) -> void:
+## Splitter/Späne: unregelmäßige Bröckchen (kind, siehe _bit) in zufälligen Farbtönen, fallen mit Schwerkraft und drehen sich.
+static func _chips(at: Node, pos: Vector3, cols: Array, amount: int, speed: float, size: float, kind := "lump") -> void:
 	if amount <= 0:
 		return
 	var p := CPUParticles3D.new()
@@ -166,16 +238,19 @@ static func _chips(at: Node, pos: Vector3, cols: Array, amount: int, speed: floa
 	p.gravity = Vector3(0, -13, 0)
 	p.angular_velocity_min = -400.0
 	p.angular_velocity_max = 400.0
-	p.scale_amount_min = 0.5
-	p.scale_amount_max = 1.3
+	p.particle_flag_rotate_y = kind != "splinter"
+	p.particle_flag_align_y = kind == "splinter"   # Späne fliegen mit der Spitze voran
+	p.scale_amount_min = 0.5 * size * 1.2
+	p.scale_amount_max = 1.4 * size * 1.2
+	_shrink(p)
 	p.color_initial_ramp = _ramp(cols)
-	var mesh := BoxMesh.new()
-	mesh.size = Vector3(size, size * 0.6, size * 1.3)
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true
 	m.roughness = 1.0
-	mesh.material = m
-	p.mesh = mesh
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	p.mesh = _bit(kind)
+	p.material_override = m
 	_emit(at, p, pos)
 
 
@@ -186,6 +261,7 @@ static func _dust(at: Node, pos: Vector3, col: Color, amount: int, size: float) 
 	var p := CPUParticles3D.new()
 	p.amount = amount
 	p.lifetime = 1.1
+	col = Color(col.lerp(Color(0.6, 0.58, 0.55), 0.3), col.a)
 	p.explosiveness = 0.8
 	p.direction = Vector3.UP
 	p.spread = 90.0
@@ -196,17 +272,10 @@ static func _dust(at: Node, pos: Vector3, col: Color, amount: int, size: float) 
 	p.damping_max = 2.0
 	p.scale_amount_min = 0.7
 	p.scale_amount_max = 1.4
-	p.color_ramp = _ramp([Color(col.r, col.g, col.b, col.a), Color(col.r, col.g, col.b, 0.0)])
-	var q := QuadMesh.new()
-	q.size = Vector2.ONE * size
-	var m := StandardMaterial3D.new()
-	m.albedo_texture = preload("res://scripts/torch_flame.gd").soft_dot()
-	m.vertex_color_use_as_albedo = true
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	q.material = m
-	p.mesh = q
+	p.color_ramp = _ramp([Color(col, col.a * 0.6), Color(col, 0.0)])
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = size * 0.35
+	p.mesh = _soft_quad(size)
 	_emit(at, p, pos)
 
 
@@ -273,16 +342,7 @@ static func _sparks(at: Node, pos: Vector3, amount: int) -> void:
 	p.initial_velocity_max = 6.0
 	p.gravity = Vector3(0, -9, 0)
 	p.color_ramp = _ramp([Color(1, 0.95, 0.6, 1), Color(1, 0.55, 0.15, 1), Color(0.9, 0.3, 0.05, 0)])
-	var q := QuadMesh.new()
-	q.size = Vector2(0.03, 0.03)
-	var m := StandardMaterial3D.new()
-	m.vertex_color_use_as_albedo = true
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	q.material = m
-	p.mesh = q
+	p.mesh = _soft_quad(0.04, true)
 	_emit(at, p, pos)
 
 
@@ -299,17 +359,20 @@ static func _leaves(at: Node, pos: Vector3, amount: int) -> void:
 	p.initial_velocity_min = 0.2
 	p.initial_velocity_max = 0.6
 	p.gravity = Vector3(0, -1.2, 0)
+	p.particle_flag_rotate_y = true
 	p.angular_velocity_min = -180.0
 	p.angular_velocity_max = 180.0
 	p.tangential_accel_min = -1.0
 	p.tangential_accel_max = 1.0
 	p.color_initial_ramp = _ramp([Color(0.25, 0.5, 0.18), Color(0.4, 0.62, 0.22), Color(0.55, 0.6, 0.2)])
-	var q := QuadMesh.new()
-	q.size = Vector2(0.09, 0.07)
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	q.material = m
-	p.mesh = q
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED   # Unterseite sonst schwarz
+	p.scale_amount_min = 0.07
+	p.scale_amount_max = 0.12
+	_shrink(p)
+	p.mesh = _bit("leaf")
+	p.material_override = m
 	_emit(at, p, pos)

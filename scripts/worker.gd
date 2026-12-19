@@ -561,7 +561,7 @@ func _missing() -> String:
 	if not _has_tool():
 		return "needs " + " or ".join(PackedStringArray(JOB_TOOLS[job].map(func(t): return Game.item_name(t))))
 	if job in FARM_JOBS and get_tree().get_nodes_in_group("farmhouses").is_empty():
-		return "needs a farmhouse"
+		return "needs a farmhouse (research table)"
 	if job in ["farm", "hunt"] and _food_store() == null:
 		return "needs a food storage"
 	if job == "hunt" and not area.has("circle"):
@@ -892,12 +892,21 @@ func _go(goal: Vector3, reach: float, delta: float, dy_tol := 2.5) -> bool:
 			path = world.find_path(global_position, goal, maxf(reach - 0.2, 0.9))
 			path_goal = goal
 			path_t = clock + 5.0 + randf() * 2.0
-		while not path.is_empty() and _flat(path[0]) < 0.4 and global_position.y > path[0].y - 0.6:
+		while not path.is_empty() and _flat(path[0]) < (0.15 if _by_stairs() else 0.4) and global_position.y > path[0].y - 0.6:
 			path.pop_front()
 		wp = path[0] if not path.is_empty() else goal
 		if is_on_wall() and is_on_floor() and world.quarry_at(Vector2(global_position.x, global_position.z), world.QUARRY_S * 1.3) >= 0:
 			velocity.y = 8.2   # Steinbruch: über die unregelmäßigen Felsstufen springen
 	_steer(wp, delta)
+	return false
+
+
+## Liegt der nächste oder übernächste Wegpunkt auf einer Treppe? Dann genau mittig zwischen die Geländer laufen.
+func _by_stairs() -> bool:
+	var ns: Dictionary = get_parent().nav_stairs
+	for i in mini(2, path.size()):
+		if ns.has(Vector2i(floori(path[i].x), floori(path[i].z))):
+			return true
 	return false
 
 

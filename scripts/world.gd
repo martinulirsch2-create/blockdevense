@@ -1527,6 +1527,7 @@ func save_data() -> Dictionary:
 			e.wands = s.altar_wands().duplicate(true)
 		sts.append(e)
 	d.structures = sts
+	d.decks = true   # Balken tragen ihren Boden als eigene Bauten (siehe load)
 	var crops := []
 	for c in farmland:
 		var e := {"cell": c}
@@ -1674,7 +1675,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 			n.hp = npcs[n.npc_name].hp
 			if n.has_method("_update_label"):
 				n._update_label()
-	for e in d.get("structures", []):
+	var sts: Array = d.get("structures", []).filter(func(e): return e.id != "platform") + d.get("structures", []).filter(func(e): return e.id == "platform")
+	for e in sts:   # Boden zuletzt: er richtet sich nach seinem Balken
 		if e.id in ["pit_trap", "magic_table"]:   # Fallgrube und Magietisch gibt es nicht mehr
 			continue
 		if e.id in PLOTS:   # Werkstätten aus älteren Spielständen auf ihren neuen festen Platz
@@ -1710,6 +1712,12 @@ func _load_rest_inner(d: Dictionary) -> void:
 			s.set_meta("out", true)
 		if e.get("grass", false):
 			set_block_grass(s, true)
+	if not d.get("decks", false):   # ältere Stände: Balken waren ohne Boden begehbar, sie bekommen ihn geschenkt
+		for b in get_tree().get_nodes_in_group("span"):
+			if b.id == "beam":
+				for c: Vector3i in b.cells:
+					if bare_beam(c):
+						place_structure("platform", c + high.DECK, 0, 0)
 	wild_picked = d.get("wild_picked", []).duplicate()
 	for wp in wild_picked:
 		var wc := _find_near("crops", wp)
@@ -3156,7 +3164,7 @@ func nav_h(c: Vector2i) -> int:
 			var n = structures.get(Vector3i(c.x, h + k, c.y))
 			if n == null or not is_instance_valid(n):
 				continue
-			if n.id in NAV_PASS:
+			if n.id in NAV_PASS or n.id == "beam" and not structures.has(Vector3i(c.x, h + k, c.y) + high.DECK):   # blanker Balken: niemand steht darauf
 				continue
 			if n.id == "stairs":
 				out = high.stairs_y(n, c)
@@ -3164,7 +3172,7 @@ func nav_h(c: Vector2i) -> int:
 				continue
 			if n.id == "round_tower":   # oben auf der Plattform, die Ecken gehören zum Zinnenkranz
 				var deck := Vector3i(c.x, n.cells[0].y + high.TOWER_H - 1, c.y)
-				out = deck.y + 1 if structures.get(deck) == n else NAV_BLOCK
+				out = deck.y + 1 if structures.get(deck) == n or high.tower_gap(n) == c else NAV_BLOCK   # schräg gesetzt: Ecke mit der Leiter
 				if out == NAV_BLOCK:
 					break
 				continue
@@ -3185,9 +3193,14 @@ func _nav_ladder(c: Vector2i, h: int) -> Dictionary:
 		var n = structures.get(Vector3i(c.x, h + k, c.y))
 		if n != null and is_instance_valid(n) and n.id == "ladder" and n.has_meta("dir"):
 			return {"dir": n.get_meta("dir"), "top": n.cells[0].y + n.cells.size()}
+	for d in [Vector3i(1, 0, 1), Vector3i(1, 0, -1), Vector3i(-1, 0, 1), Vector3i(-1, 0, -1)]:   # schräg gesetzter Rundturm: Leiter über Eck
+		var t = structures.get(Vector3i(c.x + d.x, h + 1, c.y + d.z))
+		if t != null and is_instance_valid(t) and t.id == "round_tower" and high.tower_gap(t) == Vector2i(c.x + d.x, c.y + d.z) \
+				and Vector3(d).dot(t.global_basis.z) < -1.2:
+			return {"dir": d, "top": t.cells[0].y + high.TOWER_H}
 	for d in PAL_DIRS:   # Leiter am Rundturm (vorn, +z des Turms)
 		var t = structures.get(Vector3i(c.x + d.x, h + 1, c.y + d.z))
-		if t != null and is_instance_valid(t) and t.id == "round_tower" and Vector3(d).dot(t.global_basis.z) < -0.7 \
+		if t != null and is_instance_valid(t) and t.id == "round_tower" and Vector3(d).dot(t.global_basis.z) < -0.9 \
 				and absf((Vector3(c.x + 0.5, 0, c.y + 0.5) - t.global_position).dot(t.global_basis.x)) < 0.5:
 			return {"dir": d, "top": t.cells[0].y + high.TOWER_H}
 	return {}
@@ -3207,6 +3220,10 @@ func _nav_step(a: Vector2i, ha: int, b: Vector2i) -> int:
 	if da != Vector2i.ZERO and da != d and da != -d or db != Vector2i.ZERO and db != d and db != -d:
 		return NAV_BLOCK
 	if d.x != 0 and d.y != 0:   # schräg: nicht über Ecken schneiden, nur auf ebener Strecke
+		if absi(hb - ha) > 3:   # Leiter am schräg gesetzten Rundturm
+			var up := hb > ha
+			var ld := _nav_ladder(a if up else b, mini(ha, hb))
+			return hb if not ld.is_empty() and Vector2i(ld.dir.x, ld.dir.z) == (d if up else -d) and maxi(ha, hb) <= ld.top else NAV_BLOCK
 		var h1 := nav_h(Vector2i(a.x + d.x, a.y))
 		var h2 := nav_h(Vector2i(a.x, a.y + d.y))
 		if h1 != ha or h2 != ha or hb != ha:
@@ -3255,6 +3272,18 @@ func _find_path(from: Vector3, to: Vector3, reach: float) -> Array:
 	var start := Vector2i(floori(from.x), floori(from.z))
 	var goal2 := Vector2(to.x, to.z)
 	var sh := nav_h(start)
+	var aside := false   # steht neben oder unter der Treppe, deren Feld er gerade berührt: erst zur Seite heraus
+	if sh != NAV_BLOCK and nav_stairs.has(start):
+		var sd: Vector2i = nav_stairs[start]
+		var across := Vector2(-sd.y, sd.x)
+		var off := (Vector2(from.x, from.z) - Vector2(start) - Vector2(0.5, 0.5)).dot(across)
+		if absf(off) > 0.3 or from.y < sh - 1.1:
+			for s in ([1, -1] if off >= 0.0 else [-1, 1]):
+				var q := start + Vector2i(across) * int(s)
+				if not aside and nav_h(q) != NAV_BLOCK and not nav_stairs.has(q) and absf(nav_h(q) - from.y) < 1.3:
+					start = q
+					sh = nav_h(q)
+					aside = true
 	if sh == NAV_BLOCK:   # steht gerade auf einem Hindernis (z. B. neben einem Baum)
 		sh = maxi(h_at(start.x, start.y), roundi(from.y))
 	var key := func(c: Vector2i) -> int: return (c.x + HALF) + (c.y + HALF) * SIZE
@@ -3316,6 +3345,9 @@ func _find_path(from: Vector3, to: Vector3, reach: float) -> Array:
 	var anchor := Vector2(from.x, from.z)
 	var ah: int = sh
 	var i := 0
+	if aside:
+		pts.append(Vector3(start.x + 0.5, sh, start.y + 0.5))
+		anchor = Vector2(start) + Vector2(0.5, 0.5)
 	while i < cells.size():
 		var j := i
 		while j + 1 < cells.size() and j - i < 24 and hts[key.call(cells[j + 1])] == ah and hts[key.call(cells[j])] == ah \
@@ -3346,7 +3378,7 @@ func _nav_clear(a: Vector2, b: Vector2, h: int, enemy: bool, half_w := 0.3) -> b
 				var col := _enemy_col(c)
 				if col[0] != h or col[1] != null or nav_pitch.has(c):
 					return false
-			elif nav_h(c) != h:
+			elif nav_h(c) != h or nav_stairs.has(c):   # Treppen nur Feld für Feld, sonst schneidet die Linie das Geländer
 				return false
 	return true
 
@@ -3375,7 +3407,7 @@ func _enemy_col(c: Vector2i) -> Array:
 		var top := h
 		for k in range(0, 4):
 			var n = structures.get(Vector3i(c.x, h + k, c.y))
-			if n == null or not is_instance_valid(n) or n.id in ENEMY_PASS:
+			if n == null or not is_instance_valid(n) or n.id in ENEMY_PASS or n.id == "beam" and not structures.has(Vector3i(c.x, h + k, c.y) + high.DECK):
 				continue
 			if n.id in SPAN and k >= 2:
 				break   # unter der Balkendecke durch
@@ -6963,6 +6995,8 @@ func _flower_head_mesh() -> ArrayMesh:
 ## Trampeln mit Zurückfedern, Wolkenschatten. false = das alte Gras (Büschel aus dem Code, Blumen aus Stiel + Blüte).
 const NEW_GRASS := true
 const GRASS_FADE := Vector2(34.0, 52.0)   # neues Gras wächst zwischen diesen Abständen weich aus dem Boden (statt aufzuploppen)
+const GRASS_FAR := Vector2(100.0, 125.0)   # dahinter: wenige breite Karten mit fertigem Grasbild, bis hierhin sichtbar
+const GRASS_FAR_STEP := 4   # je so viele Büschel eine Fernkarte
 const GRASS_CARDS := true   # Rasen aus Gras-Karten (Shader zeichnet die Halme), false = Blender-Büschel
 const TUFT_GLBS := ["res://assets/models/grass_tuft_a.glb", "res://assets/models/grass_tuft_b.glb"]
 const FLOWER_GLBS := ["res://assets/models/flower_daisy.glb", "res://assets/models/flower_buttercup.glb", "res://assets/models/flower_poppy.glb"]
@@ -7185,6 +7219,38 @@ func _new_meadow_chunk(tmeshes: Array, fmeshes: Array, tufts: Array[Transform3D]
 		mmi.visibility_range_end_margin = 0.0
 		for i in grp[3].size():
 			_grass_entry(grp[3][i], mmi, i)
+	if not GRASS_CARDS:
+		return
+	var fx: Array[Transform3D] = []
+	var fcols: Array[Color] = []
+	for i in range(0, tufts.size(), GRASS_FAR_STEP):
+		fx.append(tufts[i])
+		fcols.append(tcols[i])
+	if _far_card == null:
+		_far_card = _grass_far_mesh()
+	var far := _add_multimesh(_far_card, fx, fcols, Vector3.ZERO, {"uv2h": 1.0, "height": 0.5, "cards": true, "far_card": 1.0})
+	far.visibility_range_begin = maxf(0.0, GRASS_FADE.x - 4.0 - 24.0)
+	far.visibility_range_end = GRASS_FAR.y + 24.0
+	for i in fx.size():
+		_grass_entry(tcell[i * GRASS_FAR_STEP], far, i)
+
+
+var _far_card: Mesh
+
+
+## Fernkarte: zwei gekreuzte, breite Flächen; das Bild zeigt je zwei Rasenkarten nebeneinander.
+func _grass_far_mesh() -> Mesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	st.set_color(Color.WHITE)
+	for q in 2:
+		var side := Vector3(cos(q * PI / 2 + 0.3), 0, sin(q * PI / 2 + 0.3)) * 1.0
+		for p in [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0], [1.0, 1.0], [0.0, 1.0]]:
+			st.set_uv(Vector2(p[0], p[1]))
+			st.set_uv2(Vector2(p[1], 0))
+			st.add_vertex(side * (p[0] * 2.0 - 1.0) + Vector3.UP * p[1] * 0.5)
+	return st.commit()
 
 
 ## Gras-Karte: drei senkrechte, über Kreuz stehende Flächen (je drei Abschnitte zum Biegen im Wind).
@@ -7308,6 +7374,10 @@ func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], 
 				gm.set_shader_parameter(k, v)
 		gm.set_shader_parameter("ground_check", 1.0 if tmat.get_shader_parameter("splat") != null else 0.0)
 		gm.set_shader_parameter("fade", GRASS_FADE if NEW_GRASS else Vector2(1e5, 1e5 + 1.0))
+		if wind.has("far_card"):
+			gm.set_shader_parameter("fade", GRASS_FAR)
+			gm.set_shader_parameter("fade_in", Vector2(GRASS_FADE.x - 4.0, GRASS_FADE.y - 8.0))
+			gm.set_shader_parameter("far_tex", load("res://assets/textures/grass_far.png"))
 		grass_mats.append(gm)
 		_grass_mat_cache[str(wind)] = gm
 		mat = gm
@@ -10285,7 +10355,7 @@ func _spawn_merchant(quiet := false) -> void:
 		m.died.connect(_on_inhabitant_died)   # fällt er, ist das Spiel verloren
 	preload("res://scripts/fx.gd").burst(self, m.position + Vector3.UP, Color(0.8, 0.65, 0.4), 40, 3.0, 0.08)
 	Game.unlock_blueprint("storage")
-	for bp in ["farmhouse", "food_storage", "oven", "fishing_rod", "cooked_fish", "cooked_meat", "copper_bar", "iron_bar", "well", "hut"]:
+	for bp in ["food_storage", "oven", "fishing_rod", "cooked_fish", "cooked_meat", "copper_bar", "iron_bar", "well", "hut"]:
 		Game.unlock_blueprint(bp)
 	if quiet:
 		return
@@ -10912,13 +10982,20 @@ func ladder_at(p: Vector3) -> Node:
 		var n = structures.get(c + Vector3i.UP * k)
 		if n != null and is_instance_valid(n) and n.id == "ladder":
 			return n
+	for dx in range(-1, 2):   # Rundturm: auch schräg gesetzt, darum nach seiner eigenen Richtung
+		for dz in range(-1, 2):
+			for k in [0, high.TOWER_H - 2]:   # unten im Turm und oben, wenn man schon auf Plattformhöhe ist
+				var t = structures.get(c + Vector3i(dx, -k, dz))
+				if t == null or not is_instance_valid(t) or t.id != "round_tower":
+					continue
+				var q: Vector3 = t.global_transform.affine_inverse() * p
+				if absf(q.x) < 0.55 and q.z > 1.5 and q.z < 2.5 and q.y < high.TOWER_H + 0.3:
+					return t
 	for d in PAL_DIRS:   # Richtung vom Turm zum Punkt
 		for k in 5:
 			var t = structures.get(c - d + Vector3i.DOWN * k)
 			if t == null or not is_instance_valid(t):
 				continue
-			if t.id == "round_tower" and Vector3(d).dot(t.global_basis.z) > 0.7 and absf((p - t.global_position).dot(t.global_basis.x)) < 0.55 and p.y < t.global_position.y + high.TOWER_H + 0.3:
-				return t
 			if t.id == "watchtower" and Vector3(d).dot(t.global_basis.z) > 0.7 and p.y < t.global_position.y + TOWER_DECK + 0.3:
 				return t
 			# Bogen-/Armbrustturm: Leiter vorn bis zur Plattform (2,28 m)
@@ -11047,7 +11124,21 @@ var high = preload("res://scripts/high_build.gd").new(self)
 
 ## Liegt unter dieser Zelle Boden oder ein tragendes Bauwerk?
 func carried(c: Vector3i) -> bool:
-	return c.y <= h_at(c.x, c.z) or beam_anchor(c + Vector3i.DOWN)
+	return c.y <= h_at(c.x, c.z) or beam_anchor(c + Vector3i.DOWN) and not bare_beam(c + Vector3i.DOWN)
+
+
+## Balken ohne Boden darauf: nicht begehbar, nichts lässt sich darauf bauen.
+func bare_beam(c: Vector3i) -> bool:
+	var n = structures.get(c)
+	return n != null and is_instance_valid(n) and n.id == "beam" and not structures.has(c + high.DECK)
+
+
+## Boden auf einem Balken: für alles Weitere zählt der Balken darunter.
+func deck_host(n: Node) -> Node:
+	if n != null and n.is_in_group("structures") and n.id == "platform" and not n.cells.is_empty():
+		var b := _struct_at(n.cells[0] - high.DECK)
+		return b if b != null else n
+	return n
 
 
 # ---------------------------------------------------------------- Balken
@@ -11055,7 +11146,8 @@ func carried(c: Vector3i) -> bool:
 ## in jede Richtung, auch schräg. Sie belegen die Zellen dazwischen; die Oberkante ist bündig mit den
 ## Auflagern, darauf stehen Blöcke wie auf einer Mauer.
 const BEAM_MAX := 10   # so viele Felder liegen Anfang und Ende höchstens auseinander
-const BEAM_PER := 3    # ein Balken aus dem Sägewerk reicht für so viele Felder
+const BEAM_PER := 2    # so viele Balken aus dem Sägewerk kostet jeder Meter
+const BEAM_LAYER := 16   # eigene Ebene: blanke Balken trifft nur der Blick, niemand steht darauf
 
 
 ## Kann ein Balken in dieser Zelle aufliegen (gewachsener Boden oder tragendes Bauwerk)?
@@ -11077,7 +11169,7 @@ func top_lift(c: Vector3i) -> float:
 
 
 func beam_cost(fields: int) -> Dictionary:
-	return {"beam": maxi(1, ceili(fields / float(BEAM_PER)))}
+	return {"beam": maxi(1, fields) * BEAM_PER}
 
 
 ## Zellen zwischen Anfang und Ende (ohne die beiden selbst).
@@ -11567,9 +11659,9 @@ func make_visual(id: String, ghost := false) -> Node3D:
 	var root := Node3D.new()
 	var col: Color = Game.BLUEPRINTS[id].color
 	match id:
-		"railing", "hoarding", "stairs", "rope_bridge", "round_tower", "stone_pile":
+		"platform", "railing", "hoarding", "stairs", "rope_bridge", "round_tower", "stone_pile":
 			root.free()
-			root = high.sample(id)
+			root = high.rope_start() if ghost and id == "rope_bridge" else high.sample(id)
 		"beam":
 			root.free()
 			root = beam_visual(1.0 if ghost else 2.2)
@@ -12611,7 +12703,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			box.size = Vector3(0.3, 0.3, 0.3)
 			cs.disabled = true   # Kollision kommt vom Modell
 		"beam":
-			box.size = Vector3(beam.len, 0.25, 0.9)   # begehbar
+			box.size = Vector3(beam.len, 0.25, 0.9)
+			s.collision_layer = BEAM_LAYER   # begehbar erst mit Boden (platform) darauf
 		"bracket":
 			box.size = Vector3(1.0, 0.25, 0.9)
 		"palisade":
@@ -12902,11 +12995,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 				ch.position = Vector3(0, li.h / 2.0, -0.38)
 		var wn := _wall_near(cell + li.dir)
 		if wn != null:   # bis zur wirklichen Krone (am Hang nicht genau im Raster)
-			var lk := clampf((wn.position.y + WALL_TOP - s.position.y) / (li.h + 0.3), 0.6, 1.5)
-			for ch in s.get_children():
-				if ch is Node3D and not ch is CollisionShape3D:
-					ch.position.y *= lk
-					ch.scale.y *= lk
+			fit_ladder(s, wn.position.y + WALL_TOP - s.position.y)
 		s.add_to_group("ladders")
 	for c in s.cells:
 		structures[c] = s
@@ -13310,6 +13399,14 @@ func _check_support() -> void:
 	_lost.clear()
 	var ask := {}
 	for c: Vector3i in gone:
+		var deck := _struct_at(c + high.DECK)
+		if deck != null:
+			ask[deck] = true
+		if c.y >= high.DECK.y / 2:   # Boden weg: was darauf stand
+			var on := _struct_at(c - high.DECK + Vector3i.UP)
+			if on != null:
+				ask[on] = true
+			continue
 		for d in [Vector3i.UP] + PAL_DIRS:
 			var n = structures.get(c + d)
 			if n != null and is_instance_valid(n) and (d == Vector3i.UP or n.id in ["ladder", "bracket", "stairs"] or n.has_meta("hb")):
@@ -13691,7 +13788,7 @@ func bracket_visual() -> Node3D:
 # ---------------------------------------------------------------- Last
 ## Gewichte in kN, grob wie in echt.
 const WEIGHT := {"wood_block": 4.0, "stone_block": 12.0, "dirt_block": 10.0, "stone_wall": 24.0, "rampart": 28.0, "palisade": 7.0, "gate": 6.0,
-	"beam": 0.4, "rope_bridge": 0.2, "railing": 0.3, "hoarding": 3.5, "stairs": 2.0, "stone_pile": 4.0, "bracket": 0.5, "wall_step": 6.0, "ladder": 0.5, "torch": 0.2, "ballista": 5.0, "wall_crossbow": 5.0, "catapult": 9.0, "cannon": 12.0,
+	"beam": 0.4, "platform": 0.2, "rope_bridge": 0.2, "railing": 0.3, "hoarding": 3.5, "stairs": 2.0, "stone_pile": 4.0, "bracket": 0.5, "wall_step": 6.0, "ladder": 0.5, "torch": 0.2, "ballista": 5.0, "wall_crossbow": 5.0, "catapult": 9.0, "cannon": 12.0,
 	"crossbow_tower": 14.0, "archer_tower": 12.0, "watchtower": 15.0, "ammo_box": 3.0, "pitch_nose": 4.0, "pitch_bucket": 1.5, "brazier": 0.6}
 const PERSON := 0.8          # ein Mensch (80 kg): spürbar nur, wenn es schon knapp ist
 const BEAM_M := 40.0         # Biegemoment, das ein Balkenpaar aushält (kNm)
@@ -13936,6 +14033,26 @@ func _rampart_merlons(root: Node3D, open: Array, col: Color, stretch := 1.0) -> 
 
 
 ## Bau-Leiter: Stücke der Wachturmleiter (wie die Ork-Leitern), eigenes Material je Teil zum Einfärben (Vorschau, Schaden).
+## Leiterteile unter root so strecken, dass sie genau bis zur Höhe top reichen.
+func fit_ladder(root: Node3D, top: float) -> void:
+	var parts := root.get_children().filter(func(ch): return ch is Node3D and not ch is CollisionShape3D)
+	var high_y := 0.0
+	for ch in parts:
+		for mi in [ch] + ch.find_children("*", "MeshInstance3D", true, false):
+			if mi is MeshInstance3D:
+				var t: Transform3D = mi.transform
+				var up: Node = mi.get_parent()
+				while mi != ch and up != root:
+					t = up.transform * t
+					up = up.get_parent()
+				high_y = maxf(high_y, (t * mi.mesh.get_aabb()).end.y)
+	if high_y <= 0.1 or top <= 0.3:
+		return
+	for ch in parts:
+		ch.position.y *= top / high_y
+		ch.scale.y *= top / high_y
+
+
 func _ladder_parts(root: Node3D, h: int, _col: Color) -> void:
 	SiegeLadderScript.make_ladder(root, h + 0.3)
 	for mi in root.find_children("*", "MeshInstance3D", true, false):

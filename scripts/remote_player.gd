@@ -42,27 +42,9 @@ var down := false
 func setup(id: int) -> void:
 	peer_id = id
 	name = "Mitspieler_%d" % id
-	model = load("res://assets/models/player.glb").instantiate()
-	add_child(model)
-	anim = AnimUtil.setup(model, "worker")
-	var sk: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
-	pose = WorkPose.new()
-	sk.add_child(pose)
-	var att := BoneAttachment3D.new()
-	att.bone_name = "wrist.R"
-	sk.add_child(att)
-	hand = Node3D.new()
-	hand.position = Vector3(0, 0.08, 0.02)
-	hand.basis = _hand_fix(sk, "wrist.R")   # Hand anders gedreht als beim Jungen: Werkzeug gleich halten
-	att.add_child(hand)
-	var att_l := BoneAttachment3D.new()
-	att_l.bone_name = "wrist.L"
-	sk.add_child(att_l)
-	bow_hand = Node3D.new()
-	bow_hand.position = Vector3(0, 0.08, 0.02)
-	bow_hand.basis = _hand_fix(sk, "wrist.L")
-	att_l.add_child(bow_hand)
+	_make_figure()
 	# Mütze in einer festen Farbe je Spieler, am Kopf befestigt (mit Feder)
+	var sk: Skeleton3D = hand.get_parent().get_parent()
 	var head := BoneAttachment3D.new()
 	head.bone_name = "head"
 	sk.add_child(head)
@@ -106,6 +88,30 @@ func setup(id: int) -> void:
 		hitbox.set_script(preload("res://scripts/remote_hitbox.gd"))
 		hitbox.peer_id = id
 		add_child(hitbox)
+
+
+## Figur mit Händen, ohne Schilder (auch für den eigenen Schatten: player_shadow.gd).
+func _make_figure() -> void:
+	model = load("res://assets/models/player.glb").instantiate()
+	add_child(model)
+	anim = AnimUtil.setup(model, "worker")
+	var sk: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
+	pose = WorkPose.new()
+	sk.add_child(pose)
+	var att := BoneAttachment3D.new()
+	att.bone_name = "wrist.R"
+	sk.add_child(att)
+	hand = Node3D.new()
+	hand.position = Vector3(0, 0.08, 0.02)
+	hand.basis = _hand_fix(sk, "wrist.R")   # Hand anders gedreht als beim Jungen: Werkzeug gleich halten
+	att.add_child(hand)
+	var att_l := BoneAttachment3D.new()
+	att_l.bone_name = "wrist.L"
+	sk.add_child(att_l)
+	bow_hand = Node3D.new()
+	bow_hand.position = Vector3(0, 0.08, 0.02)
+	bow_hand.basis = _hand_fix(sk, "wrist.L")
+	att_l.add_child(bow_hand)
 
 
 ## Drehung, die eine Hand der Figur so ausrichtet wie die Hand des Jungen (für Werkzeuge gebaut).
@@ -215,6 +221,10 @@ func _process(delta: float) -> void:
 		var w := Net._world()
 		if w:
 			w.track(self, 1.0, 0.7)   # Fußspuren im Schnee
+	_walk_anim()
+
+
+func _walk_anim() -> void:
 	if not down:
 		if speed > 5.5:   # sprintet
 			AnimUtil.loop(anim, "run", clampf(speed / 7.0, 0.8, 1.6))
