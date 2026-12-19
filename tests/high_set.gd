@@ -54,6 +54,10 @@ static func build(main) -> Dictionary:
 	var tc: Dictionary = main.high.snap("torch", a, {"point": Vector3(X + 0.5, t - 1.3, Z), "normal": Vector3(0, 0, -1), "node": main.structures[a]}, Vector3(0, 0, 1))
 	put(main, "torch", tc.cell, tc.rot)
 	out.torch = tc.cell
+	var bz := Vector3i(X + 6, t, Z + 6)   # gefüllte, ausgemachte Feuerschale oben auf dem Pfeiler
+	main.place_structure("brazier", bz, 0)
+	main.structures[bz].set_meta("pitch", 5)
+	main.structures[bz].set_meta("out", true)
 	return out
 
 
@@ -74,11 +78,11 @@ static func tower(main) -> void:
 static func sig(main) -> Array:
 	var out := []
 	for s in main.get_tree().get_nodes_in_group("structures"):
-		if s.is_queued_for_deletion() or s.cells.is_empty() or not (s.has_meta("hb") or s.id in ["stone_pile", "beam"]):
+		if s.is_queued_for_deletion() or s.cells.is_empty() or not (s.has_meta("hb") or s.id in ["stone_pile", "beam", "brazier"]):
 			continue
 		var cs: Array = s.cells.duplicate()   # Kopie: sort() darf die Zellen des Bauwerks nicht umordnen
 		cs.sort()
-		out.append("%s %s hb=%s p=%s r=%.2f n=%d c=%d st=%s" % [s.id, s.cells[0], s.get_meta("hb", "-"), s.position.snappedf(0.01), wrapf(s.rotation.y, -PI, PI), cs.size(), hash(cs), s.get_meta("stones", "-")])
+		out.append("%s %s hb=%s p=%s r=%.2f n=%d c=%d st=%s pitch=%s out=%s" % [s.id, s.cells[0], s.get_meta("hb", "-"), s.position.snappedf(0.01), wrapf(s.rotation.y, -PI, PI), cs.size(), hash(cs), s.get_meta("stones", "-"), s.get_meta("pitch", "-"), s.get_meta("out", "-")])
 	out.sort()
 	return out
 

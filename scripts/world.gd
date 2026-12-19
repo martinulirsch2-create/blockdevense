@@ -268,12 +268,12 @@ const OLD_MAN_QUESTS := [
 		"intro": "My grandfather told of black pitch that wells up from the earth far out – almost at the edge of the world. Scoop me 6 pitch at a pitch spring, and I'll teach you the old castle lore.",
 		"need": {"pitch": 6},
 		"reward": {"blueprint": "pitch_nose"},
-		"thanks": "Hot pitch from the wall – that has stopped whole armies! The scholar knows how to make fire arrows.",
+		"thanks": "Hot pitch from the wall – that has stopped whole armies! And ask the scholar about braziers: hold a drawn bow into the burning pitch and your arrow flies as fire.",
 		"requires_waves": 3,
 	},
 	{
-		"intro": "Soon a wave will come that we can't stop with arrows alone. An army marches on a full stomach: bring me 6 cooked meat, 4 bread and 10 fire arrows.",
-		"need": {"cooked_meat": 6, "bread": 4, "fire_arrow": 10},
+		"intro": "Soon a wave will come that we can't stop with arrows alone. An army marches on a full stomach: bring me 6 cooked meat, 4 bread and 10 feather arrows.",
+		"need": {"cooked_meat": 6, "bread": 4, "feather_arrow": 10},
 		"reward": {"blueprint": "catapult", "gold": 60},
 		"thanks": "With that you are prepared. Here is the plan for a catapult – it hurls stone balls far over your walls.",
 		"requires_waves": 4,
@@ -1516,6 +1516,8 @@ func save_data() -> Dictionary:
 			e.water = s.get_meta("water")
 		if s.has_meta("pitch"):
 			e.pitch = s.get_meta("pitch")
+		if s.get_meta("out", false):
+			e.out = true
 		if s.get_meta("grass", false):
 			e.grass = true
 		if s.has_meta("akind"):
@@ -1556,6 +1558,7 @@ func _load_rest(d: Dictionary) -> void:
 
 
 func _load_rest_inner(d: Dictionary) -> void:
+	Game.no_fire_arrows(d)
 	Game.load_state(d.get("game", {}))
 	if not Net.is_client():
 		Net.guest_saves = d.get("guests", {}).duplicate(true)
@@ -1703,6 +1706,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 			high.show_stones(s)
 		if e.has("pitch"):
 			s.set_meta("pitch", e.pitch)
+		if e.get("out", false):
+			s.set_meta("out", true)
 		if e.get("grass", false):
 			set_block_grass(s, true)
 	wild_picked = d.get("wild_picked", []).duplicate()
@@ -1830,7 +1835,7 @@ func _plan_ruins() -> void:
 	var cave_loot := [
 		{"blueprint": "ballista,crossbow_tower", "loot": {"iron": 10, "gold": 60, "stone": 30, "ring_strength": 1}, "supply": {"wood": 25, "stone": 25, "arrow": 20, "bread": 4}},
 		{"blueprint": "armor,catapult", "loot": {"iron": 14, "gold": 90, "copper_bar": 6, "ring_guard": 1}, "supply": {"wood": 30, "stone": 30, "arrow": 25, "cooked_meat": 5}},
-		{"blueprint": "iron_sword", "loot": {"iron": 20, "gold": 130, "stone": 40, "ring_archer": 1}, "supply": {"wood": 35, "stone": 35, "fire_arrow": 15, "cooked_meat": 6}},
+		{"blueprint": "iron_sword", "loot": {"iron": 20, "gold": 130, "stone": 40, "ring_archer": 1}, "supply": {"wood": 35, "stone": 35, "feather_arrow": 15, "cooked_meat": 6}},
 	]
 	for c in cave_loot:
 		var spot := _free_spot(_sp(100.0), _sp(172.0), 40.0)
@@ -1852,7 +1857,7 @@ func _plan_ruins() -> void:
 		if caves.all(func(c): return rp.distance_to(Vector2(c.center)) > 75.0) and ruins.all(func(r): return rp.distance_to(Vector2(r.center)) > 45.0):
 			break
 	caves.append({"style": "royal", "center": Vector2i(roundi(rp.x), roundi(rp.y)), "blueprint": "",
-		"loot": {"gold": 300, "iron": 30, "copper_bar": 12}, "supply": {"wood": 50, "stone": 50, "arrow": 40, "cooked_meat": 10, "fire_arrow": 20}})
+		"loot": {"gold": 300, "iron": 30, "copper_bar": 12}, "supply": {"wood": 50, "stone": 50, "arrow": 40, "cooked_meat": 10, "feather_arrow": 20}})
 	# Feindlager: je weiter draußen, desto mehr und stärkere Gegner
 	var camp_plan := [
 		{"ring": Vector2(60.0, 90.0), "blueprint": "watchtower", "loot": {"wood": 20, "arrow": 15, "gold": 25, "cooked_meat": 4},
@@ -1861,7 +1866,7 @@ func _plan_ruins() -> void:
 			"guards": ["orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "cultist"]},
 		{"ring": Vector2(115.0, 155.0), "blueprint": "iron_sword", "loot": {"iron": 8, "stone": 20, "gold": 45},
 			"guards": ["orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "dwarf", "cultist", "troll"]},
-		{"ring": Vector2(140.0, 175.0), "blueprint": "fire_arrows", "loot": {"pitch": 4, "fire_arrow": 10, "iron": 8, "gold": 60, "ring_swift": 1},
+		{"ring": Vector2(140.0, 175.0), "blueprint": "brazier", "loot": {"pitch": 4, "feather_arrow": 10, "iron": 8, "gold": 60, "ring_swift": 1},
 			"guards": ["orc", "orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "orc_archer", "wolf", "wolf", "wolf", "cultist", "troll", "troll"]},
 	]
 	for c in camp_plan:
@@ -3045,7 +3050,7 @@ func route(from: Vector3, to: Vector3) -> Vector3:
 ## bis 3 hinab, Mauern nur über Leitern. Bäume, Felsen, Geschütze usw. sind Hindernisse.
 const NAV_BLOCK := -9999
 const WALK_TOP := ["rampart", "stone_wall", "stone_block", "wood_block", "dirt_block", "beam", "bracket"]
-const NAV_PASS := ["wall_step", "railing", "hoarding", "gate", "spikes", "torch", "pit_trap", "ladder", "storage", "ammo_box", "pitch_bucket"]
+const NAV_PASS := ["wall_step", "railing", "hoarding", "gate", "spikes", "torch", "brazier", "pit_trap", "ladder", "storage", "ammo_box", "pitch_bucket"]
 var nav_cache := {}    # Vector2i -> Standhöhe (oder NAV_BLOCK)
 var nav_obst := {}     # Vector2i -> true (Bäume, Felsen, Leute)
 var nav_pitch := {}    # Vector2i -> true: Pech (Gegner laufen lieber außen herum)
@@ -3349,7 +3354,7 @@ func _nav_clear(a: Vector2, b: Vector2, h: int, enemy: bool, half_w := 0.3) -> b
 # ---------------------------------------------------------------- Wegfindung der Gegner
 ## Gegner wägen ab: um eine Mauer herumlaufen oder sie zerschlagen. Ein Bauwerk im Weg kostet
 ## so viele Felder, wie der Gegner in der Zeit laufen könnte, die er zum Zerschlagen braucht.
-const ENEMY_PASS := ["railing", "hoarding", "spikes", "torch", "pit_trap", "ladder"]
+const ENEMY_PASS := ["railing", "hoarding", "spikes", "torch", "brazier", "pit_trap", "ladder"]
 var enemy_nav := {}   # Vector2i -> [Standhöhe oder NAV_BLOCK, Bauwerk im Weg oder null]
 var path_frame := -1  # pro Physik-Bild rechnet nur ein Gegner einen Weg
 var path_next_ms := 0  # Zeitbudget: nach einer teuren Wegsuche wartet der nächste Gegner kurz
@@ -8408,7 +8413,7 @@ func _desert_build(st: SurfaceTool, body: StaticBody3D, lm: Dictionary) -> void:
 
 const DESERT_LOOT := {
 	"pyramid": [{"gold": 150, "iron": 10, "copper_bar": 6, "ring_swift": 1}, {"gold": 180, "iron": 12, "silver_ore": 6, "ring_strength": 1}],
-	"tomb": [{"gold": 45, "iron": 4, "feather_arrow": 12}, {"gold": 55, "copper_bar": 3, "fire_arrow": 8}, {"gold": 60, "iron": 6, "pitch": 3}],
+	"tomb": [{"gold": 45, "iron": 4, "feather_arrow": 12}, {"gold": 55, "copper_bar": 3, "feather_arrow": 8}, {"gold": 60, "iron": 6, "pitch": 3}],
 }
 const DESERT_GUARDS := {
 	"pyramid": ["skeleton", "skeleton", "skeleton", "wraith", "wraith", "spider", "spider", "troll"],
@@ -11904,6 +11909,8 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			spout.rotation.x = 0.35
 			root.add_child(spout)
 			root.add_child(_part_box(Vector3(0.3, 0.06, 0.3), Color(0.9, 0.35, 0.08), Vector3(0, 0.2, 0)))
+		"brazier":
+			_brazier_parts(root, ghost)
 		"torch":
 			# Holzstab, Eisenring, Kopf aus umwickeltem Pechtuch, darauf eine echte Flamme
 			root.add_child(_part_cyl(0.05, 0.065, 1.15, col.darkened(0.55), Vector3(0, 0.575, 0)))
@@ -12464,6 +12471,63 @@ func _farm_parts(root: Node3D) -> void:
 	root.add_child(_part_box(Vector3(0.8, 0.04, 0.3), Color(0.25, 0.4, 0.55), Vector3(1.0, 0.34, 1.55)))   # Wasser
 
 
+## Feuerschale wie auf alten Burgmauern: drei gespreizte Eisenbeine, Korb aus Bügeln und Reifen, darin eine Schale mit Pech.
+## "Pitch" steigt mit dem Füllstand, "Flame" brennt, solange Pech drin ist (structure.gd _update_brazier).
+func _brazier_parts(root: Node3D, ghost: bool) -> void:
+	var iron := Color(0.13, 0.125, 0.13)
+	var bar := func(a: Vector3, b: Vector3, r: float) -> void:
+		var m := _part_cyl(r, r, a.distance_to(b), iron, (a + b) / 2.0)
+		m.quaternion = Quaternion(Vector3.UP, (b - a).normalized())
+		root.add_child(m)
+	var ring := func(y: float, r: float, w: float) -> void:
+		var mi := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = r - w
+		tm.outer_radius = r + w
+		tm.rings = 20
+		tm.ring_segments = 6
+		mi.mesh = tm
+		mi.position.y = y
+		_part_mat(mi, iron)
+		root.add_child(mi)
+	for i in 3:
+		var d := Vector3.RIGHT.rotated(Vector3.UP, TAU * i / 3.0 + 0.4)
+		bar.call(d * 0.3, d * 0.12 + Vector3.UP * 0.45, 0.02)
+		bar.call(d * 0.12 + Vector3.UP * 0.45, d * 0.2 + Vector3.UP * 0.7, 0.02)
+		root.add_child(_part_box(Vector3(0.09, 0.02, 0.09), iron, d * 0.31 + Vector3.UP * 0.01))
+	ring.call(0.45, 0.125, 0.014)
+	var bowl := _part_cyl(0.24, 0.13, 0.16, iron.lightened(0.04), Vector3(0, 0.74, 0))
+	(bowl.mesh as CylinderMesh).radial_segments = 18
+	(bowl.mesh as CylinderMesh).cap_top = false
+	root.add_child(bowl)
+	var inner := bowl.duplicate() as MeshInstance3D   # Innenseite der Schale
+	inner.mesh = bowl.mesh.duplicate()
+	(inner.mesh as CylinderMesh).flip_faces = true
+	root.add_child(inner)
+	for i in 9:
+		var d := Vector3.RIGHT.rotated(Vector3.UP, TAU * i / 9.0)
+		bar.call(d * 0.24 + Vector3.UP * 0.8, d * 0.3 + Vector3.UP * 1.0, 0.012)
+		bar.call(d * 0.3 + Vector3.UP * 1.0, d * 0.315 + Vector3.UP * 1.08, 0.01)
+	ring.call(0.82, 0.245, 0.016)
+	ring.call(1.0, 0.3, 0.018)
+	var pitch := _part_cyl(0.235, 0.2, 0.05, Color(0.035, 0.028, 0.022), Vector3(0, 0.72, 0))
+	(pitch.mesh as CylinderMesh).radial_segments = 18
+	pitch.name = "Pitch"
+	root.add_child(pitch)
+	if ghost:
+		pitch.visible = false
+		return
+	var fl := Node3D.new()
+	fl.set_script(TorchFlame)
+	fl.name = "Flame"
+	fl.tongues = true
+	fl.size = 1.5
+	fl.light_range = 9.0
+	fl.light_energy = 1.8
+	fl.position = Vector3(0, 0.84, 0)
+	root.add_child(fl)
+
+
 func _part_box(size: Vector3, col: Color, pos: Vector3) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
@@ -12629,6 +12693,9 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		"wall_crossbow":
 			box.size = Vector3(0.35, 0.7, 0.35)
 			s.collision_layer = 2   # Schütze steht direkt dahinter
+		"brazier":
+			box.size = Vector3(0.6, 1.1, 0.6)
+			s.collision_layer = 2   # steht auf schmalen Wehrgängen nicht im Weg
 		"spikes", "torch", "pit_trap":
 			box.size = Vector3(0.9, 0.8, 0.9)
 			s.collision_layer = 2   # nicht im Weg, aber abreißbar
@@ -12784,6 +12851,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		win.position = Vector3(1.4, 1.5, 0)
 		win.visible = false
 		s.add_child(win)
+	if id == "brazier":
+		s.add_to_group("braziers")
 	if id == "pitch_nose":
 		s.set_meta("pitch", 2)   # die Baukosten-Ladung steckt schon drin
 	if id == "farmhouse":
@@ -13667,7 +13736,7 @@ func bracket_visual() -> Node3D:
 ## Gewichte in kN, grob wie in echt.
 const WEIGHT := {"wood_block": 4.0, "stone_block": 12.0, "dirt_block": 10.0, "stone_wall": 24.0, "rampart": 28.0, "palisade": 7.0, "gate": 6.0,
 	"beam": 0.4, "rope_bridge": 0.2, "railing": 0.3, "hoarding": 3.5, "stairs": 2.0, "stone_pile": 4.0, "bracket": 0.5, "wall_step": 6.0, "ladder": 0.5, "torch": 0.2, "ballista": 5.0, "wall_crossbow": 5.0, "catapult": 9.0, "cannon": 12.0,
-	"crossbow_tower": 14.0, "archer_tower": 12.0, "watchtower": 15.0, "ammo_box": 3.0, "pitch_nose": 4.0, "pitch_bucket": 1.5}
+	"crossbow_tower": 14.0, "archer_tower": 12.0, "watchtower": 15.0, "ammo_box": 3.0, "pitch_nose": 4.0, "pitch_bucket": 1.5, "brazier": 0.6}
 const PERSON := 0.8          # ein Mensch (80 kg): spürbar nur, wenn es schon knapp ist
 const BEAM_M := 40.0         # Biegemoment, das ein Balkenpaar aushält (kNm)
 const BRACKET_M := 14.0      # dasselbe am Dreieckträger (Kragarm)

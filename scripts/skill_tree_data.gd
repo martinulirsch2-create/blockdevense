@@ -109,7 +109,7 @@ static func build_research(clusters: Array, research: Dictionary) -> Dictionary:
 static func _research_icon(id: String, r: Dictionary) -> String:
 	var bps: Array = r.get("blueprint", [])
 	var fix := {"saw_fast1": "plank", "saw_fast2": "plank", "mason_fast1": "stone_brick", "mason_fast2": "stone_brick", "fletch_fast1": "arrow",
-		"fletch_fast2": "arrow", "smelt_fast1": "iron", "smelt_fast2": "iron", "iron_armor": "iron_helmet", "fire_arrows": "fire_arrow", "fortification": "stone_block", "copper": "foundry"}
+		"fletch_fast2": "arrow", "smelt_fast1": "iron", "smelt_fast2": "iron", "iron_armor": "iron_helmet", "fire_arrows": "brazier", "fortification": "stone_block", "copper": "foundry"}
 	if fix.has(id):
 		return fix[id]
 	if not bps.is_empty():

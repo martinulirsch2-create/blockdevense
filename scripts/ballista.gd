@@ -98,7 +98,7 @@ func get_prompt() -> String:
 		if operator == null:
 			return "Bow Tower  ·  %s" % ammo
 		if operator.is_in_group("player"):
-			return "[E] Leave  (your arrows: %d)" % (Game.count("arrow") + Game.count("feather_arrow") + Game.count("fire_arrow"))
+			return "[E] Leave  (your arrows: %d)" % (Game.count("arrow") + Game.count("feather_arrow"))
 	if operator == null:
 		return "[E] Man the %s  (%s)" % [w.name, ammo]
 	if operator.is_in_group("player"):
@@ -152,7 +152,7 @@ func can_see(e: Node3D) -> bool:
 	if _box():
 		ex.append(ammo_box.get_rid())
 	var tower := own_tower()
-	if tower and from.y + dir.y / maxf(0.01, Vector2(dir.x, dir.z).length()) * 1.7 > global_position.y:
+	if tower and from.y + dir.y / maxf(0.01, Vector2(dir.x, dir.z).length()) * 1.7 > global_position.y - 0.4:
 		ex.append(tower.get_rid())   # zwischen den eigenen Zinnen hindurch, aber nicht durch den Turm selbst
 	var q := PhysicsRayQueryParameters3D.create(from + dir * 0.6, to, 1, ex)
 	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()

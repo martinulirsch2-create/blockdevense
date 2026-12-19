@@ -81,7 +81,7 @@ func _bless(p: Node, w: Node, top: Vector3) -> void:
 		Game.thirst = 100.0
 		text = "Warmth flows through you – you are healed, fed and refreshed."
 	elif r < 0.88:
-		var gifts := [{"iron": 6}, {"silver_ore": 4}, {"pitch": 4}, {"feather_arrow": 15}, {"copper_bar": 4}, {"fire_arrow": 10}]
+		var gifts := [{"iron": 6}, {"silver_ore": 4}, {"pitch": 4}, {"feather_arrow": 15}, {"copper_bar": 4}]
 		var gift: Dictionary = gifts.pick_random()
 		w.drop_items(top, gift)
 		text = "The altar opens: %d %s." % [gift.values()[0], Game.item_name(gift.keys()[0])]

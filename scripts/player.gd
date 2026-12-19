@@ -951,7 +951,7 @@ var sway_clock := 0.0
 func _start_draw() -> void:
 	if Game.count("bow") <= 0 or attack_cd > 0 or draw_t >= 0.0:
 		return
-	if Game.count("fire_arrow") <= 0 and Game.count("arrow") <= 0 and Game.count("feather_arrow") <= 0 and Game.count("silver_arrow") <= 0:
+	if Game.count("arrow") <= 0 and Game.count("feather_arrow") <= 0 and Game.count("silver_arrow") <= 0:
 		Game.notify("No arrows")
 		attack_cd = 0.5
 		return
@@ -981,12 +981,14 @@ func _update_bow(delta: float) -> void:
 			_use_stamina(BOW_HOLD_COST * maxf(0.2, 1.0 - Game.ts("bow_stam")) * delta)
 			if stamina <= 0.0:
 				_release_bow()   # Arme geben nach: der Pfeil geht los
+	_dip_arrow(delta)
 	var f := draw_frac()
 	# Bogen zur Mitte ziehen, Pfeil zurückziehen, leicht heranzoomen
 	var e := 1.0 - pow(1.0 - f, 2.0)
 	bow.position = Vector3(0.3, -0.25, -0.55).lerp(Vector3(0.17, -0.2, -0.47), e)
 	bow.rotation.x = lerpf(0.0, -BOW_AIM_PITCH, e)   # nach vorn kippen: der Pfeil zeigt aufs Ziel
 	bow.rotation.z = lerpf(0.25, 0.4, e)
+	_show_nocked(e)
 	if f >= 1.0:   # voll gespannt: leichtes Zittern
 		bow.position += Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * 0.002
 	cam.fov = lerpf(cam.fov, 75.0 - 9.0 * f, minf(1.0, delta * 10.0))
@@ -1091,13 +1093,72 @@ func _stone_tool() -> Node3D:
 
 func _cancel_draw() -> void:
 	draw_t = -1.0
+	dip_t = 0.0
+	if arrow_fire:
+		arrow_fire.visible = false
+		arrow_fire.process_mode = Node.PROCESS_MODE_DISABLED
 
 
-## Welcher Pfeil fliegt: die mit R gewählte Art, solange welche da sind; sonst Brand-, Silber-, Feder-, Kieselpfeile.
+const DIP_TIME := 0.35         # so lange muss die Pfeilspitze in der Flamme sein
+const DIP_REACH := 1.5         # so weit reicht der gespannte Pfeil vor die Augen
+var dip_t := 0.0
+var arrow_fire: Node3D         # Flamme an der Spitze des aufgelegten Pfeils
+
+
+## Gespannten Bogen in eine brennende Feuerschale halten: die Pfeilspitze fängt Feuer.
+func _dip_arrow(delta: float) -> void:
+	if draw_t < 0.0 or draw_frac() < 0.3 or arrow_fire != null and arrow_fire.visible:
+		return
+	var from := cam.global_position
+	var tip := from - cam.global_basis.z * DIP_REACH
+	for b in get_tree().get_nodes_in_group("braziers"):
+		if not b.is_lit():
+			continue
+		var fp: Vector3 = b.flame_pos()
+		if Geometry3D.get_closest_point_to_segment(fp, from, tip).distance_to(fp) < 0.35:
+			dip_t += delta
+			if dip_t >= DIP_TIME:
+				_light_arrow()
+			return
+	dip_t = 0.0
+
+
+func _light_arrow() -> void:
+	if arrow_fire == null:
+		arrow_fire = Node3D.new()
+		arrow_fire.set_script(preload("res://scripts/torch_flame.gd"))
+		arrow_fire.size = 0.3
+		arrow_fire.tongues = true
+		arrow_fire.light_range = 4.0
+		arrow_fire.light_energy = 0.9
+		arrow_fire.position = Vector3(0, 0, -0.27)   # Spitze des Pfeils
+		_show_nocked(1.0)
+		nocked.add_child(arrow_fire)
+	arrow_fire.visible = true
+	arrow_fire.process_mode = Node.PROCESS_MODE_INHERIT
+	Sfx.play("ignite", global_position + Vector3.UP, -8.0)
+
+
+var nocked: Node3D             # aufgelegter Pfeil, nur beim Spannen zu sehen
+
+
+## Pfeil auf der Sehne: liegt an der Hand an und wird beim Spannen zurückgezogen (e = 0..1).
+func _show_nocked(e: float) -> void:
+	if nocked == null:
+		nocked = preload("res://scripts/projectile.gd").arrow_model(0.55)
+		cam.add_child(nocked)
+	nocked.visible = draw_t >= 0.0
+	if nocked.visible:
+		var tip := Vector3(0.075, -0.12, -0.95 - 0.12 * (1.0 - e))
+		var tail := Vector3(0.1, -0.12, -0.42 - 0.12 * (1.0 - e)).lerp(Vector3(0.2, -0.2, -0.5), 1.0 - e)
+		nocked.transform = Transform3D(Basis.looking_at(tip - tail), tip - (tip - tail).normalized() * 0.275)
+
+
+## Welcher Pfeil fliegt: die mit R gewählte Art, solange welche da sind; sonst Silber-, Feder-, Kieselpfeile.
 func _arrow_shaft() -> String:
 	if Game.arrow_pick != "auto" and Game.count(Game.arrow_pick) > 0:
 		return Game.arrow_pick
-	for k in ["fire_arrow", "silver_arrow", "feather_arrow", "arrow"]:
+	for k in ["silver_arrow", "feather_arrow", "arrow"]:
 		if Game.count(k) > 0:
 			return k
 	return "arrow"
@@ -1105,11 +1166,12 @@ func _arrow_shaft() -> String:
 
 func _release_bow() -> void:
 	var f := draw_frac()
+	var arrow_lit := arrow_fire != null and arrow_fire.visible
 	_cancel_draw()
 	if f < 0.15:   # kaum gespannt: Pfeil bleibt im Köcher
 		return
 	var shaft := _arrow_shaft()
-	var fire := shaft == "fire_arrow"
+	var fire := arrow_lit
 	if Game.count(shaft) <= 0:
 		return
 	var fletched := shaft in ["feather_arrow", "silver_arrow"]
@@ -2261,6 +2323,9 @@ func _use_bucket(item: String) -> bool:
 				return true
 			s.inv.add("pitch", Game.PITCH_PER_BUCKET)
 			_bucket_done("pitch_bucket_full", "%d pitch filled in" % Game.PITCH_PER_BUCKET, "pitch_pour")
+			return true
+		if s.id == "brazier" and item == "pitch_bucket_full":
+			s._use_brazier()
 			return true
 		if s.id == "pitch_nose" and item == "pitch_bucket_full":
 			s.interact(self)   # Pechnase nimmt Pech aus dem Eimer

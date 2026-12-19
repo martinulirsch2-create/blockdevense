@@ -22,7 +22,7 @@ var level := 1        # Werkstofflager: Ausbaustufe 1-3
 var ammo_box: Node = null   # Geschütz: angedockte Munitionskiste
 
 
-const ARROW_KIND_NAMES := {"auto": "Automatic (feather arrows when you have feathers)", "arrow": "Pebble Arrows", "feather_arrow": "Feather Arrows", "fire_arrow": "Fire arrows (with pitch)"}
+const ARROW_KIND_NAMES := {"auto": "Automatic (feather arrows when you have feathers)", "arrow": "Pebble Arrows", "feather_arrow": "Feather Arrows"}
 
 func _ready() -> void:
 	add_to_group("structures")
@@ -40,6 +40,8 @@ func _physics_process(delta: float) -> void:
 		_update_door(delta)
 	if id == "pitch_nose":
 		_update_pitch_nose(delta)
+	if id == "brazier":
+		_update_brazier(delta)
 	if spike_area == null:
 		return
 	var now := {}
@@ -118,6 +120,15 @@ func get_prompt() -> String:
 	if id == "pitch_nose":
 		var b := _pitch_bucket()
 		return "[E] Fill in pitch  (pitch nose: %d/%d%s)" % [get_meta("pitch", 0), NOSE_MAX, ("  · bucket: %d" % b.inv.count("pitch")) if b else ""]
+	if id == "brazier":
+		var n: int = get_meta("pitch", 0)
+		if n < BRAZIER_MAX and Game.count("pitch") > 0:
+			return "[E] Fill in pitch  (brazier: %d/%d)" % [n, BRAZIER_MAX]
+		if n <= 0:
+			return "Brazier – needs pitch to burn"
+		if get_meta("out", false):
+			return "[E] Light the brazier  (pitch: %d/%d)" % [n, BRAZIER_MAX]
+		return "Hold a drawn bow into the flame to light the arrow\n[E] Put out  (pitch: %d/%d)" % [n, BRAZIER_MAX]
 	if id == "forge":
 		return "[E] Use forge" + ("  (damaged %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
 	if id == "anvil":
@@ -305,6 +316,9 @@ func interact(p: Node) -> void:
 		Sfx.play("pitch_pour", global_position, -6.0)
 		Game.notify("%d pitch filled in (%d/%d)" % [n, get_meta("pitch"), NOSE_MAX])
 		return
+	if id == "brazier" and (hp >= max_hp - 0.5 or Game.count("pitch") > 0 and get_meta("pitch", 0) < BRAZIER_MAX):
+		_use_brazier()
+		return
 	if id == "water_barrel":
 		if Game.count("water_bucket") > 0 and get_meta("water", 0) <= BARREL_MAX - 4:   # Wassereimer dabei: auffüllen
 			set_barrel(get_meta("water", 0) + 4)
@@ -477,6 +491,65 @@ func _altar_sync() -> void:
 
 
 const BARREL_MAX := 10
+const BRAZIER_MAX := 8      # Feuerschale: so viel Pech passt hinein
+const BRAZIER_BURN := 180.0 # Sekunden, die ein Pech brennt
+var burn_t := 0.0
+
+
+## Brennt die Feuerschale gerade?
+func is_lit() -> bool:
+	return get_meta("pitch", 0) > 0 and not get_meta("out", false)
+
+
+func flame_pos() -> Vector3:
+	return global_position + Vector3.UP * 1.05
+
+
+func _use_brazier() -> void:
+	var n := mini(BRAZIER_MAX - int(get_meta("pitch", 0)), Game.count("pitch"))
+	if n > 0:
+		Game.remove_items({"pitch": n})
+		set_meta("pitch", int(get_meta("pitch", 0)) + n)
+		set_meta("out", false)
+		Net.send("meta", [cells[0], "pitch", get_meta("pitch")])
+		Sfx.play("pitch_pour", global_position, -6.0)
+		Game.notify("%d pitch filled in (%d/%d)" % [n, get_meta("pitch"), BRAZIER_MAX])
+	elif get_meta("pitch", 0) <= 0:
+		Game.notify("No pitch with you")
+		return
+	else:
+		set_meta("out", not get_meta("out", false))
+		if get_meta("out"):
+			Sfx.play("place", global_position, -10.0)
+	Net.send("meta", [cells[0], "out", get_meta("out", false)])
+
+
+## Pech verbrennt (das rechnet der Host), Flamme und Füllstand folgen den Werten.
+func _update_brazier(delta: float) -> void:
+	var lit := is_lit()
+	if lit and not Net.is_client():
+		burn_t += delta
+		if burn_t >= BRAZIER_BURN:
+			burn_t = 0.0
+			set_meta("pitch", int(get_meta("pitch")) - 1)
+			Net.send("meta", [cells[0], "pitch", get_meta("pitch")])
+	var key := [lit, get_meta("pitch", 0)]
+	if key == get_meta("shown", []):
+		return
+	var was: Array = get_meta("shown", [])
+	set_meta("shown", key)
+	var fl := find_child("Flame", true, false) as Node3D
+	if fl:
+		fl.visible = lit
+		fl.process_mode = Node.PROCESS_MODE_INHERIT if lit else Node.PROCESS_MODE_DISABLED
+	var pi := find_child("Pitch", true, false) as Node3D
+	if pi:
+		pi.visible = key[1] > 0
+		pi.position.y = 0.7 + 0.09 * key[1] / BRAZIER_MAX
+	if lit and not (not was.is_empty() and was[0]):
+		Sfx.play("ignite", flame_pos(), -6.0)
+
+
 const NOSE_MAX := 6         # Pechnase: so viele Güsse passen hinein
 const NOSE_REACH := 3.5     # so weit (waagerecht) reicht der Guss
 var pour_cd := 0.0

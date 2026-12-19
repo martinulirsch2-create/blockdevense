@@ -41,7 +41,7 @@ func _ready() -> void:
 			bad += 1
 	print("TEST idle spots on merchant=", bad, " label=", m.name_label.modulate, " nodepth=", m.name_label.no_depth_test)
 	# neue Symbole am Boden
-	var ids := ["nail", "fire_arrow", "fur_helmet", "fur_legs", "copper_armor", "copper_boots"]
+	var ids := ["nail", "fur_helmet", "fur_legs", "copper_armor", "copper_boots"]
 	var items := {}
 	for id in ids:
 		items[id] = 1

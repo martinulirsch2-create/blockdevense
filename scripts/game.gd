@@ -86,7 +86,6 @@ const ITEM_NAMES := {
 	"fur_legs": "Fur Trousers",
 	"pitch": "Pitch",
 	"bucket": "Bucket",
-	"fire_arrow": "Fire Arrows",
 	"ring_strength": "Ring of Strength",
 	"ring_guard": "Ring of Protection",
 	"ring_archer": "Archer's Ring",
@@ -149,7 +148,7 @@ const FOOD_ITEMS := ["fish", "cooked_fish", "meat", "cooked_meat", "potato", "ba
 ## Werkzeuge/Waffen: einzeln in der Hotbar, ohne Stückzahl
 ## Rohstoffe (gibt der Alles-Knopf je 100 Mal)
 const RESOURCES := ["wood", "stone", "stick", "pebble", "iron", "iron_ore", "copper_ore", "dirt", "arrow", "stone_ball",
-	"wheat", "potato", "carrot", "sapling", "seed_wheat", "seed_potato", "seed_carrot", "fish", "meat", "mushroom", "hide", "copper_bar", "pitch", "fire_arrow", "nail", "plank", "stone_brick", "feather", "feather_arrow", "silver_ore", "silver_bar", "silver_arrow", "beam", "stone_tip", "cobble", "coal"]
+	"wheat", "potato", "carrot", "sapling", "seed_wheat", "seed_potato", "seed_carrot", "fish", "meat", "mushroom", "hide", "copper_bar", "pitch", "nail", "plank", "stone_brick", "feather", "feather_arrow", "silver_ore", "silver_bar", "silver_arrow", "beam", "stone_tip", "cobble", "coal"]
 ## Ausrüstung für Arbeiter: welche Gegenstände in welchen Platz passen
 ## (4 Rüstungsplätze, ein Werkzeug, eine Waffe)
 const GEAR := {
@@ -338,7 +337,7 @@ const BLUEPRINTS := {
 	"water_barrel": {"name": "Water Barrel", "cat": "Settlement", "hidden": true, "cost": {"wood": 12}, "hp": 120.0, "color": Color(0.5, 0.34, 0.17)},
 	"bucket": {"name": "Bucket", "cat": "Tool", "cost": {"wood": 8, "iron": 2}, "item": "bucket", "anvil": true},
 	"pitch_bucket": {"name": "Pitch Bucket", "cat": "Traps & Pitch", "cost": {"wood": 6, "iron": 2}, "hp": 80.0, "color": Color(0.45, 0.3, 0.16)},
-	"fire_arrows": {"name": "Fire Arrows", "cat": "Ammunition", "cost": {"arrow": 5, "pitch": 2}, "item": "fire_arrow", "amount": 5, "bench": true},
+	"brazier": {"name": "Brazier", "cat": "Traps & Pitch", "cost": {"iron": 4, "nail": 4}, "hp": 120.0, "color": Color(0.2, 0.2, 0.22)},   # Feuerschale: mit Pech füllen, gespannten Bogen hineinhalten -> der Pfeil brennt
 	"pitch_nose": {"name": "Pitch Nose", "cat": "Traps & Pitch", "cost": {"wood": 12, "iron": 4, "pitch": 4}, "hp": 200.0, "color": Color(0.42, 0.29, 0.15)},
 	# Produktionsgebäude (Forschung): verarbeiten Rohstoffe; "station" = nur dort herstellbar
 	"sawmill": {"name": "Sawmill", "cat": "Workshops", "cost": {"wood": 40, "stone": 10, "nail": 10, "iron": 2}, "hp": 500.0, "color": Color(0.5, 0.35, 0.18)},
@@ -403,7 +402,7 @@ const RESEARCH := {
 	"iron_weapons": {"name": "Iron Weapons", "desc": "Blueprint: iron sword.", "cost": {"iron": 15, "wood": 20, "hide": 4, "gold": 80}, "time": 75.0, "blueprint": ["iron_sword"]},
 	"iron_armor": {"name": "Iron Armor", "desc": "Blueprints: iron helmet, breastplate, greaves and boots.", "cost": {"iron": 25, "copper_bar": 5, "gold": 120}, "time": 100.0,
 		"blueprint": ["armor"]},
-	"fire_arrows": {"name": "Fire Arrows", "desc": "Blueprint: fire arrows and pitch bucket.", "cost": {"pitch": 8, "wood": 30, "arrow": 20}, "time": 60.0, "blueprint": ["fire_arrows", "pitch_bucket"]},
+	"fire_arrows": {"name": "Braziers", "desc": "Blueprints: brazier and pitch bucket. Fill the brazier with pitch and hold your drawn bow into the flame to set the arrow on fire.", "cost": {"pitch": 8, "wood": 30, "arrow": 20}, "time": 60.0, "blueprint": ["brazier", "pitch_bucket"]},
 	"scouting": {"name": "Cartography", "desc": "All castles and enemy camps appear on the map.", "cost": {"wood": 20, "hide": 4, "gold": 60}, "time": 45.0},
 	"tools": {"name": "Toolcraft", "desc": "Tools last 25 % longer.", "cost": {"wood": 40, "stone": 30, "iron": 8}, "time": 60.0},
 	"farming": {"name": "Agriculture", "desc": "What you sow grows 15 % faster.", "cost": {"wood": 30, "seed_wheat": 10, "bread": 5}, "time": 60.0},
@@ -1576,7 +1575,7 @@ const WEIGHT := {
 	"axe": 2.0, "pickaxe": 2.5, "hand_axe": 1.0, "wood_axe": 1.5, "wood_pickaxe": 1.5, "shovel": 2.0, "hoe": 1.5,
 	"iron_axe": 2.5, "iron_pickaxe": 3.0, "bow": 1.0, "ak47": 4.0, "sword": 2.0, "iron_sword": 2.5, "silver_sword": 2.5,
 	"fishing_rod": 0.8, "fine_rod": 0.8, "wand_arcane": 1.0, "wand_fire": 1.0, "wand_frost": 1.0,
-	"arrow": 0.05, "feather_arrow": 0.05, "silver_arrow": 0.06, "fire_arrow": 0.06,
+	"arrow": 0.05, "feather_arrow": 0.05, "silver_arrow": 0.06,
 	"wheat": 0.2, "potato": 0.3, "carrot": 0.2, "mushroom": 0.1, "mushroom_soup": 0.5, "bread": 0.4, "baked_potato": 0.3,
 	"fish": 0.5, "cooked_fish": 0.4, "meat": 0.5, "cooked_meat": 0.4,
 	"sapling": 0.5, "seed_wheat": 0.02, "seed_potato": 0.1, "seed_carrot": 0.02,
@@ -1797,6 +1796,27 @@ func save_state() -> Dictionary:
 		"achievements": achievements.duplicate(), "inv_order": inv_order.duplicate(), "npc_progress": npc_progress.duplicate(true)}
 
 
+## Ältere Spielstände: fertige Feuerpfeile werden überall (Rucksack, Lager, Arbeiter, Mitspieler) zu normalen Pfeilen.
+func no_fire_arrows(v):
+	if v is Array:
+		for i in v.size():
+			if v[i] is String:
+				if v[i] == "fire_arrow":
+					v[i] = "arrow"
+			elif v[i] is Array or v[i] is Dictionary:
+				no_fire_arrows(v[i])
+	elif v is Dictionary:
+		if v.has("fire_arrow") and (v.fire_arrow is int or v.fire_arrow is float):
+			v["arrow"] = v.get("arrow", 0) + v.fire_arrow
+			v.erase("fire_arrow")
+		for k in v:
+			if v[k] is String:
+				if v[k] == "fire_arrow":
+					v[k] = "arrow"
+			elif v[k] is Array or v[k] is Dictionary:
+				no_fire_arrows(v[k])
+
+
 func load_state(d: Dictionary) -> void:
 	inventory = d.get("inventory", {})
 	stats = d.get("stats", {})
@@ -1814,6 +1834,10 @@ func load_state(d: Dictionary) -> void:
 		for b in ["planks_hand", "stone_bricks_hand", "path", "fence", "bridge"]:
 			if b not in blueprints:
 				blueprints.append(b)
+	if "fire_arrows" in blueprints:   # ältere Spielstände: fertige Feuerpfeile gibt es nicht mehr, dafür die Feuerschale
+		blueprints.erase("fire_arrows")
+		if "brazier" not in blueprints:
+			blueprints.append("brazier")
 	blueprints.erase("pit_trap")   # Fallgrube gibt es nicht mehr
 	for pair in [["sawmill", "charcoal_kiln"], ["copper_helmet", "foundry"]]:   # ältere Spielstände: neue Gebäude der schon erforschten Pläne
 		if pair[0] in blueprints and pair[1] not in blueprints:
@@ -1825,6 +1849,8 @@ func load_state(d: Dictionary) -> void:
 	for i in HOTBAR_SIZE:
 		if hotbar[i] == null:
 			hotbar[i] = ""
+	if hotbar.count("arrow") > 1:   # aus alten Feuerpfeilen wurden Pfeile: nur ein Platz
+		hotbar[hotbar.rfind("arrow")] = ""
 	selected = d.get("selected", 0)
 	quests = d.get("quests", {})
 	npc_progress = d.get("npc_progress", {}).duplicate(true)
@@ -2051,7 +2077,7 @@ func craft(id: String, near_bench: bool, near_oven := false, near_forge := false
 	else:
 		remove_items(bp.cost)
 	var amount: int = bp.get("amount", 1)
-	if bp.get("item", "") in ["arrow", "feather_arrow", "fire_arrow"] and cls("arrows") > 1.0:
+	if bp.get("item", "") in ["arrow", "feather_arrow"] and cls("arrows") > 1.0:
 		amount = roundi(amount * cls("arrows"))   # Schütze: mehr Pfeile
 	if bp.cat != "Food":
 		add_xp("crafting", 0.5)   # Herstellen ist auch eine Handlung

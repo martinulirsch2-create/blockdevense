@@ -7,7 +7,7 @@ func _ready() -> void:
 	await get_tree().create_timer(1.0).timeout
 	main.trickle_timer = 9999.0
 	var p = main.player
-	for k in ["arrow", "feather_arrow", "silver_arrow", "fire_arrow"]:
+	for k in ["arrow", "feather_arrow", "silver_arrow"]:
 		Game.add_item(k, 5)
 	Game.add_item("bow", 1)
 	var key := func(down: bool) -> void:

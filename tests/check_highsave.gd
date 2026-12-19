@@ -97,6 +97,10 @@ func _ready() -> void:
 	orc2.set_physics_process(false)
 	orc2.hp = 5000.0
 	await get_tree().create_timer(8.0).timeout
+	var bl = main.structures[tc + Vector3i(1, 6, 1)]
+	var fr: Vector3 = bl._muzzle()
+	var rh: Dictionary = bl.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(fr, orc2.global_position + Vector3.UP, 1, [bl.get_rid()]))
+	print("TEST turret sees=", bl.can_see(orc2), " manned=", bl.operator != null, " ammo=", bl.ammo_count(), " target=", bl._nearest_enemy(), " orc_y=", orc2.global_position.snappedf(0.1), " from=", fr.snappedf(0.1), " ray=", [rh.collider.get("id") if "id" in rh.collider else rh.collider.name, rh.position.snappedf(0.1)] if not rh.is_empty() else "free")
 	print("TEST tower ballista hit orc: ", 5000.0 - orc2.hp, " ", m.activity())
 	orc2.free()
 	m.free()
