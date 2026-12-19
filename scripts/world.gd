@@ -1770,7 +1770,7 @@ func _advance_time(delta: float) -> void:
 	var night_fast := 2.0 if (hour >= 20.0 or hour < 6.0) else 1.0   # Nacht vergeht doppelt so schnell
 	hour += delta * Game.rule("tempo") * night_fast * ((24.0 - 8.0) / FIRST_DAY if day_count == 1 else 24.0 / DAY_LENGTH)
 	if before < 6.0 and hour >= 6.0 and (_wave_hold_remote if Net.is_client() else _wave_holds(delta)):
-		hour = 5.0 + 59.0 / 60.0   # Welle noch nicht zurückgeschlagen: die Nacht endet erst danach (5:59)
+		hour = before   # Welle noch nicht zurückgeschlagen: die Nacht endet erst danach (5:59). Nicht auf 5:59:00 zurück, sonst zählt _wave_hold_t nur einmal je Spielminute
 	if hour >= 24.0:
 		hour -= 24.0
 		_circle_midnight()   # Steinkreise: Blitz, neue Wächter
