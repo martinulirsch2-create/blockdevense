@@ -113,7 +113,7 @@ var tools := {}            # Beruf -> Werkzeugmodell
 var bundle: Node3D         # Bündel auf dem Rücken beim Tragen
 var skel: Skeleton3D
 ## Einsatzgebiet (Karte, M): {} = frei um das Lager, {"circle": Vector2, "r": float}
-## = nur in diesem Kreis, {"mine": Index} = Steinquelle dieser Höhle.
+## = nur in diesem Kreis, {"mine": Index} = Steinquelle dieser Höhle, {"quarry": Index} = dieser Steinbruch.
 var area := {}
 # Wegfindung
 var path: Array = []
@@ -590,7 +590,7 @@ func _missing() -> String:
 			if not area.has("circle"):
 				return "needs a work area (map M)"
 		"stone":
-			if not area.has("circle") and not area.has("mine"):
+			if not area.has("circle") and not area.has("mine") and not area.has("quarry"):
 				return "needs a work area (map M)"
 		"farm":
 			if target == null and not _can_sow() and _seed_source() == null:
@@ -633,7 +633,7 @@ func set_area(a: Dictionary) -> void:
 	if _forward("set_area", [a]):
 		area = a
 		return
-	if a.has("mine") and job != "stone":
+	if (a.has("mine") or a.has("quarry")) and job != "stone":
 		if not set_job("stone", true, true):
 			return   # Beruf noch gesperrt
 	elif a.has("lake") and job not in ["farm", "fish"]:
@@ -688,7 +688,7 @@ func set_job(j: String, quiet := false, by_player := false) -> bool:
 	_release()
 	_drop_target()
 	errand = {}
-	if (area.has("mine") and j != "stone") or (area.has("lake") and j not in ["farm", "fish"]) or (area.has("circle") and j not in ["wood", "stone", "hunt"]):
+	if ((area.has("mine") or area.has("quarry")) and j != "stone") or (area.has("lake") and j not in ["farm", "fish"]) or (area.has("circle") and j not in ["wood", "stone", "hunt"]):
 		area = {}
 	job = j
 	target = null
@@ -895,6 +895,8 @@ func _go(goal: Vector3, reach: float, delta: float, dy_tol := 2.5) -> bool:
 		while not path.is_empty() and _flat(path[0]) < 0.4 and global_position.y > path[0].y - 0.6:
 			path.pop_front()
 		wp = path[0] if not path.is_empty() else goal
+		if is_on_wall() and is_on_floor() and world.quarry_at(Vector2(global_position.x, global_position.z), world.QUARRY_S * 1.3) >= 0:
+			velocity.y = 8.2   # Steinbruch: über die unregelmäßigen Felsstufen springen
 	_steer(wp, delta)
 	return false
 
@@ -2361,6 +2363,9 @@ func _nearest(nodes: Array) -> Node3D:
 		elif area.has("mine") and job == "stone":
 			if n.get_meta("mine", -1) != area.mine:
 				continue   # nur die zugewiesene Höhle
+		elif area.has("quarry") and job == "stone":
+			if n.get_meta("quarry", -1) != area.quarry:
+				continue   # nur der zugewiesene Steinbruch
 		elif flat.length() > WORK_RADIUS[job]:
 			continue   # nicht zu weit vom Lager weg
 		var d := global_position.distance_to(n.global_position)
@@ -2455,6 +2460,8 @@ func _find_target() -> Node3D:
 				return null   # Holzfäller arbeiten nur in ihrem Bereich und nur mit Axt
 			return _nearest(get_tree().get_nodes_in_group(GROUPS[job]).filter(func(n): return n.hp > 0))
 		"stone":
+			if area.has("quarry"):
+				return _nearest(get_tree().get_nodes_in_group("harvest_stone"))
 			if not area.has("circle") and not area.has("mine"):
 				return null   # Steinhauer arbeiten nur in ihrem Bereich
 			# Steinquellen bekannter Höhlen zuerst: die werden nie leer

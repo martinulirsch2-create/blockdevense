@@ -984,6 +984,8 @@ const JOB_COLORS := {"wood": Color(0.65, 0.42, 0.2), "stone": Color(0.75, 0.75, 
 	"saw": Color(0.85, 0.62, 0.35), "mason": Color(0.62, 0.66, 0.74), "fletch": Color(0.55, 0.85, 0.45), "warrior": Color(0.8, 0.35, 0.6), "coal": Color(0.3, 0.28, 0.26), "smelt": Color(0.9, 0.45, 0.2), "craft": Color(0.8, 0.7, 0.55)}
 var map_panel: PanelContainer
 var map_view: Control
+var map_ground: Control          # Gelände, Nebel und Bäche: nur neu gemalt, wenn sich der Ausschnitt ändert
+var map_ground_key := []
 var map_tex: ImageTexture
 var fog_tex: ImageTexture
 var map_workers: VBoxContainer
@@ -1012,6 +1014,12 @@ func toggle_map() -> void:
 		map_view.mouse_filter = Control.MOUSE_FILTER_STOP
 		map_view.clip_contents = true   # gezoomt: nichts über den Kartenrand hinaus malen
 		map_view.draw.connect(_draw_map)
+		map_ground = Control.new()
+		map_ground.set_anchors_preset(Control.PRESET_FULL_RECT)
+		map_ground.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		map_ground.show_behind_parent = true
+		map_ground.draw.connect(_draw_map_ground)
+		map_view.add_child(map_ground)
 		map_view.gui_input.connect(_map_input)
 		map_view.mouse_exited.connect(func():
 			map_mouse = Vector2(-1, -1)
@@ -1034,7 +1042,7 @@ func toggle_map() -> void:
 		map_info = _label("", 14, side)
 		map_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		map_info.custom_minimum_size.x = 280
-		var help := _label("Left click: set work circle (wood/stone)\nMouse wheel: zoom in/out\nCtrl + mouse wheel: circle bigger/smaller\nClick cave/pond: send worker there\nClick workshop: assign craftsman there\nClick tower/turret: assign marksman there\nRight click: clear area\nM/Esc: close", 13, side)
+		var help := _label("Left click: set work circle (wood/stone)\nMouse wheel: zoom in/out\nCtrl + mouse wheel: circle bigger/smaller\nClick cave/quarry/pond: send worker there\nClick workshop: assign craftsman there\nClick tower/turret: assign marksman there\nRight click: clear area\nM/Esc: close", 13, side)
 		help.modulate.a = 0.65
 	if map_tex == null:
 		map_tex = ImageTexture.create_from_image(_map_image(world))
@@ -1231,6 +1239,8 @@ func _map_update_info() -> void:
 		where = "circle (%d m)" % int(a.r)
 	elif a.has("mine"):
 		where = get_parent().mines[a.mine].name
+	elif a.has("quarry"):
+		where = _quarry_name(a.quarry)
 	elif a.has("lake"):
 		where = get_parent().lakes[a.lake].name
 	elif map_sel.job in WorkerScript.PROD and map_sel._prod_site():
@@ -1397,6 +1407,20 @@ func _map_mine_at(mp: Vector2) -> int:
 	return -1
 
 
+## Steinbruch unter dem Mauszeiger (nur erkundete), sonst -1. Die ganze Grube zählt.
+func _map_quarry_at(mp: Vector2) -> int:
+	var world := get_parent()
+	for i in world.quarries.size():
+		var c: Vector2i = world.quarries[i].center
+		if world.is_explored(c.x, c.y) and _world_to_map(Vector2(c)).distance_to(mp) < maxf(12.0, world.QUARRY_S * _map_k()):
+			return i
+	return -1
+
+
+func _quarry_name(i: int) -> String:
+	return "Quarry" if get_parent().quarries.size() < 2 else "Quarry %d" % (i + 1)
+
+
 func _mine_flat(m: Dictionary) -> Vector2:
 	var d: Vector3 = get_parent().mine_door(m)
 	return Vector2(d.x, d.z)
@@ -1436,9 +1460,15 @@ func _map_input(e: InputEvent) -> void:
 		elif e.button_index == MOUSE_BUTTON_LEFT:
 			var mi := _map_mine_at(e.position)
 			var li := _map_lake_at(e.position)
-			if mi >= 0:
+			var qi := _map_quarry_at(e.position)
+			if (mi >= 0 or qi >= 0) and map_sel.job != "stone" and not map_sel.set_job("stone", true, true):
+				pass   # Beruf noch gesperrt, er sagt es selbst
+			elif mi >= 0:
 				map_sel.set_area({"mine": mi})
 				Game.notify("%s goes to %s" % [map_sel.worker_name, get_parent().mines[mi].name])
+			elif qi >= 0:
+				map_sel.set_area({"quarry": qi})
+				Game.notify("%s goes to %s" % [map_sel.worker_name, _quarry_name(qi)])
 			elif li >= 0:
 				map_sel.set_area({"lake": li})
 				Game.notify("%s: %s%s" % [map_sel.worker_name, get_parent().lakes[li].name, "" if map_sel.gear.tool == "hoe" else " (hoe missing)"])
@@ -1448,7 +1478,7 @@ func _map_input(e: InputEvent) -> void:
 				map_sel.set_area({"circle": _map_to_world(e.position), "r": map_radius})
 				Game.notify("%s: new work area" % map_sel.worker_name)
 			else:
-				Game.notify("Only cave or pond")
+				Game.notify("Only cave, quarry or pond")
 		_map_worker_buttons()
 	map_view.queue_redraw()
 
@@ -1469,15 +1499,51 @@ func _map_label(v: Control, at: Vector2, off: Vector2, text: String, _align: int
 	v.draw_string_outline(font, at + off, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 4, Color(0, 0, 0, 0.85))
 	v.draw_string(font, at + off, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
 
-func _draw_map() -> void:
+
+## Untergrund der Karte. Die Bäche sind über tausend Stücke: bei jeder Mausbewegung neu gemalt ruckelte die Karte stark.
+func _draw_map_ground() -> void:
 	var world := get_parent()
-	var v := map_view
-	var k := _map_k()
+	var v := map_ground
 	var full := Rect2(Vector2.ZERO, Vector2(MAP_PX, MAP_PX))
 	var span: float = world.SIZE / map_zoom   # sichtbarer Ausschnitt in Weltmetern
 	var src := Rect2(map_center + Vector2(world.HALF, world.HALF) - Vector2(span, span) * 0.5, Vector2(span, span))
 	v.draw_texture_rect_region(map_tex, full, src)
 	v.draw_texture_rect_region(fog_tex, full, src)
+	# Bäche als glatte Linien (skaliert mit dem Zoom): dunkler Rand, blaues Wasser, heller Glanz in der Mitte
+	var sw := maxf(1.6, _map_k() * 1.8)
+	var smap := {}
+	for sc: Vector2i in world.stream_cells:
+		if world.is_explored(sc.x, sc.y):
+			var a := _world_to_map(Vector2(sc) + Vector2(0.5, 0.5))
+			if a.x > -20 and a.y > -20 and a.x < MAP_PX + 20 and a.y < MAP_PX + 20:
+				smap[sc] = a
+	var segs := PackedVector2Array()
+	for sc: Vector2i in smap:
+		for d: Vector2i in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(1, -1)]:
+			if not smap.has(sc + d):
+				continue
+			if d.x != 0 and d.y != 0 and (smap.has(sc + Vector2i(d.x, 0)) or smap.has(sc + Vector2i(0, d.y))):
+				continue   # Ecke schon über die Nachbarn verbunden: keine Dreiecke
+			segs.append(smap[sc])
+			segs.append(smap[sc + d])
+	for pass_i in 3:   # deckende Farben: Überlappungen bilden sonst Perlen
+		var col: Color = [Color(0.2, 0.36, 0.55), Color(0.27, 0.48, 0.77), Color(0.42, 0.62, 0.88)][pass_i]
+		var wd: float = [sw + 1.6, sw, maxf(0.7, sw * 0.35)][pass_i]
+		if not segs.is_empty():
+			v.draw_multiline(segs, col, wd, true)
+		if wd > 2.5:   # runde Gelenke sieht man erst vergrößert
+			for a: Vector2 in smap.values():
+				v.draw_circle(a, wd * 0.5, col)
+
+
+func _draw_map() -> void:
+	var world := get_parent()
+	var v := map_view
+	var k := _map_k()
+	var gk := [map_zoom, map_center, world.fog_ver]
+	if gk != map_ground_key:
+		map_ground_key = gk
+		map_ground.queue_redraw()
 	var font := ThemeDB.fallback_font
 	# Lager mit Schutzzone
 	var camp := _world_to_map(Vector2.ZERO)
@@ -1537,27 +1603,6 @@ func _draw_map() -> void:
 		var cpm := _world_to_map(Vector2(car.global_position.x, car.global_position.z))
 		_sym_wagon(v, cpm)
 		_map_label(v, cpm, Vector2(9, -6), car.title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.9, 0.55))
-	# Bäche als glatte Linien (skaliert mit dem Zoom): dunkler Rand, blaues Wasser, heller Glanz in der Mitte
-	var sk := _map_k()
-	var sw := maxf(1.6, sk * 1.8)
-	var smap := {}
-	for sc: Vector2i in world.stream_cells:
-		if world.is_explored(sc.x, sc.y):
-			var a := _world_to_map(Vector2(sc) + Vector2(0.5, 0.5))
-			if a.x > -20 and a.y > -20 and a.x < MAP_PX + 20 and a.y < MAP_PX + 20:
-				smap[sc] = a
-	for pass_i in 3:   # deckende Farben: Überlappungen bilden sonst Perlen
-		var col: Color = [Color(0.2, 0.36, 0.55), Color(0.27, 0.48, 0.77), Color(0.42, 0.62, 0.88)][pass_i]
-		var wd: float = [sw + 1.6, sw, maxf(0.7, sw * 0.35)][pass_i]
-		for sc: Vector2i in smap:
-			var a: Vector2 = smap[sc]
-			for d: Vector2i in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(1, -1)]:
-				if not smap.has(sc + d):
-					continue
-				if d.x != 0 and d.y != 0 and (smap.has(sc + Vector2i(d.x, 0)) or smap.has(sc + Vector2i(0, d.y))):
-					continue   # Ecke schon über die Nachbarn verbunden: keine Dreiecke
-				v.draw_line(a, smap[sc + d], col, wd, true)
-			v.draw_circle(a, wd * 0.5, col)
 	# Teiche (erkundet): kein Symbol mehr, der Name erscheint beim Darüberfahren
 	var hl := _map_lake_at(map_mouse) if map_mouse.x >= 0 else -1
 	if hl >= 0:
@@ -1571,6 +1616,20 @@ func _draw_map() -> void:
 		var mp := _world_to_map(_mine_flat(m))
 		_sym_cave(v, mp, Color(0.85, 0.85, 0.95), mp.distance_to(map_mouse) < 11.0)
 		_map_label(v, mp, Vector2(12, 5), m.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.95, 0.95, 1.0))
+	# Steinbrüche (erkundet): anklickbar, beim Darüberfahren umrandet
+	for i in world.quarries.size():
+		var qc: Vector2i = world.quarries[i].center
+		if not world.is_explored(qc.x, qc.y):
+			continue
+		var qp := _world_to_map(Vector2(qc))
+		var hot: bool = map_mouse.x >= 0 and _map_quarry_at(map_mouse) == i
+		_shadow(v, qp + Vector2(1, 5), 9, 2.5)
+		for e in [[Vector2(-4.5, 2), 4.0, 0.5], [Vector2(4.5, 2.5), 3.6, 0.42], [Vector2(0, -2), 4.6, 0.68]]:   # drei Felsbrocken
+			v.draw_circle(qp + e[0], e[1], Color(e[2], e[2] * 0.97, e[2] * 0.92))
+			v.draw_arc(qp + e[0], e[1] - 0.8, PI * 0.95, PI * 1.6, 8, Color(0.9, 0.88, 0.83, 0.8), 1.0)
+		if hot:
+			v.draw_arc(qp, maxf(12.0, world.QUARRY_S * k), 0, TAU, 40, Color(1, 0.9, 0.6, 0.9), 1.5)
+			_map_label(v, map_mouse, Vector2(12, -8), _quarry_name(i), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.95, 0.95, 1.0))
 	# Werkstätten mit ihrem Symbol (anklickbar: Handwerker dort einsetzen)
 	var sz := _map_site_px()
 	for s in _map_sites():
@@ -1608,6 +1667,8 @@ func _draw_map() -> void:
 			v.draw_arc(cp, w.area.r * k, 0, TAU, 48, Color(col, 0.95 if sel else 0.45), 2.0 if sel else 1.0)
 		elif w.area.has("mine") and sel:
 			v.draw_dashed_line(wp, _world_to_map(_mine_flat(world.mines[w.area.mine])), Color(col, 0.9), 2.0, 5.0)
+		elif w.area.has("quarry") and sel:
+			v.draw_dashed_line(wp, _world_to_map(Vector2(world.quarries[w.area.quarry].center)), Color(col, 0.9), 2.0, 5.0)
 		elif w.job in WorkerScript.PROD and sel and w._prod_site():
 			var ps: Node3D = w._prod_site()
 			v.draw_dashed_line(wp, _world_to_map(Vector2(ps.global_position.x, ps.global_position.z)), Color(col, 0.9), 2.0, 5.0)
@@ -1643,7 +1704,7 @@ func _draw_map() -> void:
 		var nm: String = Net.names.get(id, "Teammate")
 		_map_label(v, mp, Vector2(10, -7), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, pc.lightened(0.35))
 	# Vorschau des Kreises am Mauszeiger
-	if map_mouse.x >= 0 and map_sel and is_instance_valid(map_sel) and map_sel.job in ["wood", "stone", "hunt"] and _map_mine_at(map_mouse) < 0 and _map_lake_at(map_mouse) < 0 and _map_site_at(map_mouse) == null:
+	if map_mouse.x >= 0 and map_sel and is_instance_valid(map_sel) and map_sel.job in ["wood", "stone", "hunt"] and _map_mine_at(map_mouse) < 0 and _map_quarry_at(map_mouse) < 0 and _map_lake_at(map_mouse) < 0 and _map_site_at(map_mouse) == null:
 		v.draw_arc(map_mouse, map_radius * k, 0, TAU, 48, Color(1, 1, 1, 0.7), 1.5)
 
 

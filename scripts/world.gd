@@ -3098,11 +3098,48 @@ func _nav_obstacles() -> void:
 				nav_people.erase(Vector2i(floori(mp.x) + dx, floori(mp.z) + dz))
 
 
+## Boden im Steinbruch: das Gelände liegt dort tief unter dem Modell, darum zählt die echte Oberfläche (Treppen, Grube).
+var _quarry_h := {}    # Vector2i in halben Feldern (Feldmitte = 2x+1) -> Höhe
+
+
+func _quarry_y(c2: Vector2i) -> float:
+	if _quarry_h.has(c2):
+		return _quarry_h[c2]
+	var x := c2.x * 0.5
+	var z := c2.y * 0.5
+	var y := float(h_at(floori(x), floori(z)))
+	for qi in quarries.size():
+		var q: Dictionary = quarries[qi]
+		var body := get_node_or_null("Quarry%d" % (qi + 1)) as StaticBody3D
+		if body == null or maxf(absf(x - q.center.x), absf(z - q.center.y)) > QUARRY_S + 1.0:
+			continue
+		var skip: Array[RID] = []
+		for t in 12:   # was davor steht (Leute, Steine), überspringen
+			var rq := PhysicsRayQueryParameters3D.create(Vector3(x, q.h + 12.0, z), Vector3(x, q.h - 12.0, z), 0xFFFFFFFF, skip)
+			var hit := get_world_3d().direct_space_state.intersect_ray(rq)
+			if hit.is_empty():
+				break
+			if hit.collider == body:
+				y = maxf(y, hit.position.y)
+				break
+			skip.append(hit.rid)
+	_quarry_h[c2] = y
+	return y
+
+
+## Steinbruch an dieser Stelle (Weltpunkt), sonst -1.
+func quarry_at(p: Vector2, r := QUARRY_S) -> int:
+	for i in quarries.size():
+		if Vector2(quarries[i].center).distance_to(p) < r:
+			return i
+	return -1
+
+
 ## Standhöhe einer Säule (Boden oder Oberkante begehbarer Bauwerke), NAV_BLOCK = nicht begehbar.
 func nav_h(c: Vector2i) -> int:
 	if nav_cache.has(c):
 		return nav_cache[c]
-	var h := h_at(c.x, c.y)
+	var h := h_at(c.x, c.y) if quarry_at(Vector2(c), QUARRY_S * 1.5) < 0 else roundi(_quarry_y(c * 2 + Vector2i.ONE))
 	var out := h
 	if c.x < -HALF or c.x >= HALF or c.y < -HALF or c.y >= HALF or nav_obst.has(c):
 		out = NAV_BLOCK
@@ -3149,6 +3186,10 @@ func _nav_step(a: Vector2i, ha: int, b: Vector2i) -> int:
 			return NAV_BLOCK
 		return hb
 	if hb - ha <= 1 and ha - hb <= 3:
+		if not quarries.is_empty() and quarry_at(Vector2(b), QUARRY_S * 1.5) >= 0:   # echte Stufe, nicht nur die gerundete: höher springt keiner
+			var ya := _quarry_y(a * 2 + Vector2i.ONE)
+			if maxf(_quarry_y(b * 2 + Vector2i.ONE), _quarry_y(a * 2 + Vector2i.ONE + d)) > ya + 0.95:
+				return NAV_BLOCK
 		return hb
 	# Leiter hinauf / hinunter
 	var la := _nav_ladder(a, ha)
@@ -5762,10 +5803,11 @@ func _make_quarries() -> void:
 		var fy := oy + QUARRY_PIT * QUARRY_S
 		for li in 5:   # Steinquelle wie früher in der Steinhöhle: nie leer
 			var a := li * TAU / 5.0 + body.rotation.y
-			var o := Vector2.from_angle(a) * (0.0 if li == 0 else 1.6)
+			var o := Vector2.from_angle(a) * (0.0 if li == 0 else 0.85)   # dicht beisammen: in Lücken blieben Arbeiter stecken
 			var vein := _rock_lump(mat, Vector3(q.center.x + o.x, fy, q.center.y + o.y), 0.9 if li == 0 else 0.62, "stone", li * 1.7)
 			vein.endless = true
 			vein.hp = 1000
+			vein.set_meta("quarry", qi)
 		var ro := ceili(QUARRY_S * 1.6)
 		for dz in range(-ro, ro + 1):
 			for dx in range(-ro, ro + 1):
