@@ -11152,35 +11152,12 @@ func beam_info(cell: Vector3i, rot: int) -> Dictionary:
 
 ## Zwei Balken entlang x, Oberkante auf y = 0, links und rechts etwas vom Rand eingerückt.
 func beam_visual(length: float, yaw := 0.0) -> Node3D:
-	var root := Node3D.new()
 	var off := 0.3 - 0.06 * absf(sin(yaw * 2.0))   # schräg liegen Nachbarreihen enger
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var seg := maxi(1, roundi(length))
-	var g := Color(0.8, 0.72, 0.62)
-	for s in [-1, 1]:
-		var z0: float = s * off - 0.1
-		var z1: float = s * off + 0.1
-		for i in seg:
-			var x0 := length * (i / float(seg) - 0.5)
-			var x1 := length * ((i + 1) / float(seg) - 0.5)
-			var t := -0.012   # knapp unter der Blockkante: flimmert nicht
-			var u := -0.26
-			_quad(st, Vector3(x0, t, z0), Vector3(x1, t, z0), Vector3(x1, t, z1), Vector3(x0, t, z1), Vector3.UP, g, Tex.PLANKS)
-			_quad(st, Vector3(x0, u, z1), Vector3(x1, u, z1), Vector3(x1, u, z0), Vector3(x0, u, z0), Vector3.DOWN, g * 0.6, Tex.PLANKS)
-			_quad(st, Vector3(x0, t, z1), Vector3(x1, t, z1), Vector3(x1, u, z1), Vector3(x0, u, z1), Vector3.BACK, g * 0.9, Tex.PLANKS)
-			_quad(st, Vector3(x1, t, z0), Vector3(x0, t, z0), Vector3(x0, u, z0), Vector3(x1, u, z0), Vector3.FORWARD, g * 0.85, Tex.PLANKS)
-			if i == seg - 1:
-				_quad(st, Vector3(x1, t, z1), Vector3(x1, t, z0), Vector3(x1, u, z0), Vector3(x1, u, z1), Vector3.RIGHT, g * 1.1, Tex.PLANKS)
-			if i == 0:
-				_quad(st, Vector3(x0, t, z0), Vector3(x0, t, z1), Vector3(x0, u, z1), Vector3(x0, u, z0), Vector3.LEFT, g * 1.1, Tex.PLANKS)
-	var mi := MeshInstance3D.new()
-	mi.name = "Beams"
-	mi.mesh = st.commit()
-	mi.material_override = _block_material().duplicate()
-	mi.set_meta("base", Color.WHITE)
-	root.add_child(mi)
-	return root
+	for s in [-off, off]:   # Oberkante knapp unter der Blockkante: flimmert nicht
+		high._bar(st, Vector3(-length / 2.0, -0.136, s), Vector3(length / 2.0, -0.136, s), 0.2, 0.248, high.WOOD)
+	return high.wood_part(Node3D.new(), st, "Beams")
 
 
 ## loose: auch ohne Halt erlauben (der Bau stürzt dann gleich ein, siehe support_lost).
@@ -13698,38 +13675,17 @@ func bracket_lift(cell: Vector3i, rot: int) -> float:
 	return n.position.y - n.cells[0].y if n.id in FOLLOW and structures.get(w + Vector3i.UP) == n else top_lift(w)
 
 
-## Kantholz mit quadratischem Querschnitt von a nach b (in der x-y-Ebene).
-func _timber(st: SurfaceTool, a: Vector3, b: Vector3, w: float, g: Color) -> void:
-	var dir := (b - a).normalized()
-	var up := Vector3(-dir.y, dir.x, 0) * w * 0.5
-	if up.y < 0.0:
-		up = -up
-	var sd := Vector3(0, 0, w * 0.5)
-	for f in [[up, sd, 1.0], [-up, -sd, 0.6], [sd, -up, 0.9], [-sd, up, 0.85]]:
-		var o: Vector3 = f[0]
-		var q: Vector3 = f[1]
-		_quad(st, a + o - q, b + o - q, b + o + q, a + o + q, o.normalized(), g * float(f[2]), Tex.PLANKS)
-	_quad(st, b + up + sd, b + up - sd, b - up - sd, b - up + sd, dir, g, Tex.PLANKS)
-	_quad(st, a + up - sd, a + up + sd, a - up + sd, a - up - sd, -dir, g, Tex.PLANKS)
-
-
 ## Zwei Holzdreiecke nebeneinander (Mauer auf +x), Oberkante auf y = 0.
 func bracket_visual() -> Node3D:
-	var root := Node3D.new()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var g := Color(0.8, 0.72, 0.62)
 	for z in [-0.3, 0.3]:
-		_timber(st, Vector3(-0.49, -0.112, z), Vector3(0.49, -0.112, z), 0.2, g)
-		_timber(st, Vector3(0.4, -0.98, z), Vector3(0.4, -0.21, z), 0.17, g * 0.92)
-		_timber(st, Vector3(0.36, -0.9, z), Vector3(-0.36, -0.2, z), 0.15, g * 0.86)
+		high._bar(st, Vector3(-0.49, -0.112, z), Vector3(0.49, -0.112, z), 0.2, 0.2, high.WOOD)
+		high._bar(st, Vector3(0.4, -0.98, z), Vector3(0.4, -0.21, z), 0.17, 0.17, high.WOOD * 0.92)
+		high._bar(st, Vector3(0.36, -0.9, z), Vector3(-0.36, -0.2, z), 0.15, 0.15, high.WOOD * 0.86)
 	for x in [-0.38, 0.34]:   # Querhölzer halten die beiden Dreiecke zusammen
-		for y in [-0.05, -0.17]:
-			_quad(st, Vector3(x - 0.07, y, -0.3), Vector3(x + 0.07, y, -0.3), Vector3(x + 0.07, y, 0.3), Vector3(x - 0.07, y, 0.3), Vector3.UP if y > -0.1 else Vector3.DOWN, g * 0.85, Tex.PLANKS)
-		for s in [-1.0, 1.0]:
-			var xs: float = x + s * 0.07
-			_quad(st, Vector3(xs, -0.05, s * 0.3), Vector3(xs, -0.05, -s * 0.3), Vector3(xs, -0.17, -s * 0.3), Vector3(xs, -0.17, s * 0.3), Vector3(s, 0, 0), g * 0.8, Tex.PLANKS)
-	return _block_part(root, st, "Bracket")
+		high._bar(st, Vector3(x, -0.11, -0.3), Vector3(x, -0.11, 0.3), 0.14, 0.12, high.WOOD * 0.85)
+	return high.wood_part(Node3D.new(), st, "Bracket")
 
 
 # ---------------------------------------------------------------- Last

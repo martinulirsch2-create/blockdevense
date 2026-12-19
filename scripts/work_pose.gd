@@ -15,6 +15,8 @@ var wave := 0.0   # Winken: linker Arm hoch, Unterarm schwingt (0 = aus, 1 = vol
 var act := ""        # Name der Arbeit aus ACTS, "" = keine
 var phase := 0.0
 var tool: Node3D     # Werkzeughalter an der rechten Hand (wird während der Arbeit in den Griff gedreht)
+var bow: Node3D      # Bogen an der linken Hand (steht beim Schießen senkrecht, Pfeil nach vorn)
+var _bow_rest := Transform3D()
 var _ids := {}
 var _w := 0.0        # wie weit die Arbeitshaltung eingeblendet ist
 var _cur := ""       # zuletzt gezeigte Arbeit (beim Ausblenden weiter gebraucht)
@@ -95,6 +97,14 @@ const ACTS := {
 	"saw": {"feet": [0.2, -0.16], "wide": 0.06, "keys": [
 		[0.0, {"hip": Vector3(0, -0.08, 0.05), "hips": [6, 6, 0], "chest": [24, 14, 0], "head": [2, -14, 0], "rh": Vector3(-0.22, -0.46, 0.84), "lh": Vector3(0.26, -0.5, 0.62), "tool": [0, -14, -90]}],
 		[0.5, {"hip": Vector3(0, -0.06, -0.04), "hips": [4, -6, 0], "chest": [18, -12, 0], "head": [6, 12, 0], "rh": Vector3(-0.34, -0.42, 0.3), "lh": Vector3(0.26, -0.5, 0.62), "tool": [0, -10, -90]}]]},
+	# Bogen: seitlich stehen, linker Arm gestreckt, rechte Hand zieht die Sehne (Phase = wie weit gespannt)
+	"shoot": {"feet": [0.2, -0.16], "wide": 0.08, "keys": [
+		[0.0, {"hip": Vector3(0, -0.04, 0), "hips": [0, -22, 0], "chest": [0, -24, 0], "head": [2, 44, 0], "rh": Vector3(0.0, -0.03, 0.78), "lh": Vector3(0.0, 0.0, 0.9), "tool": [0, 0, 0], "ease": "lin"}],
+		[1.0, {"hip": Vector3(0, -0.05, -0.02), "hips": [0, -26, 0], "chest": [-2, -30, 0], "head": [2, 54, 0], "rh": Vector3(0.0, 0.0, 0.36), "lh": Vector3(0.0, 0.0, 0.9), "tool": [0, 0, 0]}]]},
+	# Geschütz: beide Hände an den Griffen, die rechte kurbelt
+	"crank": {"feet": [0.14, -0.14], "wide": 0.08, "keys": [
+		[0.0, {"hip": Vector3(0, -0.05, 0.02), "hips": [4, 0, 0], "chest": [10, 4, 0], "head": [-4, -2, 0], "rh": Vector3(-0.2, -0.3, 0.82), "lh": Vector3(0.24, -0.34, 0.76), "tool": [0, 0, 0]}],
+		[1.0, {"hip": Vector3(0, -0.07, 0.0), "hips": [4, 0, 0], "chest": [14, -6, 0], "head": [-6, 4, 0], "rh": Vector3(-0.24, -0.5, 0.56), "lh": Vector3(0.24, -0.34, 0.76), "tool": [0, 0, 0]}]]},
 	# Schnitzen (Pfeilmacher): kleine Züge mit dem Messer vor dem Bauch
 	"carve": {"feet": [0.08, -0.08], "wide": 0.05, "keys": [
 		[0.0, {"hip": Vector3(0, -0.03, 0), "hips": [2, 0, 0], "chest": [12, 4, 0], "head": [16, -2, 0], "rh": Vector3(0.0, -0.44, 0.66), "lh": Vector3(0.12, -0.52, 0.46), "tool": [-60, 10, -90]}],
@@ -113,11 +123,14 @@ func _process_modification_with_delta(delta: float) -> void:
 	var sk := get_skeleton()
 	if sk == null:
 		return
-	var on := act != "" and ACTS.has(act)
-	if on and act != _cur and _w > 0.0:   # andere Arbeit: erst die alte ausblenden
+	var todo := act
+	if todo == "" and aim > 0.3:   # Schütze: Bogen oder Geschütz
+		todo = "shoot" if bow and bow.visible else "crank"
+	var on := todo != "" and ACTS.has(todo)
+	if on and todo != _cur and _w > 0.0:   # andere Arbeit: erst die alte ausblenden
 		on = false
 	elif on:
-		_cur = act
+		_cur = todo
 	_w = move_toward(_w, 1.0 if on else 0.0, delta * 4.0)
 	if _w > 0.0:
 		_act_pose(sk, ACTS[_cur], smoothstep(0.0, 1.0, _w))
@@ -125,18 +138,13 @@ func _process_modification_with_delta(delta: float) -> void:
 		_cur = ""
 		if tool and is_instance_valid(tool):
 			tool.transform = _tool_rest
-	if _w > 0.5 or (absf(swing) < 0.01 and bend < 0.01 and aim < 0.01 and wave < 0.01):
+		if bow:
+			bow.transform = _bow_rest
+	if _w > 0.5 or (absf(swing) < 0.01 and bend < 0.01 and wave < 0.01):
 		return
 	if _ids.is_empty():
 		for b in ["upperarm01.R", "lowerarm01.R", "spine03", "upperarm01.L", "lowerarm01.L"]:
 			_ids[b] = sk.find_bone(b)
-	if aim > 0.01:
-		# Schießhaltung: linker Arm gestreckt nach vorn, rechter Arm angewinkelt an der Sehne
-		_turn(sk, "upperarm01.L", Vector3.RIGHT, aim * 0.9)
-		_turn(sk, "lowerarm01.L", Vector3.RIGHT, -aim * 0.8)   # Bogenarm gestreckt
-		_turn(sk, "upperarm01.R", Vector3.RIGHT, aim * (0.8 - draw * 0.1))
-		_turn(sk, "lowerarm01.R", Vector3.RIGHT, aim * draw * 1.6)
-		return
 	if wave > 0.01:
 		var t := Time.get_ticks_msec() / 1000.0
 		_turn(sk, "upperarm01.L", Vector3.RIGHT, wave * 2.6)
@@ -180,6 +188,8 @@ func _rest_data(sk: Skeleton3D) -> void:
 	_r["leg"] = _r.g["th.R"].origin.distance_to(_r.g["sh.R"].origin) + _r.g["sh.R"].origin.distance_to(_r.g["fo.R"].origin)
 	if tool:
 		_tool_rest = tool.transform
+	if bow:
+		_bow_rest = bow.transform
 
 
 static func _eul(a: Array) -> Basis:
@@ -256,7 +266,7 @@ func _act_pose(sk: Skeleton3D, a: Dictionary, w: float) -> void:
 		_rest_data(sk)
 	if not _r.has("arm"):
 		return
-	var p := _sample(a, fposmod(phase, 1.0))
+	var p := _sample(a, fposmod(phase, 1.0) if act == _cur else clampf(draw, 0.0, 0.999))
 	var g: Dictionary = _r.g
 	var b: Dictionary = _r.b
 	var tot := {}   # Gesamtdrehung je Knochen (gegen die Ruhe, im Modellraum)
@@ -324,6 +334,9 @@ func _act_pose(sk: Skeleton3D, a: Dictionary, w: float) -> void:
 	if tool and is_instance_valid(tool):   # Stiel liegt quer in der Faust; die linke Hand greift weiter unten
 		var hand_b: Basis = (tot["ha.R"] * g["ha.R"].basis).orthonormalized()
 		var want := (hand_b.inverse() * tb).orthonormalized()
+		if _cur == "shoot" and bow:
+			var hl: Basis = (tot["ha.L"] * g["ha.L"].basis).orthonormalized()
+			bow.transform = Transform3D(hl.inverse().orthonormalized(), Vector3(0, PALM, 0.02))
 		var slide: float = a.get("slide", 0.0)
 		var at := Vector3(0, PALM, 0.02) - want.y * slide
 		tool.transform = Transform3D(_tool_rest.basis.orthonormalized().slerp(want, w), _tool_rest.origin.lerp(at, w))

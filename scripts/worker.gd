@@ -1246,6 +1246,7 @@ func _make_tools() -> void:
 		bow_node.basis = _hand_fix(sk, "wrist.L") * bow_node.basis
 	bow_node.visible = false
 	att_l.add_child(bow_node)
+	pose.bow = bow_node
 	var bow_parts := Node3D.new()
 	bow_node.add_child(bow_parts)
 	for i in 5:
@@ -1673,7 +1674,7 @@ func _shoot_pose(delta: float) -> void:
 		# direkt nach dem Schuss Hand vorn (losgelassen), dann langsam wieder voll gespannt
 		pose.draw = 1.0 - reload
 		bow_arrow.visible = reload < 0.85
-		bow_string.position.z = -0.03 - pose.draw * 0.16
+		_bow_string()
 	else:
 		pose.draw = (0.35 + 0.35 * sin(clock * 14.0)) if reload > 0.1 else 0.2
 
@@ -2199,16 +2200,18 @@ func puppet_apply(s: Array) -> void:
 		var ac: Array = s[22] if s.size() > 22 else []
 		if job == "hunt":
 			bow_node.visible = not ac.is_empty() and ac[0] == "aim"
-			pose.aim = 1.0 if bow_node.visible else 0.0
-			pose.draw = ac[1] if bow_node.visible else 0.0
+			_p_draw = ac[1] if bow_node.visible else 0.0
 		if ac.is_empty() or ac[0] == "aim":
 			pose.act = ""
 		else:
 			if pose.act != ac[0]:
 				pose.phase = ac[1]
 			pose.act = ac[0]
-			_p_act_speed = ac[2]
-			pose.phase = fposmod(pose.phase + wrapf(ac[1] - pose.phase, -0.5, 0.5) * 0.3, 1.0)   # sanft angleichen
+			var off := wrapf(ac[1] - pose.phase, -0.5, 0.5)
+			if absf(off) > 0.3:
+				pose.phase = ac[1]
+				off = 0.0
+			_p_act_speed = maxf(0.0, ac[2] + off * 3.0)   # Abstand durchs Tempo aufholen, nie rückwärts
 		_show_craft_tool(pose.act != "")
 	if not is_equal_approx(hat_hue, s[10]):
 		hat_hue = s[10]
@@ -2254,6 +2257,11 @@ func _puppet(delta: float) -> void:
 		AnimUtil.loop(anim, "walk" if _p_speed > 0.4 else "idle")
 	if pose and pose.act != "":
 		pose.phase = fposmod(pose.phase + _p_act_speed * delta, 1.0)
+	if job == "hunt":   # Bogen spannen wie beim Host; nach dem Schuss schnell wieder nach vorn
+		pose.aim = move_toward(pose.aim, 1.0 if bow_node.visible else 0.0, delta * 4.0)
+		pose.draw = move_toward(pose.draw, _p_draw, delta * (1.5 if _p_draw > pose.draw else 8.0))
+		bow_arrow.visible = pose.draw > 0.13
+		_bow_string()
 
 
 func remote_die() -> void:
@@ -2272,6 +2280,12 @@ func remote_die() -> void:
 	tw.tween_callback(queue_free)
 
 
+## Sehne und Pfeil folgen der rechten Hand.
+func _bow_string() -> void:
+	bow_string.position.z = -0.07 - pose.draw * 0.3
+	bow_arrow.position.z = 0.16 - pose.draw * 0.3
+
+
 ## Wo der Pfeil den Bogen verlässt (für den Bogenturm).
 func bow_tip() -> Vector3:
 	return bow_node.global_position + Vector3(sin(rotation.y), 0, cos(rotation.y)) * 0.35 + Vector3.UP * 0.05
@@ -2287,7 +2301,7 @@ func _update_pose(delta: float, moving: bool) -> void:
 		pose.aim = move_toward(pose.aim, 1.0 if aiming else 0.0, delta * 4.0)
 		pose.draw = clampf(work_t * 1.3, 0.0, 1.0)
 		bow_arrow.visible = work_t > 0.1
-		bow_string.position.z = -0.03 - pose.draw * 0.16
+		_bow_string()
 	if act != "":
 		var step := work_t - _act_last
 		var fresh: bool = step < 0.0 or pose.act != act or _act_rate <= 0.0
@@ -2319,6 +2333,7 @@ const CRAFT_TOOLS := ["mason", "smelt", "saw", "fletch", "coal"]
 var _act_n := 1          # sichtbare Schläge je Arbeitsgang
 var _act_last := 0.0
 var _act_rate := 0.0     # Arbeitsgänge je Sekunde
+var _p_draw := 0.0       # Mitspieler: wie weit der Bogen beim Host gespannt ist
 var _p_act_speed := 0.0  # Mitspieler: Schläge je Sekunde, dazwischen weitergerechnet
 
 

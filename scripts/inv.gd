@@ -34,7 +34,7 @@ static func stack_max(id: String) -> int:
 func count(id: String) -> int:
 	var n := 0
 	for s in slots:
-		if s.get("id", "") == id:
+		if not s.is_empty() and s.id == id:   # id "" darf keinen leeren Platz treffen
 			n += s.n
 	return n
 

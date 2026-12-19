@@ -2,7 +2,7 @@ extends Node
 ## Arbeitsbewegungen als Bilderreihe: je Arbeit ein Arbeiter pro Schlüsselphase nebeneinander.
 ## ACTS=chop,mine (Standard: alle), SHOT_DIR = Zielordner.
 const JOB := {"chop": "wood", "mine": "stone", "hoe": "farm", "pick": "farm", "sow": "farm", "angle": "fish", "stir": "cook", "scoop": "pitch",
-	"hammer": "mason", "saw": "saw", "carve": "fletch", "shovel": "coal"}
+	"hammer": "mason", "saw": "saw", "carve": "fletch", "shovel": "coal", "shoot": "hunt", "crank": "ballista"}
 
 
 func _ready() -> void:
@@ -42,7 +42,11 @@ func _ready() -> void:
 			if w.farm_bucket:
 				w.farm_bucket.visible = false
 			w.pose.act = act
-			w.pose.phase = ks[i][0]
+			if act == "shoot":
+				w.bow_node.visible = true
+				w.pose.draw = ks[i][0]
+				w._bow_string()
+			w.pose.phase = minf(ks[i][0], 0.999)
 			var tr := MeshInstance3D.new()   # Stamm bzw. Stein im Arbeitsabstand
 			tr.mesh = CylinderMesh.new()
 			tr.mesh.top_radius = 0.28

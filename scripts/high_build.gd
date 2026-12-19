@@ -7,7 +7,7 @@ extends RefCounted
 ##   visual()-> Modell dazu
 
 const IDS := ["railing", "stairs", "rope_bridge", "hoarding", "round_tower"]
-const WOOD := Color(0.8, 0.72, 0.62)
+const WOOD := Color(1.0, 1.07, 1.14)   # Farbe kommt aus der Dielentextur, hier nur heller/dunkler
 const TOWER_R := 1.6
 const TOWER_H := 6      # Höhe der Turmplattform in Feldern
 const TOWER_SEG := 12
@@ -31,8 +31,71 @@ func handles(id: String, rot: int) -> bool:
 
 
 # ---------------------------------------------------------------- Bauteile
-## Kantholz von a nach b (Breite wd, Höhe ht), in Stücke geteilt, damit die Maserung nicht verzerrt.
+## Kantholz oder Brett von a nach b (Breite wd, Höhe ht) aus der Dielentextur, Maserung längs: gehört in wood_part().
 func _bar(st: SurfaceTool, a: Vector3, b: Vector3, wd: float, ht: float, g: Color) -> void:
+	var l := a.distance_to(b)
+	if l < 0.001:
+		return
+	var x := (b - a) / l
+	var z := x.cross(Vector3.UP) if absf(x.y) < 0.98 else Vector3(0, 0, 1)
+	z = z.normalized()
+	var y := z.cross(x).normalized()
+	var hy := y * ht * 0.5
+	var hz := z * wd * 0.5
+	var k := 0
+	for f in [[hy, hz, 1.0, wd], [-hy, -hz, 0.7, wd], [hz, -hy, 0.95, ht], [-hz, hy, 0.9, ht]]:
+		var o: Vector3 = f[0]
+		var s: Vector3 = f[1]
+		_wood_quad(st, a + o - s, b + o - s, b + o + s, a + o + s, o.normalized(), g * float(f[2]), l, f[3], k)
+		k += 1
+	_wood_quad(st, b + hy + hz, b - hy + hz, b - hy - hz, b + hy - hz, x, g * 0.75, ht, wd, 4)
+	_wood_quad(st, a + hy - hz, a - hy - hz, a - hy + hz, a + hy + hz, -x, g * 0.75, ht, wd, 5)
+
+
+## Fläche a-b-c-d, Maserung von a nach b (Länge l, Breite wd): eine der acht Dielen der Textur, immer dieselbe am
+## selben Ort. Kurze Stücke liegen zwischen den Stößen und Nägeln, lange nehmen die Diele ohne Stoß.
+const PLANK_JOINT := [0.5, 0.0, 0.795, 0.25, 0.0, 0.285, 0.0, 0.795]
+const PLANK_M := 1.6      # so lang ist die Textur in Metern
+
+func _wood_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3, col: Color, l: float, wd: float, salt := 0) -> void:
+	var r := fposmod(sin((a + b).dot(Vector3(12.9898, 78.233, 37.719)) + salt * 4.7) * 43758.5453, 1.0)
+	var r2 := fposmod(r * 57.31, 1.0)
+	var lv := l / PLANK_M
+	var i := int(r * 7.999) if lv < 0.9 else 1
+	var v0: float = PLANK_JOINT[i] + 0.045 + r2 * maxf(0.0, 0.91 - lv) if i != 1 else r2
+	var full := 112.0 / 1024.0
+	var wu := full * clampf(wd / 0.2, 0.15, 1.0)
+	var u0 := (i * 128.0 + 8.0) / 1024.0 + (full - wu) * fposmod(r * 91.7, 1.0)
+	var u1 := u0 + wu
+	if r2 > 0.5:   # gespiegelt: doppelt so viele verschiedene Bretter
+		var t := u0
+		u0 = u1
+		u1 = t
+	st.set_normal(n)
+	st.set_color(col)
+	var p := [a, b, c, d]
+	var uv := [Vector2(u0, v0), Vector2(u0, v0 + lv), Vector2(u1, v0 + lv), Vector2(u1, v0)]
+	for k in [0, 1, 2, 0, 2, 3]:
+		st.set_uv(uv[k])
+		st.add_vertex(p[k])
+
+
+static var _wood_mat: ShaderMaterial
+
+
+## Netz aus _bar-Hölzern als Teil von root (eigene Materialkopie, damit Schaden es abdunkeln kann).
+func wood_part(root: Node3D, st: SurfaceTool, part_name: String) -> Node3D:
+	if _wood_mat == null:
+		_wood_mat = ShaderMaterial.new()
+		_wood_mat.shader = preload("res://shaders/wood.gdshader")
+		_wood_mat.set_shader_parameter("wood", preload("res://assets/textures/wood_planks.jpg"))
+	w._block_part(root, st, part_name)
+	root.get_child(-1).material_override = _wood_mat.duplicate()
+	return root
+
+
+## Wie _bar, aber mit der Blocktextur (Seile, Steinrahmen): in Stücke geteilt, damit nichts verzerrt.
+func _bar_tex(st: SurfaceTool, a: Vector3, b: Vector3, wd: float, ht: float, g: Color) -> void:
 	var l := a.distance_to(b)
 	if l < 0.001:
 		return
@@ -276,8 +339,8 @@ func hoarding_visual(l := 1.0) -> Node3D:
 	for i in 5:   # Schindeldach in überlappenden Reihen
 		var a := Vector3(0, 2.74, -0.62).lerp(Vector3(0, 2.1, 0.82), i / 5.0)
 		var b := Vector3(0, 2.74, -0.62).lerp(Vector3(0, 2.1, 0.82), (i + 1.25) / 5.0)
-		_slab(st, a + Vector3(0, 0.02, 0), b + Vector3(0, 0.05, 0), h + 0.01, 0.03, WOOD * (0.62 if i % 2 == 0 else 0.54))
-	return w._block_part(Node3D.new(), st, "Hoarding")
+		_slab(st, a + Vector3(0, 0.02, 0), b + Vector3(0, 0.05, 0), h + 0.01, 0.03, WOOD * (0.84 if i % 2 == 0 else 0.74))
+	return wood_part(Node3D.new(), st, "Hoarding")
 
 
 func _plank(st: SurfaceTool, x: float, bw: float, y0: float, y1: float, g: Color) -> void:
@@ -291,9 +354,15 @@ func _slab(st: SurfaceTool, a: Vector3, b: Vector3, h: float, t: float, g: Color
 	if n.y < 0:
 		n = -n
 	var u := n * t
-	w._quad(st, a - x, a + x, b + x, b - x, n, g, w.Tex.PLANKS)
-	w._quad(st, b - x - u, b + x - u, a + x - u, a - x - u, -n, g * 0.6, w.Tex.PLANKS)
-	w._quad(st, b - x, b + x, b + x - u, b - x - u, (b - a).normalized(), g * 0.8, w.Tex.PLANKS)
+	var m := maxi(1, roundi(h * 2.0 / 0.17))
+	var l := a.distance_to(b)
+	for i in m:   # einzelne Schindeln nebeneinander
+		var p := x * (i * 2.0 / m - 1.0)
+		var q := x * ((i + 1) * 2.0 / m - 1.0) - Vector3(0.006, 0, 0)
+		var c := g * (0.88 + 0.24 * fposmod(sin(i * 12.9 + a.y * 78.2) * 437.5, 1.0))
+		_wood_quad(st, a + p, b + p, b + q, a + q, n, c, l, h * 2.0 / m, i)
+		_wood_quad(st, b + p - u, a + p - u, a + q - u, b + q - u, -n, c * 0.7, l, h * 2.0 / m, i + 20)
+		_wood_quad(st, b + p, b + p - u, b + q - u, b + q, (b - a).normalized(), c * 0.8, t, h * 2.0 / m, i + 40)
 
 
 # ---------------------------------------------------------------- Treppe
@@ -425,7 +494,7 @@ func _stairs_visual(e: Dictionary) -> Node3D:
 			var hi := lerpf(t, b, i / float(n)) - 0.25
 			if hi - lo > 0.9:
 				_bar(st, Vector3(-i - 1.0, lo + 0.05, s), Vector3(-float(i), hi, s), 0.05, 0.07, WOOD * 0.7)
-	return w._block_part(Node3D.new(), st, "Stairs")
+	return wood_part(Node3D.new(), st, "Stairs")
 
 
 # ---------------------------------------------------------------- Hängebrücke
@@ -533,6 +602,7 @@ func rope_info(cell: Vector3i, rot: int) -> Dictionary:
 
 func _rope_visual(pts: Array) -> Node3D:
 	var st := _begin()
+	var rs := _begin()
 	var rope := Color(0.78, 0.66, 0.44)
 	var n := pts.size() - 1
 	for i in n:
@@ -544,14 +614,14 @@ func _rope_visual(pts: Array) -> Node3D:
 			var r := sin((i * m + k) * 12.9898) * 0.5
 			_bar(st, c + Vector3(r * 0.02, 0, -0.46 + r * 0.03), c + Vector3(-r * 0.02, 0, 0.46 + r * 0.03), p.distance_to(q) / m * 0.82, 0.05, WOOD * (0.9 + r * 0.16))
 		for s in [-0.4, 0.4]:
-			_bar(st, p + Vector3(0, -0.085, s), q + Vector3(0, -0.085, s), 0.05, 0.05, rope * 0.8)
+			_bar_tex(rs, p + Vector3(0, -0.085, s), q + Vector3(0, -0.085, s), 0.05, 0.05, rope * 0.8)
 		for s in [-0.5, 0.5]:
-			_bar(st, p + Vector3(0, 0.98 - _dip(i, n), s), q + Vector3(0, 0.98 - _dip(i + 1, n), s), 0.045, 0.045, rope)
-			_bar(st, p + Vector3(0, -0.06, s * 0.88), p + Vector3(0, 0.98 - _dip(i, n), s), 0.022, 0.022, rope * 0.9)
+			_bar_tex(rs, p + Vector3(0, 0.98 - _dip(i, n), s), q + Vector3(0, 0.98 - _dip(i + 1, n), s), 0.045, 0.045, rope)
+			_bar_tex(rs, p + Vector3(0, -0.06, s * 0.88), p + Vector3(0, 0.98 - _dip(i, n), s), 0.022, 0.022, rope * 0.9)
 	for p: Vector3 in [pts[0], pts[n]]:   # Pfosten an beiden Enden
 		for s in [-0.5, 0.5]:
 			_bar(st, p + Vector3(0, -0.2, s), p + Vector3(0, 1.2, s), 0.13, 0.13, WOOD * 0.8)
-	return w._block_part(Node3D.new(), st, "RopeBridge")
+	return w._block_part(wood_part(Node3D.new(), st, "RopeBridge"), rs, "Ropes")
 
 
 ## Handseile hängen zur Mitte hin etwas tiefer über den Brettern.
@@ -622,6 +692,8 @@ func tower_visual(ghost := false) -> Node3D:
 		var z := -1.2 + i * 0.3
 		var h := sqrt(maxf(0.04, 1.42 * 1.42 - z * z))
 		_bar(st, Vector3(-h, TOWER_H - 0.05, z), Vector3(h, TOWER_H - 0.05, z), 0.285, 0.1, WOOD * (0.95 if i % 2 == 0 else 0.85))
+	wood_part(root, st, "Wood")
+	st = _begin()
 	for i in 6:   # Schießscharten, nicht hinter der Leiter
 		var ang := TAU * (i + 1) / 7.0
 		var b := Basis(Vector3.UP, ang)
@@ -630,9 +702,9 @@ func tower_visual(ghost := false) -> Node3D:
 		var x := b.x * 0.07
 		w._quad(st, p - x + Vector3(0, 0.7, 0) + b.z * 0.05, p + x + Vector3(0, 0.7, 0) + b.z * 0.05, p + x + b.z * 0.05, p - x + b.z * 0.05, b.z, Color(0.03, 0.03, 0.035), w.Tex.PLAIN)
 		for e in [-0.13, 0.13]:
-			_bar(st, p + b.x * e + Vector3(0, -0.05, 0), p + b.x * e + Vector3(0, 0.75, 0), 0.1, 0.1, Color(0.6, 0.6, 0.62))
-		_bar(st, p - b.x * 0.2 + Vector3(0, 0.78, 0), p + b.x * 0.2 + Vector3(0, 0.78, 0), 0.12, 0.1, Color(0.62, 0.62, 0.64))
-	w._block_part(root, st, "Wood")
+			_bar_tex(st, p + b.x * e + Vector3(0, -0.05, 0), p + b.x * e + Vector3(0, 0.75, 0), 0.1, 0.1, Color(0.6, 0.6, 0.62))
+		_bar_tex(st, p - b.x * 0.2 + Vector3(0, 0.78, 0), p + b.x * 0.2 + Vector3(0, 0.78, 0), 0.12, 0.1, Color(0.62, 0.62, 0.64))
+	w._block_part(root, st, "Slits")
 	var lad := Node3D.new()
 	w._ladder_parts(lad, TOWER_H, Color.WHITE)
 	lad.position.z = TOWER_R + 0.5
@@ -762,7 +834,7 @@ func visual(id: String, e: Dictionary, rot: int) -> Node3D:
 			for i in _sides(f):
 				if rot >> i & 1:
 					_rail(st, f.len, Basis(Vector3.UP, _side_yaw(f, i) - f.yaw))
-			return w._block_part(Node3D.new(), st, "Rail")
+			return wood_part(Node3D.new(), st, "Rail")
 		"hoarding":
 			return hoarding_visual(e.len)
 		"stairs":
@@ -778,7 +850,7 @@ func sample(id: String) -> Node3D:
 		"railing":
 			var st := _begin()
 			_rail(st, 1.0, Basis())
-			return w._block_part(Node3D.new(), st, "Rail")
+			return wood_part(Node3D.new(), st, "Rail")
 		"hoarding":
 			return hoarding_visual()
 		"stairs":
