@@ -16,7 +16,12 @@ func _ready() -> void:
 	main.place_structure("farmhouse", Vector3i(-22, main.h_at(-22, 8), 8), 0)
 	await get_tree().process_frame
 	var st = get_tree().get_nodes_in_group("farmhouses")[0].get_node("Stock")
-	st.change("sheep", 1)
+	for x in range(-17, -11):   # Weide 5 x 4 neben dem Hof
+		for z2 in [7, 12]:
+			main.place_structure("fence", Vector3i(x, main.h_at(x, z2), z2), 0)
+	for z2 in range(8, 12):
+		main.place_structure("fence", Vector3i(-12, main.h_at(-12, z2), z2), 0)
+	print("TEST host sheep ", st.change("sheep", 1), " area=", st.area)
 	var z := 20
 	for x in range(-5, 6):
 		for k in 3:

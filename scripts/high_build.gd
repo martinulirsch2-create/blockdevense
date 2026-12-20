@@ -694,7 +694,7 @@ static var _tower_mesh: ArrayMesh
 ## Turm aus dem Stein der Steinmauer: deren Stücke sind rund um den Zylinder gebogen, drei Lagen mit Gesims,
 ## oben ein Zinnenkranz mit Lücke über der Leiter (+z).
 func _tower_stone() -> MeshInstance3D:
-	var wall: Node3D = w.make_visual("stone_wall")
+	var wall: Node3D = w.wall_model()
 	var src: MeshInstance3D = wall.find_children("*", "MeshInstance3D", true, false)[0]
 	if _tower_mesh == null:
 		var tr := Transform3D.IDENTITY

@@ -3069,17 +3069,23 @@ func herd_changed(s: Node) -> void:
 ## Bauernhof-Fenster: Hühner und Schafe kaufen, füttern, schlachten, Eier und Wolle holen.
 func _stock_page(s: Node) -> void:
 	var st: Node = s.get_node("Stock")
+	st.survey()
+	var pl := _label("Pasture: %d m², %d m² free" % [st.area, maxi(0, floori(st.free_area()))] if st.area > 0 else \
+			"No pasture yet. Build a closed ring of Animal Fence near the farmhouse; the bigger the area, the more animals fit in.", 17, bld_list)
+	pl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if st.area == 0 or st.free_area() < 0.0:
+		pl.add_theme_color_override("font_color", Color(1, 0.75, 0.45))
 	for k in st.KINDS:
 		var d: Dictionary = st.KINDS[k]
 		var kind: String = k
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", 10)
 		bld_list.add_child(h)
-		_label("%s  %d / %d" % [d.name, st.count(k), d.max], 17, h).custom_minimum_size.x = 150
+		_label("%s  %d / %d" % [d.name, st.count(k), st.count(k) + st.room_for(k)], 17, h).custom_minimum_size.x = 150
 		var b := Button.new()
 		b.text = "Buy (%d gold)" % d.price
 		b.focus_mode = Control.FOCUS_NONE
-		b.disabled = Game.money < d.price or st.count(k) >= d.max
+		b.disabled = Game.money < d.price or st.room_for(k) <= 0
 		b.pressed.connect(func():
 			if Game.money >= d.price and st.change(kind, 1):
 				Game.add_money(-d.price)
@@ -3123,7 +3129,7 @@ func _stock_page(s: Node) -> void:
 			for x in got:
 				Game.add_item(x, got[x])
 			_refresh_building()))
-	var info := _label("Fed animals give eggs and wool; two or more of a kind have young. A farmer brings wheat from the food storage and collects.", 14, bld_list)
+	var info := _label("A chicken needs 1.5 m² of pasture, a sheep 4 m². Fed animals give eggs and wool; two or more of a kind have young. A farmer brings wheat from the food storage and collects.", 14, bld_list)
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.modulate.a = 0.8
 

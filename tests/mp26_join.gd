@@ -26,7 +26,7 @@ func _check() -> void:
 			w.player.set_physics_process(false)
 			w.player.global_position = Vector3(0, w.h_at(0, 6) + 0.3, 6)
 			var st = get_tree().get_nodes_in_group("farmhouses")[0].get_node("Stock")
-			print("TEST join herd at start ", st.herd())
+			print("TEST join herd at start ", st.herd(), " area=", st.area, " room=", st.room_for("chicken"), " caps off=", w.structures.values().filter(func(s): return is_instance_valid(s) and s.id == "stone_wall" and not w._has_cap(s)).size())
 			st.change("chicken", 1)
 			st.change("chicken", 1)
 			print("TEST join feed ", st.add_feed(10))

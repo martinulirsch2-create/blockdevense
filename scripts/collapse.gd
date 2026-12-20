@@ -8,6 +8,7 @@ const MAX_PIECES := 160     # mehr Brocken gibt es nie gleichzeitig (danach fäl
 const MAX_TRIS := 6000      # größere Modelle fallen am Stück
 const CLIP_TRIS := 400      # kleine Modelle (Blöcke) werden sauber zerschnitten, große nach Dreiecken verteilt
 const SOLID := ["wood_block", "stone_block", "dirt_block", "stone_wall", "rampart"]   # massiv: Brocken sind innen gefüllt
+const WallMesh := preload("res://scripts/wall_mesh.gd")
 const LIFE := 3.2           # so lange liegen die Brocken, dann verschwinden sie
 
 static var _live := 0
@@ -262,6 +263,10 @@ static func _spawn(world: Node, frame: Transform3D, mats: Dictionary, core: AABB
 		bm.size = core.size
 		var cm := StandardMaterial3D.new()
 		cm.albedo_color = col
+		if mats.keys().any(func(m): return m == WallMesh.material()):   # Mauer: innen derselbe Stein wie die Krone
+			cm.albedo_color = Color(0.75, 0.75, 0.75)
+			cm.albedo_texture = preload("res://assets/textures/wall_cap.png")
+			cm.uv1_triplanar = true
 		cm.roughness = 1.0
 		bm.material = cm
 		ci.mesh = bm

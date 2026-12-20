@@ -30,9 +30,25 @@ func _ready() -> void:
 	p.global_position = farm.global_position + Vector3(0, 0.3, 6)
 	Game.money = 500
 	p.hud.open_building(farm)
-	for k in ["sheep", "sheep", "chicken", "chicken", "chicken", "chicken"]:
+	print("TEST without pasture sheep=", st.change("sheep", 1), " area=", st.area)
+	await _shot("ls_none")
+	# Weide 6 x 5 rechts neben dem Hof, eine Seite ist die Hauswand
+	var ring := []
+	for x in range(c.x + 5, c.x + 12):
+		ring.append(Vector2i(x, c.z - 1))
+		ring.append(Vector2i(x, c.z + 4))
+	for z in range(c.z, c.z + 4):
+		ring.append(Vector2i(c.x + 11, z))
+	for q in ring.slice(1):
+		main.place_structure("fence", Vector3i(q.x, main.h_at(q.x, q.y), q.y), 0)
+	st.survey()
+	print("TEST closed at farm corner? area=", st.area)
+	main.place_structure("fence", Vector3i(ring[0].x, main.h_at(ring[0].x, ring[0].y), ring[0].y), 0)
+	st.survey()
+	print("TEST ring area=", st.area, " room sheep=", st.room_for("sheep"), " chicken=", st.room_for("chicken"))
+	for k in ["sheep", "sheep", "sheep", "chicken", "chicken", "chicken", "chicken"]:
 		st.change(k, 1)
-	print("TEST full sheep=", st.change("sheep", 1), " 4th=", st.change("sheep", 1), " prompt ", farm.get_prompt())
+	print("TEST herd ", st.count("sheep"), " ", st.count("chicken"), " free=", st.free_area(), " more sheep=", st.change("sheep", 1), " more sheep=", st.change("sheep", 1), " prompt ", farm.get_prompt())
 	var w = main.spawn_worker("Farmer", {"speed": 8, "farm": 9}, true)
 	w.set_job("farm", true)
 	w.gear.tool = "hoe"
@@ -61,13 +77,20 @@ func _ready() -> void:
 	p.visible = false
 	var cam := Camera3D.new()
 	main.add_child(cam)
-	cam.global_position = farm.global_position + Vector3(4.5, 3.0, 5.0)
-	cam.look_at(farm.global_position + Vector3(0.9, 0.4, 1.0))
+	cam.global_position = farm.global_position + Vector3(6.0, 3.5, 7.0)
+	cam.look_at(farm.global_position + Vector3(5.5, 0.3, 0.0))
 	cam.make_current()
 	await _shot("ls_yard")
-	cam.global_position = farm.global_position + Vector3(0.5, 8.0, 3.0)
-	cam.look_at(farm.global_position + Vector3(0.5, 0.0, 0.8))
+	cam.global_position = farm.global_position + Vector3(5.0, 12.0, 3.0)
+	cam.look_at(farm.global_position + Vector3(5.0, 0.0, 0.0))
 	await _shot("ls_top")
+	var f0 = main.structures[Vector3i(ring[6].x, main.h_at(ring[6].x, ring[6].y), ring[6].y)]
+	f0.take_damage(9999.0)
+	await get_tree().create_timer(2.5).timeout
+	print("TEST fence broken area=", st.area, " sheep=", st.count("sheep"), " buy=", st.change("chicken", 1), " on meadow ", st._shown.sheep.map(func(a): return st._on_meadow(a.node.position)))
+	main.place_structure("fence", Vector3i(ring[6].x, main.h_at(ring[6].x, ring[6].y), ring[6].y), 0)
+	await get_tree().create_timer(1.5).timeout
+	print("TEST repaired area=", st.area)
 	var d: Dictionary = bytes_to_var(var_to_bytes(main.save_data()))
 	print("TEST saved ", d.structures.filter(func(e): return e.has("herd")).map(func(e): return e.herd))
 	print("TEST DONE")
