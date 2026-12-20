@@ -10,12 +10,16 @@ var cell := Vector2i.ZERO    # Säule, in der die Leiter steht (vor der Mauer)
 var dir := Vector2i.ZERO     # Richtung zur Mauer
 var top := 0.0               # Höhe der Mauerkrone (Welt-y)
 var land := Vector2i.ZERO    # Säule hinter der Mauer, wo man herunterspringt
+var lean := Vector2.ZERO     # geradewegs zur Mauerfläche (bei schrägen Mauern nicht gleich dir)
+var back := 0.0              # so weit steht sie von der Feldmitte zurück
 var world: Node
 var label: Label3D
 var _warned := false
 
 
-func setup(w: Node, c: Vector2i, d: Vector2i, ground: int, wall_top: int, land_cell: Vector2i) -> void:
+func setup(w: Node, c: Vector2i, d: Vector2i, ground: float, wall_top: float, land_cell: Vector2i, lean_dir: Vector2, lean_back: float) -> void:
+	lean = lean_dir
+	back = lean_back
 	world = w
 	cell = c
 	dir = d
@@ -28,10 +32,10 @@ func setup(w: Node, c: Vector2i, d: Vector2i, ground: int, wall_top: int, land_c
 	var root := Node3D.new()
 	add_child(root)
 	make_ladder(root, h)
-	position = Vector3(c.x + 0.5, ground, c.y + 0.5)
-	rotation.y = atan2(-d.x, -d.y)   # lokales -Z zeigt zur Mauer
+	position = Vector3(c.x + 0.5 - lean.x * back, ground, c.y + 0.5 - lean.y * back)
+	rotation.y = atan2(-lean.x, -lean.y)   # lokales -Z zeigt zur Mauer
 	root.position.z = 0.3
-	root.rotation.x = -0.12           # oben etwas an die Mauer gelehnt
+	root.rotation.x = -minf(0.12, 0.32 / h)   # oben an die Mauer gelehnt, lange Leitern steiler (sonst stecken sie im Stein)
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
 	bs.size = Vector3(0.8, h, 0.3)
@@ -72,7 +76,12 @@ static func make_ladder(root: Node3D, h: float) -> void:
 
 ## Unten an der Leiter (hier beginnt der Aufstieg).
 func foot() -> Vector3:
-	return Vector3(cell.x + 0.5 + dir.x * 0.15, position.y, cell.y + 0.5 + dir.y * 0.15)
+	return Vector3(position.x + lean.x * 0.15, position.y, position.z + lean.y * 0.15)
+
+
+## Hinter der Mauer: bis hierher oben hinüber, dann hinunter (weit genug von der Mauer weg).
+func land_at() -> Vector2:
+	return Vector2(land) + Vector2(0.5, 0.5) + lean * back
 
 
 func _update_label() -> void:

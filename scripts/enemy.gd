@@ -2110,7 +2110,8 @@ func _start_climb(lad: Node) -> void:
 	velocity = Vector3.ZERO
 	knock = Vector3.ZERO
 	collision_mask = 0   # durch die Mauerkante hindurch
-	rotation.y = atan2(float(lad.dir.x), float(lad.dir.y))
+	var to: Vector2 = lad.lean if "lean" in lad else Vector2(lad.dir)
+	rotation.y = atan2(to.x, to.y)
 
 
 func _climb(delta: float) -> void:
@@ -2131,8 +2132,8 @@ func _climb(delta: float) -> void:
 			global_position.y = top
 			climb_phase = 2
 	else:
-		var to := Vector3(lad.land.x + 0.5, top, lad.land.y + 0.5)
-		var flat := Vector2(to.x - global_position.x, to.z - global_position.z)
+		var to: Vector2 = lad.land_at() if lad.has_method("land_at") else Vector2(lad.land) + Vector2(0.5, 0.5)
+		var flat := Vector2(to.x - global_position.x, to.y - global_position.z)
 		if flat.length() < 0.15:
 			_end_climb()
 			return

@@ -3990,13 +3990,17 @@ func place_enemy_ladder(from: Vector3, wall: Node) -> Node:
 			if top < 0:
 				continue
 			best_d = dist
-			best = {"foot": foot, "d": d, "top": top, "land": land, "ground": fc[0]}
+			best = {"foot": foot, "d": d, "top": float(top), "land": land, "wall": structures.get(Vector3i(w.x, top - 1, w.y))}
 	if best.is_empty():
 		return null
 	net_send("eladder", [from, wall.cells[0]])
 	var lad := StaticBody3D.new()
 	lad.set_script(SiegeLadderScript)
-	lad.setup(self, best.foot, best.d, best.ground, best.top, best.land)
+	var wn := _wall_near(Vector3i(best.foot.x + best.d.x, wall.cells[0].y, best.foot.y + best.d.y))
+	if wn != null:   # wirkliche Krone statt Raster
+		best.top = stack_top(wn).position.y + WALL_TOP
+	var ln := lean_at(best.wall, Vector3i(best.d.x, 0, best.d.y))
+	lad.setup(self, best.foot, best.d, ground_y(best.foot.x + 0.5, best.foot.y + 0.5), best.top, best.land, Vector2(ln[0].x, ln[0].z), ln[1])
 	add_child(lad)
 	enemy_ladders[best.foot] = lad
 	nav_obst_t = -100.0   # Wege neu rechnen lassen
@@ -11686,17 +11690,33 @@ const CLIMBABLE := ["rampart", "stone_wall", "palisade", "stone_block", "wood_bl
 ## Leiter an dieser Zelle: Richtung zur Mauer daneben (dir) und Höhe der Mauer (h).
 ## dir = ZERO heißt: keine Mauer daneben.
 func ladder_info(cell: Vector3i) -> Dictionary:
-	var best := {"dir": Vector3i.ZERO, "h": 2}
+	var best := {"dir": Vector3i.ZERO, "h": 2, "wall": null}
 	for d in PAL_DIRS:
 		# höchste Mauerzelle dieser Säule (Boden darunter darf etwas höher/tiefer liegen)
 		var top := -1000
+		var wall: Node = null
 		for k in range(-2, 10):
 			var n = structures.get(cell + d + Vector3i.UP * k)
 			if n != null and is_instance_valid(n) and n.id in CLIMBABLE:
 				top = k + 1
+				wall = n
 		if top > 0 and (best.dir == Vector3i.ZERO or top > best.h):
-			best = {"dir": d, "h": maxi(top, 2)}
+			best = {"dir": d, "h": maxi(top, 2), "wall": wall}
 	return best
+
+
+## Wie eine Leiter an dieser Mauer steht: [Richtung geradewegs zur Mauerfläche, so weit von der Feldmitte zurück].
+## Schräge Mauern stehen nur 0,707 m (statt 1 m) neben der Mitte des Nachbarfelds und um 45° gedreht.
+func lean_at(wall: Node, dir: Vector3i) -> Array:
+	var odd := -1
+	if wall != null and wall.has_meta("diag"):
+		odd = int(wall.get_meta("diag")) % 2
+	elif wall != null and int(wall.get_meta("axis", 0)) >= 2:
+		odd = int(wall.get_meta("axis")) - 2
+	if odd < 0:
+		return [Vector3(dir), 0.0]
+	var n := Vector3(1 if odd == 1 else -1, 0, 1).normalized()
+	return [n if n.dot(Vector3(dir)) > 0.0 else -n, 0.293]
 
 
 ## Leiter an die Mauer lehnen und so hoch wie sie machen.
@@ -11707,7 +11727,10 @@ func _lean_ladder(s: Node3D, cell: Vector3i) -> void:
 			s.remove_child(ch)
 			ch.queue_free()
 	_ladder_parts(s, li.h, Game.BLUEPRINTS.ladder.color)
-	s.rotation.y = atan2(-float(li.dir.x), -float(li.dir.z))
+	var ln := lean_at(li.wall, li.dir)
+	s.rotation.y = atan2(-ln[0].x, -ln[0].z)
+	s.position.x = cell.x + 0.5 - ln[0].x * ln[1]
+	s.position.z = cell.z + 0.5 - ln[0].z * ln[1]
 	for ch in s.get_children():
 		if ch is CollisionShape3D:
 			ch.shape.size = Vector3(0.9, li.h, 0.25)
@@ -11749,7 +11772,9 @@ func ladder_at(p: Vector3) -> Node:
 	for k in [0, -1]:
 		var n = structures.get(c + Vector3i.UP * k)
 		if n != null and is_instance_valid(n) and n.id == "ladder":
-			return n
+			# nur vor der Mauerfläche: an schrägen Mauern reicht die Krone bis in die Ecke des Leiterfelds
+			if (n.global_transform.affine_inverse() * p).z > -0.5:
+				return n
 	for dx in range(-1, 2):   # Rundturm: auch schräg gesetzt, darum nach seiner eigenen Richtung
 		for dz in range(-1, 2):
 			for k in [0, high.TOWER_H - 2]:   # unten im Turm und oben, wenn man schon auf Plattformhöhe ist
@@ -14879,7 +14904,9 @@ func _rebuild_rampart(s: Node) -> void:
 	var open := []
 	if s.has_meta("diag"):   # schräges Stück: Zinnen nur an den beiden Längsseiten, nicht vor einem Anschluss
 		open = [Vector3i(0, 0, -1), Vector3i(0, 0, 1)].filter(func(o):
-			return not _wall_arms(s).any(func(a): return Vector3(o).rotated(Vector3.UP, s.rotation.y).dot(Vector3(a)) > 0.3))
+			var w := Vector3(o).rotated(Vector3.UP, s.rotation.y)
+			return not _wall_arms(s).any(func(a): return w.dot(Vector3(a)) > 0.3) \
+				and not PAL_DIRS.any(func(d): return w.dot(Vector3(d)) > 0.3 and _ladder_below(s.cells[0] + d)))   # an einer Leiter offen
 	else:
 		for d in PAL_DIRS:
 			if _wall_arms(s).any(func(a): return (d.x != 0 and a.x == d.x) or (d.z != 0 and a.z == d.z)):
@@ -14906,15 +14933,14 @@ func _rampart_merlons(root: Node3D, open: Array, col: Color, stretch := 1.0) -> 
 		var dv := Vector3(d)
 		var along := Vector3(absf(dv.z), 0, absf(dv.x)) * stretch
 		var edge := dv * 0.4
-		# niedrige Brüstung über die ganze Kante, darauf zwei Zinnen an den Ecken
+		# niedrige Brüstung über die ganze Kante, darauf in der Mitte eine Zinne
 		var parts := [[along * 1.0 + Vector3(0, 0.35, 0) + Vector3(absf(dv.x), 0, absf(dv.z)) * 0.2, edge + Vector3(0, WALL_TOP + 0.17, 0)]]
-		for e in [-0.35, 0.35]:
-			parts.append([along * 0.3 + Vector3(0, 0.45, 0) + Vector3(absf(dv.x), 0, absf(dv.z)) * 0.2, edge + along * e + Vector3(0, WALL_TOP + 0.57, 0)])
+		parts.append([along * WallMesh.MERLON_W + Vector3(0, WallMesh.MERLON_H, 0) + Vector3(absf(dv.x), 0, absf(dv.z)) * 0.2, edge + Vector3(0, WALL_TOP + WallMesh.MERLON_H / 2.0, 0)])
 		var zm := Node3D.new()   # Zinnenkranz (Modell der Steinmauer mit Zinnen) auf dieser Kante
-		_model_parts(zm, "res://assets/models/rampart_merlon.glb")
+		zm.add_child(WallMesh.merlon_instance())
 		zm.rotation.y = atan2(dv.x, dv.z)
 		zm.position.y = WALL_TOP
-		zm.scale = Vector3(stretch, 2.5, 1.0)
+		zm.scale = Vector3(stretch, 1.0, 1.0)
 		zm.set_meta("merlon", true)
 		root.add_child(zm)
 		for pt in parts:

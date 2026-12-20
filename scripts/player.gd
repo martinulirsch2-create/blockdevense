@@ -1866,7 +1866,9 @@ func _update_ghost() -> void:
 		ghost.position = Vector3(ghost_cell) + Vector3(0.5, 0, 0.5)
 		var li: Dictionary = world.ladder_info(ghost_cell)
 		if li.dir != Vector3i.ZERO:
-			ghost.rotation.y = atan2(-float(li.dir.x), -float(li.dir.z))
+			var ln: Array = world.lean_at(li.wall, li.dir)
+			ghost.rotation.y = atan2(-ln[0].x, -ln[0].z)
+			ghost.position -= ln[0] * ln[1]
 			var wn = world._wall_near(ghost_cell + li.dir)   # Vorschau so lang wie die Mauer hoch
 			world.fit_ladder(ghost, world.stack_top(wn).position.y + world.WALL_TOP - ghost.position.y if wn != null else li.h + 0.3)
 	if ghost_id in world.FOLLOW and ghost_cell.y == world.h_at(ghost_cell.x, ghost_cell.z):

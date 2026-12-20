@@ -13,6 +13,7 @@ const INNER := 0x1E0
 static var _cache := {}
 static var _mat: ShaderMaterial
 static var _cap: ArrayMesh
+static var _merlon: ArrayMesh
 
 
 static func material() -> ShaderMaterial:
@@ -67,6 +68,20 @@ static func mesh(mask: int, cap: bool) -> ArrayMesh:
 					st.set_uv(Vector2(u + 0.5, y))
 					st.set_color(Color(0, deep, 0, 1.0 if r + k[1] == 0 or r + k[1] == rows else 0.0))
 					st.add_vertex(n * 0.5 + t * u + Vector3.UP * y)
+	if cap:   # Kern unter der Krone: ihre Kanten sind rund, sonst sieht man zwischen zwei Decksteinen hindurch
+		var e := []
+		for i in 4:
+			e.append(0.5 if mask & (1 << i) else 0.45)
+		var y0 := Vector3.UP * (TOP - CAP - 0.05)
+		var y1 := Vector3.UP * (TOP - 0.03)
+		for i in 4:
+			var n := DIRS[i]
+			var t := Vector3.UP.cross(n)
+			var r: float = e[DIRS.find(t.round() as Vector3)]
+			var l: float = e[DIRS.find((-t).round() as Vector3)]
+			var d: float = e[i]
+			_quad(st, n * d - t * l + y0, n * d + t * r + y0, n * d + t * r + y1, n * d - t * l + y1, n, t, Color(0, 0, 0))
+		_quad(st, Vector3(-e[1], y1.y, e[2]), Vector3(e[0], y1.y, e[2]), Vector3(e[0], y1.y, -e[3]), Vector3(-e[1], y1.y, -e[3]), Vector3.UP, Vector3.RIGHT, Color(0, 0, 0))
 	st.index()
 	var m := st.commit()
 	_cache[key] = m
@@ -107,6 +122,47 @@ static func cap_instance() -> MeshInstance3D:
 	mi.material_override = _cap.surface_get_material(0).duplicate()
 	mi.set_meta("base", Color.WHITE)
 	mi.set_meta("cap", true)
+	return mi
+
+
+## Zinnen eines Mauerfelds (Modell rampart_merlon): das Modell hat drei schmale nebeneinander. Hier bleibt die
+## mittlere und wird 60 cm breit, die beiden am Rand werden flach. So steht auf jedem Feld eine ganze Zinne.
+const MERLON_H := 0.5
+const MERLON_W := 0.6
+
+
+static func merlon_instance() -> MeshInstance3D:
+	if _merlon == null:
+		var scene: Node3D = load("res://assets/models/rampart_merlon.glb").instantiate()
+		var src: MeshInstance3D = scene.find_children("*", "MeshInstance3D", true, false)[0]
+		var a: Array = src.mesh.surface_get_arrays(0)
+		var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+		var n: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
+		var high := src.mesh.get_aabb().end.y
+		var half := MERLON_W / 2.0
+		for i in v.size():
+			var p := v[i]
+			if (p.x < -0.2 or p.x > 0.16) and p.y > 0.035:
+				p.y = 0.035
+				n[i] = Vector3.UP
+			if p.x < -0.16:
+				p.x = remap(p.x, -0.5, -0.16, -0.5, -half)
+			elif p.x > 0.11:
+				p.x = remap(p.x, 0.11, 0.5, half, 0.5)
+			else:
+				p.x = remap(p.x, -0.16, 0.11, -half, half)
+			p.y *= MERLON_H / high
+			v[i] = p
+		a[Mesh.ARRAY_VERTEX] = v
+		a[Mesh.ARRAY_NORMAL] = n
+		_merlon = ArrayMesh.new()
+		_merlon.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		_merlon.surface_set_material(0, src.mesh.surface_get_material(0))
+		scene.free()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _merlon
+	mi.material_override = _merlon.surface_get_material(0).duplicate()
+	mi.set_meta("base", Color.WHITE)
 	return mi
 
 
