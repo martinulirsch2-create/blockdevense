@@ -54,7 +54,7 @@ func _check() -> void:
 						c.set_meta("seen", true)
 						shots += 1
 				if i % 20 == 19:
-					print("TEST join ", i, " seen=", seen, " stones=", shots, " guard ", g.global_position.round(), " ", g.activity(), " area=", g.area.keys(), " herd=", st.herd(), " walls=", w.structures.values().filter(func(s): return is_instance_valid(s) and s.id == "stone_wall").size(), " animals=", st._shown.chicken.size(), "/", st._shown.sheep.size())
+					print("TEST join ", i, " seen=", seen, " stones=", shots, " guard ", g.global_position.round(), " ", g.activity(), " area=", g.area.keys(), " herd=", st.herd(), " eladders=", w.enemy_ladders.keys().map(func(k): return [k, w.enemy_ladders[k].lean, w.enemy_ladders[k].top] if w.enemy_ladders[k].get("lean") != null else k), " merlons=", w.structures.values().filter(func(s): return is_instance_valid(s) and s.id == "rampart").map(func(s): return s.get_children().filter(func(c): return c.has_meta("merlon") and not c is CollisionShape3D).size()), " walls=", w.structures.values().filter(func(s): return is_instance_valid(s) and s.id == "stone_wall").size(), " animals=", st._shown.chicken.size(), "/", st._shown.sheep.size())
 			print("TEST DONE")
 			get_tree().quit()
 			return
