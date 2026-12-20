@@ -530,6 +530,10 @@ func activity() -> String:
 		return "fetches %s" % Game.item_name(errand.id)
 	if manning and is_instance_valid(manning):
 		return "operates %s" % manning.w.name
+	if job == "ballista" and area.has("patrol"):
+		if bag.count("arrow") <= 0:
+			return "on patrol without arrows (ammo depot)"
+		return "shoots at enemies" if _pat_foe else "patrols the walls"
 	if delivering:
 		if store_full:
 			return "Storage full – waiting"
@@ -537,6 +541,8 @@ func activity() -> String:
 	if job == "":
 		return "waits at the campfire"
 	if job == "craft":
+		if not order.is_empty():
+			return "makes %s" % Game.item_name(order.id) if _at_work else "has an order: " + Game.item_name(order.id)
 		return "waits for a workshop (map)"
 	var why := _missing()
 	if why != "":
@@ -545,6 +551,8 @@ func activity() -> String:
 		return "looks for work" if job != "ballista" else "waits for a turret"
 	if job == "farm" and target.is_in_group("till_marks"):
 		return "lays out a field"
+	if job == "farm" and target.is_in_group("pens"):
+		return "tends the animals"
 	var t := {"wood": "fells trees", "stone": "cuts stone", "farm": "tends the fields", "hunt": "hunts game", "ballista": "goes to the turret",
 		"fish": "fishing", "cook": "cooks at the oven" if _at_work else "goes to the oven",
 		"saw": "saws planks" if _at_work else "goes to the sawmill", "mason": "cuts stone blocks" if _at_work else "goes to the stonemason",
@@ -650,8 +658,13 @@ func set_area(a: Dictionary) -> void:
 		if not set_job("fish", true, true):
 			return
 	area = a
+	_patrol_i = -1
 	_drop_target()
 	target = null
+	if a.has("patrol") and manning and is_instance_valid(manning):   # vom Geschütz auf Streife
+		var pt := manning
+		_release()
+		global_position = pt.exit_pos()
 	if a.has("gun") and manning and is_instance_valid(manning) and manning != _assigned_gun():   # anderem Geschütz zugewiesen: absteigen
 		var mt := manning
 		_release()
@@ -699,6 +712,8 @@ func set_job(j: String, quiet := false, by_player := false) -> bool:
 	_drop_target()
 	errand = {}
 	if ((area.has("mine") or area.has("quarry")) and j != "stone") or (area.has("lake") and j != "fish") or (area.has("circle") and j not in ["wood", "stone", "hunt"]):
+		area = {}
+	if area.has("patrol") and j != "ballista":
 		area = {}
 	job = j
 	target = null
@@ -776,7 +791,7 @@ func _physics_process(delta: float) -> void:
 			_shoot_pose(delta)
 			_check_ammo(delta)
 			return
-	if bow_node.visible and job != "hunt":
+	if bow_node.visible and not _bowman():
 		bow_node.visible = false
 		pose.aim = 0.0
 	var world := get_parent()
@@ -792,6 +807,10 @@ func _physics_process(delta: float) -> void:
 			AnimUtil.loop(anim, "walk" if moving else "idle", (1.0 + stats.speed * 0.05) * (1.25 if fighting else 1.0))
 			_update_pose(delta, moving)
 			return
+	if job == "ballista" and area.has("patrol") and errand.is_empty() and not delivering and _patrol(delta):
+		move_and_slide()
+		AnimUtil.loop(anim, "walk" if moving else "idle", (1.0 + stats.speed * 0.05) * 0.8)
+		return
 	if _defend(delta):
 		move_and_slide()
 		AnimUtil.loop(anim, "walk" if moving else "idle", (1.0 + stats.speed * 0.05) * (1.3 if fleeing else 1.0))
@@ -812,6 +831,8 @@ func _physics_process(delta: float) -> void:
 		var spot: Vector3 = store.global_position if store else Vector3(0, world.CAMP_H, 0)
 		if _go(spot, 1.7 if store else 1.9, delta):
 			_deliver()
+	elif job == "craft" and _order_tick(delta):
+		pass   # stellt fehlende Werkzeuge fürs Munitionslager her
 	elif job in ["", "craft"]:   # Handwerker ohne Werkstatt wartet am Feuer
 		if _go(idle_spot, 0.2, delta, 1.0):
 			rotation.y = lerp_angle(rotation.y, atan2(-global_position.x, -global_position.z), 6 * delta)
@@ -986,10 +1007,10 @@ func _drop_store() -> Node3D:
 					best = b
 		if best:
 			return best
-	if carry.keys().any(func(k): return k in AMMO):   # Pfeile ins Munitionslager (das nächste mit Platz)
+	if carry.keys().any(func(k): return k in AMMO or job == "craft" and k in JOB_TOOL_IDS):   # Pfeile und bestellte Werkzeuge ins Munitionslager (das nächste mit Platz)
 		var best: Node3D = null
 		for d in get_tree().get_nodes_in_group("ammo_depots"):
-			if carry.keys().any(func(k): return d.inv.room(k) > 0):
+			if carry.keys().any(func(k): return d.inv.accepts(k) and d.inv.room(k) > 0):
 				if best == null or d.global_position.distance_to(global_position) < best.global_position.distance_to(global_position):
 					best = d
 		if best:
@@ -1099,6 +1120,11 @@ func _restock() -> void:
 	var want := []
 	if job == "farm" and not _can_sow():
 		want = SEEDS
+	if job == "farm" and bag.count("wheat") <= 0 and get_tree().get_nodes_in_group("pens").any(func(g): return g.get_meta("stock").hungry()):   # Futter fürs Vieh
+		var fs := _food_store()
+		if fs and fs.inv.count("wheat") > 0:
+			errand = {"kind": "fetch", "from": fs, "to": null, "id": "wheat", "n": 15, "stage": 0}
+			return
 	if job == "hunt" and bag.count("arrow") <= 0:   # Pfeile aus dem Munitionslager
 		var depot = _depot_with("arrow")
 		if depot:
@@ -1142,6 +1168,244 @@ func _check_ammo(delta: float) -> void:
 	_release()
 	global_position = t.exit_pos()
 	target = null
+
+
+# ---------------------------------------------------------------- Schütze auf Streife
+## area.patrol: Wegpunkte (PackedVector3Array), die der Spieler einmal vorgelaufen ist – über Mauern und Treppen.
+## Er läuft sie hin und her (oder im Kreis, wenn Anfang und Ende zusammenliegen) und schießt auf alles, was er sieht.
+const PATROL_RANGE := 26.0
+var _patrol_i := -1
+var _pat_step := 1
+var _pat_wait := 0.0
+var _pat_foe: Node3D = null
+var _pat_scan := 0.0
+var _pat_near := INF     # bisher kleinster Abstand zum Wegpunkt
+var _pat_stuck := 0.0
+
+
+func _bowman() -> bool:
+	return job == "hunt" or job == "ballista" and area.has("patrol") and manning == null
+
+
+func _patrol(delta: float) -> bool:
+	var way: PackedVector3Array = area.patrol
+	if way.size() < 2:
+		return false
+	if hunger < 30.0 and _want_food() or thirst < 30.0 and _want_water():
+		return false
+	if bag.count("arrow") <= 0 and clock > restock_t:
+		restock_t = clock + 4.0
+		var depot = _depot_with("arrow")
+		if depot:
+			errand = {"kind": "fetch", "from": depot, "to": null, "id": "arrow", "n": 30, "stage": 0}
+			return false
+	velocity.x = 0.0
+	velocity.z = 0.0
+	_pat_scan -= delta
+	if _pat_scan <= 0.0:
+		_pat_scan = 0.3
+		_pat_foe = _patrol_foe() if bag.count("arrow") > 0 else null
+	if not is_instance_valid(_pat_foe) or _pat_foe.hp <= 0:
+		_pat_foe = null
+	pose.act = ""
+	bow_node.visible = _pat_foe != null
+	pose.aim = move_toward(pose.aim, 1.0 if _pat_foe else 0.0, delta * 4.0)
+	if _pat_foe:
+		var to := _pat_foe.global_position - global_position
+		rotation.y = lerp_angle(rotation.y, atan2(to.x, to.z), 10 * delta)
+		work_t += delta * (0.55 + stats.accuracy * 0.04)
+		pose.draw = clampf(work_t * 1.2, 0.0, 1.0)
+		bow_arrow.visible = work_t > 0.1
+		_bow_string()
+		if work_t >= 1.0:
+			work_t = 0.0
+			_patrol_shot(_pat_foe)
+		return true
+	work_t = 0.0
+	if _patrol_i < 0 or _patrol_i >= way.size():   # (wieder) einsteigen: am nächsten Punkt
+		_patrol_i = 0
+		for i in way.size():
+			if way[i].distance_squared_to(global_position) < way[_patrol_i].distance_squared_to(global_position):
+				_patrol_i = i
+		_pat_near = INF
+		_pat_stuck = 0.0
+	var p := way[_patrol_i]
+	var d := _flat(p)
+	if _pat_wait > 0.0:   # am Ende kurz Ausschau halten, vom Lager weg
+		_pat_wait -= delta
+		rotation.y = lerp_angle(rotation.y, atan2(global_position.x, global_position.z) + sin(clock * 0.9) * 0.7, 3 * delta)
+		return true
+	if d < 0.35 and absf(p.y - global_position.y) < 1.2:
+		_pat_near = INF
+		_pat_stuck = 0.0
+		var loop := way[0].distance_to(way[way.size() - 1]) < 2.5
+		if loop:
+			_patrol_i = (_patrol_i + 1) % way.size()
+		else:
+			if _patrol_i + _pat_step < 0 or _patrol_i + _pat_step >= way.size():
+				_pat_step = -_pat_step
+				_pat_wait = randf_range(3.0, 5.0)
+			_patrol_i += _pat_step
+		return true
+	var prev := way[clampi(_patrol_i - _pat_step, 0, way.size() - 1)]
+	var off := Geometry3D.get_closest_point_to_segment(global_position, prev, p).distance_to(global_position)
+	if off < 1.6 and _pat_stuck < 2.0:
+		_steer(p, delta)   # auf dem vorgelaufenen Weg: geradewegs weiter
+	else:
+		_go(p, 0.3, delta, 1.2)   # abseits: mit Wegsuche zurück
+	if d < _pat_near - 0.25:
+		_pat_near = d
+		_pat_stuck = 0.0
+	else:
+		_pat_stuck += delta
+		if _pat_stuck > 12.0:   # kommt nicht hin (Mauer weg, hängen geblieben): auf den Weg stellen, wenn dort noch Boden ist
+			_pat_stuck = 0.0
+			_pat_near = INF
+			var q := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 1.0, p + Vector3.DOWN * 0.8, 1)
+			if get_world_3d().direct_space_state.intersect_ray(q).is_empty():
+				_patrol_i = wrapi(_patrol_i + _pat_step, 0, way.size())
+			else:
+				global_position = p + Vector3.UP * 0.15
+				velocity = Vector3.ZERO
+	return true
+
+
+## Nächster Gegner, den er von hier aus sieht.
+func _patrol_foe() -> Node3D:
+	var cands := []
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.hp > 0 and not (e.guard and not e.alerted):
+			var d: float = e.global_position.distance_to(global_position)
+			if d < PATROL_RANGE:
+				cands.append([d, e])
+	cands.sort_custom(func(a, b): return a[0] < b[0])
+	for i in mini(cands.size(), 5):
+		var from := global_position + Vector3.UP * 1.5
+		var to: Vector3 = cands[i][1].global_position + Vector3.UP * 1.0
+		var q := PhysicsRayQueryParameters3D.create(from + (to - from).normalized() * 0.7, to, 1, [get_rid()])
+		if get_world_3d().direct_space_state.intersect_ray(q).is_empty():
+			return cands[i][1]
+	return null
+
+
+func _patrol_shot(foe: Node3D) -> void:
+	bag.take("arrow", 1)
+	_train("accuracy")
+	var from := bow_tip()
+	var t := foe.global_position + Vector3.UP * 1.0
+	var v: Vector3 = foe.velocity if foe is CharacterBody3D else Vector3.ZERO
+	t += Vector3(v.x, 0, v.z) * from.distance_to(t) / 45.0   # vorhalten
+	var dir := (t - from).normalized()
+	var spread := deg_to_rad(11.0 - stats.accuracy) * 0.5
+	dir = dir.rotated(Vector3.UP, randf_range(-spread, spread))
+	var pr := Area3D.new()
+	pr.set_script(preload("res://scripts/projectile.gd"))
+	pr.hit_enemies = true
+	pr.source = self
+	pr.life = PATROL_RANGE * 1.3 / 45.0
+	get_parent().add_child(pr)
+	pr.setup(from, from + dir * 40.0, 45.0, 20.0, Color(0.45, 0.3, 0.15), 0.06, false)
+	Sfx.play("bow", from, -2.0, 0.06, 0.0)
+
+
+# ---------------------------------------------------------------- Bestellungen: Mindestvorrat im Munitionslager
+## Bestellung des Handwerkers: {"id" Werkzeug, "bench" Werkbank oder Amboss, "stage" 0 Material holen / 1 herstellen}.
+## Das Material steckt so lange in carry: bricht er ab, trägt er es zurück ins Lager.
+var order := {}
+var _order_t := 0.0
+const ORDER_S := 14.0   # so lange arbeitet er an einem Werkzeug (Handwerk 5)
+const JOB_TOOL_IDS := ["hoe", "hand_axe", "wood_axe", "axe", "iron_axe", "wood_pickaxe", "pickaxe", "iron_pickaxe", "shovel", "fishing_rod", "fine_rod", "bucket", "bow"]
+
+
+## Werkzeuge, die man als Mindestvorrat einstellen kann: was die eigene Siedlung schon herstellen darf.
+static func stock_tools() -> Array:
+	return Game.GEAR.tool.filter(func(id): return Game.BLUEPRINTS.has(id) and not Game.BLUEPRINTS[id].get("hidden", false) and id in Game.blueprints)
+
+
+## Werkbank oder Amboss, an dem dieses Werkzeug entsteht (nächster), oder null.
+func _order_bench(id: String) -> Node3D:
+	var bid := "anvil" if Game.BLUEPRINTS[id].get("anvil", false) else "workbench"
+	var best: Node3D = null
+	for s in get_tree().get_nodes_in_group("structures"):
+		if s.id == bid and s.hp > 0 and (best == null or s.global_position.distance_to(global_position) < best.global_position.distance_to(global_position)):
+			best = s
+	return best
+
+
+func _next_order() -> Dictionary:
+	var store := _storage()
+	if store == null:
+		return {}
+	for d in get_tree().get_nodes_in_group("ammo_depots"):
+		var want: Dictionary = d.get_meta("want", {})
+		for id in want:
+			if not Game.BLUEPRINTS.has(id) or not id in Game.blueprints or d.inv.room(id) <= 0:
+				continue
+			var coming := 0   # schon in Arbeit oder unterwegs
+			for w in get_tree().get_nodes_in_group("workers"):
+				if w != self and w.get("order") != null and (w.order.get("id", "") == id or w.job == "craft" and w.carry.has(id)):
+					coming += 1
+			if d.inv.count(id) + coming >= int(want[id]):
+				continue
+			var cost: Dictionary = Game.BLUEPRINTS[id].cost
+			if cost.keys().any(func(k): return store.inv.count(k) < cost[k]):
+				continue
+			var b := _order_bench(id)
+			if b:
+				return {"id": id, "bench": b, "stage": 0}
+	return {}
+
+
+## true = er hat zu tun (sonst wartet er am Feuer).
+func _order_tick(delta: float) -> bool:
+	_at_work = false
+	target = null
+	if order.is_empty():
+		_order_t -= delta
+		if _order_t > 0.0:
+			return false
+		_order_t = 2.0
+		order = _next_order()
+		if order.is_empty():
+			return false
+	var cost: Dictionary = Game.BLUEPRINTS[order.id].cost
+	if not is_instance_valid(order.bench) or order.bench.hp <= 0:
+		order = {}
+		delivering = not carry.is_empty()
+		return true
+	if order.stage == 0:
+		var store := _storage()
+		if store == null or cost.keys().any(func(k): return store.inv.count(k) < cost[k]):
+			order = {}
+			return true
+		if _go(store.global_position, 1.7, delta):
+			for k in cost:
+				carry[k] = carry.get(k, 0) + store.inv.take(k, cost[k])
+			_refresh_bundle()
+			work_t = 0.0
+			order.stage = 1
+		return true
+	if not _go(order.bench.global_position, 1.5, delta):
+		return true
+	_at_work = true
+	target = order.bench   # für die Arbeitsbewegung
+	rotation.y = lerp_angle(rotation.y, atan2(target.global_position.x - global_position.x, target.global_position.z - global_position.z), 8 * delta)
+	work_t += delta * hunger_mult() * mood_mult() * (0.8 + stats.get("craft", 5) * 0.04) / ORDER_S
+	if work_t >= 1.0:
+		work_t = 0.0
+		_train("craft")
+		for k in cost:
+			carry[k] = carry.get(k, 0) - cost[k]
+			if carry[k] <= 0:
+				carry.erase(k)
+		carry[order.id] = carry.get(order.id, 0) + 1
+		FxLib.burst(get_parent(), target.global_position + Vector3.UP, Color(1.0, 0.75, 0.4), 12, 1.8, 0.04)
+		Sfx.play("hit_stone", target.global_position, -8.0)
+		order = {}
+		target = null
+		delivering = true
+		_refresh_bundle()
+	return true
 
 
 func _depot_with(aid: String) -> Node:
@@ -1266,6 +1530,7 @@ func _make_tools() -> void:
 	var iron := Color(0.45, 0.45, 0.48)
 	tools["mason"] = _tool([[Vector3(0.03, 0.36, 0.03), wood, Vector3(0, 0.1, 0)], [Vector3(0.06, 0.07, 0.15), iron, Vector3(0, 0.27, 0)]])
 	tools["smelt"] = _tool([[Vector3(0.03, 0.36, 0.03), wood, Vector3(0, 0.1, 0)], [Vector3(0.07, 0.08, 0.17), iron.darkened(0.2), Vector3(0, 0.27, 0)]])
+	tools["craft"] = _tool([[Vector3(0.03, 0.36, 0.03), wood, Vector3(0, 0.1, 0)], [Vector3(0.06, 0.07, 0.15), iron, Vector3(0, 0.27, 0)]])
 	tools["saw"] = _tool([[Vector3(0.03, 0.12, 0.12), wood, Vector3(0, 0, 0)], [Vector3(0.008, 0.5, 0.1), iron.lightened(0.25), Vector3(0, 0.3, 0.01)]])
 	tools["fletch"] = _tool([[Vector3(0.025, 0.11, 0.03), wood, Vector3(0, 0, 0)], [Vector3(0.007, 0.13, 0.025), iron.lightened(0.25), Vector3(0, 0.12, 0)]])
 	tools["coal"] = _tool([[Vector3(0.032, 0.95, 0.032), wood, Vector3(0, 0.25, 0)], [Vector3(0.2, 0.26, 0.02), iron.darkened(0.15), Vector3(0, 0.83, 0.0)]])
@@ -2225,11 +2490,15 @@ func net_bag_take(id: String, n: int, peer: int) -> void:
 
 
 ## Zustand für Mitspieler.
+var _snap_n := 0
+
+
 func snap() -> Array:
+	_snap_n += 1
 	return [net_id, worker_name, global_position, rotation.y, job, hp, gear, carry, pose.swing if pose else 0.0,
-		pose.bend if pose else 0.0, hat_hue, hold, area, stats, sleeping, mood, thirst, hunger, water_q,
+		pose.bend if pose else 0.0, hat_hue, hold, area if not area.has("patrol") or _snap_n % 15 == 1 else 0, stats, sleeping, mood, thirst, hunger, water_q,
 		home.cells[0] if _has_home() and not home.cells.is_empty() else null, bag.slots, job_t,
-		[pose.act, pose.phase, _act_rate * _act_n] if pose and pose.act != "" else (["aim", pose.draw, 0.0] if job == "hunt" and bow_node.visible else [])]
+		[pose.act, pose.phase, _act_rate * _act_n] if pose and pose.act != "" else (["aim", pose.draw, 0.0] if _bowman() and bow_node.visible else [])]
 
 
 func puppet_apply(s: Array) -> void:
@@ -2241,7 +2510,8 @@ func puppet_apply(s: Array) -> void:
 	_p_rot = s[3]
 	worker_name = s[1]
 	stats = s[13]
-	area = s[12]
+	if s[12] is Dictionary:   # Streifenweg kommt nur ab und zu mit (0 = unverändert)
+		area = s[12]
 	if s.size() > 21:
 		job_t = s[21]
 	hold = s[11]
@@ -2263,7 +2533,7 @@ func puppet_apply(s: Array) -> void:
 		pose.swing = s[8]
 		pose.bend = s[9]
 		var ac: Array = s[22] if s.size() > 22 else []
-		if job == "hunt":
+		if _bowman():
 			bow_node.visible = not ac.is_empty() and ac[0] == "aim"
 			_p_draw = ac[1] if bow_node.visible else 0.0
 		if ac.is_empty() or ac[0] == "aim":
@@ -2322,7 +2592,7 @@ func _puppet(delta: float) -> void:
 		AnimUtil.loop(anim, "walk" if _p_speed > 0.4 else "idle")
 	if pose and pose.act != "":
 		pose.phase = fposmod(pose.phase + _p_act_speed * delta, 1.0)
-	if job == "hunt":   # Bogen spannen wie beim Host; nach dem Schuss schnell wieder nach vorn
+	if _bowman():   # Bogen spannen wie beim Host; nach dem Schuss schnell wieder nach vorn
 		pose.aim = move_toward(pose.aim, 1.0 if bow_node.visible else 0.0, delta * 4.0)
 		pose.draw = move_toward(pose.draw, _p_draw, delta * (1.5 if _p_draw > pose.draw else 8.0))
 		bow_arrow.visible = pose.draw > 0.13
@@ -2394,7 +2664,7 @@ func _update_pose(delta: float, moving: bool) -> void:
 # ---------------------------------------------------------------- Arbeitsbewegungen (scripts/work_pose.gd, ACTS)
 const ACT_TIME := {"chop": 2.1, "mine": 1.8, "hoe": 1.6, "pick": 1.5, "sow": 1.4, "angle": 9.0, "stir": 1.6, "scoop": 2.6,
 	"hammer": 0.9, "saw": 1.1, "carve": 0.9, "shovel": 2.0}   # so lange dauert ein Schlag ungefähr (Sekunden)
-const CRAFT_TOOLS := ["mason", "smelt", "saw", "fletch", "coal"]
+const CRAFT_TOOLS := ["mason", "smelt", "saw", "fletch", "coal", "craft"]
 var _act_n := 1          # sichtbare Schläge je Arbeitsgang
 var _act_last := 0.0
 var _act_rate := 0.0     # Arbeitsgänge je Sekunde
@@ -2405,13 +2675,13 @@ var _p_act_speed := 0.0  # Mitspieler: Schläge je Sekunde, dazwischen weiterger
 func _work_act() -> String:
 	match job:
 		"farm":
-			if target.is_in_group("crops"):
+			if target.is_in_group("crops") or target.is_in_group("pens"):
 				return "pick"
 			return "sow" if target.is_in_group("farmland") else "hoe"
 		"hunt":
 			return "pick" if target.hp <= 0 else ""
 	return {"wood": "chop", "stone": "mine", "fish": "angle", "cook": "stir", "pitch": "scoop", "mason": "hammer", "smelt": "hammer",
-		"saw": "saw", "fletch": "carve", "coal": "shovel"}.get(job, "")
+		"saw": "saw", "fletch": "carve", "coal": "shovel", "craft": "hammer"}.get(job, "")
 
 
 func _act_sound(act: String) -> void:
@@ -2451,9 +2721,11 @@ func _can_sow() -> bool:
 	return _best_seed() != ""
 
 
-## Neue Felder anlegen geht nur mit Hacke und Samen – und nur am Teich.
+## Neue Felder anlegen geht nur mit Hacke. Ohne Samen gräbt er ein paar Felder auf Vorrat um, statt gleich
+## wildes Gemüse in der Gegend zu suchen.
+const TILL_AHEAD := 6
 func _can_till() -> bool:
-	return gear.tool == "hoe" and _can_sow()
+	return gear.tool == "hoe" and (_can_sow() or get_parent().empty_plots().size() < TILL_AHEAD)
 
 
 ## Teich, an dem dieser Bauer Felder anlegt: zugewiesen oder der nächste erkundete.
@@ -2478,6 +2750,8 @@ func _target_ok() -> bool:
 		"farm":
 			if target.is_in_group("crops"):
 				return target.ripe
+			if target.is_in_group("pens"):
+				return target.get_meta("stock").needs_care(bag.count("wheat"))
 			if target.is_in_group("farmland"):
 				return _can_sow() and not get_parent().planted.has(target.get_meta("cell"))
 			return target.is_in_group("till_marks") and _can_till()
@@ -2542,6 +2816,9 @@ func _find_target() -> Node3D:
 		"farm":
 			# 1. reife Pflanzen auf den Äckern, 2. freie Äcker besäen,
 			# 3. neuen Acker anlegen, 4. wildes Gemüse ernten
+			var pen := _nearest(get_tree().get_nodes_in_group("pens").filter(func(g): return g.get_meta("stock").needs_care(bag.count("wheat"))))
+			if pen:   # 0. das Vieh: füttern, Eier und Wolle holen
+				return pen
 			var ripe_plots: Array = world.planted.values().filter(func(c): return is_instance_valid(c) and c.ripe and _my_field(c))
 			var t := _nearest(ripe_plots)
 			if t:
@@ -2791,6 +3068,16 @@ func _work(delta: float) -> void:
 					var sid := _resow if bag.count(_resow) > 0 else _best_seed()
 					if sid != "" and world.plant_crop(sid.trim_prefix("seed_"), target.global_position, Game.PERK_BITS.farming if Game.team_has("farming") else 0):
 						bag.take(sid, 1)
+				elif target.is_in_group("pens"):
+					var st: Node = target.get_meta("stock")
+					if st.hungry():
+						bag.take("wheat", st.add_feed(bag.count("wheat")))
+					var goods: Dictionary = st.collect()
+					for k in goods:
+						carry[k] = carry.get(k, 0) + goods[k]
+					_refresh_bundle()
+					if not carry.is_empty():
+						delivering = true
 				elif target.is_in_group("till_marks"):
 					world.till_marks.erase(target.get_meta("cell"))
 					world.till(target.global_position)

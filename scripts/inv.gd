@@ -142,6 +142,30 @@ func put_slot(i: int, id: String, n: int) -> int:
 	return n - k
 
 
+## Aufräumen: angefangene Stapel zusammenlegen und nach Art, dann nach Namen ordnen (leere Plätze ans Ende).
+func sort_slots() -> void:
+	var c := contents()
+	var rank := func(id: String) -> int:
+		if id in Game.TOOLS or Game.is_gear(id):
+			return 2
+		return 1 if id in Game.FOOD_ITEMS else 0
+	var order := c.keys()
+	order.sort_custom(func(a, b):
+		var ra: int = rank.call(a)
+		var rb: int = rank.call(b)
+		return Game.item_name(a) < Game.item_name(b) if ra == rb else ra < rb)
+	var out := []
+	for id in order:
+		var n: int = c[id]
+		while n > 0:
+			var k := mini(n, stack_max(id))
+			out.append({"id": id, "n": k})
+			n -= k
+	for i in slots.size():
+		slots[i] = out[i] if i < out.size() else {}
+	changed.emit()
+
+
 ## Alle Gegenstände als {id: Anzahl}.
 func contents() -> Dictionary:
 	var out := {}

@@ -73,6 +73,9 @@ const ITEM_NAMES := {
 	"meat": "Raw Meat",
 	"cooked_meat": "Cooked Meat",
 	"hide": "Hides",
+	"egg": "Eggs",
+	"fried_egg": "Fried Eggs",
+	"wool": "Wool",
 	"copper_bar": "Copper Bars",
 	"silver_ore": "Silver Ore",
 	"silver_bar": "Silver Bars",
@@ -139,16 +142,16 @@ func player_slot_ok(id: String, slot: String) -> bool:
 		return slot in RING_SLOTS
 	return gear_slot(id) == slot
 ## Essbares: Heilung beim Essen (Linksklick mit dem Essen in der Hand)
-const EDIBLE := {"mushroom_soup": 18.0, "mushroom": 0.0, "carrot": 6.0, "potato": 4.0, "baked_potato": 15.0, "bread": 25.0, "fish": 2.0, "cooked_fish": 20.0, "meat": 3.0, "cooked_meat": 25.0}
+const EDIBLE := {"mushroom_soup": 18.0, "mushroom": 0.0, "carrot": 6.0, "potato": 4.0, "baked_potato": 15.0, "bread": 25.0, "fish": 2.0, "cooked_fish": 20.0, "meat": 3.0, "cooked_meat": 25.0, "egg": 2.0, "fried_egg": 18.0}
 ## Wie satt das Essen macht (Hunger 0-100)
-const NUTRITION := {"mushroom_soup": 35.0, "mushroom": 4.0, "carrot": 10.0, "potato": 8.0, "baked_potato": 30.0, "bread": 40.0, "fish": 8.0, "cooked_fish": 35.0, "meat": 10.0, "cooked_meat": 45.0}
+const NUTRITION := {"mushroom_soup": 35.0, "mushroom": 4.0, "carrot": 10.0, "potato": 8.0, "baked_potato": 30.0, "bread": 40.0, "fish": 8.0, "cooked_fish": 35.0, "meat": 10.0, "cooked_meat": 45.0, "egg": 6.0, "fried_egg": 30.0}
 ## Was der Koch (und der Ofen) daraus macht: roh -> [gekocht, so viele rohe für 1 Stück]
-const COOK := {"fish": ["cooked_fish", 1], "meat": ["cooked_meat", 1], "potato": ["baked_potato", 1], "wheat": ["bread", 3]}
-const FOOD_ITEMS := ["fish", "cooked_fish", "meat", "cooked_meat", "potato", "baked_potato", "wheat", "bread", "carrot", "mushroom", "mushroom_soup"]
+const COOK := {"fish": ["cooked_fish", 1], "meat": ["cooked_meat", 1], "potato": ["baked_potato", 1], "wheat": ["bread", 3], "egg": ["fried_egg", 1]}
+const FOOD_ITEMS := ["fish", "cooked_fish", "meat", "cooked_meat", "potato", "baked_potato", "wheat", "bread", "carrot", "mushroom", "mushroom_soup", "egg", "fried_egg"]
 ## Werkzeuge/Waffen: einzeln in der Hotbar, ohne Stückzahl
 ## Rohstoffe (gibt der Alles-Knopf je 100 Mal)
 const RESOURCES := ["wood", "stone", "stick", "pebble", "iron", "iron_ore", "copper_ore", "dirt", "arrow", "stone_ball",
-	"wheat", "potato", "carrot", "sapling", "seed_wheat", "seed_potato", "seed_carrot", "fish", "meat", "mushroom", "hide", "copper_bar", "pitch", "nail", "plank", "stone_brick", "feather", "feather_arrow", "silver_ore", "silver_bar", "silver_arrow", "beam", "stone_tip", "cobble", "coal"]
+	"wheat", "potato", "carrot", "sapling", "seed_wheat", "seed_potato", "seed_carrot", "fish", "meat", "mushroom", "hide", "egg", "wool", "copper_bar", "pitch", "nail", "plank", "stone_brick", "feather", "feather_arrow", "silver_ore", "silver_bar", "silver_arrow", "beam", "stone_tip", "cobble", "coal"]
 ## Ausrüstung für Arbeiter: welche Gegenstände in welchen Platz passen
 ## (4 Rüstungsplätze, ein Werkzeug, eine Waffe)
 const GEAR := {
@@ -328,6 +331,8 @@ const BLUEPRINTS := {
 	"mushroom_soup": {"name": "Mushroom Soup", "cat": "Food", "cost": {"mushroom": 3, "water_bucket": 1}, "item": "mushroom_soup", "oven": true, "returns": {"bucket": 1}},
 	"cooked_fish": {"name": "Fried Fish", "cat": "Food", "cost": {"fish": 2, "wood": 2}, "item": "cooked_fish", "oven": true},
 	"cooked_meat": {"name": "Cooked Meat", "cat": "Food", "cost": {"meat": 2, "wood": 2}, "item": "cooked_meat", "oven": true},
+	"fried_egg": {"name": "Fried Eggs", "cat": "Food", "cost": {"egg": 2, "wood": 1}, "item": "fried_egg", "oven": true},
+	"felt": {"name": "Felt (Hides)", "cat": "Material", "cost": {"wool": 2}, "item": "hide", "bench": true},
 	"iron_bar": {"name": "Iron Bars", "cat": "Material", "cost": {"iron_ore": 2, "wood": 2}, "item": "iron", "forge": true},
 	"copper_bar": {"name": "Copper Bars", "cat": "Material", "cost": {"copper_ore": 2, "wood": 1}, "item": "copper_bar", "forge": true},
 	"silver_bar": {"name": "Silver Bars", "cat": "Material", "cost": {"silver_ore": 2, "wood": 2}, "item": "silver_bar", "forge": true},
@@ -1611,7 +1616,7 @@ const WEIGHT := {
 	"fishing_rod": 0.8, "fine_rod": 0.8, "wand_arcane": 1.0, "wand_fire": 1.0, "wand_frost": 1.0,
 	"arrow": 0.05, "feather_arrow": 0.05, "silver_arrow": 0.06,
 	"wheat": 0.2, "potato": 0.3, "carrot": 0.2, "mushroom": 0.1, "mushroom_soup": 0.5, "bread": 0.4, "baked_potato": 0.3,
-	"fish": 0.5, "cooked_fish": 0.4, "meat": 0.5, "cooked_meat": 0.4,
+	"fish": 0.5, "cooked_fish": 0.4, "meat": 0.5, "cooked_meat": 0.4, "egg": 0.1, "fried_egg": 0.2, "wool": 0.3,
 	"sapling": 0.5, "seed_wheat": 0.02, "seed_potato": 0.1, "seed_carrot": 0.02,
 }
 
@@ -1912,6 +1917,9 @@ func load_state(d: Dictionary) -> void:
 		blueprints.append("platform")
 	if "farmhouse" in blueprints:   # ältere Spielstände: der Bauernhof kam vom Händler, jetzt ist er eine Forschung
 		research["farming"] = true
+		for b in BLUEPRINT_EXTRAS.farmhouse:   # Stall (Dez 2026): Eier braten, Wolle filzen
+			if b not in blueprints:
+				blueprints.append(b)
 	if int(d.get("quest_ver", 1)) < QUEST_VER:
 		_convert_quests()
 	xp_unlocked = d.get("xp_unlocked", false)
@@ -2250,6 +2258,7 @@ const BLUEPRINT_EXTRAS := {
 	"palisade": ["gate", "archer_tower", "spikes"],
 	"pitch_nose": ["pitch_bucket"],
 	"oven": ["iron_bar", "mushroom_soup"],
+	"farmhouse": ["fried_egg", "felt"],
 	"copper_bar": ["iron_bar"],
 	"forge": ["iron_bar", "copper_bar", "anvil"],   # Barren schmilzt man nur in der Schmiede, geschmiedet wird am Amboss
 	"iron_bar": ["forge"],                 # wer Barren schmelzen darf, kann auch die Schmiede bauen (ohne Eisen)

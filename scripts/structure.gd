@@ -91,7 +91,7 @@ func _repair_line() -> String:
 	var w := ceili(repair_wait())
 	if w > 0:
 		return "Damaged (%d %%) – can be repaired in %d:%02d" % [pc, w / 60, w % 60]
-	return "[E] Repair (%d %%) – %s" % [pc, Game.cost_text(repair_cost())]
+	return "[E] Repair (%d %%) – %s\nHold E: repair everything nearby" % [pc, Game.cost_text(repair_cost())]
 
 
 ## Reparieren mit E: kostet ein Viertel der Baukosten, macht das Bauwerk wieder heil.
@@ -151,6 +151,12 @@ func get_prompt() -> String:
 		return "[E] Use forge" + ("  (damaged %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
 	if id == "anvil":
 		return "[E] Forge at the anvil" + ("  (damaged %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
+	if id == "farmhouse":
+		var st: Node = get_node("Stock")
+		var dmg := "  (damaged %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else ""
+		if st.count("chicken") + st.count("sheep") == 0:
+			return "[E] Farmhouse: keep chickens and sheep" + dmg
+		return "[E] Farmhouse: %d chickens, %d sheep%s%s" % [st.count("chicken"), st.count("sheep"), "" if st.feed() > 0.0 else " · no feed!", dmg]
 	if id in WorkerScript.RECIPES:
 		return "[E] %s: %s · production and inventory" % [Game.BLUEPRINTS[id].name, WorkerScript.recipe_of(self)[1]] + ("  (damaged %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
 	if id == "altar":
@@ -312,7 +318,7 @@ func interact(p: Node) -> void:
 		if p.get("hud"):   # E öffnet immer das Altar-Menü: Stäbe laden, opfern, Magie-Forschung
 			p.hud.open_altar(self)
 		return   # früher: Stapel in der Hand direkt mit E opfern – jetzt im Altar-Menü (altar_sacrifice)
-	if id in WorkerScript.RECIPES:   # Fenster: Produktionsart und Inventar
+	if id in WorkerScript.RECIPES or id == "farmhouse":   # Fenster: Produktionsart und Inventar, beim Bauernhof das Vieh
 		if p.get("hud"):
 			p.hud.open_building(self)
 		return
@@ -357,18 +363,27 @@ func interact(p: Node) -> void:
 			if err != "":
 				Game.notify(err)
 		return
+	p.start_repair_row()   # E gehalten: danach alles Beschädigte ringsum
 	if repair_wait() > 0.0:
 		Game.notify(_repair_line())
 		return
 	var cost := repair_cost()
-	if not Game.has_items(cost):
+	if not repair():
 		Game.notify("Missing for the repair: " + Game.cost_text(cost))
 		return
+	Game.notify("%s repaired" % Game.BLUEPRINTS[id].name)
+
+
+## Wieder heil machen (Material aus dem eigenen Vorrat). false = es fehlt etwas.
+func repair() -> bool:
+	var cost := repair_cost()
+	if not Game.has_items(cost):
+		return false
 	Game.remove_items(cost)
 	hp = max_hp
 	_shade()
 	Net.send("hp", [cells[0], hp])
-	Game.notify("%s repaired" % Game.BLUEPRINTS[id].name)
+	return true
 
 
 ## Opferaltar: Manavorrat (Kapazität), der sich langsam wieder füllt, und Fächer für Zauberstäbe, die daraus geladen werden.

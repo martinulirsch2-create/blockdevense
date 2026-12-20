@@ -1,0 +1,38 @@
+extends Node
+## Mehrspieler (Host): Belagerungsturm, Katapult, Streife, Vieh, Mindestvorrat. Partner: mp26_join.
+func _ready() -> void:
+	Game.reset()
+	Net.my_name = "Host"
+	print("TEST host ok=", Net.host())
+	var main = load("res://main.tscn").instantiate()
+	add_child(main)
+	await get_tree().process_frame
+	main.trickle_timer = 9999.0
+	main.hour = 20.0
+	main.pause_menu._unlock_all()
+	for id in ["storage", "food_storage", "ammo_depot"]:
+		main.place_structure(id, main.plot_cell(id), 0)
+	get_tree().get_nodes_in_group("ammo_depots")[0].inv.add("arrow", 60)
+	main.place_structure("farmhouse", Vector3i(-22, main.h_at(-22, 8), 8), 0)
+	await get_tree().process_frame
+	var st = get_tree().get_nodes_in_group("farmhouses")[0].get_node("Stock")
+	st.change("sheep", 1)
+	var z := 20
+	for x in range(-5, 6):
+		for k in 3:
+			main.place_structure("stone_wall", Vector3i(x, main.h_at(x, z) + k * 2, z), 0)
+	var w = main.spawn_worker("Guard", {"speed": 8, "accuracy": 8}, true)
+	w.set_job("ballista", true)
+	main.player.set_physics_process(false)
+	print("TEST host ready")
+	var t := 0.0
+	while Net.remotes.is_empty() and t < 200.0:
+		await get_tree().create_timer(0.5).timeout
+		t += 0.5
+	await get_tree().create_timer(5.0).timeout
+	var tw = main._spawn_enemy("siege_tower", Vector3(4, main.ground_y(4, z + 16) + 0.2, z + 16))
+	var ca = main._spawn_enemy("siege_catapult", Vector3(-8, main.ground_y(-8, z + 26) + 0.2, z + 26))
+	for i in 12:
+		await get_tree().create_timer(5.0).timeout
+		print("TEST host ", i, " docked=", tw.engine.docked if is_instance_valid(tw) else null, " cat=", ca.global_position.round() if is_instance_valid(ca) else null, " shots=", ca.act_n if is_instance_valid(ca) else -1, " lob=", ca.engine._lob if is_instance_valid(ca) else null, " wallhp=", main.structures.values().filter(func(s): return is_instance_valid(s) and s.id == "stone_wall").reduce(func(a, s): return a + s.hp, 0.0), " walls=", main.structures.values().filter(func(s): return is_instance_valid(s) and s.id == "stone_wall").size(), " guard ", w.global_position.round(), " ", w.activity(), " area=", w.area.keys(), " herd=", st.herd(), " want=", get_tree().get_nodes_in_group("ammo_depots")[0].get_meta("want", {}))
+	get_tree().quit()

@@ -1067,47 +1067,16 @@ func toggle_map() -> void:
 func _map_image(world: Node) -> Image:
 	var n: int = world.SIZE
 	var half: int = world.HALF
-	var img := Image.create(n, n, false, Image.FORMAT_RGB8)
-	var sh := func(x: int, z: int) -> int:   # Oberfläche: über Höhlen- und Dungeongängen zählt das Gelände darüber
-		return world.map_surface_h(x, z)
-	for z in n:
-		for x in n:
-			var wx := x - half
-			var wz := z - half
-			var mm: Dictionary = world.mine_at(wx, wz)
-			var h: int = sh.call(wx, wz)   # Höhlengang unter der Erde: Wiese darüber, keine Spirale
-			var c := Color(0.32, 0.5, 0.22).lightened(clampf((h - 4) * 0.022, -0.15, 0.4))
-			if world.veg_noise.get_noise_2d(wx, wz) > world.FOREST:
-				# Wald: dunkle Baumtupfer statt einer glatten Fläche
-				var tree_dot := ((wx * 73856093) ^ (wz * 19349663)) & 7
-				c = c.darkened(0.48 if tree_dot < 3 else 0.28)
-			if true:
-				# Relief: Hänge zum Licht (Nordwest) heller, abgewandte dunkler; Höhenlinien alle 4 Stufen
-				var slope: int = sh.call(wx - 1, wz - 1) - sh.call(wx + 1, wz + 1)
-				# sanfter als früher: kleine Stufen sahen auf der Karte wie steile Hänge aus
-				c = c.lightened(clampf(slope * 0.03, 0.0, 0.2)) if slope > 0 else c.darkened(clampf(-slope * 0.03, 0.0, 0.2))
-				if h / 4 != sh.call(wx + 1, wz) / 4 or h / 4 != sh.call(wx, wz + 1) / 4:
-					c = c.darkened(0.06 if h < 12 else 0.12)   # Höhenlinien: im Flachland nur angedeutet
-			c = c.lerp(Color(0.86, 0.78, 0.6), 0.12)   # leicht pergamentfarben
-			# Biome: zart eingefärbt (Schnee hellblau-weiß, Wüste sandfarben), Grenze als feine dunkle Linie
-			var sn: float = world.biome_amount(wx, wz, world.BIOME_SNOW)
-			var sa: float = world.biome_amount(wx, wz, world.BIOME_DESERT)
-			if sn > 0.0:
-				c = c.lerp(Color(0.86, 0.91, 0.97), sn * 0.65)
-			if sa > 0.0:
-				c = c.lerp(Color(0.84, 0.7, 0.44), sa * 0.65)
-			var bm: int = world.biome(wx, wz)
-			if bm == world.BIOME_MEADOW and ((wx * 73856093) ^ (wz * 19349663)) & 15 < 3 and world.veg_noise.get_noise_2d(wx, wz) < world.FOREST:
-				var bl: float = world.bloom_at(wx + 0.5, wz + 0.5)
-				if bl > 0.4:   # Blumenwiese: zarte bunte Tupfer
-					c = c.lerp(world.BLOSSOM_COLS[world.bloom_species(wx, wz, 0.0)], 0.45 * bl)
-			if (x + z) % 3 != 0 and (bm != world.biome(wx + 1, wz) or bm != world.biome(wx, wz + 1)):
-				c = c.darkened(0.45)
-			if h < world.SEA_Y and world.coast_d(wx + 0.5, wz + 0.5) > world.HALF - world.SEA_BAND:   # Meer (runde Inselecken wie im Gelände): blau, nach außen tiefer
-				c = Color(0.3, 0.5, 0.74).darkened(clampf((world.SEA_Y - h) * 0.05, 0.0, 0.3))
-				if h >= 0:
-					c = c.lightened(0.2)   # seichtes Wasser am Strand
-			img.set_pixel(x, z, c)
+	var rows := []
+	rows.resize(n)
+	world.biome(0, 0)
+	world.bloom_at(0, 0)
+	var surf: PackedInt32Array = world.map_surface()
+	world._parallel(n, func(i): rows[i] = world.map_row(i, surf, world.bloom_noise.duplicate()))
+	var data := PackedByteArray()
+	for r in rows:
+		data.append_array(r)
+	var img := Image.create_from_data(n, n, false, Image.FORMAT_RGB8, data)
 	for l in world.lakes:
 		var r := ceili(l.r * world.LAKE_WOB)
 		for dz in range(-r, r + 1):
@@ -1787,6 +1756,12 @@ func _draw_map() -> void:
 			var cp := _world_to_map(w.area.circle)
 			v.draw_circle(cp, w.area.r * k, Color(col, 0.18 if sel else 0.08))
 			v.draw_arc(cp, w.area.r * k, 0, TAU, 48, Color(col, 0.95 if sel else 0.45), 2.0 if sel else 1.0)
+		elif w.area.has("patrol"):   # Streifenweg
+			var line := PackedVector2Array()
+			for q in w.area.patrol:
+				line.append(_world_to_map(Vector2(q.x, q.z)))
+			if line.size() > 1:
+				v.draw_polyline(line, Color(col, 0.95 if sel else 0.5), 2.5 if sel else 1.5)
 		elif w.area.has("mine") and sel:
 			v.draw_dashed_line(wp, _world_to_map(_mine_flat(world.mines[w.area.mine])), Color(col, 0.9), 2.0, 5.0)
 		elif w.area.has("quarry") and sel:
@@ -2114,6 +2089,26 @@ func _build_worker_detail(w: Node) -> void:
 	if locked:
 		var ll := _label("New job at the earliest in %s (3 days after each job choice)." % w._lock_text(), 13, workers_list)
 		ll.add_theme_color_override("font_color", Color(0.95, 0.75, 0.45))
+	if w.job == "ballista":   # Schütze: Streife über die Mauern
+		var ph := HBoxContainer.new()
+		ph.add_theme_constant_override("separation", 10)
+		workers_list.add_child(ph)
+		var pb := Button.new()
+		pb.text = "New patrol route ..." if w.area.has("patrol") else "Set a patrol route ..."
+		pb.focus_mode = Control.FOCUS_NONE
+		pb.tooltip_text = "Walk the route yourself once, over walls and stairs. He then walks it and shoots with the bow at what he sees."
+		pb.pressed.connect(func():
+			close_menus()
+			get_parent().start_route(w))
+		ph.add_child(pb)
+		if w.area.has("patrol"):
+			var ps := Button.new()
+			ps.text = "Stop the patrol"
+			ps.focus_mode = Control.FOCUS_NONE
+			ps.pressed.connect(func():
+				w.set_area({})
+				_build_worker_view())
+			ph.add_child(ps)
 	# Ausrüstung und Tasche
 	var eh := HBoxContainer.new()
 	eh.add_theme_constant_override("separation", 30)
@@ -2457,6 +2452,8 @@ func open_store(s: Node) -> void:
 	close_menus()
 	store_sel = s
 	store_scroll = 0
+	store_find = ""
+	store_want = false
 	if store_panel == null:
 		store_panel = _panel(780, 600)
 		store_box = VBoxContainer.new()
@@ -2473,6 +2470,67 @@ func _store_inv(s: Node):
 
 
 var store_scroll := 0
+var store_find := ""          # Suche: passt nicht -> Platz ausgeblendet
+var store_edit: LineEdit
+var store_want := false       # Munitionslager: Seite "Mindestvorrat" offen
+
+
+## Suchtext auf die Plätze anwenden (ohne das Fenster neu zu bauen: der Cursor bleibt im Suchfeld).
+func _store_filter(g: GridContainer, box) -> void:
+	var f := store_find.strip_edges().to_lower()
+	for i in g.get_child_count():
+		var id: String = box.slots[i].get("id", "") if i < box.size() else ""
+		g.get_child(i).visible = f == "" or id != "" and (f in Game.item_name(id).to_lower() or f in id)
+
+
+## Munitionslager: wie viele Werkzeuge immer da sein sollen. Ein Handwerker ohne Werkstatt stellt sie her.
+func _store_wants(s: Node) -> void:
+	var want: Dictionary = s.get_meta("want", {})
+	_label("Keep in stock – a craftsman without a workshop makes what is missing", 15, store_box).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_label("He takes the material from the storage and works at the workbench or anvil.", 13, store_box).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var g := GridContainer.new()
+	g.columns = 3
+	g.add_theme_constant_override("h_separation", 14)
+	g.add_theme_constant_override("v_separation", 6)
+	var cc := CenterContainer.new()
+	cc.add_child(g)
+	store_box.add_child(cc)
+	for id in preload("res://scripts/worker.gd").stock_tools():
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 5)
+		g.add_child(h)
+		var ic := Control.new()
+		ic.custom_minimum_size = Vector2(48, 48)
+		ic.draw.connect(_draw_icon.bind(ic, id))
+		ic.tooltip_text = "%s: %s" % [Game.item_name(id), Game.cost_text(Game.BLUEPRINTS[id].cost)]
+		h.add_child(ic)
+		var nl := _label(Game.item_name(id), 14, h)
+		nl.custom_minimum_size.x = 100
+		nl.clip_text = true
+		for step in [-1, 1]:
+			var b := Button.new()
+			b.text = "–" if step < 0 else "+"
+			b.focus_mode = Control.FOCUS_NONE
+			b.custom_minimum_size = Vector2(28, 28)
+			b.disabled = step < 0 and int(want.get(id, 0)) <= 0 or step > 0 and int(want.get(id, 0)) >= 9
+			b.pressed.connect(func():
+				var w2: Dictionary = want.duplicate()
+				w2[id] = clampi(int(w2.get(id, 0)) + step, 0, 9)
+				if w2[id] == 0:
+					w2.erase(id)
+				s.set_meta("want", w2)
+				Net.send("meta", [s.cells[0], "want", w2])
+				Sfx.ui("ui_click")
+				_build_store())
+			if step > 0:
+				var have: int = s.inv.count(id)
+				var cl := _label("%d / %d" % [have, int(want.get(id, 0))], 15, h)
+				cl.custom_minimum_size.x = 40
+				cl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				cl.tooltip_text = "In the depot / wanted"
+				if have < int(want.get(id, 0)):
+					cl.add_theme_color_override("font_color", Color(1.0, 0.8, 0.45))
+			h.add_child(b)
 
 
 func _restore_scroll(sc: ScrollContainer, v: int) -> void:
@@ -2502,6 +2560,44 @@ func _build_store() -> void:
 		bar.draw_rect(Rect2(Vector2.ZERO, bar.size), Color(0, 0, 0, 0.5))
 		bar.draw_rect(Rect2(Vector2.ZERO, Vector2(bar.size.x * f, bar.size.y)), Color(0.85, 0.4, 0.3) if f > 0.85 else Color(0.5, 0.8, 0.45)))
 	store_box.add_child(bar)
+	var head := HBoxContainer.new()   # Suche, Sortieren, beim Munitionslager der Mindestvorrat
+	head.add_theme_constant_override("separation", 10)
+	head.alignment = BoxContainer.ALIGNMENT_CENTER
+	store_box.add_child(head)
+	var find_focus := store_edit != null and is_instance_valid(store_edit) and store_edit.has_focus()
+	var caret: int = store_edit.caret_column if find_focus else 0
+	store_edit = null
+	if box.size() > 9 and not store_want:
+		store_edit = LineEdit.new()
+		store_edit.placeholder_text = "Search ..."
+		store_edit.custom_minimum_size = Vector2(190, 30)
+		store_edit.text = store_find
+		store_edit.clear_button_enabled = true
+		head.add_child(store_edit)
+	if not store_want:
+		var so := Button.new()
+		so.text = "Sort"
+		so.focus_mode = Control.FOCUS_NONE
+		so.tooltip_text = "Merges half stacks and sorts by kind and name"
+		so.pressed.connect(func():
+			box.sort_slots()
+			Sfx.ui("ui_click")
+			_store_sync(s)
+			_build_store())
+		head.add_child(so)
+	if s.id == "ammo_depot":
+		var wb := Button.new()
+		wb.text = "Back to the contents" if store_want else "Keep in stock ..."
+		wb.focus_mode = Control.FOCUS_NONE
+		wb.pressed.connect(func():
+			store_want = not store_want
+			Sfx.ui("ui_click")
+			_build_store())
+		head.add_child(wb)
+		if store_want:
+			_store_wants(s)
+			_label("E / Esc: close", 13, store_box).modulate.a = 0.6
+			return
 	var g := GridContainer.new()
 	g.columns = 9
 	g.add_theme_constant_override("h_separation", 6)
@@ -2537,6 +2633,14 @@ func _build_store() -> void:
 			Game.add_item(id, n)
 			_store_sync(s)
 			_build_store()))
+	if store_edit:
+		_store_filter(g, box)
+		store_edit.text_changed.connect(func(tx):
+			store_find = tx
+			_store_filter(g, box))
+		if find_focus:
+			store_edit.grab_focus.call_deferred()
+			store_edit.set_deferred("caret_column", caret)
 	var bh := HBoxContainer.new()
 	bh.add_theme_constant_override("separation", 10)
 	bh.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -2956,6 +3060,74 @@ func open_building(s: Node) -> void:
 	Game.set_ui_open(true)
 
 
+## Der Bestand hat sich geändert (Host, Mitspieler): offenes Fenster auffrischen.
+func herd_changed(s: Node) -> void:
+	if bld_panel and bld_panel.visible and bld_site == s:
+		_refresh_building()
+
+
+## Bauernhof-Fenster: Hühner und Schafe kaufen, füttern, schlachten, Eier und Wolle holen.
+func _stock_page(s: Node) -> void:
+	var st: Node = s.get_node("Stock")
+	for k in st.KINDS:
+		var d: Dictionary = st.KINDS[k]
+		var kind: String = k
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 10)
+		bld_list.add_child(h)
+		_label("%s  %d / %d" % [d.name, st.count(k), d.max], 17, h).custom_minimum_size.x = 150
+		var b := Button.new()
+		b.text = "Buy (%d gold)" % d.price
+		b.focus_mode = Control.FOCUS_NONE
+		b.disabled = Game.money < d.price or st.count(k) >= d.max
+		b.pressed.connect(func():
+			if Game.money >= d.price and st.change(kind, 1):
+				Game.add_money(-d.price)
+				Sfx.play("baa" if kind == "sheep" else "cluck", s.global_position + Vector3.UP, -4.0)
+			_refresh_building())
+		h.add_child(b)
+		var m := Button.new()
+		m.text = "Slaughter (%s)" % _bld_items(d.meat)
+		m.focus_mode = Control.FOCUS_NONE
+		m.disabled = st.count(k) <= 0
+		m.pressed.connect(func():
+			if st.change(kind, -1):
+				for it in d.meat:
+					Game.add_item(it, d.meat[it])
+			_refresh_building())
+		h.add_child(m)
+	var fh := HBoxContainer.new()
+	fh.add_theme_constant_override("separation", 10)
+	bld_list.add_child(fh)
+	var fl := _label("Feed: %d / %d wheat" % [ceili(st.feed()), int(st.FEED_MAX)], 17, fh)
+	fl.custom_minimum_size.x = 190
+	if st.feed() <= 0.0 and st.count("chicken") + st.count("sheep") > 0:
+		fl.add_theme_color_override("font_color", Color(1, 0.55, 0.45))
+	var fb := Button.new()
+	fb.text = "Add wheat (you have %d)" % Game.count("wheat")
+	fb.focus_mode = Control.FOCUS_NONE
+	fb.disabled = Game.count("wheat") <= 0 or st.feed() > st.FEED_MAX - 1.0
+	fb.pressed.connect(func():
+		var n: int = st.add_feed(mini(10, Game.count("wheat")))
+		Game.remove_items({"wheat": n})
+		_refresh_building())
+	fh.add_child(fb)
+	_label("Ready to collect", 17, bld_list)
+	var g := HBoxContainer.new()
+	g.add_theme_constant_override("separation", 6)
+	bld_list.add_child(g)
+	for it in ["egg", "wool"]:
+		var n := int(st.herd().get(it, 0))
+		g.add_child(_slot(it if n > 0 else "", n, "", func(_b):
+			var got: Dictionary = st.collect()
+			for x in got:
+				Game.add_item(x, got[x])
+			_refresh_building()))
+	var info := _label("Fed animals give eggs and wool; two or more of a kind have young. A farmer brings wheat from the food storage and collects.", 14, bld_list)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.modulate.a = 0.8
+
+
 func _refresh_building() -> void:
 	if bld_list == null or not is_instance_valid(bld_site):
 		return
@@ -2966,6 +3138,9 @@ func _refresh_building() -> void:
 	var title := _label(Game.BLUEPRINTS[s.id].name, 24, bld_list)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
+	if s.id == "farmhouse":
+		_stock_page(s)
+		return
 	# Produktionsarten: anklicken stellt um
 	_label("Production (per cycle, about 30 seconds)", 17, bld_list)
 	var cur: String = WorkerScript.recipe_of(s)[0]
@@ -3725,6 +3900,30 @@ func _draw_icon(c: Control, id: String) -> void:
 			c.draw_circle(Vector2(17, 19), 5, mc.lightened(0.25))
 			c.draw_line(Vector2(28, 30), Vector2(40, 42), Color(0.95, 0.92, 0.85), 5)
 			c.draw_circle(Vector2(41, 43), 4, Color(0.95, 0.92, 0.85))
+		"egg":
+			for q in [[Vector2(17, 28), 0.95], [Vector2(31, 27), 1.0], [Vector2(24, 33), 1.05]]:
+				var ep := PackedVector2Array()
+				for i in 20:
+					var ea := TAU * i / 20.0
+					ep.append(q[0] + Vector2(cos(ea) * 8.0, sin(ea) * (10.0 if sin(ea) > 0.0 else 13.0)) * q[1])
+				c.draw_colored_polygon(ep, Color(0.93, 0.84, 0.72) if q[1] < 1.02 else Color(0.97, 0.92, 0.83))
+				ep.append(ep[0])
+				c.draw_polyline(ep, Color(0.6, 0.48, 0.36), 1.2)
+				c.draw_circle(q[0] + Vector2(-3, -5), 2.0, Color(1, 1, 1, 0.7))
+		"fried_egg":
+			c.draw_circle(Vector2(24, 27), 19, Color(0.22, 0.2, 0.2))
+			c.draw_line(Vector2(36, 14), Vector2(46, 3), Color(0.45, 0.3, 0.17), 5)
+			for q in [[Vector2(20, 24), 9.0], [Vector2(28, 31), 9.0], [Vector2(21, 32), 7.0], [Vector2(29, 23), 7.0]]:
+				c.draw_circle(q[0], q[1], Color(0.98, 0.97, 0.92))
+			for q in [Vector2(20, 24), Vector2(28, 31)]:
+				c.draw_circle(q, 4.5, Color(0.97, 0.7, 0.16))
+				c.draw_circle(q + Vector2(-1.3, -1.3), 1.4, Color(1, 0.9, 0.55))
+		"wool":
+			for q in [[Vector2(15, 30), 9.0], [Vector2(33, 30), 9.0], [Vector2(24, 33), 10.0], [Vector2(18, 20), 9.0], [Vector2(30, 20), 9.0], [Vector2(24, 25), 10.0]]:
+				c.draw_circle(q[0], q[1] + 1.2, Color(0.66, 0.6, 0.52))
+			for q in [[Vector2(15, 30), 9.0], [Vector2(33, 30), 9.0], [Vector2(24, 33), 10.0], [Vector2(18, 20), 9.0], [Vector2(30, 20), 9.0], [Vector2(24, 25), 10.0]]:
+				c.draw_circle(q[0], q[1], Color(0.94, 0.91, 0.84))
+				c.draw_arc(q[0], q[1] * 0.55, 0.5, 4.2, 12, Color(0.78, 0.72, 0.63), 1.4)
 		"hide":
 			c.draw_colored_polygon(PackedVector2Array([Vector2(8, 12), Vector2(18, 8), Vector2(30, 8), Vector2(40, 12), Vector2(36, 26), Vector2(42, 40), Vector2(24, 36), Vector2(6, 40), Vector2(12, 26)]), Color(0.6, 0.42, 0.25))
 			c.draw_circle(Vector2(24, 22), 6, Color(0.7, 0.52, 0.32))

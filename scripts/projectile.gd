@@ -13,6 +13,7 @@ var xp_skill := ""   # gesetzt bei Pfeilen des Spielers: Treffer geben Erfahrung
 var source: Node = null    # Schütze/Geschütz: wird nicht getroffen
 var fall := 0.0            # > 0: Flugbahn im Bogen (Katapult, Kanone)
 var splash := 0.0          # > 0: Flächenschaden in diesem Radius
+var siege := 0.0          # > 0: Katapult der Orks, so viel Schaden am getroffenen Bauwerk (Nachbarn weniger)
 var spin: Node3D = null
 const BALL_MODEL := "res://assets/models/cannonball.glb"
 const BALL_SIZE := 1.9   # Durchmesser des Modells
@@ -214,6 +215,8 @@ func _on_body(b: Node) -> void:
 	if hit_enemies and b.is_in_group("player"):
 		return
 	if splash > 0.0:
+		if siege > 0.0:
+			_batter(b)
 		_explode()
 		return
 	var n := b
@@ -271,6 +274,24 @@ func _impact_fx() -> void:
 func _is_headshot(e: Node) -> bool:
 	var h: float = e.STATS[e.kind].height if e.get("kind") else 1.8
 	return global_position.y - e.global_position.y > h * 0.78
+
+
+## Katapultstein: das getroffene Bauwerk voll, was direkt daneben steht zu einem Drittel.
+func _batter(b: Node) -> void:
+	var n := b
+	while n and not n.is_in_group("structures"):
+		n = n.get_parent()
+	for s in get_tree().get_nodes_in_group("structures"):
+		if s.hp <= 0:
+			continue
+		if s == n:
+			s.take_damage(siege)
+		elif s.global_position.distance_to(global_position) < 1.9:
+			s.take_damage(siege / 3.0)
+	for e in get_tree().get_nodes_in_group("workers"):
+		var d: float = e.global_position.distance_to(global_position)
+		if d < splash:
+			e.take_damage(damage * clampf(1.2 - d / splash, 0.35, 1.0))
 
 
 ## Einschlag mit Flächenschaden: alle Gegner im Radius, nach außen schwächer.

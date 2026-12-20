@@ -16,9 +16,9 @@ const KINDS := {
 ## Ware je Strecke (world.caravan_plan "road"): sell = was sie verkauft, buy = was sie ankauft (Preis je Stück).
 const ROADS := {
 	"snow": {"sell": {"hide": 5.0, "fur_vest": 40.0, "fur_boots": 22.0, "silver_ore": 11.0, "iron_ore": 4.0, "feather": 1.2, "ring_frost": 450.0},
-		"buy": {"bread": 3.0, "cooked_meat": 3.5, "wheat": 1.6, "wood": 1.0, "pitch": 7.0, "copper_bar": 11.0}},
+		"buy": {"wool": 6.0, "bread": 3.0, "cooked_meat": 3.5, "wheat": 1.6, "wood": 1.0, "pitch": 7.0, "copper_bar": 11.0}},
 	"meadow": {"sell": {"seed_wheat": 1.2, "sapling": 2.0, "plank": 1.5, "nail": 0.8, "feather_arrow": 1.5, "bucket": 6.0, "copper_helmet": 30.0, "ring_hearth": 380.0},
-		"buy": {"fish": 2.5, "potato": 1.2, "carrot": 1.2, "mushroom": 1.5, "stone_brick": 1.2, "iron": 7.0}},
+		"buy": {"egg": 1.8, "fish": 2.5, "potato": 1.2, "carrot": 1.2, "mushroom": 1.5, "stone_brick": 1.2, "iron": 7.0}},
 	"desert": {"sell": {"pitch": 8.0, "copper_bar": 12.0, "copper_ore": 4.0, "seed_potato": 1.5, "seed_carrot": 1.5, "ring_oasis": 420.0},
 		"buy": {"silver_ore": 9.0, "silver_bar": 26.0, "hide": 5.0, "cooked_fish": 4.0, "wood": 1.0, "water_bucket": 3.0}},
 }

@@ -1275,6 +1275,8 @@ func net_apply(kind: String, a: Array) -> void:
 					s.set_meta(a[1], a[2])
 					if a[1] == "stones":
 						high.show_stones(s)
+					elif a[1] == "herd" and player and player.hud:
+						player.hud.herd_changed(s)
 		"store":
 			var s = net_struct(a[0])
 			if s and is_instance_valid(s) and s.inv:
@@ -1624,6 +1626,10 @@ func save_data() -> Dictionary:
 			e.grass = true
 		if s.has_meta("akind"):
 			e.akind = s.get_meta("akind")
+		if not s.get_meta("want", {}).is_empty():   # Mindestvorrat im Munitionslager
+			e.want = s.get_meta("want").duplicate()
+		if not s.get_meta("herd", {}).is_empty():   # Hühner und Schafe am Bauernhof
+			e.herd = s.get_meta("herd").duplicate()
 		if s.id == "altar":   # Altar-Mana und eingelegter Stab
 			e.amana = s.altar_mana()
 			e.wands = s.altar_wands().duplicate(true)
@@ -1800,6 +1806,10 @@ func _load_rest_inner(d: Dictionary) -> void:
 			s.hurt_t = t - s.REPAIR_WAIT + e.hurt
 		if e.has("akind"):
 			s.set_meta("akind", e.akind)
+		if e.has("want"):
+			s.set_meta("want", e.want)
+		if e.has("herd"):
+			s.set_meta("herd", e.herd)
 		if e.has("amana"):
 			s.set_meta("amana", e.amana)
 			if e.has("wands"):
@@ -2713,6 +2723,14 @@ func _free_spot(rmin: float, rmax: float, gap: float) -> Vector2:
 ## Seen sind nicht kreisrund: der Abstand zur Mitte wird je Richtung gestaucht/gedehnt (Ufer buchtig).
 ## Alle Prüfungen "lake_d < l.r + x" folgen so derselben Uferlinie (Gelände, Wasserfläche, Wasserstand).
 const LAKE_WOB := 1.3   # so weit kann das Ufer höchstens über l.r hinausreichen
+## Schnelle Vorprüfung ohne Winkelrechnung: weiter draußen kann lake_d nie kleiner als r + grow sein (Ufer schwankt höchstens um 26 %).
+static func _lake_near(l: Dictionary, x: float, z: float, grow: float) -> bool:
+	var dx: float = x - l.center.x
+	var dz: float = z - l.center.y
+	var m: float = (l.r + maxf(grow, 0.0)) * 1.27
+	return dx * dx + dz * dz < m * m
+
+
 static func lake_d(l: Dictionary, x: float, z: float) -> float:
 	var dx: float = x - l.center.x
 	var dz: float = z - l.center.y
@@ -2731,7 +2749,7 @@ func water_level(x: float, z: float) -> float:
 	if stream_cells.has(sc):
 		return stream_cells[sc] - WATER_DROP
 	for l in lakes:
-		if lake_d(l, x, z) < l.r and not l.get("frozen", false):
+		if _lake_near(l, x, z, 0.0) and lake_d(l, x, z) < l.r and not l.get("frozen", false):
 			return l.h - WATER_DROP
 	return -INF
 
@@ -2743,7 +2761,7 @@ var size_noise: FastNoiseLite   # wie hoch die Berge einer Gegend werden: hier H
 
 
 ## Bodenhöhe: sanfte, weite Wellen + kleine Unruhe; Berge nur in großen Bergregionen (nicht am Lager).
-func _noise_h(noise: FastNoiseLite, x: float, z: float, mountains := true) -> float:
+func _noise_h(noise: FastNoiseLite, x: float, z: float, mountains := true, castles := caves) -> float:
 	var h := 4.0 + noise.get_noise_2d(x, z) * 2.6 + ripple_noise.get_noise_2d(x, z) * 0.9
 	if mountains:
 		var m := mount_noise.get_noise_2d(x, z)
@@ -2752,7 +2770,7 @@ func _noise_h(noise: FastNoiseLite, x: float, z: float, mountains := true) -> fl
 		var away := clampf((Vector2(x, z).length() - 30.0) / 25.0, 0.0, 1.0)
 		# jede Burg thront auf einem eigenen Berg
 		var castle_bump := 0.0
-		for c in caves:
+		for c in castles:
 			castle_bump = maxf(castle_bump, exp(-Vector2(x, z).distance_squared_to(Vector2(c.center)) / (2.0 * 32.0 * 32.0)))
 		m += 0.5 * castle_bump
 		if m > 0.14:
@@ -2806,24 +2824,97 @@ func _make_heights() -> void:
 		q.h = maxi(CAMP_H, roundi(_noise_h(noise, q.center.x, q.center.y, false)))
 	for dg in dungeons:
 		dg.h = maxi(9, roundi(_noise_h(noise, dg.center.x, dg.center.y)))
-	heights.resize(SIZE * SIZE)
-	for z in range(-HALF, HALF):
+	for q in quarries:
+		_quarry_mark(q, floori(q.center.x), floori(q.center.y))   # Drehung festlegen, bevor mehrere Kerne sie lesen
+	var rows := []
+	rows.resize(SIZE)
+	_parallel(SIZE, func(i): rows[i] = _height_row(noise.duplicate(), i - HALF))
+	heights = PackedInt32Array()
+	for r in rows:
+		heights.append_array(r)
+
+
+## Rechenarbeit beim Weltaufbau auf alle Prozessorkerne verteilen: job(0) ... job(n - 1), wartet bis alle fertig sind.
+## Die Aufgaben dürfen gemeinsame Daten nur lesen und legen ihr Ergebnis an ihrem eigenen Platz ab.
+func _parallel(n: int, job: Callable) -> void:
+	if n > 0:
+		WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(job, n, -1, true))
+
+
+## Kopien der Orte, die den Abschnitt x .. x + seg der Zeile z überhaupt erreichen.
+func _near_copies(list: Array, x: int, z: int, seg: int, reach: float) -> Array:
+	var out := []
+	for e in list:
+		if absf(e.center.y - z) < reach and e.center.x > x - reach and e.center.x < x + seg + reach:
+			out.append(e.duplicate())
+	return out
+
+
+## Eine Zeile der Höhenkarte.
+func _height_row(noise: FastNoiseLite, z: int) -> PackedInt32Array:
+		var row := PackedInt32Array()
+		row.resize(SIZE)
+		# eigene Kopien: greifen alle Kerne auf dieselben Einträge zu, bremsen sie sich gegenseitig aus. Orte, die von
+		# diesem Abschnitt weit weg sind, können die Höhe nicht mehr ändern (_slope_to begrenzt auf ~0,9 Blöcke je Feld).
+		# Auch jeder Funktionsaufruf auf der Welt bremst die anderen Kerne: im Normalfall steht hier alles direkt.
+		const SEG := 56
+		var peaks := PackedVector2Array()
+		for e in caves:
+			peaks.append(Vector2(e.center))
+		var mountn: FastNoiseLite = mount_noise.duplicate()
+		var sizen: FastNoiseLite = size_noise.duplicate()
+		var ripple: FastNoiseLite = ripple_noise.duplicate()
+		var massif := near_mount
+		var dungeon_row := false
+		for dg in dungeons:
+			if absf(dg.origin.y - z) < _dg_len(dg) + DG_RAMP + 20:
+				dungeon_row = true
+		var ruins_z := []
+		var caves_z := []
+		var camps_z := []
+		var lakes_z := []
+		var quarries_z := []
+		var mines_z := []
 		for x in range(-HALF, HALF):
-			var h := _noise_h(noise, x, z)
+			if (x + HALF) % SEG == 0:
+				ruins_z = _near_copies(ruins, x, z, SEG, RUIN_FLAT + 60.0)
+				caves_z = _near_copies(caves, x, z, SEG, 130.0)
+				camps_z = _near_copies(camps, x, z, SEG, CAMP_RING + 65.0)
+				lakes_z = _near_copies(lakes, x, z, SEG, 120.0)
+				quarries_z = _near_copies(quarries, x, z, SEG, QUARRY_FLAT + 60.0)
+				mines_z = []
+				for m in mines:
+					if z >= m.lo.y and z <= m.hi.y and x + SEG >= m.lo.x and x <= m.hi.x:
+						mines_z.append(m.duplicate())
+			# ab hier wie _noise_h (dort auch die Erklärungen) – beide müssen gleich rechnen
+			var at := Vector2(x, z)
+			var h := 4.0 + noise.get_noise_2d(x, z) * 2.6 + ripple.get_noise_2d(x, z) * 0.9
+			var mo := mountn.get_noise_2d(x, z)
+			mo += 0.55 * exp(-at.distance_squared_to(massif) / (2.0 * 20.0 * 20.0))
+			var bump := 0.0
+			for pk in peaks:
+				bump = maxf(bump, exp(-at.distance_squared_to(pk) / (2.0 * 32.0 * 32.0)))
+			mo += 0.5 * bump
+			if mo > 0.14:
+				var away := clampf((at.length() - 30.0) / 25.0, 0.0, 1.0)
+				var big := smoothstep(-0.2, 0.25, sizen.get_noise_2d(x, z))
+				big = maxf(big, maxf(bump, exp(-at.distance_squared_to(massif) / (2.0 * 24.0 * 24.0))) * 1.3)
+				var tt := clampf((mo - 0.14) / 0.5, 0.0, 1.0)
+				h += tt * tt * (3.0 - 2.0 * tt) * lerpf(6.0, 20.0, clampf(big, 0.0, 1.0)) * away
 			var d := Vector2(x + 0.5, z + 0.5).length()
 			# Ebene Flächen gehen mit höchstens ~0,9 Blöcken pro Feld ins Gelände über (statt fester Übergangsbreite):
 			# so entstehen auch bei großem Höhenunterschied keine Steilwände
 			if d < CAMP_FLAT:
 				h = CAMP_H
-			else:
+			elif d - CAMP_FLAT < 6.0 or absf(h - CAMP_H) > (d - CAMP_FLAT) * 0.9 + 0.5:   # sonst ändert _slope_to nichts
 				h = _slope_to(h, CAMP_H, d - CAMP_FLAT)
-			for r in ruins:   # Ruinen stehen auf ebenem Grund
+			for r in ruins_z:   # Ruinen stehen auf ebenem Grund
 				var rd := Vector2(x + 0.5 - r.center.x, z + 0.5 - r.center.y).length()
 				if rd < RUIN_FLAT:   # ebener Grund bis zur äußeren Mauer
 					h = r.h
-				else:
+				elif rd - RUIN_FLAT < 6.0 or absf(h - r.h) > (rd - RUIN_FLAT) * 0.9 + 0.5:
 					h = _slope_to(h, r.h, rd - RUIN_FLAT)
-			for r in caves:   # Burgen: große ebene Fläche (quadratisch), drumherum ein Bergfuß
+			for r in caves_z:   # Burgen: große ebene Fläche (quadratisch), drumherum ein Bergfuß
 				var half: float = castle_style(r).r + 5.0
 				const KR := 5.0   # Eckenrundung der Fläche: die Mauern bleiben innen, außen kein Quadrat
 				var qx := absf(x + 0.5 - r.center.x) - half + KR
@@ -2833,33 +2924,33 @@ func _make_heights() -> void:
 					h = r.h
 				else:
 					# sanfter, runder Bergfuß (Abstand zur Fläche mit runden Ecken), etwas unregelmäßig
-					var out := rd * (0.8 + 0.2 * ripple_noise.get_noise_2d(x * 0.5, z * 0.5))   # höchstens ~1 Block pro Feld: begehbar
+					var out := rd * (0.8 + 0.2 * ripple.get_noise_2d(x * 0.5, z * 0.5))   # höchstens ~1 Block pro Feld: begehbar
 					if h < r.h - out:
 						h = r.h - out
 					elif h > r.h + out:
 						h = r.h + out
-			for r in camps:   # Feindlager: ebene Fläche
+			for r in camps_z:   # Feindlager: ebene Fläche
 				# Abstand zum abgerundeten Quadrat (Ecken Radius 3), Rand leicht gewellt
 				var qx := absf(x + 0.5 - r.center.x - 0.5) - CAMP_RING + 1.0
 				var qz := absf(z + 0.5 - r.center.y - 0.5) - CAMP_RING + 1.0
 				var rd := CAMP_RING - 1.0 + Vector2(maxf(qx, 0.0), maxf(qz, 0.0)).length() + minf(maxf(qx, qz), 0.0)
-				rd += ripple_noise.get_noise_2d(x * 0.4, z * 0.4) * 1.2
+				rd += ripple.get_noise_2d(x * 0.4, z * 0.4) * 1.2
 				if rd < CAMP_RING + 2:
 					h = r.h
-				else:
+				elif rd - CAMP_RING - 2 < 6.0 or absf(h - r.h) > (rd - CAMP_RING - 2) * 0.9 + 0.5:
 					h = _slope_to(h, r.h, rd - CAMP_RING - 2)
-			for l in lakes:   # Mulde mit flachem Ufer
+			for l in lakes_z:   # Mulde mit flachem Ufer
 				var ld := lake_d(l, x + 0.5, z + 0.5)
 				if ld < l.r:
 					h = l.h - (2 if ld < l.r * 0.55 else 1)
 				elif ld < l.r + 3:
 					h = l.h
-				else:
+				elif ld - l.r - 3 < 6.0 or absf(h - l.h) > (ld - l.r - 3) * 0.9 + 0.5:
 					h = _slope_to(h, l.h, ld - l.r - 3)
-			for m in mines:
+			for m in mines_z:
 				h = _mine_height(m, x, z, h)
 			var in_quarry := false
-			for q in quarries:   # Steinbruch: unter dem Modell abgesenkt (Grube tief), ringsum eben, außen sanft angeglichen
+			for q in quarries_z:   # Steinbruch: unter dem Modell abgesenkt (Grube tief), ringsum eben, außen sanft angeglichen
 				var qo := Vector2(x + 0.5, z + 0.5) - Vector2(q.center)
 				var qd := qo.length()
 				var qm := _quarry_mark(q, x, z) if qd < 29.0 else "."
@@ -2871,18 +2962,21 @@ func _make_heights() -> void:
 					in_quarry = true
 				elif qm != "." or qd < QUARRY_FLAT:
 					h = q.h
-				else:
+				elif qd - QUARRY_FLAT < 6.0 or absf(h - q.h) > (qd - QUARRY_FLAT) * 0.9 + 0.5:
 					h = _slope_to(h, q.h, qd - QUARRY_FLAT)
-			h = _dungeon_height(x, z, h)
-			var edge := coast_d(x + 0.5, z + 0.5)
-			var lowest := -99 if not mine_at(x, z).is_empty() or in_quarry else 1   # nur Höhlen, Steinbrüche (und der Meeresgrund) dürfen tiefer liegen
-			if edge > HALF - 40 and mine_at(x, z).is_empty():   # Küste: flacher Strand, der sanft ins Meer läuft
+			if dungeon_row:
+				h = _dungeon_height(x, z, h)
+			var in_mine := not mines_z.is_empty() and not mine_at(x, z).is_empty()
+			var edge := coast_d(x + 0.5, z + 0.5) if maxi(absi(x), absi(z)) > HALF - 60 or absi(x) + absi(z) > HALF else 0.0   # innen unwichtig
+			var lowest := -99 if in_mine or in_quarry else 1   # nur Höhlen, Steinbrüche (und der Meeresgrund) dürfen tiefer liegen
+			if edge > HALF - 40 and not in_mine:   # Küste: flacher Strand, der sanft ins Meer läuft
 				var beach := maxf(SEA_FLOOR, SEA_Y + 1.2 - (edge - (HALF - 22)) * 0.3)
 				var t := smoothstep(HALF - 40.0, HALF - 22.0, edge)   # höheres Land senkt sich vorher zum Strand ab
 				h = lerpf(h, minf(h, beach), t)
 				if edge > HALF - SEA_BAND:
 					lowest = roundi(SEA_FLOOR)
-			heights[(x + HALF) + (z + HALF) * SIZE] = maxi(lowest, roundi(h))
+			row[x + HALF] = maxi(lowest, roundi(h))
+		return row
 
 
 ## Höhlen nur im Flachland (höchstens MINE_MAX_DH über dem Lagerfeuer): am Berg schnitt der Eingang
@@ -3056,6 +3150,8 @@ func _gen_mine(c: Vector2i) -> Dictionary:
 
 ## Höhle, deren Gang/Halle diese Zelle enthält (oder {}).
 func mine_at(x: int, z: int) -> Dictionary:
+	if _soft_cell(x, z):
+		return {}
 	var q := Vector2i(x, z)
 	for m in mines:
 		if m.cells.has(q):
@@ -3220,6 +3316,12 @@ func _nav_obstacles() -> void:
 				if g == "inhabitants" and not nav_obst.has(c):
 					nav_people[c] = true
 				nav_obst[c] = true
+	for e in get_tree().get_nodes_in_group("siege_towers"):   # angedockter Belagerungsturm: außen herum, Einstieg nur hinten
+		var ec := Vector2i(floori(e.global_position.x), floori(e.global_position.z))
+		for dx in [-1, 0, 1]:
+			for dz in [-1, 0, 1]:
+				if ec + Vector2i(dx, dz) != e.engine.cell:
+					nav_obst[ec + Vector2i(dx, dz)] = true
 	for c in [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 0)]:   # Lagerfeuer
 		nav_obst[c] = true
 		nav_people.erase(c)
@@ -3545,7 +3647,29 @@ func _enemy_col(c: Vector2i) -> Array:
 func enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wide := false) -> Dictionary:
 	path_frame = Engine.get_physics_frames()
 	var t0 := Time.get_ticks_msec()
-	var r := _enemy_path(from, to, reach, break_cost, wide)
+	# Burgen haben nur ein Tor: wer hinein oder heraus will, läuft zuerst dorthin. Sonst tastet die Suche die
+	# ganze Mauer ab und kommt nicht um die Burg herum.
+	var r := {}
+	var near := []   # Burgen, deren Inneres für diesen Weg gesperrt ist (außen herum statt mittendurch)
+	for cv in caves:
+		var a := _in_castle(cv, from)
+		var b := _in_castle(cv, to)
+		if not a and not b:
+			if Vector2(cv.center).distance_to(Vector2(from.x, from.z)) < 90.0:
+				near.append(cv)
+			continue
+		if a == b:
+			continue
+		var gd := _castle_front(cv)
+		var g2: Vector2 = Vector2(cv.center) + Vector2(0.5, 0.5) + Vector2(gd) * (castle_style(cv).r + 7.5)
+		var gate := Vector3(g2.x, ground_y(g2.x, g2.y), g2.y)
+		if Vector2(from.x, from.z).distance_to(g2) < (2.6 if b else 1.6):
+			continue   # schon am Tor
+		r = _enemy_path(from, gate, 1.4, break_cost, wide, [cv] if b else [])
+		r.leg = r.found   # Etappe: am Tor gleich weiterplanen
+		break
+	if r.is_empty():
+		r = _enemy_path(from, to, reach, break_cost, wide, near)
 	var now := Time.get_ticks_msec()
 	path_next_ms = now + (now - t0) * 3
 	return r
@@ -3569,8 +3693,12 @@ func _build_sites() -> void:
 				_site_cells[c + Vector2i(dx, dz)] = true
 	for r in ruins:
 		add.call(r.center, 10)
-	for c in caves:
-		add.call(c.center, castle_style(c).r + 5)
+	for c in caves:   # Burg selbst und die Treppe vor dem Tor; daneben ist gewöhnliches Gelände
+		add.call(c.center, castle_style(c).r + 1)
+		var gd := _castle_front(c)
+		for u in range(castle_style(c).r, castle_style(c).r + 9):
+			for v in range(-5, 6):
+				_site_cells[c.center + gd * u + Vector2i(-gd.y, gd.x) * v] = true
 	for c in camps:
 		add.call(c.center, CAMP_HALF + 3)
 	for lm in landmarks:
@@ -3581,6 +3709,18 @@ func _build_sites() -> void:
 		for u in range(-DG_RAMP - 1, _dg_len(d) + 1):
 			for v in range(-_dg_hw(d), _dg_hw(d) + 1):
 				_site_cells[d.origin + d.fwd * u + d.side * v] = true
+
+
+## Torseite einer Burg (zeigt zum Lager, wie in _make_caves).
+func _castle_front(cv: Dictionary) -> Vector2i:
+	var c: Vector2i = cv.center
+	if absf(c.x) > absf(c.y):
+		return Vector2i(-1, 0) if c.x > 0 else Vector2i(1, 0)
+	return Vector2i(0, -1) if c.y > 0 else Vector2i(0, 1)
+
+
+func _in_castle(cv: Dictionary, p: Vector3) -> bool:
+	return maxf(absf(p.x - cv.center.x - 0.5), absf(p.z - cv.center.y - 0.5)) < castle_style(cv).r + 0.5
 
 
 ## Gebautes, Leute, Bäume und Felsen kennt die Wegsuche schon selbst: beim Tasten überspringen.
@@ -3655,7 +3795,7 @@ func _enemy_open(c: Vector2i) -> bool:
 
 
 ## wide: breiter Gegner (Troll, Häuptling, Ritter): passt nicht durch 1 Feld breite Lücken.
-func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wide := false) -> Dictionary:
+func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wide := false, shut := []) -> Dictionary:
 	_nav_obstacles()
 	var start := Vector2i(floori(from.x), floori(from.z))
 	var goal2 := Vector2(to.x, to.z)
@@ -3666,6 +3806,7 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wi
 	var came := {}
 	if _site_cells.is_empty():
 		_build_sites()
+	var shut_r := shut.map(func(cv): return Rect2i(cv.center - Vector2i.ONE * castle_style(cv).r, Vector2i.ONE * (castle_style(cv).r * 2 + 1)))
 	var start_site := _site_cells.has(start)
 	var goal_site := _site_cells.has(Vector2i(floori(to.x), floori(to.z)))
 	var hts := {key.call(start): from.y if start_site else float(maxi(h_at(start.x, start.y), roundi(from.y)))}
@@ -3710,6 +3851,8 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wi
 			if nh == NAV_BLOCK:
 				continue
 			var nb_site := _site_cells.has(nb)
+			if nb_site and not shut_r.is_empty() and shut_r.any(func(r: Rect2i): return r.has_point(nb)):
+				continue
 			if in_site or nb_site:
 				var sh := _site_step(cur, ch, di, wide)
 				if sh == NAV_BLOCK or ch - sh > 4.0:
@@ -4109,7 +4252,7 @@ func _mouths_of(l: Dictionary) -> Array:
 ## See, dessen Uferzone (bis 2,5 hinaus) an einem Gitterpunkt liegt, sonst {}.
 func _lake_zone_at(px: float, pz: float, grow := 2.5) -> Dictionary:
 	for l in lakes:
-		if lake_d(l, px, pz) < l.r + grow:
+		if _lake_near(l, px, pz, grow) and lake_d(l, px, pz) < l.r + grow:
 			return l
 	return {}
 
@@ -4286,10 +4429,9 @@ func _cave_warp(v: Vector3) -> Vector3:
 
 ## Weiche Schattierung in Höhlen: Normalen aller Eckpunkte an derselben Stelle (unter der Wiese) mitteln,
 ## sofern sie nicht entgegengesetzt zeigen – Kanten zwischen Boden, Wand und Decke wirken gerundet.
-func _smooth_cave_normals(mesh: ArrayMesh) -> ArrayMesh:
-	if mesh.get_surface_count() == 0:
-		return mesh
-	var arr := mesh.surface_get_arrays(0)
+func _smooth_cave_normals(arr: Array) -> Array:
+	if arr[Mesh.ARRAY_VERTEX] == null or arr[Mesh.ARRAY_VERTEX].is_empty():
+		return arr
 	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 	var groups := {}
@@ -4315,16 +4457,14 @@ func _smooth_cave_normals(mesh: ArrayMesh) -> ArrayMesh:
 			if s.length() > 0.001:
 				out[i] = s.normalized()
 	arr[Mesh.ARRAY_NORMAL] = out
-	var m := ArrayMesh.new()
-	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	return m
+	return arr
 
 
 ## Weiche Schattierung der Oberfläche: Normale an jedem Eckpunkt = Mittel der Flächen-Normalen aller Zellen,
 ## die dort auf gleicher Höhe zusammenstoßen (Klippen bleiben kantig). Aus den Höhen berechnet, daher ohne Naht an Chunkgrenzen.
-func _smooth_top_normals(mesh: ArrayMesh, x0: int, z0: int) -> ArrayMesh:
-	if mesh.get_surface_count() == 0:
-		return mesh
+func _smooth_top_normals(arr: Array, x0: int, z0: int) -> Array:
+	if arr[Mesh.ARRAY_VERTEX] == null or arr[Mesh.ARRAY_VERTEX].is_empty():
+		return arr
 	var W := CHUNK + 2
 	var cn := []      # Ecken der Zellen x0-1 .. x0+CHUNK
 	var fn := PackedVector3Array()
@@ -4332,7 +4472,13 @@ func _smooth_top_normals(mesh: ArrayMesh, x0: int, z0: int) -> ArrayMesh:
 	fn.resize(W * W)
 	for j in W:
 		for i in W:
-			var c := cell_corners(x0 - 1 + i, z0 - 1 + j)
+			var gx := x0 - 1 + i + HALF
+			var gz := z0 - 1 + j + HALF
+			var c := PackedFloat32Array()
+			if gx >= 0 and gz >= 0 and gx < SIZE and gz < SIZE and not is_nan(_corner_cache[(gx + gz * SIZE) * 4]):
+				c = _corner_cache.slice((gx + gz * SIZE) * 4, (gx + gz * SIZE) * 4 + 4)
+			else:
+				c = cell_corners(gx - HALF, gz - HALF)
 			cn[i + j * W] = c
 			var a := Vector3(0, c[0], 0)
 			var b := Vector3(1, c[1], 0)
@@ -4358,7 +4504,6 @@ func _smooth_top_normals(mesh: ArrayMesh, x0: int, z0: int) -> ArrayMesh:
 				py[i + j * P] = y0
 			else:
 				py[i + j * P] = NAN
-	var arr := mesh.surface_get_arrays(0)
 	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 	for vi in vs.size():
@@ -4388,9 +4533,7 @@ func _smooth_top_normals(mesh: ArrayMesh, x0: int, z0: int) -> ArrayMesh:
 		if s.length() > 0.001:
 			ns[vi] = s.normalized()
 	arr[Mesh.ARRAY_NORMAL] = ns
-	var m := ArrayMesh.new()
-	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	return m
+	return arr
 
 
 func _chunk_has_cave(x0: int, z0: int) -> bool:
@@ -4406,9 +4549,21 @@ func _make_terrain() -> void:
 	holder.name = "Terrain"
 	add_child(holder)
 	_build_corner_cache()
-	for cz in range(-HALF, HALF, CHUNK):
-		for cx in range(-HALF, HALF, CHUNK):
-			_make_chunk(holder, cx, cz)
+	# Dreiecke auf allen Kernen rechnen, dann der Reihe nach einsetzen; Stücke mit Höhlen in einem eigenen
+	# Durchgang, weil dort alle Wände verbogen werden
+	for cave in [false, true]:
+		var todo := []
+		for cz in range(-HALF, HALF, CHUNK):
+			for cx in range(-HALF, HALF, CHUNK):
+				if _chunk_has_cave(cx, cz) == cave:
+					todo.append(Vector2i(cx, cz))
+		var done := []
+		done.resize(todo.size())
+		_warp_on = cave
+		_parallel(todo.size(), func(i): done[i] = _chunk_arrays(todo[i].x, todo[i].y, cave))
+		_warp_on = false
+		for i in todo.size():
+			_install_chunk(holder, todo[i].x, todo[i].y, _tri_mesh(done[i]))
 
 
 var chunks := {}   # Vector2i(x0, z0) -> MeshInstance3D eines Geländestücks
@@ -4421,6 +4576,13 @@ var chunks := {}   # Vector2i(x0, z0) -> MeshInstance3D eines Geländestücks
 ## Acker bleiben eben, und ihre Nachbarn schließen auf deren Höhe an.
 var _hard_cache := PackedByteArray()      # 0 = unbekannt, 1 = weich, 2 = fest (Höhle/Dungeon)
 var _corner_cache := PackedFloat32Array()  # 4 Eckhöhen je Zelle, NAN = noch nicht berechnet
+
+
+## Sicher weder Höhle noch Gewölbe (schnell nachgeschlagen, sobald das Gelände einmal durchgerechnet ist).
+func _soft_cell(x: int, z: int) -> bool:
+	if _hard_cache.is_empty() or x < -HALF or x >= HALF or z < -HALF or z >= HALF:
+		return false
+	return _hard_cache[(x + HALF) + (z + HALF) * SIZE] == 1
 
 
 func _hard_cell(x: int, z: int) -> bool:
@@ -4477,10 +4639,22 @@ func cell_corners(x: int, z: int) -> PackedFloat32Array:
 ## 1 Block Unterschied) ist für alle vier Zellen derselbe Mittelwert; nur Sonderfälle einzeln rechnen.
 func _build_corner_cache() -> void:
 	var n := SIZE * SIZE
-	_hard_cache.resize(n)
-	for z in range(-HALF, HALF):
-		for x in range(-HALF, HALF):
-			_hard_cell(x, z)
+	var rows := []
+	_hard_cache = PackedByteArray()
+	var hard := PackedByteArray()
+	hard.resize(n)
+	hard.fill(1)
+	for m in mines:
+		for q: Vector2i in m.cells:
+			if q.x >= -HALF and q.x < HALF and q.y >= -HALF and q.y < HALF:
+				hard[(q.x + HALF) + (q.y + HALF) * SIZE] = 2
+	for d in dungeons:   # nur rund um das Gewölbe suchen
+		var rr: int = _dg_len(d) + _dg_hw(d) + DG_RAMP + 4
+		for z in range(maxi(-HALF, d.origin.y - rr), mini(HALF, d.origin.y + rr)):
+			for x in range(maxi(-HALF, d.origin.x - rr), mini(HALF, d.origin.x + rr)):
+				if not dungeon_cell(x, z).is_empty():
+					hard[(x + HALF) + (z + HALF) * SIZE] = 2
+	_hard_cache = hard
 	var pin := PackedByteArray()
 	pin.resize(n)
 	for c in structures:
@@ -4489,11 +4663,39 @@ func _build_corner_cache() -> void:
 	for c in farmland:
 		if c.x >= -HALF and c.x < HALF and c.y >= -HALF and c.y < HALF:
 			pin[(c.x + HALF) + (c.y + HALF) * SIZE] = 1
+	var rough := pin.duplicate()   # 1 = zählt für die weite Glättung nicht mit (Höhle, Bauwerk, Acker, abgegraben); 2 = Bach
+	for i in n:
+		if hard[i] == 2:
+			rough[i] = 1
+	for c in dug:
+		if c.x >= -HALF and c.x < HALF and c.y >= -HALF and c.y < HALF:
+			rough[(c.x + HALF) + (c.y + HALF) * SIZE] = 1
+	var wet := PackedByteArray()
+	wet.resize(n)
+	for c in stream_cells:
+		if c.x >= -HALF and c.x < HALF and c.y >= -HALF and c.y < HALF:
+			wet[(c.x + HALF) + (c.y + HALF) * SIZE] = 1
 	# Eckpunkte (SIZE+1)^2: Mittelwert oder NAN (Sonderfall)
 	var S1 := SIZE + 1
 	var pt := PackedFloat32Array()
-	pt.resize(S1 * S1)
-	for pz in range(1, SIZE):
+	rows.clear()
+	rows.resize(S1)
+	_parallel(S1, func(i): rows[i] = _corner_pt_row(i, pin, rough, wet))
+	for r in rows:
+		pt.append_array(r)
+	rows.clear()
+	rows.resize(SIZE)
+	_parallel(SIZE, func(i): rows[i] = _corner_row(i - HALF, pin, pt))
+	_corner_cache = PackedFloat32Array()
+	for r in rows:
+		_corner_cache.append_array(r)
+
+
+func _corner_pt_row(pz: int, pin: PackedByteArray, rough: PackedByteArray, wet: PackedByteArray) -> PackedFloat32Array:
+		var row := PackedFloat32Array()
+		row.resize(SIZE + 1)
+		if pz == 0 or pz == SIZE:
+			return row
 		for px in range(1, SIZE):
 			var i00 := (px - 1) + (pz - 1) * SIZE
 			var i10 := i00 + 1
@@ -4511,26 +4713,49 @@ func _build_corner_cache() -> void:
 				var gz := pz - 1 - HALF
 				if dug.has(Vector2i(gx, gz)) or dug.has(Vector2i(gx + 1, gz)) or dug.has(Vector2i(gx, gz + 1)) or dug.has(Vector2i(gx + 1, gz + 1)):
 					lim = 1
-			if SMOOTH_TERRAIN and hi - lo <= lim and _hard_cache[i00] == 1 and _hard_cache[i10] == 1 and _hard_cache[i01] == 1 and _hard_cache[i11] == 1 					and pin[i00] == 0 and pin[i10] == 0 and pin[i01] == 0 and pin[i11] == 0 and not _stream_corner(px - HALF, pz - HALF):
-				pt[px + pz * S1] = _wide_corner(px - HALF, pz - HALF, (a + b + c + d) * 0.25) + _jit(px - HALF, pz - HALF)
+			if SMOOTH_TERRAIN and hi - lo <= lim and _hard_cache[i00] == 1 and _hard_cache[i10] == 1 and _hard_cache[i01] == 1 and _hard_cache[i11] == 1 					and pin[i00] == 0 and pin[i10] == 0 and pin[i01] == 0 and pin[i11] == 0 and wet[i00] + wet[i10] + wet[i01] + wet[i11] == 0:
+				# wie _wide_corner, aber mit den vorbereiteten Karten
+				var inner := (a + b + c + d) * 0.25
+				var sum := inner * 8.0
+				var w := 8.0
+				for rz in range(pz - 2, pz + 2):
+					for rx in range(px - 2, px + 2):
+						if (rx == px - 1 or rx == px) and (rz == pz - 1 or rz == pz):
+							continue
+						var hh := 0
+						if rx >= 0 and rz >= 0 and rx < SIZE and rz < SIZE:
+							var ri := rx + rz * SIZE
+							if rough[ri] == 1:
+								continue
+							hh = heights[ri]
+						if absf(hh - inner) > 2.0:
+							continue
+						sum += hh
+						w += 1.0
+				row[px] = sum / w + _jit(px - HALF, pz - HALF)
 			else:
-				pt[px + pz * S1] = NAN
-	_corner_cache.resize(n * 4)
-	for z in range(-HALF, HALF):
+				row[px] = NAN
+		return row
+
+
+func _corner_row(z: int, pin: PackedByteArray, pt: PackedFloat32Array) -> PackedFloat32Array:
+		var S1 := SIZE + 1
+		var row := PackedFloat32Array()
+		row.resize(SIZE * 4)
 		for x in range(-HALF, HALF):
 			var i := (x + HALF) + (z + HALF) * SIZE
-			var ci := i * 4
+			var ci := (x + HALF) * 4
 			var h: float = heights[i]
 			if _hard_cache[i] == 2 and pin[i] == 0 and not mine_at(x, z).is_empty():
 				var mc := _calc_corners(x, z)
 				for k in 4:
-					_corner_cache[ci + k] = mc[k]
+					row[ci + k] = mc[k]
 				continue
 			if _hard_cache[i] == 2 or pin[i] == 1:
-				_corner_cache[ci] = h
-				_corner_cache[ci + 1] = h
-				_corner_cache[ci + 2] = h
-				_corner_cache[ci + 3] = h
+				row[ci] = h
+				row[ci + 1] = h
+				row[ci + 2] = h
+				row[ci + 3] = h
 				continue
 			var px := x + HALF
 			var pz := z + HALF
@@ -4541,12 +4766,13 @@ func _build_corner_cache() -> void:
 			if is_nan(v0) or is_nan(v1) or is_nan(v2) or is_nan(v3):
 				var cc := _calc_corners(x, z)
 				for k in 4:
-					_corner_cache[ci + k] = cc[k]
+					row[ci + k] = cc[k]
 			else:
-				_corner_cache[ci] = v0
-				_corner_cache[ci + 1] = v1
-				_corner_cache[ci + 2] = v2
-				_corner_cache[ci + 3] = v3
+				row[ci] = v0
+				row[ci + 1] = v1
+				row[ci + 2] = v2
+				row[ci + 3] = v3
+		return row
 
 
 const SMOOTH_TERRAIN := true   # false = altes Stufengelände
@@ -4746,16 +4972,14 @@ func _rebuild_chunk_spread(holder: Node3D, key: Vector2i) -> void:
 		ns.append_array(b[Mesh.ARRAY_NORMAL])
 		cs.append_array(b[Mesh.ARRAY_COLOR])
 		us.append_array(b[Mesh.ARRAY_TEX_UV])
-	var mesh := ArrayMesh.new()
-	if not vs.is_empty():
-		arr[Mesh.ARRAY_VERTEX] = vs
-		arr[Mesh.ARRAY_NORMAL] = ns
-		arr[Mesh.ARRAY_COLOR] = cs
-		arr[Mesh.ARRAY_TEX_UV] = us
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	mesh = _smooth_top_normals(mesh, key.x, key.y)
+	arr[Mesh.ARRAY_VERTEX] = vs
+	arr[Mesh.ARRAY_NORMAL] = ns
+	arr[Mesh.ARRAY_COLOR] = cs
+	arr[Mesh.ARRAY_TEX_UV] = us
+	arr = _smooth_top_normals(arr, key.x, key.y)
 	if warp:
-		mesh = _smooth_cave_normals(mesh)
+		arr = _smooth_cave_normals(arr)
+	var mesh := _tri_mesh(arr)
 	await get_tree().process_frame
 	if not is_inside_tree() or not is_instance_valid(holder):
 		return
@@ -4884,11 +5108,77 @@ func _dig_apply(x: int, z: int, new_h: int) -> void:
 
 
 func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
+	var cave := _cave_noise != null and _chunk_has_cave(x0, z0)
+	_warp_on = cave
+	var arr := _chunk_arrays(x0, z0, cave)
+	_warp_on = false
+	_install_chunk(holder, x0, z0, _tri_mesh(arr))
+
+
+## Fertige Dreiecke eines Geländestücks (läuft beim Laden auf mehreren Kernen; _warp_on setzt der Aufrufer).
+func _chunk_arrays(x0: int, z0: int, cave: bool) -> Array:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_warp_on = _cave_noise != null and _chunk_has_cave(x0, z0)
 	_chunk_rows(st, x0, z0, z0, z0 + CHUNK)
-	_finish_chunk(holder, x0, z0, st)
+	var arr := _smooth_top_normals(st.commit_to_arrays(), x0, z0)
+	return _smooth_cave_normals(arr) if cave else arr
+
+
+func _tri_mesh(arr: Array) -> ArrayMesh:
+	var m := ArrayMesh.new()
+	if arr[Mesh.ARRAY_VERTEX] != null and not arr[Mesh.ARRAY_VERTEX].is_empty():
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
+
+
+## Normalfall: weiche Zelle ohne sichtbare Seitenflächen – nur die Oberseite. false = Sonderfall, der ganze Weg ist nötig.
+func _chunk_soft(st: SurfaceTool, x: int, z: int, h: int) -> bool:
+	if x <= -HALF or z <= -HALF or x >= HALF - 1 or z >= HALF - 1:
+		return false
+	var i := (x + HALF) + (z + HALF) * SIZE
+	if _hard_cache[i] != 1:
+		return false
+	var i4 := i * 4
+	var w := SIZE * 4
+	var a := _corner_cache[i4]
+	var b := _corner_cache[i4 + 1]
+	var c := _corner_cache[i4 + 2]
+	var d := _corner_cache[i4 + 3]
+	# Nachbarn (rechts, links, hinten, vorn) schließen bündig an? (NAN vergleicht immer falsch)
+	if not (b <= _corner_cache[i4 + 4] + 0.01 and c <= _corner_cache[i4 + 7] + 0.01 and d <= _corner_cache[i4 - 2] + 0.01 and a <= _corner_cache[i4 - 3] + 0.01):
+		return false
+	if not (c <= _corner_cache[i4 + w + 1] + 0.01 and d <= _corner_cache[i4 + w] + 0.01 and a <= _corner_cache[i4 - w + 3] + 0.01 and b <= _corner_cache[i4 - w + 2] + 0.01):
+		return false
+	var th := h + SMOOTH_STEP
+	if not dug.is_empty() and dug.has(Vector2i(x, z)):
+		th = h + 1
+	if heights[i - 1] > th or heights[i + 1] > th or heights[i - SIZE] > th or heights[i + SIZE] > th \
+			or heights[i - SIZE - 1] > th or heights[i - SIZE + 1] > th or heights[i + SIZE - 1] > th or heights[i + SIZE + 1] > th:
+		return false   # Wand daneben: mit Eckschatten
+	var va := Vector3(x, a, z)
+	var vc := Vector3(x + 1, c, z + 1)
+	var n := (vc - va).cross(Vector3(x + 1, b, z) - Vector3(x, d, z + 1)).normalized()
+	st.set_normal(-n if n.y < 0.0 else n)
+	st.set_color(Color.WHITE)
+	const U0 := (Tex.GRASS_TOP + 0.001) / TILES
+	const U1 := (Tex.GRASS_TOP + 0.999) / TILES
+	# die Kachel wird wie in _quad über die größte Ausdehnung gespannt (steile Zellen zeigen nur einen Teil davon)
+	var f := 1.0 / maxf(1.0, maxf(maxf(a, b), maxf(c, d)) - minf(minf(a, b), minf(c, d)))
+	var u1 := U1 if f >= 1.0 else (Tex.GRASS_TOP + clampf(f, 0.001, 0.999)) / TILES
+	var v1 := clampf(f, 0.001, 0.999)
+	st.set_uv(Vector2(U0, 0.001))
+	st.add_vertex(va)
+	st.set_uv(Vector2(u1, 0.001))
+	st.add_vertex(Vector3(x + 1, b, z))
+	st.set_uv(Vector2(u1, v1))
+	st.add_vertex(vc)
+	st.set_uv(Vector2(U0, 0.001))
+	st.add_vertex(va)
+	st.set_uv(Vector2(u1, v1))
+	st.add_vertex(vc)
+	st.set_uv(Vector2(U0, v1))
+	st.add_vertex(Vector3(x, d, z + 1))
+	return true
 
 
 ## Zeilen za..zb eines Geländestücks in st schreiben.
@@ -4896,6 +5186,8 @@ func _chunk_rows(st: SurfaceTool, x0: int, _z0: int, za: int, zb: int) -> void:
 	for z in range(za, zb):
 		for x in range(x0, x0 + CHUNK):
 			var h := h_at(x, z)
+			if not _warp_on and _chunk_soft(st, x, z, h):
+				continue
 			var mm := mine_at(x, z)
 			var cave: bool = not mm.is_empty() and h < mm.h0 - 1
 			var top_tex := _cave_tex(x, h, z) if cave else Tex.GRASS_TOP   # Höhlenboden aus Stein; abgegraben/Bach: Bodenkarte "soil"
@@ -4985,15 +5277,6 @@ func _chunk_rows(st: SurfaceTool, x0: int, _z0: int, za: int, zb: int) -> void:
 					y += 1
 
 
-func _finish_chunk(holder: Node3D, x0: int, z0: int, st: SurfaceTool) -> void:
-	var smooth := _warp_on
-	_warp_on = false
-	var mesh := _smooth_top_normals(st.commit(), x0, z0)
-	if smooth:
-		mesh = _smooth_cave_normals(mesh)
-	_install_chunk(holder, x0, z0, mesh)
-
-
 func _install_chunk(holder: Node3D, x0: int, z0: int, mesh: ArrayMesh, collide := true) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
@@ -5004,7 +5287,9 @@ func _install_chunk(holder: Node3D, x0: int, z0: int, mesh: ArrayMesh, collide :
 		return mi
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
-	var shape := mesh.create_trimesh_shape()
+	var shape := ConcavePolygonShape3D.new()
+	if mesh.get_surface_count() > 0:
+		shape.set_faces(mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX])
 	shape.backface_collision = true   # Seitenflächen von beiden Seiten fest
 	cs.shape = shape
 	body.add_child(cs)
@@ -6198,7 +6483,7 @@ func _grass_blocked(x: float, z: float) -> bool:
 		if Vector2(m.start).distance_to(Vector2(c)) < 1.6:
 			return true
 	for l in lakes:
-		if lake_d(l, x, z) < l.r + 1:
+		if _lake_near(l, x, z, 1.0) and lake_d(l, x, z) < l.r + 1:
 			return true
 	for cv in caves:
 		if maxf(absf(x - cv.center.x), absf(z - cv.center.y)) < castle_style(cv).r + 1:
@@ -7055,7 +7340,9 @@ func next_plot_cell(from := Vector3.ZERO) -> Vector2i:
 				var d := Vector2(x + 0.5 - f.global_position.x, z + 0.5 - f.global_position.z)
 				if d.y * front.z > s.y / 2.0 and absf(d.x) < s.x / 2.0:
 					continue   # Platz vor dem Tor
-				cells.append([gap * 100.0 + d.length(), c])
+				var hs := [ground_y(x + 0.05, z + 0.05), ground_y(x + 0.95, z + 0.05), ground_y(x + 0.05, z + 0.95), ground_y(x + 0.95, z + 0.95)]
+				var steep: bool = hs.max() - hs.min() > 0.45   # Böschung: das Feld läge in einem Loch, nur wenn sonst nichts frei ist
+				cells.append([gap * 100.0 + d.length() + (1000.0 if steep else 0.0), c])
 		if n < MAX_PLOTS:
 			cells.sort_custom(func(a, b): return a[0] < b[0])
 			for e in cells:
@@ -7434,62 +7721,48 @@ func _make_meadows() -> void:
 	var up := Transform3D(Basis(), Vector3(0.12, 0, 0.05))
 	# Dicht und großflächig, aber in Stücken mit Sichtweite: gezeichnet wird nur das Gras in der Nähe (keine FPS-Kosten
 	# für die ganze Welt). Ob an einer Stelle Gras oder Erde/Kies/Pfad liegt, entscheidet der Grasshader genau wie das Gelände.
-	var g := RandomNumberGenerator.new()
-	g.seed = world_seed + 4077   # eigene Folge: verändert die übrige Welt nicht
-	const GC := 32
+	const GC := GRASS_CHUNK
 	var rock_cells := {}   # kein Gras, das durch Felsbrocken sticht
 	for r in get_tree().get_nodes_in_group("field_rocks"):
 		var rp: Vector3 = r.position
 		rock_cells[Vector2i(floori(rp.x), floori(rp.z))] = true
-	for cz in range(-HALF, HALF, GC):
-		for cx in range(-HALF, HALF, GC):
-			var tufts: Array[Transform3D] = []
-			var tcols: Array[Color] = []
-			var tcell: Array[Vector2i] = []
-			var flowers: Array[Transform3D] = []
-			var fcols: Array[Color] = []
-			var fcell: Array[Vector2i] = []
-			for z in range(cz, cz + GC):
-				for x in range(cx, cx + GC):
-					if absi(x) > HALF - 4 or absi(z) > HALF - 4:
-						continue
-					var mx := x + 0.5
-					var mz := z + 0.5
-					var v := veg_noise.get_noise_2d(mx, mz)
-					if v > FOREST + 0.1 or Vector2(mx, mz).length() < CAMP_FLAT + 1.0:
-						continue
-					var bsn := biome_amount(mx, mz, BIOME_SNOW)
-					var bsa := biome_amount(mx, mz, BIOME_DESERT)
-					if _hash01(x, 5, z) < maxf(bsn * 1.15, bsa * 1.15 - 0.01):
-						continue   # kein Gras im Schnee, in der Wüste vereinzelt; am Übergang immer lichter
-					var dens := 5 if v < MEADOW + 0.06 else (3 if v < FOREST else 1)   # Wiese dicht, offenes Land locker, Waldrand spärlich
-					if NEW_GRASS:
-						dens = 8 if v < MEADOW + 0.06 else (6 if v < FOREST else 2)   # neues Gras: dichter Rasen (feine Halme)
-						if GRASS_CARDS:   # eine Karte deckt fast einen Quadratmeter; 3,6 bzw. 1,2 je Zelle
-							var df := 3.6 if v < FOREST else 1.2
-							dens = int(df) + (1 if g.randf() < df - int(df) else 0)
-					if rock_cells.has(Vector2i(x, z)) or water_level(mx, mz) > -INF or _grass_blocked(mx, mz) or _near_ruin(mx, mz, 4):
-						continue
-					var tint := Color(0.3, 0.55, 0.2).lerp(Color(0.5, 0.66, 0.24), g.randf())
-					var c := Vector2i(x, z)
-					for k in dens:
-						var qx := x + g.randf()
-						var qz := z + g.randf()
-						var tr := Transform3D(Basis(Vector3.UP, g.randf() * TAU).scaled(Vector3.ONE * g.randf_range(0.75, 1.35)), Vector3(qx, top_y(qx, qz), qz))
-						tufts.append(tr)
-						tcols.append(tint.lerp(Color(0.38, 0.62, 0.18), g.randf() * 0.45))
-						tcell.append(c)
-						var fch := (0.07 if GRASS_CARDS else (0.025 if NEW_GRASS else 0.05))   # dichteres Gras: gleich viele Blumen je Fläche
-						if GRASS_CARDS and ResourceLoader.exists(BLOSSOM_TEX):   # Blumen nur auf Blumenwiesen, dort reichlich
-							fch = 1.1 * bloom_at(qx, qz) * (1.0 if v < FOREST else 0.0)
-						for fi in (2 if fch > 1.0 and g.randf() < fch - 1.0 else (1 if g.randf() < fch else 0)):
-							flowers.append(tr * up if fi == 0 else tr.translated_local(Vector3(-0.3, 0, 0.25)))
-							fcols.append(petals[g.randi() % petals.size()])
-							fcell.append(c)
+	biome_amount(0, 0, BIOME_SNOW)   # Karten und Rauschen anlegen, bevor mehrere Kerne sie lesen
+	bloom_at(0, 0)
+	for m in mines:
+		_mine_lid(m)
+	for i in SIZE * SIZE:
+		if is_nan(_corner_cache[i * 4]):
+			cell_corners(i % SIZE - HALF, i / SIZE - HALF)
+	var blossoms := ResourceLoader.exists(BLOSSOM_TEX)
+	if _far_card == null and GRASS_CARDS:
+		_far_card = _grass_far_mesh()
+	var parts := []   # Wiesenstücke: auf allen Kernen gewürfelt, danach der Reihe nach eingesetzt
+	var per := SIZE / GC
+	parts.resize(per * per)
+	_parallel(parts.size(), func(i):
+		var part := _meadow_part(i % per * GC - HALF, i / per * GC - HALF, GC, rock_cells, petals, up, blossoms)
+		if not new_tufts.is_empty() and not part.tufts.is_empty():
+			part.groups = _meadow_groups(new_tufts, new_flowers, part)
+		parts[i] = part)
+	for part in parts:
+			var tufts: Array[Transform3D] = part.tufts
+			var tcols: Array[Color] = part.tcols
+			var tcell: Array[Vector2i] = part.tcell
+			var flowers: Array[Transform3D] = part.flowers
+			var fcols: Array[Color] = part.fcols
+			var fcell: Array[Vector2i] = part.fcell
 			if tufts.is_empty():
 				continue
 			if not new_tufts.is_empty():
-				_new_meadow_chunk(new_tufts, new_flowers, tufts, tcols, tcell, flowers, fcell, g)
+				for grp in part.groups:
+					var mmi := _add_multimesh(grp[0], [] as Array[Transform3D], [] as Array[Color], Vector3.ZERO, grp[3], grp[1])
+					mmi.visibility_range_begin = grp[4]
+					mmi.visibility_range_end = grp[5]
+					mmi.visibility_range_end_margin = 0.0
+					var key: Vector2i = part.key
+					if not _grass_src.has(key):
+						_grass_src[key] = []
+					_grass_src[key].append([mmi, grp[2]])
 				continue
 			var tm := _add_multimesh(tuft_mesh, tufts, tcols, Vector3.ZERO, {"height": 0.5})
 			tm.visibility_range_end = GRASS_RANGE
@@ -7511,9 +7784,82 @@ func _make_meadows() -> void:
 				_grass_entry(fcell[i], hm, i)
 
 
+## Büschel und Blumen eines Wiesenstücks auswürfeln (läuft auf mehreren Kernen: nur lesen, eigener Zufall je Stück).
+func _meadow_part(cx: int, cz: int, gc: int, rock_cells: Dictionary, petals: Array, up: Transform3D, blossoms: bool) -> Dictionary:
+	var g := RandomNumberGenerator.new()
+	g.seed = hash(Vector3i(world_seed + 4077, cx, cz))   # eigene Folge: verändert die übrige Welt nicht
+	var tufts: Array[Transform3D] = []
+	var tcols: Array[Color] = []
+	var tcell: Array[Vector2i] = []
+	var flowers: Array[Transform3D] = []
+	var fcols: Array[Color] = []
+	var fcell: Array[Vector2i] = []
+	var veg: FastNoiseLite = veg_noise.duplicate()   # eigene Kopien und keine Aufrufe auf der Welt: sonst bremsen sich die Kerne
+	var bloomn: FastNoiseLite = bloom_noise.duplicate()
+	var bn := _biome_n
+	for z in range(cz, cz + gc):
+		for x in range(cx, cx + gc):
+			if absi(x) > HALF - 4 or absi(z) > HALF - 4:
+				continue
+			var mx := x + 0.5
+			var mz := z + 0.5
+			var v := veg.get_noise_2d(mx, mz)
+			if v > FOREST + 0.1 or Vector2(mx, mz).length() < CAMP_FLAT + 1.0:
+				continue
+			var bi := int((mx + HALF) / BIOME_RES) + int((mz + HALF) / BIOME_RES) * bn
+			var bsn := _biome_snow[bi]
+			var bsa := _biome_sand[bi]
+			if fposmod(sin(x * 12.9898 + 5 * 78.233 + z * 37.719) * 43758.5453, 1.0) < maxf(bsn * 1.15, bsa * 1.15 - 0.01):
+				continue   # kein Gras im Schnee, in der Wüste vereinzelt; am Übergang immer lichter
+			var dens := 5 if v < MEADOW + 0.06 else (3 if v < FOREST else 1)   # Wiese dicht, offenes Land locker, Waldrand spärlich
+			if NEW_GRASS:
+				dens = 8 if v < MEADOW + 0.06 else (6 if v < FOREST else 2)   # neues Gras: dichter Rasen (feine Halme)
+				if GRASS_CARDS:   # eine Karte deckt fast einen Quadratmeter; 3,6 bzw. 1,2 je Zelle
+					var df := 3.6 if v < FOREST else 1.2
+					dens = int(df) + (1 if g.randf() < df - int(df) else 0)
+			if rock_cells.has(Vector2i(x, z)) or water_level(mx, mz) > -INF or _grass_blocked(mx, mz) or _near_ruin(mx, mz, 4):
+				continue
+			var tint := Color(0.3, 0.55, 0.2).lerp(Color(0.5, 0.66, 0.24), g.randf())
+			var c := Vector2i(x, z)
+			var ci := (x + HALF) + (z + HALF) * SIZE
+			var soft := _hard_cache[ci] == 1   # nicht über einem Gang: Bodenhöhe direkt aus den Eckhöhen
+			var y0 := _corner_cache[ci * 4]
+			var y1 := _corner_cache[ci * 4 + 1]
+			var y2 := _corner_cache[ci * 4 + 2]
+			var y3 := _corner_cache[ci * 4 + 3]
+			for k in dens:
+				var qx := x + g.randf()
+				var qz := z + g.randf()
+				var qy := 0.0
+				if not soft:
+					qy = top_y(qx, qz)
+				elif qx - x >= qz - z:
+					qy = y0 + (y1 - y0) * (qx - x) + (y2 - y1) * (qz - z)
+				else:
+					qy = y0 + (y2 - y3) * (qx - x) + (y3 - y0) * (qz - z)
+				var tr := Transform3D(Basis(Vector3.UP, g.randf() * TAU).scaled(Vector3.ONE * g.randf_range(0.75, 1.35)), Vector3(qx, qy, qz))
+				tufts.append(tr)
+				tcols.append(tint.lerp(Color(0.38, 0.62, 0.18), g.randf() * 0.45))
+				tcell.append(c)
+				var fch := (0.07 if GRASS_CARDS else (0.025 if NEW_GRASS else 0.05))   # dichteres Gras: gleich viele Blumen je Fläche
+				if GRASS_CARDS and blossoms:   # Blumen nur auf Blumenwiesen, dort reichlich
+					fch = 1.1 * smoothstep(0.3, 0.45, bloomn.get_noise_2d(qx, qz)) if v < FOREST else 0.0   # wie bloom_at
+				for fi in (2 if fch > 1.0 and g.randf() < fch - 1.0 else (1 if g.randf() < fch else 0)):
+					flowers.append(tr * up if fi == 0 else tr.translated_local(Vector3(-0.3, 0, 0.25)))
+					fcols.append(petals[g.randi() % petals.size()])
+					fcell.append(c)
+	return {"key": Vector2i(cx, cz), "tufts": tufts, "tcols": tcols, "tcell": tcell, "flowers": flowers, "fcols": fcols, "fcell": fcell, "g": g}
+
+
 ## Ein Gras-Stück mit den Blender-Modellen: Büschel abwechselnd aus den Varianten, Blumen nach Sorte getrennt.
-func _new_meadow_chunk(tmeshes: Array, fmeshes: Array, tufts: Array[Transform3D], tcols: Array[Color], tcell: Array[Vector2i],
-		flowers: Array[Transform3D], fcell: Array[Vector2i], g: RandomNumberGenerator) -> void:
+## Ergebnis je Sorte: [Modell, Puffer für das MultiMesh, Zellen, Shaderwerte, sichtbar ab, sichtbar bis]
+func _meadow_groups(tmeshes: Array, fmeshes: Array, part: Dictionary) -> Array:
+	var tufts: Array[Transform3D] = part.tufts
+	var tcols: Array[Color] = part.tcols
+	var tcell: Array[Vector2i] = part.tcell
+	var flowers: Array[Transform3D] = part.flowers
+	var fcell: Array[Vector2i] = part.fcell
+	var g: RandomNumberGenerator = part.g
 	var groups := []   # [Modell, Transformationen, Farben, Zellen, Shaderwerte]
 	for m in tmeshes:
 		groups.append([m, [] as Array[Transform3D], [] as Array[Color], [], {"uv2h": 1.0, "height": 0.5, "cards": GRASS_CARDS}])
@@ -7534,30 +7880,22 @@ func _new_meadow_chunk(tmeshes: Array, fmeshes: Array, tufts: Array[Transform3D]
 		grp[1].append(flowers[i].scaled_local(Vector3.ONE * g.randf_range(0.85, 1.2)))
 		grp[2].append(Color.WHITE)
 		grp[3].append(fcell[i])
+	var out := []
 	for grp in groups + fg:
-		if grp[1].is_empty():
-			continue
-		var mmi := _add_multimesh(grp[0], grp[1], grp[2], Vector3.ZERO, grp[4])
-		# der Shader lässt jedes Stück selbst weich im Boden versinken (GRASS_FADE); das Stück fällt erst weg,
-		# wenn auch seine fernste Ecke dahinter liegt (32-m-Stück: halbe Diagonale ~23 m)
-		mmi.visibility_range_end = GRASS_FADE.y + 24.0
-		mmi.visibility_range_end_margin = 0.0
-		for i in grp[3].size():
-			_grass_entry(grp[3][i], mmi, i)
-	if not GRASS_CARDS:
-		return
-	var fx: Array[Transform3D] = []
-	var fcols: Array[Color] = []
-	for i in range(0, tufts.size(), GRASS_FAR_STEP):
-		fx.append(tufts[i])
-		fcols.append(tcols[i])
-	if _far_card == null:
-		_far_card = _grass_far_mesh()
-	var far := _add_multimesh(_far_card, fx, fcols, Vector3.ZERO, {"uv2h": 1.0, "height": 0.5, "cards": true, "far_card": 1.0})
-	far.visibility_range_begin = maxf(0.0, GRASS_FADE.x - 4.0 - 24.0)
-	far.visibility_range_end = GRASS_FAR.y + 24.0
-	for i in fx.size():
-		_grass_entry(tcell[i * GRASS_FAR_STEP], far, i)
+		if not grp[1].is_empty():
+			# der Shader lässt jedes Stück selbst weich im Boden versinken (GRASS_FADE); das Stück fällt erst weg,
+			# wenn auch seine fernste Ecke dahinter liegt (32-m-Stück: halbe Diagonale ~23 m)
+			out.append([grp[0], _mm_buffer(grp[1], grp[2]), grp[3], grp[4], 0.0, GRASS_FADE.y + 24.0])
+	if GRASS_CARDS:
+		var fx: Array[Transform3D] = []
+		var fcols: Array[Color] = []
+		var fc := []
+		for i in range(0, tufts.size(), GRASS_FAR_STEP):
+			fx.append(tufts[i])
+			fcols.append(tcols[i])
+			fc.append(tcell[i])
+		out.append([_far_card, _mm_buffer(fx, fcols), fc, {"uv2h": 1.0, "height": 0.5, "cards": true, "far_card": 1.0}, maxf(0.0, GRASS_FADE.x - 4.0 - 24.0), GRASS_FAR.y + 24.0])
+	return out
 
 
 var _far_card: Mesh
@@ -7602,6 +7940,41 @@ func _grass_card_mesh() -> Mesh:
 	return st.commit()
 
 
+## Lagen und Farben als fertiger MultiMesh-Puffer (16 Zahlen je Exemplar): einmal übergeben statt je Büschel zwei Aufrufe.
+func _mm_buffer(xf: Array[Transform3D], cols: Array[Color]) -> PackedFloat32Array:
+	var b := PackedFloat32Array()
+	b.resize(xf.size() * 16)
+	var k := 0
+	for i in xf.size():
+		var t := xf[i]
+		var c := cols[i]
+		var bx := t.basis.x
+		var by := t.basis.y
+		var bz := t.basis.z
+		var o := t.origin
+		b[k] = bx.x; b[k + 1] = by.x; b[k + 2] = bz.x; b[k + 3] = o.x
+		b[k + 4] = bx.y; b[k + 5] = by.y; b[k + 6] = bz.y; b[k + 7] = o.y
+		b[k + 8] = bx.z; b[k + 9] = by.z; b[k + 10] = bz.z; b[k + 11] = o.z
+		b[k + 12] = c.r; b[k + 13] = c.g; b[k + 14] = c.b; b[k + 15] = c.a
+		k += 16
+	return b
+
+
+const GRASS_CHUNK := 32
+var _grass_src := {}   # Wiesenstück -> [[MultiMesh-Knoten, Zelle je Exemplar], ...]: kommt erst bei Bedarf in grass_at
+
+
+## Büschel des Wiesenstücks, in dem diese Zelle liegt, in grass_at eintragen (erst wenn dort gegraben oder gemäht wird).
+func _grass_load(c: Vector2i) -> void:
+	var key := Vector2i(floori(float(c.x + HALF) / GRASS_CHUNK) * GRASS_CHUNK - HALF, floori(float(c.y + HALF) / GRASS_CHUNK) * GRASS_CHUNK - HALF)
+	if not _grass_src.has(key):
+		return
+	for e in _grass_src[key]:
+		for i in e[1].size():
+			_grass_entry(e[1][i], e[0], i)
+	_grass_src.erase(key)
+
+
 func _grass_entry(c: Vector2i, mmi: MultiMeshInstance3D, i: int) -> void:
 	if not grass_at.has(c):
 		grass_at[c] = []
@@ -7629,6 +8002,7 @@ func _cut_grass(p: Vector3) -> bool:
 	for dz in [-1, 0, 1]:
 		for dx in [-1, 0, 1]:
 			var n: Vector2i = c + Vector2i(dx, dz)
+			_grass_load(n)
 			if not grass_at.has(n):
 				continue
 			for g in grass_at[n]:
@@ -7660,6 +8034,7 @@ func _hide_tuft(mmi: MultiMeshInstance3D, i: int) -> void:
 
 
 func _remove_grass(c: Vector2i) -> bool:
+	_grass_load(c)
 	if not grass_at.has(c):
 		return false
 	for g in grass_at[c]:
@@ -7673,7 +8048,7 @@ var _grass_mat_cache := {}   # Wind-Werte -> gemeinsames Material
 
 
 ## wind: Werte für den Gras-Wind-Shader (lift/height/shade); leer = einfaches Material ohne Wiegen.
-func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], offset := Vector3.ZERO, wind := {}) -> MultiMeshInstance3D:
+func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], offset := Vector3.ZERO, wind := {}, buffer := PackedFloat32Array()) -> MultiMeshInstance3D:
 	var mat: Material
 	if wind.is_empty():
 		var sm := StandardMaterial3D.new()
@@ -7710,7 +8085,9 @@ func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], 
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
 	mm.mesh = mesh
-	mm.instance_count = xforms.size()
+	mm.instance_count = xforms.size() if buffer.is_empty() else buffer.size() / 16
+	if not buffer.is_empty():
+		mm.buffer = buffer
 	for i in xforms.size():
 		mm.set_instance_transform(i, xforms[i].translated_local(offset))
 		mm.set_instance_color(i, cols[i])
@@ -8194,7 +8571,7 @@ func _carve_streams() -> void:
 
 func _in_lake(c: Vector2i, grow := 0.0) -> bool:
 	for l in lakes:
-		if lake_d(l, c.x + 0.5, c.y + 0.5) < l.r + grow:
+		if _lake_near(l, c.x + 0.5, c.y + 0.5, grow) and lake_d(l, c.x + 0.5, c.y + 0.5) < l.r + grow:
 			return true
 	return false
 
@@ -10128,7 +10505,7 @@ func _make_mine(mine: Dictionary, index: int) -> void:
 		body.add_child(cs)
 	_warp_on = false
 	var mi := MeshInstance3D.new()
-	mi.mesh = _smooth_cave_normals(st.commit())
+	mi.mesh = _tri_mesh(_smooth_cave_normals(st.commit_to_arrays()))
 	mi.material_override = mat
 	body.add_child(mi)
 	var tmi := MeshInstance3D.new()
@@ -11320,6 +11697,41 @@ func ladder_info(cell: Vector3i) -> Dictionary:
 		if top > 0 and (best.dir == Vector3i.ZERO or top > best.h):
 			best = {"dir": d, "h": maxi(top, 2)}
 	return best
+
+
+## Leiter an die Mauer lehnen und so hoch wie sie machen.
+func _lean_ladder(s: Node3D, cell: Vector3i) -> void:
+	var li := ladder_info(cell)
+	for ch in s.get_children():
+		if ch is Node3D and not ch is CollisionShape3D:
+			s.remove_child(ch)
+			ch.queue_free()
+	_ladder_parts(s, li.h, Game.BLUEPRINTS.ladder.color)
+	s.rotation.y = atan2(-float(li.dir.x), -float(li.dir.z))
+	for ch in s.get_children():
+		if ch is CollisionShape3D:
+			ch.shape.size = Vector3(0.9, li.h, 0.25)
+			ch.position = Vector3(0, li.h / 2.0, -0.38)
+	var wn := _wall_near(cell + li.dir)
+	if wn != null:   # bis zur wirklichen Krone (am Hang nicht genau im Raster)
+		fit_ladder(s, stack_top(wn).position.y + WALL_TOP - s.position.y)
+	s.set_meta("lh", li.h)
+
+
+## Mauer neben einer Leiter höher oder niedriger geworden: die Leiter wächst (oder schrumpft) mit.
+func _refresh_ladders(cell: Vector3i) -> void:
+	for d in PAL_DIRS:
+		for k in range(-STACK_MAX * 2 - 1, 3):
+			var n := _struct_at(cell + d + Vector3i.UP * k)
+			if n == null or n.id != "ladder" or n.cells[0] != cell + d + Vector3i.UP * k:
+				continue
+			var li := ladder_info(n.cells[0])
+			if li.dir == Vector3i.ZERO or li.h == n.get_meta("lh", -1) and li.dir == n.get_meta("dir", Vector3i.ZERO):
+				continue
+			_lean_ladder(n, n.cells[0])
+			n.set_meta("dir", li.dir)
+			merge_parts(n)
+			n._shade()
 
 
 ## Zielt man mit der Leiter auf eine Mauer, rutscht sie bis auf den Boden davor.
@@ -13296,6 +13708,10 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		s.set_meta("pitch", 2)   # die Baukosten-Ladung steckt schon drin
 	if id == "farmhouse":
 		s.add_to_group("farmhouses")   # Bauer und Jäger brauchen einen Bauernhof
+		var stock := Node3D.new()      # Hühner und Schafe
+		stock.name = "Stock"
+		stock.set_script(preload("res://scripts/livestock.gd"))
+		s.add_child(stock)
 	elif id in RECT:
 		s.add_to_group("prod_sites")
 	if id == "oven":
@@ -13352,21 +13768,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			if c != cell and not beam_anchor(c) and not structures.has(c):
 				s.cells.append(c)
 	if id == "ladder":
-		# an die Mauer lehnen und so hoch wie sie machen
-		var li := ladder_info(cell)
-		for ch in s.get_children():
-			if ch is MeshInstance3D:
-				s.remove_child(ch)
-				ch.queue_free()
-		_ladder_parts(s, li.h, Game.BLUEPRINTS.ladder.color)
-		s.rotation.y = atan2(-float(li.dir.x), -float(li.dir.z))
-		for ch in s.get_children():
-			if ch is CollisionShape3D:
-				ch.shape.size = Vector3(0.9, li.h, 0.25)
-				ch.position = Vector3(0, li.h / 2.0, -0.38)
-		var wn := _wall_near(cell + li.dir)
-		if wn != null:   # bis zur wirklichen Krone (am Hang nicht genau im Raster)
-			fit_ladder(s, stack_top(wn).position.y + WALL_TOP - s.position.y)
+		_lean_ladder(s, cell)
 		s.add_to_group("ladders")
 	for c in s.cells:
 		structures[c] = s
@@ -13394,6 +13796,9 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		_stairs_on_wall(s)
 	if id in FOLLOW:
 		_refresh_wall_arms(cell)
+	if id in CLIMBABLE:
+		for c in s.cells:
+			_refresh_ladders(c)
 	nav_cache.clear()
 	enemy_nav.clear()
 
@@ -13742,6 +14147,9 @@ func _on_structure_destroyed(s: Node) -> void:
 	if s.id in ["rampart", "ladder", "stone_wall"]:
 		_refresh_ramparts(s.cells[0])
 		_refresh_wall_arms(s.cells[0])
+	if s.id in CLIMBABLE:
+		for c in s.cells:
+			_refresh_ladders(c)
 	nav_cache.clear()
 	enemy_nav.clear()
 	support_lost(s.cells)
@@ -14409,6 +14817,14 @@ func _rebuild_rampart(s: Node) -> void:
 				continue   # hier geht es schräg weiter
 			if _wall_near(s.cells[0] + d) == null and not _ladder_below(s.cells[0] + d):
 				open.append(d)   # an einer Leiter oder anschließenden Mauer bleibt die Brüstung offen
+	# Einreihige Mauer: Zinnen nur nach außen (vom Lager weg), sonst bleiben dazwischen nur 60 cm zum Laufen
+	var mid: Vector3 = Vector3(s.cells[0]) + Vector3(0.5, 0, 0.5)
+	open = open.filter(func(o):
+		if not -o in open:
+			return true
+		var w := Vector3(o).rotated(Vector3.UP, s.rotation.y) if s.has_meta("diag") else Vector3(o)
+		var k := w.x * mid.x + w.z * mid.z
+		return k > 0.01 or absf(k) <= 0.01 and (o.x + o.z) > 0)
 	var above := _struct_at(s.cells[0] + Vector3i.UP * 2)
 	if stack_top(s) != s or above != null and above.id == "stairs":
 		open = []   # darauf steht die nächste Mauer oder eine Treppe (die hat ihr eigenes Geländer)
@@ -14481,7 +14897,7 @@ func _spawn_enemy(kind: String, pos: Vector3) -> Node:
 	if not _puppet_spawn:   # Stufe nach Entfernung vom Lager: weiter draußen stärkere Gegner
 		e.set_level(mini(5, 1 + int(Vector2(pos.x, pos.z).length() / 80.0)) + (1 if randf() < 0.35 else 0))
 	add_child(e)
-	far_cull(e, 140.0 if kind in ["chief", "dark_knight", "troll", "king"] else 110.0)
+	far_cull(e, 200.0 if kind in ["siege_tower", "siege_catapult"] else 140.0 if kind in ["chief", "dark_knight", "troll", "king"] else 110.0)
 	if Net.is_client() and not _puppet_spawn:
 		# Mitspieler: Gegner denkt und kämpft nur beim Host, hier erscheint er als Abbild (snap)
 		e.remove_from_group("enemies")
@@ -14736,7 +15152,7 @@ const REINFORCE_DELAY := 50.0
 ## Schwerer als normal: 40 % mehr Fußvolk in jeder Welle (Häuptling, Rammböcke und Leiterträger nicht).
 func _wave_kinds(n: int) -> Array:
 	var kinds := _wave_kinds_base(n)
-	var foot := kinds.filter(func(k): return k not in ["chief", "dark_knight", "ram", "ladder"])
+	var foot := kinds.filter(func(k): return k not in LEADERS)
 	# Spielregel Gegneranzahl: das Fußvolk wächst oder schrumpft (Häuptling, Rammböcke, Leiterträger bleiben)
 	var grow := 1.0 if n <= 1 else (0.8 if n == 2 else (1.0 if n <= 5 else 0.55))   # ab Welle 6 nur gut die Hälfte der Formel: wächst gleichmäßig weiter, ohne Sprung nach Welle 5
 	var want := roundi(foot.size() * grow * Game.rule("count"))
@@ -14781,6 +15197,12 @@ func _wave_kinds_base(n: int) -> Array:
 		kinds.append("troll")
 	for i in int((n - 1) / 2.0):
 		kinds.append("ram")
+	if n >= CATAPULT_NIGHT:   # Katapulte: schlagen Stapel von unten kaputt
+		for i in mini(3, 1 + int((n - CATAPULT_NIGHT) / 6.0)):
+			kinds.append("siege_catapult")
+	if n >= TOWER_NIGHT:   # Belagerungstürme: Antwort auf hohe Mauern
+		for i in mini(3, 1 + int((n - TOWER_NIGHT) / 7.0)):
+			kinds.append("siege_tower")
 	for i in 1 + int(n / 3.0):   # Leiterträger
 		kinds.append("ladder")
 	if boss_wave(n) and n % 10 == 0:   # alle 10 Wellen führt der Schwarze Ritter an
@@ -14822,7 +15244,7 @@ const TROOPS := {
 ## Kampfkraft je Gegner (Ork = 0,8): davon hängt ab, wie viele in einen Trupp passen.
 const KIND_POWER := {"rat": 0.35, "wolf": 0.6, "skeleton_small": 0.4, "skeleton": 1.0, "orc": 0.8, "orc_archer": 0.8, "spider": 0.8,
 	"cultist": 0.8, "witch": 1.1, "wraith": 1.1, "dwarf": 1.5, "troll": 3.0, "ice_wolf": 0.8, "scorpion": 1.1}
-const LEADERS := ["chief", "dark_knight", "ram", "ladder"]   # zählen nicht zum Fußvolk
+const LEADERS := ["chief", "dark_knight", "ram", "ladder", "siege_tower", "siege_catapult"]   # zählen nicht zum Fußvolk
 
 
 ## Stufe eines Wellengegners: alle zwei Wellen eine höher, manche eine Stufe drüber.
@@ -15009,7 +15431,9 @@ func _start_wave() -> void:
 					_wave_spawn(k, _edge_pos(a1 + rng.randf_range(-0.4, 0.4))))
 
 
-const STATS_RAM := {"ram": true}
+const CATAPULT_NIGHT := 9
+const TOWER_NIGHT := 12
+const STATS_RAM := {"ram": true, "siege_tower": true, "siege_catapult": true}   # warten nicht am Sammelpunkt
 const STAGE_DELAY := 45.0   # Sekunden zwischen den Trupps einer Welle
 
 
@@ -15293,6 +15717,8 @@ func _dg_type(d: Dictionary, u: int, v: int) -> String:
 
 ## Zelle in einem Dungeon: {"d", "t" (room/door/ramp/wall), "u", "v"} oder {}.
 func dungeon_cell(x: int, z: int) -> Dictionary:
+	if _soft_cell(x, z):
+		return {}
 	for d in dungeons:
 		var l := _dg_local(d, x, z)
 		if l.x < -DG_RAMP - 1 or l.x > _dg_len(d) or absi(l.y) > _dg_hw(d) + 2:
@@ -15313,6 +15739,80 @@ func in_dungeon(p: Vector3) -> Dictionary:
 ## Gelände: Räume und Treppe ausgehoben, drumherum eben auf Eingangshöhe.
 ## Höhe der Oberfläche für die Karte: über Höhlengängen und Dungeonräumen zählt das Gelände darüber,
 ## nicht der Gang darunter (sonst zeichnet die Karte die Gänge nach).
+## Oberfläche der ganzen Welt für die Karte: über Höhlen- und Gewölbegängen das Gelände darüber.
+func map_surface() -> PackedInt32Array:
+	var s := heights.duplicate()
+	for i in s.size():
+		if _hard_cache.is_empty() or _hard_cache[i] != 1:
+			s[i] = map_surface_h(i % SIZE - HALF, i / SIZE - HALF)
+	return s
+
+
+## Eine Zeile des Geländebilds (läuft auf mehreren Kernen: nur lesen).
+func map_row(z: int, surf: PackedInt32Array, bloom: FastNoiseLite) -> PackedByteArray:
+	var n := SIZE
+	var half := HALF
+	var wz := z - half
+	var bn := _biome_n
+	var veg: FastNoiseLite = veg_noise.duplicate()
+	var out := PackedByteArray()
+	out.resize(n * 3)
+	# Oberfläche dieser Zeile und der beiden Nachbarzeilen: über Höhlen- und Dungeongängen zählt das Gelände darüber
+	var h0 := PackedInt32Array()
+	h0.resize(n + 2)
+	var h1 := h0.duplicate()
+	var h2 := h0.duplicate()
+	for x in n:
+		if z > 0:
+			h0[x + 1] = surf[x + (z - 1) * n]
+		h1[x + 1] = surf[x + z * n]
+		if z < n - 1:
+			h2[x + 1] = surf[x + (z + 1) * n]
+	for x in n:
+		var wx := x - half
+		var h: int = h1[x + 1]   # Höhlengang unter der Erde: Wiese darüber, keine Spirale
+		var c := Color(0.32, 0.5, 0.22).lightened(clampf((h - 4) * 0.022, -0.15, 0.4))
+		if veg.get_noise_2d(wx, wz) > FOREST:
+			# Wald: dunkle Baumtupfer statt einer glatten Fläche
+			var tree_dot := ((wx * 73856093) ^ (wz * 19349663)) & 7
+			c = c.darkened(0.48 if tree_dot < 3 else 0.28)
+		if true:
+			# Relief: Hänge zum Licht (Nordwest) heller, abgewandte dunkler; Höhenlinien alle 4 Stufen
+			var slope: int = h0[x] - h2[x + 2]
+			# sanfter als früher: kleine Stufen sahen auf der Karte wie steile Hänge aus
+			c = c.lightened(clampf(slope * 0.03, 0.0, 0.2)) if slope > 0 else c.darkened(clampf(-slope * 0.03, 0.0, 0.2))
+			if h / 4 != h1[x + 2] / 4 or h / 4 != h2[x + 1] / 4:
+				c = c.darkened(0.06 if h < 12 else 0.12)   # Höhenlinien: im Flachland nur angedeutet
+		c = c.lerp(Color(0.86, 0.78, 0.6), 0.12)   # leicht pergamentfarben
+		# Biome: zart eingefärbt (Schnee hellblau-weiß, Wüste sandfarben), Grenze als feine dunkle Linie
+		var bx := x / BIOME_RES
+		var bz := z / BIOME_RES * bn
+		var sn := _biome_snow[bx + bz]
+		var sa := _biome_sand[bx + bz]
+		if sn > 0.0:
+			c = c.lerp(Color(0.86, 0.91, 0.97), sn * 0.65)
+		if sa > 0.0:
+			c = c.lerp(Color(0.84, 0.7, 0.44), sa * 0.65)
+		var bm := 1 if sn > 0.5 else (2 if sa > 0.5 else 0)
+		if bm == 0 and ((wx * 73856093) ^ (wz * 19349663)) & 15 < 3 and veg.get_noise_2d(wx, wz) < FOREST:
+			var bl := smoothstep(0.3, 0.45, bloom.get_noise_2d(wx + 0.5, wz + 0.5))
+			if bl > 0.4:   # Blumenwiese: zarte bunte Tupfer
+				c = c.lerp(BLOSSOM_COLS[bloom_species(wx, wz, 0.0)], 0.45 * bl)
+		if (x + z) % 3 != 0 and (x % BIOME_RES == BIOME_RES - 1 or z % BIOME_RES == BIOME_RES - 1):   # nur am Rand eines Kartenpixels kann die Art wechseln
+			var r := mini((x + 1) / BIOME_RES, bn - 1) + bz
+			var u := bx + mini((z + 1) / BIOME_RES, bn - 1) * bn
+			if bm != (1 if _biome_snow[r] > 0.5 else (2 if _biome_sand[r] > 0.5 else 0)) or bm != (1 if _biome_snow[u] > 0.5 else (2 if _biome_sand[u] > 0.5 else 0)):
+				c = c.darkened(0.45)
+		if h < SEA_Y and coast_d(wx + 0.5, wz + 0.5) > HALF - SEA_BAND:   # Meer (runde Inselecken wie im Gelände): blau, nach außen tiefer
+			c = Color(0.3, 0.5, 0.74).darkened(clampf((SEA_Y - h) * 0.05, 0.0, 0.3))
+			if h >= 0:
+				c = c.lightened(0.2)   # seichtes Wasser am Strand
+		out[x * 3] = int(clampf(c.r * 255.0, 0.0, 255.0))
+		out[x * 3 + 1] = int(clampf(c.g * 255.0, 0.0, 255.0))
+		out[x * 3 + 2] = int(clampf(c.b * 255.0, 0.0, 255.0))
+	return out
+
+
 func map_surface_h(x: int, z: int) -> int:
 	var m := mine_at(x, z)
 	if not m.is_empty():

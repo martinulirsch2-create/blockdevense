@@ -32,6 +32,9 @@ const STATS := {
 	"dark_knight": {"hp": 1100.0, "speed": 2.7, "damage": 28.0, "height": 2.6, "radius": 0.6, "scale": 1.05, "scene": "res://assets/models/dark_knight.glb", "name": "Black Knight", "reach": 2.6, "heavy": true, "boss": true, "blood": Color(0.3, 0.02, 0.02)},
 	"ram": {"hp": 140.0, "speed": 2.4, "damage": 22.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Battering Ram", "ram": true, "reach": 2.7},
 	"ladder": {"hp": 70.0, "speed": 3.0, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Orc Ladder Carrier", "ladder": true},
+	# Belagerungsgerät (scripts/siege_engine.gd): fährt und kämpft selbst, enemy.gd liefert Leben, Treffer und das Abbild beim Mitspieler
+	"siege_tower": {"hp": 700.0, "speed": 1.9, "damage": 10.0, "height": 9.0, "radius": 1.35, "scale": 1.0, "name": "Siege Tower", "engine": true, "heavy": true, "blood": Color(0.45, 0.32, 0.18)},
+	"siege_catapult": {"hp": 300.0, "speed": 2.2, "damage": 15.0, "height": 2.0, "radius": 0.95, "scale": 1.0, "name": "Orc Catapult", "engine": true, "heavy": true, "blood": Color(0.45, 0.32, 0.18)},
 	"witch": {"hp": 80.0, "speed": 2.5, "damage": 9.0, "height": 1.9, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/witch.glb", "name": "Witch", "ranged": true, "range": 15.0, "blood": Color(0.3, 0.05, 0.35)},
 	"skeleton_small": {"hp": 24.0, "speed": 3.6, "damage": 4.0, "height": 1.2, "radius": 0.3, "scale": 0.66, "scene": "res://assets/models/skeleton_small.glb", "name": "Bone Wight", "reach": 1.3, "blood": Color(0.8, 0.77, 0.65)},
 	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.55, "radius": 0.25, "scale": 0.7, "scene": "res://assets/models/rat.glb", "name": "Giant Rat", "reach": 1.3},
@@ -100,6 +103,7 @@ var ram_left := 0             # lebende Orks nach dem Zerbrechen
 var path_pts: Array = []
 var path_walls: Array = []
 var path_t := 0.0
+var path_leg := false   # Weg endet am Burgtor, von dort geht es weiter
 var path_found := true        # der letzte Weg führt wirklich bis zum Ziel
 var _see := true              # freie Sicht zum Ziel (eigene Bauten der Spieler zählen als frei)
 var _see_t := 0.0
@@ -123,6 +127,8 @@ var fire_cd := 4.0
 const SiegeLadder := preload("res://scripts/siege_ladder.gd")
 const CARRY_LEN := 4.0
 var carried: Node3D = null
+var engine: Node3D = null   # Belagerungsturm oder Katapult
+var crown_until := 0.0      # vom Belagerungsturm auf die Mauer gestiegen: kämpft bis dahin oben auf der Krone
 ## Klettern an einer Ork-Leiter: 1 = hinauf, 2 = über die Mauer
 var climb: Node = null
 # Mehrspieler: beim Host denkt der Gegner, beim Mitspieler ist er ein Abbild (puppet)
@@ -152,6 +158,11 @@ func setup(k: String, the_player: Node3D) -> void:
 		Sfx.get_tree().create_timer(randf_range(0.5, 4.0)).timeout.connect(func(): if is_instance_valid(self) and hp > 0: Sfx.play("howl", global_position + Vector3.UP, 0.0, 0.1, 2.0))
 	if s.get("ram", false):
 		_make_ram(s)
+	elif s.get("engine", false):
+		engine = preload("res://scripts/siege_engine.gd").new()
+		model = engine
+		add_child(engine)
+		engine.build(self, k, the_player.get_parent())
 	else:
 		model = load(s.scene).instantiate()
 		model.scale = Vector3.ONE * s.scale * s.get("shape", Vector3.ONE)
@@ -172,7 +183,7 @@ func setup(k: String, the_player: Node3D) -> void:
 		_take_ladder()
 	for gi in find_children("*", "GeometryInstance3D", true, false):   # weit weg nicht zeichnen (Nebel)
 		if gi.visibility_range_end <= 0.0:
-			gi.visibility_range_end = 130.0 if kind not in ["dark_knight", "king", "troll", "ram"] else 170.0
+			gi.visibility_range_end = 130.0 if kind not in ["dark_knight", "king", "troll", "ram", "siege_tower", "siege_catapult"] else 170.0
 			gi.visibility_range_end_margin = 5.0
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
@@ -878,6 +889,9 @@ func _physics_process(delta: float) -> void:
 	provoked -= delta
 	slowed -= delta
 	fire_cd -= delta
+	if engine:
+		engine.tick(delta)
+		return
 	if climb != null:
 		_climb(delta)
 		return
@@ -920,7 +934,8 @@ func _physics_process(delta: float) -> void:
 	if kind == "witch" and target and td < 24.0:
 		_witch_tick(delta)
 	var strike := reach   # echte Reichweite (reach gilt gleich für den nächsten Wegpunkt)
-	if not (guard and target == null) and not sentry:
+	var on_crown := crown_until > 0.0 and _crown_fight(target)
+	if not (guard and target == null) and not sentry and not on_crown:
 		var follow := _path_goal(delta, target, reach)
 		if follow != Vector3.INF:   # Wegpunkt um (oder durch) Mauern
 			goal = follow
@@ -1338,7 +1353,7 @@ func _shatter() -> void:
 ## Kopfgeld: so viel Gold bringt ein besiegter Gegner.
 ## Gold je Abschuss im Mittel (0.4 = in 4 von 10 Fällen 1 Gold). Abgestimmt mit dem Wellenlohn:
 ## Kills + Wellen + Raubzüge bringen etwa 1–2 Arbeiter alle 2 Tage.
-const BOUNTY := {"ice_wolf": 0.6, "scorpion": 0.7, "ladder": 0.4, "rat": 0.3, "wolf": 0.4, "orc": 0.4, "orc_archer": 0.5, "skeleton": 0.5, "cultist": 1.0, "spider": 0.5, "dwarf": 1.0, "wraith": 1.0, "witch": 2.0, "skeleton_small": 0.1, "ram": 2.0, "troll": 3.0, "chief": 25.0, "dark_knight": 40.0, "king": 150.0}
+const BOUNTY := {"siege_tower": 6.0, "siege_catapult": 4.0, "ice_wolf": 0.6, "scorpion": 0.7, "ladder": 0.4, "rat": 0.3, "wolf": 0.4, "orc": 0.4, "orc_archer": 0.5, "skeleton": 0.5, "cultist": 1.0, "spider": 0.5, "dwarf": 1.0, "wraith": 1.0, "witch": 2.0, "skeleton_small": 0.1, "ram": 2.0, "troll": 3.0, "chief": 25.0, "dark_knight": 40.0, "king": 150.0}
 const VOICE := {"ladder": "grunt", "orc": "grunt", "orc_archer": "grunt", "dwarf": "grunt", "chief": "roar", "dark_knight": "knight", "king": "roar", "troll": "roar", "wolf": "growl", "spider": "hiss", "rat": "squeak", "wraith": "whisper", "skeleton": "bones", "skeleton_small": "bones", "witch": "whisper"}
 
 
@@ -1421,7 +1436,7 @@ func take_damage(amount: float, trap := false) -> void:
 	_check_rage()
 	_check_boss_phase()
 	# schwer verwundet: manche ziehen sich kurz zurück (nicht Bosse, Wächter und Rammböcke)
-	if hp > 0 and not _retreated and not guard and amount >= 1.0 and hp < float(get_meta("max_hp", STATS[kind].hp)) * 0.25 			and base_kind not in ["chief", "dark_knight", "troll", "ram", "rat", "wolf"] and randf() < 0.4:
+	if hp > 0 and not _retreated and not guard and engine == null and amount >= 1.0 and hp < float(get_meta("max_hp", STATS[kind].hp)) * 0.25 			and base_kind not in ["chief", "dark_knight", "troll", "ram", "rat", "wolf"] and randf() < 0.4:
 		_retreated = true
 		retreat_t = 5.0
 		rally = Vector3.INF
@@ -1499,6 +1514,11 @@ func _drop_ring(id: String) -> void:
 
 ## Umfallen und verschwinden (auch beim Abbild, wenn der Host meldet: gefallen).
 func _death_fx() -> void:
+	if engine:
+		engine.collapse()
+		label.hide()
+		get_tree().create_timer(0.5).timeout.connect(queue_free)
+		return
 	if true:
 		if kind in ["skeleton", "skeleton_small"]:
 			Sfx.play("bones", global_position + Vector3.UP, 0.0)
@@ -1577,6 +1597,8 @@ func puppet_start(s: Array) -> void:
 	_p_pos = s[2]
 	_p_rot = s[3]
 	act_n = s[5]
+	if engine:
+		engine.remote_act(s[6], true)
 	if s.size() > 12:
 		set_level(int(s[12]))
 	if s.size() > 13 and int(s[13]) >= 0:
@@ -1597,6 +1619,8 @@ func puppet_apply(s: Array) -> void:
 		_update_label()
 	if s[5] != act_n:
 		act_n = s[5]
+		if engine:
+			engine.remote_act(s[6], false)
 		if anim and anim.has_animation(s[6]):
 			AnimUtil.once(anim, s[6])
 		_voice(0.4)
@@ -1622,6 +1646,8 @@ func _puppet(delta: float) -> void:
 	rotation.y = lerp_angle(rotation.y, _p_rot, minf(1.0, delta * 10.0))
 	var sp := Vector2(global_position.x - before.x, global_position.z - before.z).length() / maxf(delta, 0.001)
 	_p_speed = lerpf(_p_speed, sp, minf(1.0, delta * 6.0))
+	if engine:
+		engine.roll(_p_speed, delta)
 	if anim and not (anim.current_animation in AnimUtil.ACTIONS and anim.is_playing()):
 		if _p_speed > 0.4:
 			_armor_step(get_physics_process_delta_time())
@@ -1891,6 +1917,7 @@ func _path_goal(delta: float, target: Node3D, reach: float, at := Vector3.INF) -
 			path_pts = r.pts
 			path_walls = r.walls
 			path_found = r.found
+			path_leg = r.get("leg", false)
 			if r.partial:   # noch nicht alles abgetastet: gleich weitersuchen
 				path_t = 0.35
 			elif not r.found:
@@ -1925,6 +1952,10 @@ func _path_goal(delta: float, target: Node3D, reach: float, at := Vector3.INF) -
 		if d < 0.6:
 			path_pts.pop_front()
 			path_walls.pop_front()
+			if path_pts.is_empty() and path_leg:   # am Burgtor: gleich den Rest des Weges suchen
+				path_leg = false
+				path_t = 0.0
+				return p
 			continue
 		return p
 	if target != null and not open and flat < 14.0:   # Weg zu Ende, Mauer dazwischen: nicht dagegen laufen
@@ -2091,7 +2122,7 @@ func _climb(delta: float) -> void:
 		return
 	var top: float = lad.top + 0.15
 	if climb_phase == 1:
-		var ft: Vector3 = lad.foot()
+		var ft: Vector3 = lad.shaft() if lad.has_method("shaft") else lad.foot()   # Belagerungsturm: innen hinauf
 		global_position.x = move_toward(global_position.x, ft.x, delta * 2.0)
 		global_position.z = move_toward(global_position.z, ft.z, delta * 2.0)
 		global_position.y += delta * 2.2 * (0.3 if slowed > 0.0 else 1.0)
@@ -2105,10 +2136,38 @@ func _climb(delta: float) -> void:
 		if flat.length() < 0.15:
 			_end_climb()
 			return
+		if lad.has_method("shaft") and flat.length() < absf(lad.land.x - lad.cell.x) + absf(lad.land.y - lad.cell.y) - 3.8 and _crown_foe() != null:
+			crown_until = Time.get_ticks_msec() / 1000.0 + 15.0   # oben steht jemand: erst auf der Mauer kämpfen
+			_end_climb()
+			return
 		var stepv := flat.normalized() * minf(flat.length(), delta * 2.4)
 		global_position.x += stepv.x
 		global_position.z += stepv.y
 		_loop("walk", 1.0)
+
+
+## Wer steht auf gleicher Höhe oben auf der Mauer?
+func _crown_foe() -> Node3D:
+	var best: Node3D = null
+	var bd := 9.0
+	for n in get_tree().get_nodes_in_group("player") + get_tree().get_nodes_in_group("workers"):
+		if n is Node3D and absf(n.global_position.y - global_position.y) < 1.3 and not (n.has_method("is_alive") and not n.is_alive()):
+			var d := global_position.distance_to(n.global_position)
+			if d < bd:
+				bd = d
+				best = n
+	return best
+
+
+## Kampf auf der Mauerkrone: geradewegs auf den Gegner dort zu, ohne Wegsuche (die kennt nur den Boden).
+func _crown_fight(target: Node3D) -> bool:
+	var f := _crown_foe()
+	if f == null or Time.get_ticks_msec() / 1000.0 > crown_until:
+		crown_until = 0.0
+		return false
+	_tgt = f
+	_tgt_until = Time.get_ticks_msec() / 1000.0 + 1.0
+	return target == f
 
 
 func _end_climb() -> void:

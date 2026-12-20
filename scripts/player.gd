@@ -615,6 +615,10 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif e.is_action_pressed("interact") and (((hud.bench_mode or hud.oven_mode or hud.forge_mode or hud.anvil_mode or hud.station_mode != "") and hud.build_panel.visible) or (hud.store_panel and hud.store_panel.visible) or (hud.bld_panel and hud.bld_panel.visible) or (hud.workers_panel and hud.workers_panel.visible and hud.worker_sel != null)):
 			hud.close_menus()   # E schließt Werkbank, Lager und Arbeiter-Inventar wieder
 		return
+	if route_for != null and (e.is_action_pressed("interact") or e is InputEventKey and e.pressed and e.physical_keycode == KEY_ESCAPE):
+		_route_end(e.is_action_pressed("interact"))
+		get_viewport().set_input_as_handled()
+		return
 	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		rotate_y(-e.relative.x * SENS * Game.settings.sens)
 		cam.rotate_x(-e.relative.y * SENS * Game.settings.sens)
@@ -1525,6 +1529,147 @@ var demolish_k := 0.0
 var _demolish_target: Node = null
 
 
+## E an etwas Beschädigtem gehalten: der Reihe nach alles Beschädigte ringsum reparieren, solange Material da ist.
+const REPAIR_REACH := 9.0
+## Streifenweg für einen Schützen vorlaufen: E beendet, Esc bricht ab.
+var route_for: Node = null
+var _route := PackedVector3Array()
+var _route_len := 0.0
+var _route_dots: Array = []
+
+
+func start_route(wk: Node) -> void:
+	route_for = wk
+	_route = PackedVector3Array()
+	_route_len = 0.0
+	Game.notify("Walk the patrol route yourself, walls and stairs included")
+
+
+func route_text() -> String:
+	return "Patrol route for %s: %d m\n[E] done · [Esc] cancel" % [route_for.worker_name, roundi(_route_len)]
+
+
+func _route_tick() -> void:
+	if route_for == null:
+		return
+	if not is_instance_valid(route_for) or not route_for.is_alive() or downed > 0.0:
+		_route_end(false)
+		return
+	if not is_on_floor() or _route_len > 400.0:
+		return
+	var p := global_position
+	if not _route.is_empty():
+		var d := _route[-1].distance_to(p)
+		if d < 0.7:
+			return
+		_route_len += d
+	_route.append(p)
+	var dot := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.09
+	sm.height = 0.18
+	sm.radial_segments = 8
+	sm.rings = 4
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(1.0, 0.8, 0.35)
+	sm.material = m
+	dot.mesh = sm
+	dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world.add_child(dot)
+	dot.global_position = p + Vector3.UP * 0.12
+	_route_dots.append(dot)
+
+
+func _route_end(ok: bool) -> void:
+	for d in _route_dots:
+		if is_instance_valid(d):
+			d.queue_free()
+	_route_dots.clear()
+	var wk := route_for
+	route_for = null
+	if not ok or not is_instance_valid(wk):
+		Game.notify("Patrol route cancelled")
+		return
+	if _route_len < 5.0:
+		Game.notify("Too short for a patrol (at least 5 m)")
+		return
+	wk.set_area({"patrol": thin_route(_route)})
+	Game.notify("%s now patrols this route" % wk.worker_name)
+
+
+## Überflüssige Punkte auf geraden Stücken weglassen (Douglas-Peucker, 20 cm).
+static func thin_route(pts: PackedVector3Array) -> PackedVector3Array:
+	if pts.size() < 3:
+		return pts
+	var far := 0.0
+	var at := 0
+	for i in range(1, pts.size() - 1):
+		var d := Geometry3D.get_closest_point_to_segment(pts[i], pts[0], pts[-1]).distance_to(pts[i])
+		if d > far:
+			far = d
+			at = i
+	if far < 0.2 and pts[0].distance_to(pts[-1]) < 9.0:
+		return PackedVector3Array([pts[0], pts[-1]])
+	if far < 0.2:
+		at = pts.size() / 2
+	var a := thin_route(pts.slice(0, at + 1))
+	a.append_array(thin_route(pts.slice(at)).slice(1))
+	return a
+
+
+const REPAIR_HOLD := 0.5    # so lange halten, bis es losgeht
+const REPAIR_STEP := 0.14   # Pause je Bauwerk
+var _rep_t := -1.0   # -1: aus
+var _rep_n := 0
+
+
+func start_repair_row() -> void:
+	_rep_t = REPAIR_HOLD
+	_rep_n = 0
+
+
+func _repair_row(delta: float) -> void:
+	if _rep_t < 0.0:
+		return
+	if not Input.is_action_pressed("interact") or Game.ui_open or manning:
+		_repair_row_end("")
+		return
+	_rep_t -= delta
+	if _rep_t > 0.0:
+		return
+	_rep_t = REPAIR_STEP
+	var best: Node = null
+	var best_d := REPAIR_REACH
+	var wait := false
+	for s in get_tree().get_nodes_in_group("structures"):
+		if s.hp <= 0 or s.hp >= s.max_hp - 0.5:
+			continue
+		var d: float = s.global_position.distance_to(global_position)
+		if d >= REPAIR_REACH:
+			continue
+		if s.repair_wait() > 0.0:
+			wait = true
+		elif d < best_d:
+			best_d = d
+			best = s
+	if best == null:
+		_repair_row_end("the rest was hit too recently" if wait else "everything nearby is whole again")
+		return
+	if not best.repair():
+		_repair_row_end("missing: " + Game.cost_text(best.repair_cost()))
+		return
+	_rep_n += 1
+	Sfx.play("hit_wood", best.global_position + Vector3.UP, -8.0, 0.1)
+	preload("res://scripts/fx.gd").burst(world, best.global_position + Vector3.UP, Color(0.75, 0.68, 0.55), 8, 1.6, 0.05)
+
+
+func _repair_row_end(why: String) -> void:
+	_rep_t = -1.0
+	if why != "" or _rep_n > 0:
+		Game.notify("%d repaired%s" % [_rep_n, " – " + why if why != "" else ""])
+
+
 func _demolish_hold(delta: float) -> void:
 	var t: Node = null
 	if Input.is_physical_key_pressed(KEY_X) and not Game.ui_open and ghost_id == "" and manning == null 			and ray.is_colliding() and _hit_distance() <= BUILD_REACH:
@@ -2073,6 +2218,8 @@ func _physics_process(delta: float) -> void:
 	_update_ak(delta)
 	_hold_mine()
 	_demolish_hold(delta)
+	_repair_row(delta)
+	_route_tick()
 	_fire_tick(delta)
 	if manning:
 		if not is_instance_valid(manning):
@@ -2151,7 +2298,7 @@ func _physics_process(delta: float) -> void:
 		var pr: String = t.get_prompt() if t else ""
 		if pr == "" and Game.thirst < 99.0 and _can_drink():
 			pr = "[E] Drink water"
-		hud.set_prompt(pr)
+		hud.set_prompt(pr if route_for == null else route_text())
 
 
 ## Eissee: kaum Halt. Man beschleunigt und bremst träge, gleitet weiter; wer auf dem Eis sprintet oder
