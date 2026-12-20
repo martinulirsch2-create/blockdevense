@@ -15,7 +15,11 @@ func _ready() -> void:
 	var wet := 0
 	var far := 0
 	for i in 12:
-		var cell: Vector2i = main.next_plot_cell(0)
+		var cell := Vector2i(99999, 0)
+		for a in 720:
+			var q: Vector2 = Vector2(l.center) + Vector2.from_angle(a * 0.35) * (l.r + (a / 90))
+			if cell.x == 99999 and main.can_till(floori(q.x), floori(q.y)):
+				cell = Vector2i(q.floor())
 		if cell.x == 99999:
 			break
 		if main.till(Vector3(cell.x + 0.5, main.h_at(cell.x, cell.y), cell.y + 0.5)):

@@ -221,7 +221,7 @@ func block(id: String, cell: Vector3i, rot: int, player_pos: Vector3) -> String:
 		"torch":
 			return "" if torch_wall(cell, rot) != null and w._struct_at(cell) == null else "No wall to hang it on"
 		"platform":
-			return "" if w.bare_beam(cell - DECK) else "Platforms go on beams"
+			return "" if w.bare_beam(cell - DECK) else "Platforms go on beams and brackets"
 		"railing":
 			if w.bare_beam(cell + Vector3i.DOWN):
 				return NEED_DECK
@@ -246,14 +246,14 @@ func block(id: String, cell: Vector3i, rot: int, player_pos: Vector3) -> String:
 	return ""
 
 
-const NEED_DECK := "Put a wooden platform on the beam first"
+const NEED_DECK := "Put a wooden platform on it first"
 
 
 # ---------------------------------------------------------------- Boden auf Balken
 ## Nächstes Balkenfeld ohne Boden am getroffenen Balken.
 func _snap_deck(hit: Dictionary) -> Dictionary:
 	var n: Node = hit.node
-	if n == null or not n.is_in_group("structures") or n.id != "beam":
+	if n == null or not n.is_in_group("structures") or not n.id in ["beam", "bracket"]:
 		return {}
 	var best := {}
 	var bd := 2.2
@@ -352,6 +352,9 @@ func _rail(st: SurfaceTool, l: float, b: Basis) -> void:
 # ---------------------------------------------------------------- Hurde
 ## Holzerker auf dem Balkengang: Bretterwand mit Schießscharte nach außen (+z), vorn im Boden ein Spalt,
 ## durch den man Steine fallen lässt, darüber ein Pultdach. Nebeneinander bilden sie einen Gang.
+const SLIT := Vector2(0.74, 1.92)   # Schießscharte: Unter- und Oberkante
+
+
 func hoarding_visual(l := 1.0) -> Node3D:
 	var st := _begin()
 	var h := l / 2.0
@@ -368,11 +371,11 @@ func hoarding_visual(l := 1.0) -> Node3D:
 		var g := WOOD * (0.98 if i % 2 == 0 else 0.86)
 		var bw := l / n - 0.012
 		if i == 2 or i == 3:
-			_plank(st, x, bw, -0.36, 1.02, g)
-			_plank(st, x, bw, 1.5, 2.16, g)
+			_plank(st, x, bw, -0.36, SLIT.x, g)
+			_plank(st, x, bw, SLIT.y, 2.16, g)
 		else:
 			_plank(st, x, bw, -0.36 + 0.03 * (i % 2), 2.16, g)
-	for y in [0.12, 0.98, 1.54]:
+	for y in [0.12, SLIT.x - 0.04, SLIT.y + 0.04]:
 		_bar(st, Vector3(-h, y, 0.43), Vector3(h, y, 0.43), 0.05, 0.1, WOOD * 0.8)
 	for i in 5:   # Schindeldach in überlappenden Reihen
 		var a := Vector3(0, 2.74, -0.62).lerp(Vector3(0, 2.1, 0.82), i / 5.0)
@@ -878,9 +881,9 @@ func info(id: String, cell: Vector3i, rot: int) -> Dictionary:
 			var f := frame(cell)
 			var l: float = 1.414 if rot & 8 and not f.slant else f.len   # rot 8: um 45° gedreht, quer über das Feld
 			var roof := Basis(Vector3.RIGHT, atan2(0.64, 1.44))
-			var shapes := [_box(Vector3(l, 1.4, 0.08), Vector3(0, 0.34, 0.47)), _box(Vector3(l, 0.66, 0.08), Vector3(0, 1.83, 0.47)), _box(Vector3(l, 0.08, 1.5), Vector3(0, 2.42, 0.1), roof)]
+			var shapes := [_box(Vector3(l, SLIT.x + 0.36, 0.08), Vector3(0, SLIT.x / 2.0 - 0.18, 0.47)), _box(Vector3(l, 2.16 - SLIT.y, 0.08), Vector3(0, SLIT.y / 2.0 + 1.08, 0.47)), _box(Vector3(l, 0.08, 1.5), Vector3(0, 2.42, 0.1), roof)]
 			for s in [-1.0, 1.0]:
-				shapes.append(_box(Vector3(l / 3.0, 0.5, 0.08), Vector3(s * l / 3.0, 1.26, 0.47)))
+				shapes.append(_box(Vector3(l / 3.0, SLIT.y - SLIT.x, 0.08), Vector3(s * l / 3.0, (SLIT.x + SLIT.y) / 2.0, 0.47)))
 			return {"pos": f.pos, "yaw": _side_yaw(f, rot & 3) + (PI / 4 if rot & 8 else 0.0), "shapes": shapes, "len": l}
 		"stairs":
 			return _stairs_info(cell, rot)
@@ -943,7 +946,7 @@ func stands(s: Node) -> bool:
 	match s.id:
 		"platform":
 			var bm: Node = w._struct_at(s.cells[0] - DECK)
-			return bm != null and bm.id == "beam"
+			return bm != null and bm.id in ["beam", "bracket"]
 		"torch":
 			return torch_wall(s.cells[0], rot) != null
 		"rope_bridge":

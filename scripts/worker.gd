@@ -605,8 +605,8 @@ func _missing() -> String:
 		"farm":
 			if target == null and not _can_sow() and _seed_source() == null:
 				return "needs seeds"
-			if target == null and farm_lake() < 0:
-				return "no pond explored"
+			if target == null and _can_till() and get_parent().farm_full() and get_parent().empty_plots().is_empty():
+				return "crops are growing – no room for more fields at the farmhouse"
 		"fish":
 			if gear.tool != "fishing_rod":
 				return "needs a fishing rod"
@@ -646,8 +646,8 @@ func set_area(a: Dictionary) -> void:
 	if (a.has("mine") or a.has("quarry")) and job != "stone":
 		if not set_job("stone", true, true):
 			return   # Beruf noch gesperrt
-	elif a.has("lake") and job not in ["farm", "fish"]:
-		if not set_job("farm", true, true):
+	elif a.has("lake") and job != "fish":   # am See wird geangelt, Bauern arbeiten am Bauernhof
+		if not set_job("fish", true, true):
 			return
 	area = a
 	_drop_target()
@@ -698,7 +698,7 @@ func set_job(j: String, quiet := false, by_player := false) -> bool:
 	_release()
 	_drop_target()
 	errand = {}
-	if ((area.has("mine") or area.has("quarry")) and j != "stone") or (area.has("lake") and j not in ["farm", "fish"]) or (area.has("circle") and j not in ["wood", "stone", "hunt"]):
+	if ((area.has("mine") or area.has("quarry")) and j != "stone") or (area.has("lake") and j != "fish") or (area.has("circle") and j not in ["wood", "stone", "hunt"]):
 		area = {}
 	job = j
 	target = null
@@ -863,6 +863,8 @@ func _physics_process(delta: float) -> void:
 			if target and not delivering:
 				ignore[target.get_instance_id()] = clock + 60.0
 				_drop_target()
+			elif delivering and _drop_store() and _flat(_drop_store().global_position) < 2.8:   # hängt direkt am Lager: gilt als da
+				_deliver()
 			elif delivering and _drop_store():   # Ablage unerreichbar: eine Weile meiden
 				ignore[_drop_store().get_instance_id()] = clock + 120.0
 			elif not errand.is_empty():
@@ -900,7 +902,7 @@ func _go(goal: Vector3, reach: float, delta: float, dy_tol := 2.5) -> bool:
 		if mine_wp != Vector3.INF:
 			goal = mine_wp   # draußen: normal per Wegsuche bis vor den Eingang (nicht geradeaus über die Kante)
 		if path_goal.distance_to(goal) > 1.0 or clock > path_t:
-			path = world.find_path(global_position, goal, maxf(reach - 0.2, 0.9))
+			path = world.find_path(global_position, goal, maxf(reach - 0.1, 0.9))   # 1,6 m: das Feld neben einem 2x2-Lager zählt als angekommen
 			path_goal = goal
 			path_t = clock + 5.0 + randf() * 2.0
 		while not path.is_empty() and _flat(path[0]) < (0.15 if _by_stairs() else 0.4) and global_position.y > path[0].y - 0.6:
@@ -1421,12 +1423,12 @@ func _share_state() -> void:
 	Net.world_event("wsay", [net_id, a, r])
 
 
-## Bestes passendes Werkzeug im Werkstofflager: [Lager, Gegenstand] oder [].
+## Bestes passendes Werkzeug im Munitions- oder Werkstofflager: [Lager, Gegenstand] oder [].
 func _spare_tool() -> Array:
 	var list: Array = JOB_TOOLS.get(job, []).duplicate()
 	list.reverse()   # das beste zuerst
 	for id in list:
-		for st in get_tree().get_nodes_in_group("storages"):
+		for st in get_tree().get_nodes_in_group("ammo_depots") + get_tree().get_nodes_in_group("storages"):
 			if st.inv.count(id) > 0:
 				return [st, id]
 	return []
@@ -2549,7 +2551,7 @@ func _find_target() -> Node3D:
 				if t:
 					return t
 			if _can_till():
-				var cell: Vector2i = world.next_plot_cell(farm_lake())
+				var cell: Vector2i = world.next_plot_cell(global_position)
 				if cell.x != 99999:
 					var mark := Node3D.new()
 					mark.add_to_group("till_marks")

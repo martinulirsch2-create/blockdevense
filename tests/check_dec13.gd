@@ -4,7 +4,7 @@ func _ready() -> void:
 	add_child(main)
 	await get_tree().create_timer(5.0).timeout
 	for n in range(1, 15):
-		var k: Array = main._theme_wave(n, main._wave_kinds(n))
+		var k: Array = main._wave_troops(n).reduce(func(a, t): return a + t[1], [])
 		var c := {}
 		for x in k:
 			c[x] = c.get(x, 0) + 1

@@ -1122,15 +1122,31 @@ func _map_image(world: Node) -> Image:
 						if ld > l.r - 1.2:
 							wc = wc.lightened(0.35)   # heller Uferrand
 						img.set_pixel(px, pz, wc)
-	for q in world.quarries:   # Steinbruch: graubrauner Krater mit hellem Rand
-		var qr: float = world.QUARRY_S
-		for dz in range(-int(qr), int(qr) + 1):
-			for dx in range(-int(qr), int(qr) + 1):
-				var d := Vector2(dx, dz).length()
+	for q in world.quarries:   # Steinbruch: helle Terrassen, die zur Grube hin dunkler werden; Wände im Licht von Nordwest
+		for dz in range(-19, 19):
+			for dx in range(-19, 19):
 				var px: int = q.center.x + dx + half
 				var pz: int = q.center.y + dz + half
-				if d < qr and px >= 0 and pz >= 0 and px < n and pz < n:
-					img.set_pixel(px, pz, Color(0.62, 0.57, 0.48).darkened(0.35 * (1.0 - d / qr)) if d < qr - 1.5 else Color(0.78, 0.72, 0.6))
+				if px < 0 or pz < 0 or px >= n or pz >= n:
+					continue
+				var o := Vector2(dx + 0.5, dz + 0.5)
+				var d := o.length() + sin(o.angle() * 5.0 + q.center.x) * 0.7   # etwas unregelmäßig
+				var qe: float = world.quarry_edge(q.center.x + dx, q.center.y + dz)
+				if qe > 2.0:
+					continue
+				var cq := Color(0.8, 0.74, 0.62)
+				if qe > 0.0:   # festgetretener Rand, geht ins Gras über
+					cq = img.get_pixel(px, pz).lerp(Color(0.62, 0.53, 0.38), 0.6 / qe)
+				else:
+					var ring := 0 if d > 12.5 else (1 if d > 9.0 else (2 if d > 5.5 else 3))
+					cq = cq.darkened([0.0, 0.14, 0.3, 0.46][ring])
+					for wall: float in [12.5, 9.0, 5.5]:   # Stufenkanten: Nordwestwand im Schatten, Südostwand im Licht
+						if absf(d - wall) < 0.6:
+							var l := o.normalized().dot(Vector2(0.7, 0.7))
+							cq = cq.lightened(l * 0.3) if l > 0.0 else cq.darkened(-l * 0.4)
+					if ((px * 73856093) ^ (pz * 19349663)) & 15 == 0:
+						cq = cq.lightened(0.18)   # helle Brocken
+				img.set_pixel(px, pz, cq)
 	for sc in world.stream_cells:   # Bäche: schmale blaue Linie
 		var px: int = sc.x + half
 		var pz: int = sc.y + half
@@ -1249,6 +1265,8 @@ func _map_update_info() -> void:
 		where = get_parent().lakes[a.lake].name
 	elif map_sel.job in WorkerScript.PROD and map_sel._prod_site():
 		where = Game.BLUEPRINTS[map_sel._prod_site().id].name
+	elif map_sel.job == "farm":
+		where = "fields at the farmhouse"
 	elif map_sel.job == "craft":
 		where = "no workshop – click a workshop symbol"
 	map_info.text = "%s (%s)\nArea: %s\n%s" % [map_sel.worker_name, map_sel.JOB_NAMES[map_sel.job], where, map_sel.activity()]
@@ -1256,7 +1274,7 @@ func _map_update_info() -> void:
 
 # Kartensymbole: wie gemalt – Schatten am Boden, Licht von links oben, keine dicken Umrisse
 ## Burg: Mauer mit Zinnen und zwei Ecktürmen, dunkles Tor; Königsburg größer, mit Bergfried, Spitzdächern und goldener Fahne.
-func _sym_castle(v: Control, p: Vector2, royal: bool) -> void:
+func _sym_castle(v, p: Vector2, royal: bool) -> void:
 	var k := 1.45 if royal else 1.0
 	var stone := Color(0.74, 0.72, 0.68)
 	var dark := stone.darkened(0.3)
@@ -1306,7 +1324,7 @@ func _sym_wagon(v: Control, p: Vector2) -> void:
 		v.draw_circle(p + Vector2(wx, 4.5), 0.7, Color(0.7, 0.55, 0.35))
 
 
-func _shadow(v: Control, p: Vector2, w: float, h: float) -> void:
+func _shadow(v, p: Vector2, w: float, h: float) -> void:
 	var pts := PackedVector2Array()
 	for i in 14:
 		var a := i * TAU / 14.0
@@ -1335,7 +1353,7 @@ func _sym_storage(v: Control, p: Vector2) -> void:
 		v.draw_line(p + Vector2(-5, y), p + Vector2(2, y), Color(0.38, 0.24, 0.1, 0.7), 0.8)   # Bretterfugen
 
 
-func _sym_ruin(v: Control, p: Vector2) -> void:
+func _sym_ruin(v, p: Vector2) -> void:
 	_shadow(v, p + Vector2(1, 8), 11, 2.5)
 	var stone := Color(0.76, 0.75, 0.7)
 	v.draw_rect(Rect2(p + Vector2(-10, 6), Vector2(20, 3)), stone.darkened(0.35))   # Sockel
@@ -1345,6 +1363,130 @@ func _sym_ruin(v: Control, p: Vector2) -> void:
 		v.draw_rect(Rect2(r.position + Vector2(2.6, 0), Vector2(1.4, r.size.y)), stone.darkened(0.3))   # Schattenkante
 		v.draw_rect(Rect2(r.position, Vector2(4, 1.2)), stone.lightened(0.25))   # Licht oben
 	v.draw_rect(Rect2(p + Vector2(7, 4), Vector2(3, 2)), stone.darkened(0.15))   # Bruchstück
+
+
+var _places: Array = []      # entdeckte Orte (kurz gemerkt, die Minimap malt 20x je Sekunde)
+var _places_ms := -10000
+const GrayPen := preload("res://scripts/gray_pen.gd")
+
+
+## Alle entdeckten Orte für große Karte und Minimap: {kind, at, name, col, done, dir}.
+func _map_places() -> Array:
+	if Time.get_ticks_msec() - _places_ms < 500:
+		return _places
+	_places_ms = Time.get_ticks_msec()
+	_places = []
+	var world := get_parent()
+	var seen := func(c: Vector2i) -> bool:   # auch wer nur den Rand gesehen hat, kennt den Ort
+		for o in [Vector2i.ZERO, Vector2i(5, 0), Vector2i(-5, 0), Vector2i(0, 5), Vector2i(0, -5)]:
+			if world.is_explored(c.x + o.x, c.y + o.y):
+				return true
+		return false
+	var add := func(kind: String, at: Vector2, title: String, col: Color, done := false) -> void:
+		_places.append({"kind": kind, "at": at, "name": title, "col": col, "done": done})
+	var scout: bool = Game.has_research("scouting")
+	for q in world.quarries:
+		if seen.call(q.center):
+			add.call("quarry", Vector2(q.center), "Quarry", Color(0.95, 0.95, 1.0))
+	for rt in world.caravan_routes:
+		if world.is_explored(floori(rt.rest.x), floori(rt.rest.y)):
+			add.call("rest", rt.rest, "Rest Stop", Color(1.0, 0.88, 0.6))
+	for ps in world.pitch_spots:
+		if ps.found or seen.call(ps.center):
+			add.call("pitch", Vector2(ps.center), "Pitch Spring", Color(1, 0.8, 0.55))
+	for lm in world.landmarks:
+		if seen.call(lm.center):
+			add.call(lm.kind, Vector2(lm.center), {"circle": "Stone Circle", "pyramid": "Pyramid", "tomb": "Desert Tomb"}.get(lm.kind, "Old Well"), Color(0.95, 0.9, 0.75), world.place_done(lm))
+	for r in world.ruins:
+		if seen.call(r.center):
+			add.call("ruin", Vector2(r.center), "Ruin", Color(0.95, 0.9, 0.8), world.place_done(r))
+	for i in world.caves.size():
+		var c: Dictionary = world.caves[i]
+		if seen.call(c.center) or c.get("found", false) and (scout or world.is_explored(c.center.x, c.center.y)):
+			var royal: bool = c.get("style", "") == "royal"
+			add.call("royal" if royal else "castle", Vector2(c.center), world.castle_style(c).name, Color(1.0, 0.85, 0.3) if royal else Color(1.0, 0.75, 0.7),
+				world.castles_won.any(func(cw): return cw.i == i))
+	for c in world.camps:
+		if seen.call(c.center) or c.get("found", false) and scout:
+			add.call("camp", Vector2(c.center), "Enemy Camp", Color(1.0, 0.75, 0.6), world.place_done(c))
+	for dg in world.dungeons:
+		var de: Vector2i = dg.origin - dg.fwd * 10   # Eingang
+		if seen.call(de):
+			add.call(dg.kind, Vector2(de), dg.name, Color(0.88, 0.7, 1.0) if dg.kind == "temple" else Color(1.0, 0.8, 0.55), dg.get("cleared", false))
+	return _places
+
+
+## Zeichen eines Ortes; Erledigtes grau und blasser.
+func _sym_place(to: Control, p: Vector2, o: Dictionary) -> void:
+	var v = GrayPen.new(to) if o.done else to
+	match o.kind:
+		"ruin":
+			_sym_ruin(v, p)
+		"castle", "royal":
+			_sym_castle(v, p, o.kind == "royal")
+		"camp":   # dunkles Zelt mit roter Fahne
+			_shadow(v, p + Vector2(1, 6), 10, 2.5)
+			v.draw_colored_polygon(PackedVector2Array([p + Vector2(-8, 6), p + Vector2(0, -6), p + Vector2(0, 6)]), Color(0.42, 0.3, 0.2))
+			v.draw_colored_polygon(PackedVector2Array([p + Vector2(0, 6), p + Vector2(0, -6), p + Vector2(8, 6)]), Color(0.28, 0.19, 0.12))
+			v.draw_line(p + Vector2(0, -6), p + Vector2(0, -12), Color(0.2, 0.13, 0.07), 1.0)
+			v.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -12), p + Vector2(6, -10.5), p + Vector2(0, -9)]), Color(0.85, 0.15, 0.1))
+		"temple":
+			_sym_cave(v, p, Color(0.75, 0.35, 1.0), false)
+		"dwarf":
+			_sym_cave(v, p, Color(1.0, 0.6, 0.25), false)
+		"quarry":
+			_sym_quarry(v, p, false)
+		"pitch":   # glänzende Pechlache
+			_shadow(v, p, 8, 4.5)
+			_shadow(v, p, 6.5, 3.6)
+			v.draw_arc(p + Vector2(-1.5, -1), 3.0, PI * 1.1, PI * 1.7, 6, Color(1, 0.6, 0.25, 0.7), 1.0)
+			v.draw_circle(p + Vector2(2.5, 0.5), 0.9, Color(1, 0.7, 0.3, 0.8))
+		"rest":   # Rastplatz: Feuerstelle aus Steinen
+			_shadow(v, p + Vector2(0, 2), 7, 3)
+			for i in 6:
+				v.draw_circle(p + Vector2.from_angle(i * TAU / 6.0) * Vector2(4.5, 2.6), 1.3, Color(0.62, 0.6, 0.55))
+			v.draw_circle(p, 1.8, Color(1, 0.55, 0.15))
+		"circle":   # Steinkreis: aufrechte Steine im Oval
+			_shadow(v, p + Vector2(0, 2), 10, 5)
+			for i in 7:
+				var q: Vector2 = p + Vector2.from_angle(i * TAU / 7.0 - PI / 2) * Vector2(8, 4.5)
+				v.draw_rect(Rect2(q + Vector2(-1.3, -4), Vector2(2.6, 5)), Color(0.72, 0.71, 0.68))
+				v.draw_rect(Rect2(q + Vector2(0.3, -4), Vector2(1.0, 5)), Color(0.48, 0.47, 0.45))
+		"pyramid", "tomb":
+			var h := 1.0 if o.kind == "pyramid" else 0.65
+			_shadow(v, p + Vector2(1, 7), 12 * h, 2.5)
+			v.draw_colored_polygon(PackedVector2Array([p + Vector2(-11, 7) * h, p + Vector2(-1, -9) * h, p + Vector2(2, 7) * h]), Color(0.93, 0.8, 0.52))
+			v.draw_colored_polygon(PackedVector2Array([p + Vector2(2, 7) * h, p + Vector2(-1, -9) * h, p + Vector2(11, 7) * h]), Color(0.68, 0.54, 0.31))
+			v.draw_rect(Rect2(p + Vector2(-4.5, 3) * h, Vector2(2.6, 4) * h), Color(0.2, 0.13, 0.07))
+		_:   # alter Brunnen: Steinring mit Wasser und Dach
+			_shadow(v, p + Vector2(1, 6), 7, 2.2)
+			v.draw_rect(Rect2(p + Vector2(-5, 1), Vector2(10, 5)), Color(0.66, 0.64, 0.6))
+			v.draw_rect(Rect2(p + Vector2(2, 1), Vector2(3, 5)), Color(0.46, 0.45, 0.42))
+			v.draw_rect(Rect2(p + Vector2(-4, 0), Vector2(8, 1.6)), Color(0.25, 0.45, 0.68))
+			for x in [-4.5, 4.0]:
+				v.draw_line(p + Vector2(x, 1), p + Vector2(x, -6), Color(0.4, 0.27, 0.14), 1.0)
+			v.draw_colored_polygon(PackedVector2Array([p + Vector2(-7, -5), p + Vector2(0, -10), p + Vector2(7, -5)]), Color(0.58, 0.28, 0.18))
+
+
+## Steinbruch: abgetreppte Grube (Licht von Nordwest), Quader am Rand und eine Spitzhacke.
+func _sym_quarry(v, p: Vector2, hover: bool) -> void:
+	var s := 1.25 if hover else 1.0
+	_shadow(v, p + Vector2(1, 3) * s, 14 * s, 8.5 * s)
+	for k in 4:   # vom hellen Rand zum dunklen Grund, jede Stufe etwas tiefer gerückt
+		var pts := PackedVector2Array()
+		var f: float = [1.0, 0.76, 0.53, 0.3][k]
+		for i in 16:
+			var a := i * TAU / 16.0
+			pts.append(p + (Vector2(cos(a) * 13.0, sin(a) * 8.0) * f * (1.0 + 0.07 * sin(i * 2.3)) + Vector2(0, k * 0.7)) * s)
+		v.draw_colored_polygon(pts, [Color(0.86, 0.8, 0.68), Color(0.7, 0.64, 0.54), Color(0.53, 0.48, 0.41), Color(0.36, 0.33, 0.29)][k])
+		v.draw_polyline(pts.slice(8, 16), Color(0.22, 0.18, 0.14, 0.55), 1.0)   # Wand im Schatten (oben)
+		v.draw_polyline(pts.slice(0, 8), Color(1, 0.97, 0.88, 0.6), 1.0)        # Kante im Licht (unten)
+	for b: Vector2 in [Vector2(-12, 3.5), Vector2(-8, 5.5)]:   # behauene Quader
+		v.draw_rect(Rect2(p + b * s, Vector2(4.4, 3.4) * s), Color(0.8, 0.79, 0.75))
+		v.draw_rect(Rect2(p + (b + Vector2(0, -1.2)) * s, Vector2(4.4, 1.2) * s), Color(0.95, 0.94, 0.9))
+		v.draw_rect(Rect2(p + (b + Vector2(3.1, 0)) * s, Vector2(1.3, 3.4) * s), Color(0.55, 0.54, 0.51))
+	v.draw_line(p + Vector2(2, 6) * s, p + Vector2(9, -6) * s, Color(0.45, 0.29, 0.14), 1.8 * s)   # Spitzhacke
+	v.draw_polyline(PackedVector2Array([p + Vector2(3.5, -7) * s, p + Vector2(8.8, -6.6) * s, p + Vector2(12.5, -2) * s]), Color(0.28, 0.29, 0.32), 2.2 * s)
 
 
 ## Teich: Wasser, zur Mitte tiefer, Lichtglanz und Schilf am Rand.
@@ -1374,7 +1516,7 @@ func _map_lake_at(mp: Vector2) -> int:
 
 
 ## Felshügel mit dunklem Höhleneingang; accent färbt den Grat (hell = Steinquelle, lila = Kristallhöhle).
-func _sym_cave(v: Control, p: Vector2, accent: Color, hover: bool) -> void:
+func _sym_cave(v, p: Vector2, accent: Color, hover: bool) -> void:
 	var s := 1.25 if hover else 1.0
 	_shadow(v, p + Vector2(1, 7) * s, 12 * s, 2.5 * s)
 	var peak := p + Vector2(-2, -8) * s
@@ -1416,9 +1558,14 @@ func _map_quarry_at(mp: Vector2) -> int:
 	var world := get_parent()
 	for i in world.quarries.size():
 		var c: Vector2i = world.quarries[i].center
-		if world.is_explored(c.x, c.y) and _world_to_map(Vector2(c)).distance_to(mp) < maxf(12.0, world.QUARRY_S * _map_k()):
+		if _quarry_seen(i) and _world_to_map(Vector2(c)).distance_to(mp) < maxf(12.0, world.QUARRY_S * _map_k()):
 			return i
 	return -1
+
+
+func _quarry_seen(i: int) -> bool:
+	var at := Vector2(get_parent().quarries[i].center)
+	return _map_places().any(func(o): return o.kind == "quarry" and o.at == at)
 
 
 func _quarry_name(i: int) -> String:
@@ -1475,7 +1622,7 @@ func _map_input(e: InputEvent) -> void:
 				Game.notify("%s goes to %s" % [map_sel.worker_name, _quarry_name(qi)])
 			elif li >= 0:
 				map_sel.set_area({"lake": li})
-				Game.notify("%s: %s%s" % [map_sel.worker_name, get_parent().lakes[li].name, "" if map_sel.gear.tool == "hoe" else " (hoe missing)"])
+				Game.notify("%s: %s%s" % [map_sel.worker_name, get_parent().lakes[li].name, "" if map_sel.gear.tool == "fishing_rod" else " (fishing rod missing)"])
 			elif not _map_explored(e.position):
 				Game.notify("Unexplored")
 			elif map_sel.job in ["wood", "stone", "hunt"]:
@@ -1569,52 +1716,13 @@ func _draw_map() -> void:
 	_sym_camp(v, camp)
 	for s in get_tree().get_nodes_in_group("storages"):
 		_sym_storage(v, _world_to_map(Vector2(s.global_position.x, s.global_position.z)))
-	# Ruinen und Kristallhöhlen, sobald erkundet
-	for r in world.ruins:
-		if world.is_explored(r.center.x, r.center.y):
-			var rp := _world_to_map(Vector2(r.center))
-			_sym_ruin(v, rp)
-			_map_label(v, rp, Vector2(11, 5), "Ruin", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.9, 0.8))
-	for c in world.caves:
-		if world.is_explored(c.center.x, c.center.y) or c.get("found", false) and Game.has_research("scouting"):
-			var cp := _world_to_map(Vector2(c.center))
-			var royal: bool = c.get("style", "") == "royal"
-			_sym_castle(v, cp, royal)
-			_map_label(v, cp, Vector2(12, 5), world.castle_style(c).name, HORIZONTAL_ALIGNMENT_LEFT, -1, 14 if royal else 12, Color(1.0, 0.85, 0.3) if royal else Color(1.0, 0.75, 0.7))
-	for c in world.camps:
-		if world.is_explored(c.center.x, c.center.y) or c.get("found", false) and Game.has_research("scouting"):
-			var cp := _world_to_map(Vector2(c.center))
-			_shadow(v, cp + Vector2(1, 6), 10, 2.5)   # dunkles Zelt mit roter Fahne
-			v.draw_colored_polygon(PackedVector2Array([cp + Vector2(-8, 6), cp + Vector2(0, -6), cp + Vector2(0, 6)]), Color(0.42, 0.3, 0.2))
-			v.draw_colored_polygon(PackedVector2Array([cp + Vector2(0, 6), cp + Vector2(0, -6), cp + Vector2(8, 6)]), Color(0.28, 0.19, 0.12))
-			v.draw_line(cp + Vector2(0, -6), cp + Vector2(0, -12), Color(0.2, 0.13, 0.07), 1.0)
-			v.draw_colored_polygon(PackedVector2Array([cp + Vector2(0, -12), cp + Vector2(6, -10.5), cp + Vector2(0, -9)]), Color(0.85, 0.15, 0.1))
-			_map_label(v, cp, Vector2(10, 5), "Enemy Camp", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.75, 0.6))
-	for dg in world.dungeons:
-		var de: Vector2i = dg.origin - dg.fwd * 10   # Eingang
-		if world.is_explored(de.x, de.y):
-			var dp := _world_to_map(Vector2(de))
-			var temple: bool = dg.kind == "temple"
-			_sym_cave(v, dp, Color(0.75, 0.35, 1.0) if temple else Color(1.0, 0.6, 0.25), false)
-			var nm: String = dg.name + (" ✔" if dg.get("cleared", false) else "")
-			_map_label(v, dp, Vector2(13, 5), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.88, 0.7, 1.0) if temple else Color(1.0, 0.8, 0.55))
-	for ps in world.pitch_spots:
-		if ps.found or world.is_explored(ps.center.x, ps.center.y):
-			var pp := _world_to_map(Vector2(ps.center))
-			_shadow(v, pp, 8, 4.5)   # glänzende Pechlache
-			_shadow(v, pp, 6.5, 3.6)
-			v.draw_arc(pp + Vector2(-1.5, -1), 3.0, PI * 1.1, PI * 1.7, 6, Color(1, 0.6, 0.25, 0.7), 1.0)
-			v.draw_circle(pp + Vector2(2.5, 0.5), 0.9, Color(1, 0.7, 0.3, 0.8))
-			_map_label(v, pp, Vector2(10, 5), "Pitch Spring", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 0.8, 0.55))
-	# Rastplätze der Karawanen (erkundet) und die Karawane selbst
-	for rt in world.caravan_routes:
-		if world.is_explored(floori(rt.rest.x), floori(rt.rest.y)):
-			var rp := _world_to_map(rt.rest)
-			_shadow(v, rp + Vector2(0, 2), 7, 3)   # Rastplatz: Feuerstelle aus Steinen
-			for i in 6:
-				v.draw_circle(rp + Vector2.from_angle(i * TAU / 6.0) * Vector2(4.5, 2.6), 1.3, Color(0.62, 0.6, 0.55))
-			v.draw_circle(rp, 1.8, Color(1, 0.55, 0.15))
-			_map_label(v, rp, Vector2(9, 5), "Rest Stop", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.88, 0.6))
+	# Ruinen, Burgen, Lager, Dungeons, Wahrzeichen ..., sobald entdeckt; Erledigtes ist ausgegraut
+	for o in _map_places():
+		if o.kind == "quarry":
+			continue   # eigene Zeichnung weiter unten (anklickbar)
+		var op := _world_to_map(o.at)
+		_sym_place(v, op, o)
+		_map_label(v, op, Vector2(12, 5), o.name + (" ✔" if o.done else ""), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.72, 0.72, 0.72) if o.done else o.col)
 	var car = world.get_node_or_null("Caravan")
 	if car:
 		var cpm := _world_to_map(Vector2(car.global_position.x, car.global_position.z))
@@ -1636,16 +1744,13 @@ func _draw_map() -> void:
 	# Steinbrüche (erkundet): anklickbar, beim Darüberfahren umrandet
 	for i in world.quarries.size():
 		var qc: Vector2i = world.quarries[i].center
-		if not world.is_explored(qc.x, qc.y):
+		if not _quarry_seen(i):
 			continue
 		var qp := _world_to_map(Vector2(qc))
 		var hot: bool = map_mouse.x >= 0 and _map_quarry_at(map_mouse) == i
-		_shadow(v, qp + Vector2(1, 5), 9, 2.5)
-		for e in [[Vector2(-4.5, 2), 4.0, 0.5], [Vector2(4.5, 2.5), 3.6, 0.42], [Vector2(0, -2), 4.6, 0.68]]:   # drei Felsbrocken
-			v.draw_circle(qp + e[0], e[1], Color(e[2], e[2] * 0.97, e[2] * 0.92))
-			v.draw_arc(qp + e[0], e[1] - 0.8, PI * 0.95, PI * 1.6, 8, Color(0.9, 0.88, 0.83, 0.8), 1.0)
+		_sym_quarry(v, qp, hot)
 		if hot:
-			v.draw_arc(qp, maxf(12.0, world.QUARRY_S * k), 0, TAU, 40, Color(1, 0.9, 0.6, 0.9), 1.5)
+			v.draw_arc(qp, maxf(14.0, world.QUARRY_S * k), 0, TAU, 40, Color(1, 0.9, 0.6, 0.9), 1.5)
 			_map_label(v, map_mouse, Vector2(12, -8), _quarry_name(i), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.95, 0.95, 1.0))
 	# Werkstätten mit ihrem Symbol (anklickbar: Handwerker dort einsetzen)
 	var sz := _map_site_px()
@@ -2351,6 +2456,7 @@ var store_tick := 0.0
 func open_store(s: Node) -> void:
 	close_menus()
 	store_sel = s
+	store_scroll = 0
 	if store_panel == null:
 		store_panel = _panel(780, 600)
 		store_box = VBoxContainer.new()
@@ -2361,6 +2467,20 @@ func open_store(s: Node) -> void:
 	Game.set_ui_open(true)
 
 
+## Inhalt des geöffneten Lagers: die eigene Truhe zeigt jedem Spieler seine Sachen.
+func _store_inv(s: Node):
+	return Game.chest_inv() if s.id == "personal_chest" else s.inv
+
+
+var store_scroll := 0
+
+
+func _restore_scroll(sc: ScrollContainer, v: int) -> void:
+	await get_tree().process_frame   # erst nach dem Anordnen ist die Liste hoch genug
+	if is_instance_valid(sc):
+		sc.scroll_vertical = v
+
+
 func _build_store() -> void:
 	for c in store_box.get_children():
 		store_box.remove_child(c)
@@ -2369,14 +2489,15 @@ func _build_store() -> void:
 	if s == null or not is_instance_valid(s):
 		close_menus()
 		return
-	store_hash = str(s.inv.slots)
+	var box = _store_inv(s)
+	store_hash = str(box.slots)
 	var nm: String = Game.BLUEPRINTS[s.id].name.get_slice(" (", 0)
-	var title := _label("%s%s – %d %% full" % [nm, ("  (level %d)" % s.level) if s.id in ["storage", "food_storage"] else "", int(s.inv.fill() * 100.0)], 24, store_box)
+	var title := _label("%s%s – %d %% full" % [nm, ("  (level %d)" % s.level) if s.id in ["storage", "food_storage"] else "", int(box.fill() * 100.0)], 24, store_box)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
 	var bar := Control.new()
 	bar.custom_minimum_size = Vector2(0, 8)
-	var f: float = s.inv.fill()
+	var f: float = box.fill()
 	bar.draw.connect(func():
 		bar.draw_rect(Rect2(Vector2.ZERO, bar.size), Color(0, 0, 0, 0.5))
 		bar.draw_rect(Rect2(Vector2.ZERO, Vector2(bar.size.x * f, bar.size.y)), Color(0.85, 0.4, 0.3) if f > 0.85 else Color(0.5, 0.8, 0.45)))
@@ -2387,21 +2508,32 @@ func _build_store() -> void:
 	g.add_theme_constant_override("v_separation", 6)
 	var cc := CenterContainer.new()
 	cc.add_child(g)
-	store_box.add_child(cc)
-	for i in s.inv.size():
-		var sl: Dictionary = s.inv.slots[i]
+	var rows := ceili(box.size() / 9.0)
+	if rows > 3:   # große Lager: mit dem Mausrad scrollen, die Stelle bleibt beim Umräumen erhalten
+		var sc := ScrollContainer.new()
+		sc.custom_minimum_size = Vector2(0, 250)
+		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		cc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sc.add_child(cc)
+		store_box.add_child(sc)
+		sc.get_v_scroll_bar().value_changed.connect(func(v): store_scroll = int(v))
+		_restore_scroll.call_deferred(sc, store_scroll)
+	else:
+		store_box.add_child(cc)
+	for i in box.size():
+		var sl: Dictionary = box.slots[i]
 		var idx: int = i
 		g.add_child(_slot(sl.get("id", ""), sl.get("n", 0), "", func(btn):
-			var cur: Dictionary = s.inv.slots[idx]
+			var cur: Dictionary = box.slots[idx]
 			if cur.is_empty():
 				return
 			var id: String = cur.id
 			var n: int = 1 if btn == MOUSE_BUTTON_RIGHT else cur.n
 			if n >= cur.n:
-				s.inv.take_slot(idx)
+				box.take_slot(idx)
 			else:
 				cur.n -= n
-				s.inv.changed.emit()
+				box.changed.emit()
 			Game.add_item(id, n)
 			_store_sync(s)
 			_build_store()))
@@ -2413,9 +2545,9 @@ func _build_store() -> void:
 	all.text = "Take all"
 	all.focus_mode = Control.FOCUS_NONE
 	all.pressed.connect(func():
-		var c: Dictionary = s.inv.contents()
+		var c: Dictionary = box.contents()
 		for k in c:
-			s.inv.take(k, c[k])
+			box.take(k, c[k])
 			Game.add_item(k, c[k])
 		_store_sync(s)
 		_build_store())
@@ -2429,9 +2561,9 @@ func _build_store() -> void:
 		var full := false
 		for id in Game.inventory.keys():
 			var have: int = Game.count(id)
-			if have <= 0 or id in Game.TOOLS or id in Game.hotbar or not s.inv.accepts(id):
+			if have <= 0 or id in Game.TOOLS or id in Game.hotbar or not box.accepts(id):
 				continue
-			var left: int = s.inv.add(id, have)
+			var left: int = box.add(id, have)
 			if have - left > 0:
 				Game.remove_items({id: have - left})
 				moved += have - left
@@ -2448,7 +2580,7 @@ func _build_store() -> void:
 		var up := Button.new()
 		up.focus_mode = Control.FOCUS_NONE
 		if s.level >= lv.size():
-			up.text = "Fully upgraded (%d slots)" % s.inv.size()
+			up.text = "Fully upgraded (%d slots)" % box.size()
 			up.disabled = true
 		else:
 			var cost: Dictionary = w.UPGRADES[s.id][s.level - 1]
@@ -2462,28 +2594,32 @@ func _build_store() -> void:
 				else:
 					close_menus())   # Menü zu: man sieht den Ausbau am Lager
 		bh.add_child(up)
-	elif s.inv.allowed.size() > 0:
-		_label("Ammo only: " + ", ".join(PackedStringArray(s.inv.allowed.map(func(a): return Game.item_name(a)))), 14, bh).modulate.a = 0.7
+	elif box.allowed.size() > 0:
+		_label("Ammo and worker tools" if s.id == "ammo_depot" else "Ammo only: " + ", ".join(PackedStringArray(box.allowed.map(func(a): return Game.item_name(a)))), 14, bh).modulate.a = 0.7
+	if s.id == "personal_chest":
+		_label("Only you can see and use what is in here.", 14, bh).modulate.a = 0.7
 	store_box.add_child(HSeparator.new())
 	_label("Your supplies", 16, store_box)
-	store_box.add_child(_player_grid(func(id, btn):
-		if not s.inv.accepts(id):
-			Game.notify("Only ammunition fits in here.")
+	var mine := _player_grid(func(id, btn):
+		if not box.accepts(id):
+			Game.notify("That does not belong in here.")
 			return
 		var n: int = 1 if btn == MOUSE_BUTTON_RIGHT else (Game.count(id) if Input.is_key_pressed(KEY_SHIFT) else mini(Game.count(id), Inv.stack_max(id)))
-		var left: int = s.inv.add(id, n)
+		var left: int = box.add(id, n)
 		Game.remove_items({id: n - left})
 		if left > 0:
 			Game.notify("Storage full")
 		_store_sync(s)
-		_build_store()))
+		_build_store())
+	mine.custom_minimum_size.y = 150
+	store_box.add_child(mine)
 	_label("Click: move whole stack · Right click: 1 piece · Shift+click: store all · E / Esc: close", 13, store_box).modulate.a = 0.6
 
 
 ## Mehrspieler: Lagerinhalt an die Mitspieler (Lager gehören allen).
 func _store_sync(s: Node) -> void:
 	var w := Net.world()
-	if w:
+	if w and s.id != "personal_chest":
 		w.net_store(s)
 
 
@@ -3172,8 +3308,8 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 ## (tests/make_icons.tscn rendert sie nach assets/icons).
 const MODEL_ICONS := ["farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
 	"hut", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
-	"palisade", "well", "storage", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
-	"stone_block", "plank", "stone_brick", "bread", "baked_potato", "food_storage", "ammo_box", "gate", "stone", "iron", "copper_bar", "iron_ore", "copper_ore", "torch", "mushroom", "wood", "silver_ore", "silver_bar", "silver_sword", "silver_arrow", "wand_arcane", "wand_fire", "wand_frost", "altar", "hide", "pitch", "magic_table", "charcoal_kiln", "foundry", "coal", "cobble", "stone_tip", "anvil"]
+	"palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
+	"stone_block", "plank", "stone_brick", "bread", "baked_potato", "food_storage", "ammo_box", "gate", "stone", "iron", "copper_bar", "iron_ore", "copper_ore", "torch", "mushroom", "wood", "silver_ore", "silver_bar", "silver_sword", "silver_arrow", "spikes", "wand_arcane", "wand_fire", "wand_frost", "altar", "hide", "pitch", "magic_table", "charcoal_kiln", "foundry", "coal", "cobble", "stone_tip", "anvil"]
 static var _model_icon_cache := {}
 
 
@@ -3677,7 +3813,7 @@ func _draw_icon(c: Control, id: String) -> void:
 				c.draw_rect(Rect2(11, y, 26, 3), Color(0.3, 0.3, 0.32))
 			c.draw_rect(Rect2(13, 16, 22, 4), Color(0.05, 0.04, 0.03))
 			c.draw_arc(Vector2(24, 16), 12, PI, TAU, 12, Color(0.3, 0.3, 0.32), 2)
-		"storage", "ammo_depot", "ammo_box":
+		"storage", "personal_chest", "ammo_depot", "ammo_box":
 			var wd := Color(0.6, 0.42, 0.22)
 			c.draw_rect(Rect2(6, 14, 36, 28), wd)
 			c.draw_rect(Rect2(6, 14, 36, 28), wd.darkened(0.45), false, 2)
@@ -4011,7 +4147,7 @@ func _log_news(text: String) -> void:
 
 func _make_news(parch: Control) -> void:
 	news_icon = Control.new()
-	news_icon.position = parch.position + Vector2(parch.size.x - 34, parch.size.y - 30)
+	news_icon.position = parch.position + Vector2(parch.size.x - 34, parch.size.y - 46)
 	news_icon.size = Vector2(26, 22)
 	news_icon.tooltip_text = ""
 	news_icon.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -4024,6 +4160,14 @@ func _make_news(parch: Control) -> void:
 			news_icon.draw_line(Vector2(14 if y < 12 else 5, y), Vector2(19, y), c, 1.0)
 		news_icon.draw_rect(Rect2(20, 6, 4, 13), Color(0.85, 0.8, 0.68)))
 	add_child(news_icon)
+	var key := _label("Z", 13)   # Taste zum Auf- und Zuklappen
+	key.position = news_icon.position + Vector2(-1, 20)
+	key.size = Vector2(26, 14)
+	key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	key.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	key.add_theme_color_override("font_color", Color(0.25, 0.18, 0.1))
+	key.add_theme_constant_override("outline_size", 0)
+	key.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
 	news_panel = PanelContainer.new()
 	news_panel.add_theme_stylebox_override("panel", _style(Color(0.1, 0.07, 0.05, 0.92), Color(0.5, 0.4, 0.25)))
 	news_panel.position = parch.position + Vector2(0, parch.size.y + 2)
@@ -4038,6 +4182,12 @@ func _make_news(parch: Control) -> void:
 		_fill_news()
 		news_panel.show())
 	news_icon.mouse_exited.connect(func(): news_panel.hide())
+
+
+func toggle_news() -> void:
+	if not news_panel.visible:
+		_fill_news()
+	news_panel.visible = not news_panel.visible
 
 
 func _fill_news() -> void:
@@ -4294,10 +4444,12 @@ func _draw_minimap() -> void:
 	var camp: Vector2 = to_mini.call(Vector2.ZERO)
 	if inside.call(camp):
 		_sym_camp(v, camp)
-	for rt in world.caravan_routes:
-		var rp: Vector2 = to_mini.call(rt.rest)
-		if inside.call(rp) and world.is_explored(floori(rt.rest.x), floori(rt.rest.y)):
-			v.draw_circle(rp, 4.0, Color(0.78, 0.6, 0.3))
+	for o in _map_places():   # dieselben Orte wie auf der großen Karte, etwas kleiner
+		var om: Vector2 = to_mini.call(o.at)
+		if om.distance_to(c) < rad - 8.0:
+			v.draw_set_transform(om, 0.0, Vector2(0.8, 0.8))
+			_sym_place(v, Vector2.ZERO, o)
+			v.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	for m in world.mines:   # entdeckte Höhlen: nur der Eingang als Zeichen
 		var mp: Vector2 = to_mini.call(_mine_flat(m))
 		if m.discovered and inside.call(mp):
@@ -5237,7 +5389,7 @@ func _process(delta: float) -> void:
 			store_tick = 0.4
 			if store_sel == null or not is_instance_valid(store_sel):
 				close_menus()
-			elif str(store_sel.inv.slots) != store_hash:
+			elif str(_store_inv(store_sel).slots) != store_hash:
 				_build_store()   # Arbeiter haben etwas gebracht oder geholt
 	if workers_panel and workers_panel.visible:
 		workers_tick -= delta

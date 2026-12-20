@@ -11,7 +11,7 @@ const SPRINT := 6.8        # Sprinten (früher 8,5)
 const JUMP := 8.0
 const SENS := 0.0025
 ## Schaden je Werkzeug/Waffe
-const DAMAGE := {"shovel": 4.0, "hoe": 4.0, "hand_axe": 4.5, "wood_axe": 3.0, "wood_pickaxe": 3.0, "axe": 5.0, "pickaxe": 8.0, "sword": 12.0, "iron_axe": 12.0, "iron_pickaxe": 10.0, "iron_sword": 24.0, "silver_sword": 20.0}
+const DAMAGE := {"shovel": 4.0, "hoe": 4.0, "hand_axe": 5.85, "wood_axe": 3.0, "wood_pickaxe": 3.0, "axe": 5.0, "pickaxe": 8.0, "sword": 12.0, "iron_axe": 12.0, "iron_pickaxe": 10.0, "iron_sword": 24.0, "silver_sword": 20.0}
 const REACH := 3.0
 const BUILD_REACH := 6.0
 const SPAWN := Vector3(0.5, 6, 6)
@@ -526,9 +526,17 @@ func _input(e: InputEvent) -> void:
 	if game_ended and hud and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode in [KEY_ENTER, KEY_KP_ENTER]:
 		hud.toggle_end()
 		get_viewport().set_input_as_handled()
+	elif game_ended and hud and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_ESCAPE \
+			and world.pause_menu and not world.pause_menu.is_open() and not hud.chat_edit.visible:   # nach der Niederlage: Menü mit „Leave game“
+		world.pause_menu.open()
+		get_viewport().set_input_as_handled()
 
 
 func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_Z and not Game.ui_open:   # die Taste, auf der Z steht
+		hud.toggle_news()
+		get_viewport().set_input_as_handled()
+		return
 	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_T and Net.active and not Game.ui_open:
 		hud.open_chat()
 		get_viewport().set_input_as_handled()
@@ -846,8 +854,8 @@ func _try_till() -> bool:
 	var p := _ground_point()
 	if p == Vector3.INF:
 		return false
-	if world.near_water(floori(p.x), floori(p.z)) < 0 and world.water_level(p.x, p.z) == -INF:
-		Game.notify("Too far from water")
+	if world.near_water(floori(p.x), floori(p.z)) < 0 and not world.near_farm(floori(p.x), floori(p.z)) and world.water_level(p.x, p.z) == -INF:
+		Game.notify("Fields only near water or a farmhouse")
 		attack_cd = 0.4
 		return true
 	if world.till(p):
@@ -1189,7 +1197,7 @@ func _place() -> void:
 		_place_beam()
 		return
 	if not ghost_ok and not ghost_loose:
-		var why: String = world.high.block(ghost_id, ghost_hb.cell, ghost_hb.rot, global_position) if not ghost_hb.is_empty() else ("Platforms go on beams" if ghost_id == "platform" else (world.high.NEED_DECK if world.bare_beam(ghost_cell + Vector3i.DOWN) else ""))
+		var why: String = world.high.block(ghost_id, ghost_hb.cell, ghost_hb.rot, global_position) if not ghost_hb.is_empty() else ("Platforms go on beams and brackets" if ghost_id == "platform" else (world.high.NEED_DECK if world.bare_beam(ghost_cell + Vector3i.DOWN) else ""))
 		if why != "":
 			Game.notify(why)
 		return
@@ -1715,7 +1723,7 @@ func _update_ghost() -> void:
 		if li.dir != Vector3i.ZERO:
 			ghost.rotation.y = atan2(-float(li.dir.x), -float(li.dir.z))
 			var wn = world._wall_near(ghost_cell + li.dir)   # Vorschau so lang wie die Mauer hoch
-			world.fit_ladder(ghost, wn.position.y + world.WALL_TOP - ghost.position.y if wn != null else li.h + 0.3)
+			world.fit_ladder(ghost, world.stack_top(wn).position.y + world.WALL_TOP - ghost.position.y if wn != null else li.h + 0.3)
 	if ghost_id in world.FOLLOW and ghost_cell.y == world.h_at(ghost_cell.x, ghost_cell.z):
 		ghost.position.y += world.wall_off(ghost_cell)
 	if ghost_id in ["bracket", "wall_step"]:
@@ -1824,7 +1832,7 @@ func _spectate_tick() -> void:
 		return
 	var who: String = spectator.target_name()
 	if game_ended:
-		hud.set_spectate("The camp is lost · You are watching %s\nSpace: next view · Enter: overview" % who)
+		hud.set_spectate("The camp is lost · You are watching %s\nSpace: next view · Enter: overview · Esc: leave" % who)
 	else:
 		hud.set_spectate("You are watching %s · %d s left\nSpace: next view" % [who, ceili(downed)], downed / DOWNED_TIME)
 
@@ -2418,7 +2426,7 @@ func _cast_rod() -> void:
 		Game.notify("Only on water")
 		return
 	if world.season_amount(p.x, p.z, world.BIOME_SNOW) > 0.5:
-		Game.notify("The water is frozen – nothing bites in winter")
+		Game.notify("The water is frozen – nothing bites here")
 		return
 	var bob := Node3D.new()
 	bob.add_child(_box(Vector3(0.12, 0.08, 0.12), Color(0.9, 0.15, 0.1), Vector3(0, 0.02, 0)))

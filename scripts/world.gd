@@ -329,9 +329,80 @@ const MINE_NAMES := {"stone": "Stone Cave", "copper": "Copper Cave", "iron": "Ir
 const QUARRY_MODEL := "res://assets/models/quarry.glb"
 const QUARRY_S := 16.0      # Maßstab: Modell ±0,94 -> ~30 m Durchmesser, Grube ~4,5 m tief
 const QUARRY_RIM := 0.016   # Höhe der Außenkante über dem Modell-Ursprung (Modellmaß): liegt bündig auf dem Gelände
-const QUARRY_HALF := 13.5   # das Modell ist quadratisch (Rand 14,5–15 m): nur Zellen, die es sicher verdeckt, werden abgesenkt
 const QUARRY_PIT := -0.2    # Grubenboden (Modellmaß)
+const QUARRY_FLAT := 26.0   # so weit ringsum ist das Gelände eingeebnet
 var quarries: Array = []    # {center: Vector2i, h: int}
+## Umriss des Modells, aus dem Modell gemessen (Felder -20..19): # = tief absenken (Grube), + = knapp darunter,
+## o = vom Modell bedeckt, Gelände bleibt eben; Ziffer = so viele Felder außerhalb.
+const QUARRY_MASK := [
+	".........6666666666666666666666.........",
+	".......66555555555555555555555566.......",
+	".....665544444444444444444444445566.....",
+	"....66544433333333333333333333444566....",
+	"...6654433222222222222222222223344566...",
+	"...6544322111111111111111111112234456...",
+	"..654432111oooooooooooooooooo111234456..",
+	"..6543211ooo++++++++++++++++ooo1123456..",
+	".6544321oo+++##############+++oo1234456.",
+	".6543211o++##################++o1123456.",
+	".654321oo+####################+oo123456.",
+	"6544321o++####################++o1234456",
+	"6543211o+######################+o1123456",
+	"654321oo+######################+oo123456",
+	"654321o++######################++o123456",
+	"654321o+########################+o123456",
+	"654321o+########################+o123456",
+	"654321o+########################+o123456",
+	"654321o+########################+o123456",
+	"654321o+########################+o123445",
+	"544321o+########################+o112345",
+	"543211o+########################+oo12345",
+	"54321oo+########################++o12345",
+	"54321o++########################++o12345",
+	"54321o++########################+oo12345",
+	"54321oo+########################+o112345",
+	"543211o+########################+o123445",
+	"544321o++######################++o123456",
+	"654321oo+######################+oo123456",
+	"6543211o+######################+o1123456",
+	"6544321o+++##################+++o1234456",
+	".654321ooo++#####++++++####+++ooo123456.",
+	".65432111oo+++++++oooo++++++ooo11123456.",
+	".654432211ooooooooo11oooooooo1112234456.",
+	"..6544332111o1111111111111111122334456..",
+	"..665444322111222222222222222233444566..",
+	"...6655443322233333333333333334445566...",
+	".....665444333444444444444444445566.....",
+	"......665544444555555555555555566.......",
+	"........66555556666666666666666.........",
+]
+
+
+## Zeichen aus QUARRY_MASK für dieses Feld (gedreht wie das Modell).
+func _quarry_mark(q: Dictionary, x: int, z: int) -> String:
+	var lx: float = x + 0.5 - q.center.x
+	var lz: float = z + 0.5 - q.center.y
+	if absf(lx) > 20.0 or absf(lz) > 20.0:
+		return "."
+	if not q.has("turn"):
+		q.turn = int(floorf(_hash01(q.center.x, 41, q.center.y) * 4.0))
+	for i in q.turn:
+		var t := lx
+		lx = -lz
+		lz = t
+	return QUARRY_MASK[floori(lz) + 20][floori(lx) + 20]
+
+
+## Abstand zum Rand des nächsten Steinbruchs in Feldern: 0 = auf dem Modell, INF = weit weg.
+func quarry_edge(x: int, z: int) -> float:
+	var best := INF
+	for q in quarries:
+		var m := _quarry_mark(q, x, z)
+		if m in ["#", "+", "o"]:
+			return 0.0
+		if m != ".":
+			best = minf(best, float(m))
+	return best
 const MINE_DEPTH := 14.7  # (vorher 32, dann 21, jetzt x0.7) so tief windet sich die Höhlenspirale hinab
 const SPIRAL_R0 := 16.5   # Radius der Spirale am Eingang
 const SPIRAL_R1 := 6.5    # Radius am Ende (vor der Halle) – Windungen liegen weit genug auseinander, keine Klippen
@@ -863,7 +934,10 @@ func season_index() -> int:
 
 ## Wie weit Schnee (Herbst und Winter) und Wüste (Frühling bis Herbstanfang) vorgedrungen sind, 0..1:
 ## bei 1 liegt die Grenze ein Stück hinter dem Lager (SEASON_REACH).
+const BIOME_SPREAD := false   # aus: Schnee und Wüste bleiben das ganze Jahr an ihrem Platz
 func season_spread() -> Vector2:
+	if not BIOME_SPREAD:
+		return Vector2.ZERO
 	var y := year_pos()
 	var s := smoothstep(8.5, 12.5, y) * (1.0 - smoothstep(14.0, 15.0, y))   # Schnee: wächst im Herbst, voll im Winter, taut am letzten Wintertag
 	var d := smoothstep(1.5, 5.0, y) * (1.0 - smoothstep(7.0, 10.0, y))   # Wüste: wächst im Frühling, voll im Sommer
@@ -914,13 +988,13 @@ func _season_tick() -> void:
 		if _season_last != -1:
 			Game.announce("%s begins" % SEASONS[si])
 			if si == 3:
-				Game.notify("Lakes and streams freeze, nothing grows in the fields and the cold makes you hungry.")
+				Game.notify("It is freezing cold: wear warm clothes or stay near a fire.")
 			elif si == 0:
-				Game.notify("The ice thaws, the fields grow again.")
+				Game.notify("The cold is over.")
 		_season_last = si
 	if si == 2 and y >= 10.0 and _winter_warned != day_count:   # zwei Tage vorher warnen
 		_winter_warned = day_count
-		Game.notify("Winter is coming: lakes freeze and nothing grows – lay in supplies!")
+		Game.notify("Winter is coming: get warm clothes!")
 
 
 ## Seen, bis zu denen der Schnee gewandert ist, frieren zu: begehbar, keine Fische (im Schneegebiet immer gefroren).
@@ -1044,6 +1118,7 @@ var _dirty_stores := {}
 var _store_t := 0.0
 var _hp_sent := {}   # Host: zuletzt gesendetes Leben je Bauwerk
 var _hp_t := 0.0
+var _plant_t := 0.0
 
 
 func _store_dirty(s: Node) -> void:
@@ -1064,6 +1139,12 @@ func _net_sync(delta: float) -> void:
 		_dirty_stores.clear()
 	if Net.is_client():
 		return
+	_plant_t -= delta
+	if _plant_t <= 0.0:
+		_plant_t = 3.0
+		var ps := _plant_state()
+		if not ps[0].is_empty() or not ps[1].is_empty():
+			net_send("plants", ps)
 	_hp_t -= delta
 	if _hp_t > 0.0:
 		return
@@ -1149,6 +1230,11 @@ func net_apply(kind: String, a: Array) -> void:
 				ps.set_meta("akind", a[1])
 		"rlist":   # Mitspieler meldet seine Forschung [Peer, ids] (für gemeinsame Arbeiter)
 			Net.team_research[a[0]] = a[1]
+			if not Net.is_client():   # was er schon mitbringt, bekommen alle (deferred: dann wird es auch weitergeschickt)
+				for rid in a[1]:
+					finish_research.call_deferred(rid)
+		"rdone":   # Forschung gehört allen: ein Mitspieler hat sie freigeschaltet
+			finish_research(a[0], true)
 		"hwood":   # Mitspieler hat Gehärtetes Holz erforscht: seine Holzbauten werden fester [Name]
 			if not Net.is_client():
 				harden_wood_of(a[0])
@@ -1171,6 +1257,8 @@ func net_apply(kind: String, a: Array) -> void:
 					if e[1] <= 0.0:
 						s.take_damage(s.hp + 1.0)
 					else:
+						if e[1] < s.hp:
+							s.hurt_t = t   # beschädigt: Reparatur erst nach einer ruhigen Weile
 						s.hp = e[1]
 						s._shade()
 		"hp":
@@ -1198,8 +1286,12 @@ func net_apply(kind: String, a: Array) -> void:
 				refresh_store(s)
 		"hit":
 			var n := _find_near("harvest_" + a[0], a[1])
+			if n == null and a[0] == "wood":   # junger Baum
+				n = _find_near("planted_trees", a[1])
 			if n:
 				n.remote_hit(a[2])
+		"plants":
+			_apply_plants(a[0], a[1])
 		"dig":
 			if h_at(a[0], a[1]) != a[2]:
 				_dig_apply(a[0], a[1], a[2])
@@ -1315,6 +1407,9 @@ func net_apply(kind: String, a: Array) -> void:
 					_royal_won()
 				else:
 					Game.announce("A resource trader moves into the castle")
+		"site_clear":   # Host: Ruine oder Feindlager ist leer gekämpft
+			if a[0] in ["ruins", "camps"] and a[1] < get(a[0]).size():
+				get(a[0])[a[1]].cleared = true
 		"mine_clear":
 			mines[a[0]].cleared = true
 		"eladder":   # Ork lehnt eine Leiter an [Standort, Mauerzelle]
@@ -1482,6 +1577,7 @@ func save_data() -> Dictionary:
 		"guests": Net.guest_saves.duplicate(true)}
 	d.mines = mines.map(func(m): return m.discovered)
 	d.mines_cleared = mines.map(func(m): return m.get("cleared", false))
+	d.sites_cleared = {"ruins": ruins.map(func(o): return o.get("cleared", false)), "camps": camps.map(func(o): return o.get("cleared", false))}
 	d.dg_doors = dungeon_doors.filter(func(o): return o.opened).map(func(o): return o.idx)
 	d.dg_cleared = dungeons.map(func(o): return o.get("cleared", false))
 	d.pitch_found = pitch_spots.map(func(ps): return ps.found)
@@ -1514,6 +1610,8 @@ func save_data() -> Dictionary:
 			e.rot = s.get_meta("hb")
 		if s.has_meta("stones"):
 			e.stones = s.get_meta("stones")
+		if s.repair_wait() > 0.0:
+			e.hurt = s.repair_wait()
 		if s.inv:
 			e.slots = s.inv.slots.duplicate(true)
 		if s.has_meta("water"):
@@ -1531,6 +1629,7 @@ func save_data() -> Dictionary:
 			e.wands = s.altar_wands().duplicate(true)
 		sts.append(e)
 	d.structures = sts
+	d.bracket_decks = true
 	d.decks = true   # Balken tragen ihren Boden als eigene Bauten (siehe load)
 	var crops := []
 	for c in farmland:
@@ -1544,6 +1643,7 @@ func save_data() -> Dictionary:
 		crops.append(e)
 	d.farmland = crops
 	d.wild_picked = wild_picked
+	d.planted_trees = get_tree().get_nodes_in_group("planted_trees").filter(func(t): return t.hp > 0).map(func(t): return [t.get_meta("planted"), t.age])
 	var ws := []
 	for w in get_tree().get_nodes_in_group("workers"):
 		if not w.is_alive():
@@ -1645,8 +1745,14 @@ func _load_rest_inner(d: Dictionary) -> void:
 	var mc: Array = d.get("mines_cleared", [])
 	for i in mini(mc.size(), mines.size()):
 		mines[i].cleared = mc[i]
+	var sc: Dictionary = d.get("sites_cleared", {})
+	for list in sc:
+		for i in mini(sc[list].size(), get(list).size()):
+			get(list)[i].cleared = sc[list][i]
 	for e in get_tree().get_nodes_in_group("enemies"):
-		if e.has_meta("mine") and mines[e.get_meta("mine")].get("cleared", false):
+		if e.has_meta("site") and get(e.get_meta("site")[0])[e.get_meta("site")[1]].get("cleared", false):
+			e.queue_free()
+		elif e.has_meta("mine") and mines[e.get_meta("mine")].get("cleared", false):
 			e.queue_free()
 		elif e.has_meta("dungeon") and dungeons[e.get_meta("dungeon")].get("cleared", false):
 			e.queue_free()   # bezwungener Dungeon bleibt leer
@@ -1690,6 +1796,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 		if s == null:
 			continue
 		s.hp = e.hp
+		if e.has("hurt"):
+			s.hurt_t = t - s.REPAIR_WAIT + e.hurt
 		if e.has("akind"):
 			s.set_meta("akind", e.akind)
 		if e.has("amana"):
@@ -1704,6 +1812,7 @@ func _load_rest_inner(d: Dictionary) -> void:
 			s.inv.resize(LEVELS[s.id][s.level - 1])
 		if e.has("slots") and s.inv:
 			s.inv.slots = e.slots
+			s.inv.resize(LEVELS[s.id][s.level - 1] if s.id in LEVELS else STORE_SLOTS[s.id])   # ältere Stände: kleineres Lager
 			s.inv.changed.emit()
 		if e.has("water"):
 			s.set_barrel(e.water)
@@ -1716,9 +1825,9 @@ func _load_rest_inner(d: Dictionary) -> void:
 			s.set_meta("out", true)
 		if e.get("grass", false):
 			set_block_grass(s, true)
-	if not d.get("decks", false):   # ältere Stände: Balken waren ohne Boden begehbar, sie bekommen ihn geschenkt
+	if not d.get("decks", false) or not d.get("bracket_decks", false):   # ältere Stände: Balken waren ohne Boden begehbar, sie bekommen ihn geschenkt
 		for b in get_tree().get_nodes_in_group("span"):
-			if b.id == "beam":
+			if b.id == "bracket" or b.id == "beam" and not d.get("decks", false):
 				for c: Vector3i in b.cells:
 					if bare_beam(c):
 						place_structure("platform", c + high.DECK, 0, 0)
@@ -1736,6 +1845,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 				c.grow_left = e.left
 				if e.ripe:
 					c._regrow()
+	for e in d.get("planted_trees", []):
+		_plant_tree(e[0], e[1])
 	for e in ([] if Net.is_client() else d.get("workers", [])):   # Mitspieler: Arbeiter kommen als Abbilder vom Host
 		var w = spawn_worker(e.name, e.stats, true)
 		w.idle_spot = e.idle if not _idle_blocked(e.idle) else free_idle_spot()   # alte Stände: nicht auf dem Platz des Sklavenhändlers
@@ -1749,7 +1860,7 @@ func _load_rest_inner(d: Dictionary) -> void:
 		w.xp = e.xp
 		w.bag.slots = e.bag
 		w.set_job(e.job if e.job != "pitch" else "", true)   # Pechsammler gibt es nicht mehr: ohne Arbeit
-		if not e.area.is_empty():
+		if not e.area.is_empty() and not (w.job == "farm" and e.area.has("lake")):   # Bauern arbeiten jetzt am Bauernhof, nicht mehr am See
 			w.set_area(e.area)
 		w.job_t = e.get("job_t", -1000.0)   # ältere Stände: Beruf frei
 		w.gear = e.gear   # erst nach dem Beruf: sonst legt set_job das Werkzeug ab
@@ -2751,16 +2862,17 @@ func _make_heights() -> void:
 			for q in quarries:   # Steinbruch: unter dem Modell abgesenkt (Grube tief), ringsum eben, außen sanft angeglichen
 				var qo := Vector2(x + 0.5, z + 0.5) - Vector2(q.center)
 				var qd := qo.length()
-				if qd < QUARRY_S * 0.8:
+				var qm := _quarry_mark(q, x, z) if qd < 29.0 else "."
+				if qm == "#":
 					h = q.h - 7
 					in_quarry = true
-				elif (qo.abs() - Vector2.ONE * (QUARRY_HALF - 8.5)).max(Vector2.ZERO).length() < 8.5:   # Ecken rund wie das Modell
-					h = q.h - 2   # knapp unter der Modelloberfläche: kein Block sticht durch
+				elif qm == "+":   # nur Felder, die das Modell samt Nachbarn ganz verdeckt: am Rand bleibt der Boden eben, ohne Spalt
+					h = q.h - 2
 					in_quarry = true
-				elif qd < QUARRY_S * 1.4:
+				elif qm != "." or qd < QUARRY_FLAT:
 					h = q.h
 				else:
-					h = _slope_to(h, q.h, qd - QUARRY_S * 1.4)
+					h = _slope_to(h, q.h, qd - QUARRY_FLAT)
 			h = _dungeon_height(x, z, h)
 			var edge := coast_d(x + 0.5, z + 0.5)
 			var lowest := -99 if not mine_at(x, z).is_empty() or in_quarry else 1   # nur Höhlen, Steinbrüche (und der Meeresgrund) dürfen tiefer liegen
@@ -3065,7 +3177,7 @@ func route(from: Vector3, to: Vector3) -> Vector3:
 ## bis 3 hinab, Mauern nur über Leitern. Bäume, Felsen, Geschütze usw. sind Hindernisse.
 const NAV_BLOCK := -9999
 const WALK_TOP := ["rampart", "stone_wall", "stone_block", "wood_block", "dirt_block", "beam", "bracket"]
-const NAV_PASS := ["wall_step", "railing", "hoarding", "gate", "spikes", "torch", "brazier", "pit_trap", "ladder", "storage", "ammo_box", "pitch_bucket"]
+const NAV_PASS := ["wall_step", "railing", "hoarding", "gate", "spikes", "torch", "brazier", "pit_trap", "ladder", "ammo_box", "pitch_bucket"]
 var nav_cache := {}    # Vector2i -> Standhöhe (oder NAV_BLOCK)
 var nav_obst := {}     # Vector2i -> true (Bäume, Felsen, Leute)
 var nav_pitch := {}    # Vector2i -> true: Pech (Gegner laufen lieber außen herum)
@@ -3171,7 +3283,7 @@ func nav_h(c: Vector2i) -> int:
 			var n = structures.get(Vector3i(c.x, h + k, c.y))
 			if n == null or not is_instance_valid(n):
 				continue
-			if n.id in NAV_PASS or n.id == "beam" and not structures.has(Vector3i(c.x, h + k, c.y) + high.DECK):   # blanker Balken: niemand steht darauf
+			if n.id in NAV_PASS or n.id in ["beam", "bracket"] and not structures.has(Vector3i(c.x, h + k, c.y) + high.DECK):   # blanker Balken: niemand steht darauf
 				continue
 			if n.id == "stairs":
 				out = high.stairs_y(n, c)
@@ -3414,7 +3526,7 @@ func _enemy_col(c: Vector2i) -> Array:
 		var top := h
 		for k in range(0, 4):
 			var n = structures.get(Vector3i(c.x, h + k, c.y))
-			if n == null or not is_instance_valid(n) or n.id in ENEMY_PASS or n.id == "beam" and not structures.has(Vector3i(c.x, h + k, c.y) + high.DECK):
+			if n == null or not is_instance_valid(n) or n.id in ENEMY_PASS or n.id in ["beam", "bracket"] and not structures.has(Vector3i(c.x, h + k, c.y) + high.DECK):
 				continue
 			if n.id in SPAN and k >= 2:
 				break   # unter der Balkendecke durch
@@ -3439,6 +3551,103 @@ func enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wid
 	return r
 
 
+## Ruinen, Burgen, Lager, Wahrzeichen, Dungeons und Steinbrüche sind Modelle: Mauern und Böden stehen nicht im
+## Geländeraster. In ihren Feldern wird mit Strahlen getastet (Boden, Platz zum Stehen, freie Kante) und gemerkt.
+var _site_cells := {}    # Vector2i -> true
+var _site_floor := {}    # Vector4i(x, z, Höhe von wo aus * 2, breit) -> Standhöhe oder NAV_BLOCK
+var _site_edge := {}     # Vector4i(x, z, Höhe * 2, Richtung) -> Kante frei?
+var _site_probes := 0    # Strahlen in dieser Wegsuche (begrenzt, sonst ruckelt es; der nächste Versuch kennt sie schon)
+var _site_shape: CapsuleShape3D
+var nav_bumps := {}      # Vector2i -> ms: hier hing ein Gegner fest, eine Weile lieber herum
+const SITE_PROBES := 450
+
+
+func _build_sites() -> void:
+	var add := func(c: Vector2i, r: int) -> void:
+		for dz in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				_site_cells[c + Vector2i(dx, dz)] = true
+	for r in ruins:
+		add.call(r.center, 10)
+	for c in caves:
+		add.call(c.center, castle_style(c).r + 5)
+	for c in camps:
+		add.call(c.center, CAMP_HALF + 3)
+	for lm in landmarks:
+		add.call(lm.center, ceili(lm.get("r", 6.0)) + 1)
+	for q in quarries:
+		add.call(q.center, 17)
+	for d in dungeons:
+		for u in range(-DG_RAMP - 1, _dg_len(d) + 1):
+			for v in range(-_dg_hw(d), _dg_hw(d) + 1):
+				_site_cells[d.origin + d.fwd * u + d.side * v] = true
+
+
+## Gebautes, Leute, Bäume und Felsen kennt die Wegsuche schon selbst: beim Tasten überspringen.
+func _site_solid(o) -> bool:
+	return o is Node and not (o is CharacterBody3D) and not o.is_in_group("structures") and not o.is_in_group("inhabitants") \
+		and not o.is_in_group("harvest_wood") and not o.is_in_group("harvest_stone")
+
+
+func _site_ray(a: Vector3, b: Vector3) -> Dictionary:
+	var skip: Array[RID] = []
+	for t in 6:
+		_site_probes += 1
+		var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, 1, skip))
+		if hit.is_empty() or _site_solid(hit.collider):
+			return hit
+		skip.append(hit.rid)
+	return {}
+
+
+## Standhöhe in Feld b, wenn man aus Höhe ha kommt.
+func _site_stand(b: Vector2i, ha: float, wide: bool) -> float:
+	var key := Vector4i(b.x, b.y, roundi(ha * 2.0), int(wide))
+	if _site_floor.has(key):
+		return _site_floor[key]
+	var out := float(NAV_BLOCK)
+	var p := Vector3(b.x + 0.5, ha, b.y + 0.5)
+	var hit := _site_ray(p + Vector3.UP * 1.4, p + Vector3.DOWN * 4.2)
+	if not hit.is_empty():
+		if _site_shape == null:
+			_site_shape = CapsuleShape3D.new()
+		_site_shape.radius = 0.48 if wide else 0.27
+		_site_shape.height = 1.5
+		var q := PhysicsShapeQueryParameters3D.new()
+		q.shape = _site_shape
+		q.collision_mask = 1
+		q.transform.origin = hit.position + Vector3.UP * 1.12
+		_site_probes += 2
+		if not get_world_3d().direct_space_state.intersect_shape(q, 8).any(func(o): return _site_solid(o.collider)):
+			out = hit.position.y
+	_site_floor[key] = out
+	return out
+
+
+## Schritt von Feld a (Höhe ha) in Richtung NAV_DIRS[di]: neue Höhe oder NAV_BLOCK.
+func _site_step(a: Vector2i, ha: float, di: int, wide: bool) -> float:
+	var b: Vector2i = a + NAV_DIRS[di]
+	var hb := _site_stand(b, ha, wide)
+	if hb == NAV_BLOCK or hb - ha > 1.15:
+		return NAV_BLOCK
+	var key := Vector4i(a.x, a.y, roundi(ha * 2.0), di)
+	if not _site_edge.has(key):
+		var y := maxf(ha, hb) + 0.7   # dünne Wände zwischen den Feldern
+		_site_edge[key] = _site_ray(Vector3(a.x + 0.5, y, a.y + 0.5), Vector3(b.x + 0.5, y, b.y + 0.5)).is_empty()
+	return hb if _site_edge[key] else float(NAV_BLOCK)
+
+
+## Getastetes vergessen (Tür ging auf, es wurde gegraben).
+func forget_sites() -> void:
+	_site_floor.clear()
+	_site_edge.clear()
+
+
+## Hier kam ein Gegner nicht weiter: die Stelle wird für eine Weile teuer.
+func nav_bump(p: Vector3) -> void:
+	nav_bumps[Vector2i(floori(p.x), floori(p.z))] = Time.get_ticks_msec() + 45000
+
+
 ## Feld für Gegner frei (begehbar, kein Bauwerk)?
 func _enemy_open(c: Vector2i) -> bool:
 	var col := _enemy_col(c)
@@ -3455,13 +3664,21 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wi
 	var open_f: Array = [0.0]
 	var g := {key.call(start): 0.0}
 	var came := {}
-	var hts := {key.call(start): maxi(h_at(start.x, start.y), roundi(from.y))}
+	if _site_cells.is_empty():
+		_build_sites()
+	var start_site := _site_cells.has(start)
+	var goal_site := _site_cells.has(Vector2i(floori(to.x), floori(to.z)))
+	var hts := {key.call(start): from.y if start_site else float(maxi(h_at(start.x, start.y), roundi(from.y)))}
+	_site_probes = 0
+	var now := Time.get_ticks_msec()
+	var max_stall := 1400 if start_site or goal_site else 900   # in Burgen sind die Umwege länger
+	var found := false
 	var best := start
 	var best_d := INF
 	var iters := 0
 	var via := {}   # Zielfeld -> Ork-Leiter, über die man dorthin kommt
 	var stall := 0   # Schritte ohne Annäherung: Ziel ist so nicht erreichbar, dann reicht der beste Punkt
-	while not open_c.is_empty() and iters < 9000 and stall < 900:
+	while not open_c.is_empty() and iters < 9000 and stall < max_stall and _site_probes < SITE_PROBES:
 		iters += 1
 		var cur: Vector2i = open_c[0]
 		var last_c: Vector2i = open_c.pop_back()
@@ -3471,26 +3688,45 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wi
 			open_f[0] = last_f
 			_heap_down(open_c, open_f)
 		var ck: int = (cur.x + HALF) + (cur.y + HALF) * SIZE
-		var ch: int = hts[ck]
+		var ch: float = hts[ck]
+		var in_site := _site_cells.has(cur)
 		var dd := Vector2(cur.x + 0.5, cur.y + 0.5).distance_to(goal2)
 		stall += 1
 		if dd < best_d - 0.01:
 			best_d = dd
 			best = cur
 			stall = 0
-		if dd <= reach:
+		if dd <= reach and (not in_site or absf(ch - to.y) < 2.5):   # in Burgen zählt auch das Stockwerk
 			best = cur
+			found = true
 			break
-		for d in NAV_DIRS:
+		for di in 8:
+			var d: Vector2i = NAV_DIRS[di]
 			var nb: Vector2i = cur + d
 			var col = enemy_nav.get(nb)
 			if col == null:
 				col = _enemy_col(nb)
-			var nh: int = col[0]
-			if nh == NAV_BLOCK or nh - ch > 1 or ch - nh > 4:
+			var nh: float = col[0]
+			if nh == NAV_BLOCK:
+				continue
+			var nb_site := _site_cells.has(nb)
+			if in_site or nb_site:
+				var sh := _site_step(cur, ch, di, wide)
+				if sh == NAV_BLOCK or ch - sh > 4.0:
+					continue
+				if nb_site or absf(sh - nh) > 1.6:
+					nh = sh
+			elif nh - ch > 1 or ch - nh > 4:
 				continue
 			var step := 1.0
+			if nav_bumps.has(nb):
+				if nav_bumps[nb] > now:
+					step += 12.0
+				else:
+					nav_bumps.erase(nb)
 			if d.x != 0 and d.y != 0:   # schräg nicht durch Ecken
+				if in_site and (_site_step(cur, ch, 0 if d.x > 0 else 1, wide) == NAV_BLOCK or _site_step(cur, ch, 2 if d.y > 0 else 3, wide) == NAV_BLOCK):
+					continue
 				var sa = enemy_nav.get(Vector2i(cur.x + d.x, cur.y))
 				var sb = enemy_nav.get(Vector2i(cur.x, cur.y + d.y))
 				if sa == null:
@@ -3499,8 +3735,8 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wi
 					sb = _enemy_col(Vector2i(cur.x, cur.y + d.y))
 				if sa[1] != null or sb[1] != null:
 					continue
-				step = 1.414
-			elif wide and col[1] == null and not _enemy_open(nb + Vector2i(d.y, d.x)) and not _enemy_open(nb - Vector2i(d.y, d.x)):
+				step += 0.414
+			elif wide and not in_site and col[1] == null and not _enemy_open(nb + Vector2i(d.y, d.x)) and not _enemy_open(nb - Vector2i(d.y, d.x)):
 				continue   # Lücke zu eng für ihn: lieber herum oder eine Mauer zerschlagen
 			if col[1] != null:
 				step += 1.0 + col[1].hp * break_cost
@@ -3539,13 +3775,13 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wi
 	var pts: Array = []
 	var walls: Array = []
 	var anchor := Vector2(from.x, from.z)
-	var ah: int = hts[key.call(start)]
+	var ah: float = hts[key.call(start)]
 	var i := 0
 	while i < cells.size():
 		var j := i
-		while j + 1 < cells.size() and j - i < 24 and not via.has(key.call(cells[j])) and not via.has(key.call(cells[j + 1])) \
+		while j + 1 < cells.size() and j - i < 24 and not _site_cells.has(cells[j]) and not _site_cells.has(cells[j + 1]) and not via.has(key.call(cells[j])) and not via.has(key.call(cells[j + 1])) \
 				and _enemy_col(cells[j])[1] == null and hts[key.call(cells[j + 1])] == ah \
-				and hts[key.call(cells[j])] == ah and _nav_clear(anchor, Vector2(cells[j + 1]) + Vector2(0.5, 0.5), ah, true, 0.6 if wide else 0.4):
+				and hts[key.call(cells[j])] == ah and _nav_clear(anchor, Vector2(cells[j + 1]) + Vector2(0.5, 0.5), roundi(ah), true, 0.6 if wide else 0.4):
 			j += 1
 		var q: Vector2i = cells[j]
 		pts.append(Vector3(q.x + 0.5, hts[key.call(q)], q.y + 0.5))
@@ -3553,7 +3789,7 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wi
 		anchor = Vector2(q) + Vector2(0.5, 0.5)
 		ah = hts[key.call(q)]
 		i = j + 1
-	return {"pts": pts, "walls": walls}
+	return {"pts": pts, "walls": walls, "found": found, "partial": not found and _site_probes >= SITE_PROBES}
 
 
 # ---------------------------------------------------------------- Ork-Leitern
@@ -4433,6 +4669,8 @@ func ground_min(x: int, z: int) -> float:
 
 ## Geländestücke rund um eine Zelle neu bauen (nach Graben, Bauen, Abreißen).
 func refresh_terrain_at(x: int, z: int) -> void:
+	if _site_cells.has(Vector2i(x, z)):
+		forget_sites()
 	if not _corner_cache.is_empty():
 		for dz in range(-2, 3):
 			for dx in range(-2, 3):
@@ -5894,13 +6132,15 @@ func _make_quarries() -> void:
 			vein.endless = true
 			vein.hp = 1000
 			vein.set_meta("quarry", qi)
-		var ro := ceili(QUARRY_S * 1.6)
-		for dz in range(-ro, ro + 1):
-			for dx in range(-ro, ro + 1):
+		for dz in range(-20, 20):
+			for dx in range(-20, 20):
 				var c := Vector2i(q.center.x + dx, q.center.y + dz)
-				var d := Vector2(dx, dz).length()
-				var v := snappedf(clampf(0.85 - (d - QUARRY_S * 1.25) * 0.14, 0.0, 0.85), 0.01)
-				if v > 0.0 and d > QUARRY_S * 0.8:
+				var qm := _quarry_mark(q, c.x, c.y)
+				# festgetretener Boden nur noch dicht am Rand, ausgefranst; dahinter wächst Gras
+				var v: float = {"o": 0.8, "1": 0.55, "2": 0.25}.get(qm, 0.0)
+				if qm != "o" and v > 0.0:
+					v = snappedf(clampf(v + (_hash01(c.x, 43, c.y) - 0.5) * 0.3, 0.0, 0.85), 0.01)
+				if v > 0.0:
 					var arr: Array = pad_g.get(c, [])
 					arr.append(v)
 					pad_g[c] = arr
@@ -5950,8 +6190,8 @@ func _grass_blocked(x: float, z: float) -> bool:
 	var c := Vector2i(floori(x), floori(z))
 	if stream_cells.has(c) or (coast_d(x, z) > HALF - SEA_BAND - 4 and h_at(c.x, c.y) <= 1):
 		return true   # Bach, Strand und Meeresgrund
-	if quarry_d(x, z) < QUARRY_S * 1.35:
-		return true   # Steinbruch (Rand und Grube haben eigenen Bewuchs)
+	if quarry_edge(c.x, c.y) < 1.0:
+		return true   # Steinbruch: Gras bis an den Rand des Modells
 	for m in mines:
 		if m.cells.has(c) and not _mine_lid(m).has(c):
 			return true   # offener Gang (Eingang); über der Decke wächst Gras
@@ -6342,6 +6582,8 @@ func _new_tree_model(kind: int) -> Mesh:
 					bm.set_shader_parameter("bark", load("res://assets/textures/bark_birch.png" if "birke" in path else "res://assets/textures/bark_oak.png"))   # bark_oak: tools/make_bark_blender.py
 					bm.set_shader_parameter("scale", 9.0 if "birke" in path else 7.0)
 					bm.set_shader_parameter("brown_mask", not "birke" in path)
+					if "fichte" in path:   # neuer Stamm: alle Punkte liegen auf dieser einen Stelle des Atlas (tools/fix_spruce_trunk.py)
+						bm.set_shader_parameter("trunk_uv", Vector2(0.01015, 0.72275))
 					bm.set_shader_parameter("tint", BARK_TINT.get(kind, Color.WHITE))
 					out.surface_set_material(i, bm)
 					bark_surfs.append(i)
@@ -6601,7 +6843,7 @@ func _ground_free(cx: int, cz: int, clearance := 0.9) -> bool:
 
 
 func can_till(cx: int, cz: int) -> bool:
-	return not farmland.has(Vector2i(cx, cz)) and _ground_free(cx, cz) and near_water(cx, cz) >= 0
+	return not farmland.has(Vector2i(cx, cz)) and _ground_free(cx, cz) and (near_water(cx, cz) >= 0 or near_farm(cx, cz))
 
 
 const WATER_REACH := 2.0   # so weit vom Teichufer dürfen Felder höchstens liegen
@@ -6771,29 +7013,60 @@ func empty_plots() -> Array:
 	return out
 
 
-## Wo ein Bauer den nächsten Acker anlegen soll: neben einem vorhandenen,
-## sonst ein neues Feld in Lagernähe. Vector2i(99999, 0) = kein Platz.
-func next_plot_cell(lake := 0) -> Vector2i:
-	var none := Vector2i(99999, 0)
-	if lake < 0 or lake >= lakes.size() or farmland.size() + till_marks.size() >= MAX_PLOTS:
-		return none
-	var l: Dictionary = lakes[lake]
-	var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
-	for cell in farmland:
-		if near_water(cell.x, cell.y) != lake:
-			continue
-		for d in dirs:
-			var n: Vector2i = cell + d
-			if not till_marks.has(n) and can_till(n.x, n.y) and near_water(n.x, n.y) == lake:
-				return n
-	# neues Feld am Ufer dieses Teichs
-	for i in 160:
-		var a := randf() * TAU
-		var r := randf_range(l.r, l.r + 7.0)   # das echte Ufer liegt irgendwo außerhalb des Radius
-		var n := Vector2i(floori(l.center.x + cos(a) * r), floori(l.center.y + sin(a) * r))
-		if not till_marks.has(n) and can_till(n.x, n.y) and near_water(n.x, n.y) == lake:
-			return n
-	return none
+## Felder am Bauernhof: so viele Kacheln rings um das Gebäude gehören dazu.
+const FARM_REACH := 5
+var _farm_full := {}   # Bauernhof -> Zeitpunkt, ab dem wieder nach Platz gesucht wird
+
+
+## Abstand in Kacheln zur Grundfläche eines Bauernhofs (0 = im Gebäude).
+func _farm_gap(f: Node, c: Vector2i) -> int:
+	var o: Vector3i = f.cells[0]
+	var s: Vector2i = RECT.farmhouse
+	return maxi(maxi(o.x - c.x, c.x - (o.x + s.x - 1)), maxi(maxi(o.z - c.y, c.y - (o.z + s.y - 1)), 0))
+
+
+func near_farm(cx: int, cz: int) -> bool:
+	for f in get_tree().get_nodes_in_group("farmhouses"):
+		if not f.cells.is_empty() and _farm_gap(f, Vector2i(cx, cz)) <= FARM_REACH:
+			return true
+	return false
+
+
+## Wo ein Bauer den nächsten Acker anlegen soll: rings um den nächsten Bauernhof, von der Hauswand nach außen,
+## der Platz vor dem Tor bleibt frei. Vector2i(99999, 0) = kein Platz.
+func next_plot_cell(from := Vector3.ZERO) -> Vector2i:
+	var farms := get_tree().get_nodes_in_group("farmhouses").filter(func(f): return not f.cells.is_empty() and _farm_full.get(f.get_instance_id(), -1.0) <= t)
+	farms.sort_custom(func(a, b): return a.global_position.distance_squared_to(from) < b.global_position.distance_squared_to(from))
+	for f in farms:
+		var o: Vector3i = f.cells[0]
+		var s: Vector2i = RECT.farmhouse
+		var front: Vector3 = f.global_transform.basis.z   # Tor zeigt nach +z des Modells
+		var cells := []
+		var n := 0
+		for x in range(o.x - FARM_REACH, o.x + s.x + FARM_REACH):
+			for z in range(o.z - FARM_REACH, o.z + s.y + FARM_REACH):
+				var c := Vector2i(x, z)
+				if farmland.has(c) or till_marks.has(c):
+					n += 1
+					continue
+				var gap := _farm_gap(f, c)
+				if gap < 1 or in_safe_zone(Vector3i(x, 0, z)) or absi(h_at(x, z) - o.y) > 1:
+					continue
+				var d := Vector2(x + 0.5 - f.global_position.x, z + 0.5 - f.global_position.z)
+				if d.y * front.z > s.y / 2.0 and absf(d.x) < s.x / 2.0:
+					continue   # Platz vor dem Tor
+				cells.append([gap * 100.0 + d.length(), c])
+		if n < MAX_PLOTS:
+			cells.sort_custom(func(a, b): return a[0] < b[0])
+			for e in cells:
+				if can_till(e[1].x, e[1].y):
+					return e[1]
+		_farm_full[f.get_instance_id()] = t + 20.0   # voll oder zugebaut: erst später wieder suchen
+	return Vector2i(99999, 0)
+
+
+func farm_full() -> bool:
+	return get_tree().get_nodes_in_group("farmhouses").all(func(f): return _farm_full.get(f.get_instance_id(), -1.0) > t)
 
 
 ## Gesätes Gemüse auf einen Acker setzen. Gibt false zurück, wenn der Platz nicht passt.
@@ -6834,7 +7107,7 @@ func _near_water(x: int, z: int, d: int) -> bool:
 func is_grass(x: int, z: int) -> bool:
 	if not mine_at(x, z).is_empty() or dug.has(Vector2i(x, z)) or pitch_soil(x, z) > 0 or stream_cells.has(Vector2i(x, z)):
 		return false
-	if quarry_d(x + 0.5, z + 0.5) < QUARRY_S * 1.35:
+	if quarry_edge(x, z) <= 1.0:
 		return false
 	for l in lakes:
 		if lake_d(l, x + 0.5, z + 0.5) < l.r + 1.0:
@@ -6849,9 +7122,54 @@ func plant_sapling(p: Vector3) -> bool:
 		return false
 	# junger Baum einer zufälligen Art (Eiche, Birke, Fichte; fest aus dem Platz, gleich bei allen Mitspielern),
 	# der stetig wächst – und mit ihm Schläge und Holz
-	var kind := absi(hash(Vector2i(cx, cz) * 1013)) % 3
-	spawn_tree(cx, cz, kind, 0.0)
+	_plant_tree(Vector2i(cx, cz), 0.0)
 	return true
+
+
+## Gepflanzter Baum mit Alter in Sekunden (< 0: ausgewachsen). Steht dort noch ein Baum der Welt, ersetzt er ihn.
+func _plant_tree(c: Vector2i, age: float) -> void:
+	if tree_cells.has(c):
+		for old in get_tree().get_nodes_in_group("harvest_wood"):
+			if Vector2i(floori(old.global_position.x), floori(old.global_position.z)) == c:
+				tree_felled(old.global_position)
+				old.queue_free()
+	var t := spawn_tree(c.x, c.y, absi(hash(c * 1013)) % 3, 0.0 if age >= 0.0 else -1.0)
+	if age > 0.0:
+		t.age = age
+	t.set_meta("planted", c)
+	t.add_to_group("planted_trees")
+
+
+## Host -> Mitspieler: Alter aller jungen Bäume und wachsenden Pflanzen, damit sie bei allen gleich groß sind.
+func _plant_state() -> Array:
+	var trees := []
+	for t in get_tree().get_nodes_in_group("planted_trees"):
+		if t.hp > 0 and t.age >= 0.0:
+			trees.append([t.get_meta("planted"), t.age])
+	var crops := []
+	for c in get_tree().get_nodes_in_group("crops"):
+		if not c.ripe and not c.is_queued_for_deletion():
+			crops.append([c.global_position, c.grow_left])
+	return [trees, crops]
+
+
+func _apply_plants(trees: Array, crops: Array) -> void:
+	var have := {}
+	for t in get_tree().get_nodes_in_group("planted_trees"):
+		have[t.get_meta("planted")] = t
+	for e in trees:
+		if not have.has(e[0]):   # z. B. vom Arbeiter beim Host gepflanzt
+			_plant_tree(e[0], e[1])
+		elif have[e[0]].age >= 0.0:
+			have[e[0]].age = e[1]
+	var growing := {}
+	for c in get_tree().get_nodes_in_group("crops"):
+		if not c.ripe:
+			growing[Vector2i(floori(c.global_position.x), floori(c.global_position.z))] = c
+	for e in crops:
+		var c = growing.get(Vector2i(floori(e[0].x), floori(e[0].z)))
+		if c:
+			c.grow_left = e[1]
 
 
 const GRASS_RANGE := 55.0   # Leistung: Gras und Blumen nur so weit (vorher 70 m)
@@ -7576,12 +7894,14 @@ func _make_ruins() -> void:
 			mi.material_override = mat
 			body.add_child(mi)
 		_make_chest(Vector3(cx + 0.5, h, cz + 0.5), r.loot, r.blueprint)
+		r.chest = get_child(-1).key()
 		for i in r.guards.size():
 			var a: float = TAU * i / r.guards.size()
 			var pos := Vector3(cx + cos(a) * 2.5, h + 0.3, cz + sin(a) * 2.5)
 			var e = _spawn_enemy(r.guards[i], pos)
 			e.guard = true
 			e.home = Vector3(cx + 0.5, h, cz + 0.5)   # Ruinenmitte: dort wandern sie herum
+			_site_guard(e, "ruins", ri)
 
 
 ## Mehr Ruine: zerfallene Außenmauer (±7) mit Torpfeilern, Säulenstümpfe, Schutt;
@@ -8526,6 +8846,7 @@ func _make_desert_tombs() -> void:
 		var back: Vector2i = c - fw * (5 if pyr else 1)
 		var loots: Array = DESERT_LOOT[lm.kind]
 		_make_chest(Vector3(back.x + 0.5, lm.h, back.y + 0.5), loots[n[lm.kind] % loots.size()], "")
+		lm.chest = get_child(-1).key()
 		if pyr:   # Pyramidenkiste: beim Öffnen kommen Skelette und Spinnen von draußen herein (chest_ambush)
 			var door := Vector2(c) + Vector2(0.5, 0.5) + Vector2(fw) * (PYR_DOOR + 5.0)
 			get_child(-1).set_meta("ambush", [Vector3(door.x, lm.h + 0.3, door.y), Vector3(fw.x, 0, fw.y)])
@@ -9667,6 +9988,7 @@ func _make_camps() -> void:
 		# Truhe hinten, gegenüber vom Tor
 		var bp := c + Vector2(cos(gate_a + PI), sin(gate_a + PI)) * 6.3
 		_make_chest(Vector3(floori(bp.x) + 0.5, h, floori(bp.y) + 0.5), camp.loot, camp.blueprint)
+		camp.chest = get_child(-1).key()
 		# Besatzung
 		for kind in camp.guards:
 			var a := rng.randf() * TAU
@@ -9676,6 +9998,7 @@ func _make_camps() -> void:
 			var e = _spawn_enemy(kind, Vector3(gx, maxf(h, ground_y(gx, gz)) + 0.5, gz))   # auf dem echten Boden, nicht darin
 			e.guard = true
 			e.home = Vector3(c.x, h, c.y)
+			_site_guard(e, "camps", camps.find(camp))
 
 
 ## Je nach Lagerart: Trockengestelle mit Fellen, Banner und Waffenständer oder Holzstapel, Käfig und Totempfahl.
@@ -10294,6 +10617,26 @@ func mine_guard_down(i: int) -> void:
 	net_send("mine_clear", [i])
 
 
+## Wächter einer Ruine / eines Feindlagers: Sind alle tot, gilt der Ort als erledigt (grau auf der Karte) und bleibt leer.
+func _site_guard(e: Node, list: String, i: int) -> void:
+	e.set_meta("site", [list, i])
+	e.killed.connect(func(_e): _site_guard_down.call_deferred(list, i))
+
+
+func _site_guard_down(list: String, i: int) -> void:
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.hp > 0 and not e.is_queued_for_deletion() and e.get_meta("site", []) == [list, i]:
+			return
+	if not get(list)[i].get("cleared", false):
+		get(list)[i].cleared = true
+		net_send("site_clear", [list, i])
+
+
+## Erledigt? Alle Wächter tot oder die Truhe schon geplündert (Wahrzeichen: geplündert).
+func place_done(o: Dictionary) -> bool:
+	return o.get("cleared", false) or o.get("looted", false) or Game.opened_chests.has(o.get("chest", "-"))
+
+
 ## Burgherr besiegt: alle Gegner dieser Burg verschwinden, ein Rohstoffhändler zieht ein.
 func castle_won(pos: Vector3) -> void:
 	var best := -1
@@ -10362,12 +10705,12 @@ func _spawn_merchant(quiet := false) -> void:
 		m.died.connect(_on_inhabitant_died)   # fällt er, ist das Spiel verloren
 	preload("res://scripts/fx.gd").burst(self, m.position + Vector3.UP, Color(0.8, 0.65, 0.4), 40, 3.0, 0.08)
 	Game.unlock_blueprint("storage")
-	for bp in ["food_storage", "oven", "fishing_rod", "cooked_fish", "cooked_meat", "copper_bar", "iron_bar", "well", "hut"]:
+	for bp in ["personal_chest", "food_storage", "oven", "fishing_rod", "cooked_fish", "cooked_meat", "copper_bar", "iron_bar", "well", "hut"]:
 		Game.unlock_blueprint(bp)
 	if quiet:
 		return
 	Game.announce("A slave trader has set up his stall at the camp – he sells workers!
-New blueprints: material storage, food storage, oven, forge, fishing rod, well and hut")
+New blueprints: material storage, personal chest, food storage, oven, forge, fishing rod, well and hut")
 
 
 func spawn_worker(wname: String, wstats: Dictionary, quiet := false) -> Node:
@@ -10618,19 +10961,22 @@ func _research_tick(delta: float) -> void:
 		finish_research(Game.research_active)
 
 
-func finish_research(id: String) -> void:
+## Fertig erforscht: gilt für alle Spieler. quiet: kam schon übers Netz.
+func finish_research(id: String, quiet := false) -> void:
 	if not Game.RESEARCH.has(id):   # alter Spielstand mit einer Forschung, die es nicht mehr gibt
 		Game.research_active = ""
 		return
 	if Game.research.has(id):
 		return
 	Game.research[id] = true
+	if not quiet:
+		net_send("rdone", [id])
 	if Game.research_active == id:
 		Game.research_active = ""
 		Game.research_left = 0.0
 	var r: Dictionary = Game.RESEARCH[id]
 	for bp in r.get("blueprint", []):
-		Game.unlock_blueprint(bp, false)   # nur für diesen Spieler
+		Game.unlock_blueprint(bp, false)   # die anderen schalten ihn über "rdone" selbst frei
 	if id == "scouting":
 		_reveal_map()
 	if id == "hardened_wood":   # auch die schon gebauten eigenen Holzbauten (Bauten rechnet der Host)
@@ -10638,8 +10984,11 @@ func finish_research(id: String) -> void:
 			net_send("hwood", [Net.my_name])
 		else:
 			harden_wood_of(Net.my_name if Net.active else "")
+			for who in Net.names.values():   # geteilt: auch die Bauten der Mitspieler
+				harden_wood_of(who)
 	if Net.is_client():
 		net_send("rlist", [multiplayer.get_unique_id(), Game.research.keys()])   # für gemeinsame Arbeiter beim Host
+	Game.tree_changed.emit()
 	Game.announce("Researched: %s\n%s" % [r.name, r.desc])
 	Sfx.ui("levelup", -2.0)
 
@@ -11134,10 +11483,10 @@ func carried(c: Vector3i) -> bool:
 	return c.y <= h_at(c.x, c.z) or beam_anchor(c + Vector3i.DOWN) and not bare_beam(c + Vector3i.DOWN)
 
 
-## Balken ohne Boden darauf: nicht begehbar, nichts lässt sich darauf bauen.
+## Balken oder Dreieckträger ohne Boden darauf: nicht begehbar, nichts lässt sich darauf bauen.
 func bare_beam(c: Vector3i) -> bool:
 	var n = structures.get(c)
-	return n != null and is_instance_valid(n) and n.id == "beam" and not structures.has(c + high.DECK)
+	return n != null and is_instance_valid(n) and n.id in ["beam", "bracket"] and not structures.has(c + high.DECK)
 
 
 ## Boden auf einem Balken: für alles Weitere zählt der Balken darunter.
@@ -11286,10 +11635,11 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false) 
 			return false
 		if farmland.has(Vector2i(c.x, c.z)) or till_marks.has(Vector2i(c.x, c.z)):
 			return false   # nichts auf Beete bauen (Palisaden, Mauern, Blöcke ...)
-	if id in WALLS:   # keine Palisade/Mauer auf eine andere Palisade/Mauer
+	if id in WALLS:   # Stein- und Wehrmauern stapeln bis STACK_MAX, Palisaden und Tore stehen auf keiner Mauer
 		var under = structures.get(cell + Vector3i.DOWN)
 		if under != null and is_instance_valid(under) and under.id in WALLS:
-			return false
+			if not id in FOLLOW or not under.id in FOLLOW or stack_h(under) >= STACK_MAX:
+				return false
 	if id in ["path", "fence"] and cell.y != h_at(cell.x, cell.z):
 		return false   # Weg und Zaun nur direkt auf den Boden
 	if Vector2(cell.x + 0.5, cell.z + 0.5).length() < 1.2:
@@ -11317,6 +11667,7 @@ const PLOTS := {
 	"ammo_depot": {"cell": Vector2i(-5, -7), "size": 2, "label": "Ammo Depot", "rot": 0},
 	"food_storage": {"cell": Vector2i(-2, -7), "size": 2, "label": "Food Storage", "rot": 0},
 	"storage": {"cell": Vector2i(1, -7), "size": 2, "label": "Material Storage", "rot": 0},
+	"personal_chest": {"cell": Vector2i(4, -6), "size": 1, "label": "Personal Chest", "rot": 0},   # rechts neben dem Werkstofflager
 	"workbench": {"cell": Vector2i(5, -3), "size": 1, "label": "Workbench", "rot": 3},
 	"oven": {"cell": Vector2i(5, -1), "size": 1, "label": "Oven", "rot": 3},
 	"well": {"cell": Vector2i(5, 1), "size": 1, "label": "Well", "rot": 3},
@@ -11456,13 +11807,16 @@ func snap_down(cell: Vector3i) -> Vector3i:
 
 
 const FOOD_STORE_SCALE := 1.5   # Lebensmittellager anderthalbmal so groß wie das Modell
-const STORE_SLOTS := {"storage": 9, "ammo_depot": 18, "ammo_box": 4, "food_storage": 12, "pitch_bucket": 2}
-const STORAGE_LEVELS := [9, 18, 27]   # Plätze je Ausbaustufe des Werkstofflagers
+const STORE_SLOTS := {"storage": 18, "ammo_depot": 18, "ammo_box": 4, "food_storage": 12, "pitch_bucket": 2}
+const STORAGE_LEVELS := [18, 54, 108]   # Plätze je Ausbaustufe des Werkstofflagers
 const STORAGE_UPGRADE := [{"wood": 16, "stone": 6}, {"wood": 24, "stone": 12, "iron": 4}]
 ## Ausbaustufen je Lager: Plätze und Kosten für die nächste Stufe (Werkstofflager und Lebensmittellager).
 const LEVELS := {"storage": STORAGE_LEVELS, "food_storage": [12, 20, 30]}
 const UPGRADES := {"storage": STORAGE_UPGRADE, "food_storage": [{"wood": 16, "nail": 2}, {"wood": 24, "stone": 10, "nail": 4}]}
 const AMMO_ITEMS := ["arrow", "feather_arrow", "stone_ball"]
+## Ins Munitionslager dürfen auch Werkzeuge: Arbeiter holen sich dort Ersatz.
+static func depot_items() -> Array:
+	return AMMO_ITEMS + Game.GEAR.tool
 
 
 ## Werkstoff- oder Lebensmittellager eine Stufe ausbauen. Gibt "" oder einen Grund zurück.
@@ -11729,6 +12083,8 @@ func make_visual(id: String, ghost := false) -> Node3D:
 				door.add_child(_part_box(Vector3(0.78, 0.1, 0.13), Color(0.22, 0.22, 0.24), Vector3(0.38, y, 0)))   # Eisenbänder
 			door.add_child(_part_box(Vector3(0.08, 0.08, 0.16), Color(0.22, 0.22, 0.24), Vector3(0.62, 0.95, 0)))   # Griff
 			root.add_child(door)
+		"personal_chest":   # dieselbe Truhe wie in den Ruinen
+			_fit_model(root, CHEST_MODEL, Vector3(0.98, 0.75, 0.7))
 		"storage":
 			# Lagertruhe (Modell je Ausbaustufe setzt refresh_store); Vorschau: Stufe 1
 			if ghost:
@@ -11845,6 +12201,9 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			for px in [-0.25, 0.25]:
 				for pz in [-0.25, 0.25]:
 					root.add_child(_part_cyl(0.0, 0.05, 0.35, Color(0.55, 0.42, 0.25), Vector3(px, 0.17, pz)))
+		"spikes" when ResourceLoader.exists("res://assets/models/spike_stake.glb"):   # Spieß zwischen Steinen (tools/make_farm_spike.py), bricht in Stufen: spikes.gd
+			_model_parts(root, "res://assets/models/spike_stake.glb")
+			root.find_child("Fallen", true, false).visible = false
 		"spikes":
 			# ein angespitzter Stock, schräg in den Boden gerammt, Kieselsteine halten ihn
 			var stake := Node3D.new()
@@ -12066,7 +12425,7 @@ func _arrow_shop_model() -> String:
 	return LOD if ResourceLoader.exists(LOD) else "res://assets/models/Pfeilmanufaktur.glb"
 
 
-const FARM_MODEL := "res://assets/models/Bauernhof.glb"   # noch nicht vorhanden: bis dahin der Platzhalter
+const FARM_MODEL := "res://assets/models/Bauernhof_lod.glb"   # vereinfacht (Original 400 000 Dreiecke, tools/make_farm_spike.py)
 const PROD_MODELS := {"sawmill": "res://assets/models/Sägewerk.glb", "stonemason": "res://assets/models/Steinmetzhaus_lod.glb",   # vereinfacht (Original 320 000 Dreiecke)
 	"charcoal_kiln": "res://assets/models/Köhlerei_lod.glb", "foundry": "res://assets/models/Gieserei_lod.glb"}   # ohne Bodenplatte (tools/cut_ground_plates.py)
 const ANVIL_MODEL := "res://assets/models/Amboss_lod.glb"
@@ -12714,10 +13073,13 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			s.collision_layer = BEAM_LAYER   # begehbar erst mit Boden (platform) darauf
 		"bracket":
 			box.size = Vector3(1.0, 0.25, 0.9)
+			s.collision_layer = BEAM_LAYER
 		"palisade":
 			box.size = Vector3(1, 2, 0.5)
 		"stone_wall":
 			box.size = Vector3(1, WALL_TOP, 1)
+		"personal_chest":
+			box.size = Vector3(0.98, 0.72, 0.7)
 		"storage":
 			box.size = Vector3(1, 1.4, 1)
 		"gate":
@@ -12962,6 +13324,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			s.inv.allowed = Game.FOOD_ITEMS + ["seed_wheat", "seed_potato", "seed_carrot"]   # Saatgut holt der Bauer hier
 		elif id == "pitch_bucket":
 			s.inv.allowed = ["pitch"]
+		elif id == "ammo_depot":
+			s.inv.allowed = depot_items()
 		elif id != "storage":
 			s.inv.allowed = AMMO_ITEMS
 		s.inv.changed.connect(refresh_store.bind(s))
@@ -13002,7 +13366,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 				ch.position = Vector3(0, li.h / 2.0, -0.38)
 		var wn := _wall_near(cell + li.dir)
 		if wn != null:   # bis zur wirklichen Krone (am Hang nicht genau im Raster)
-			fit_ladder(s, wn.position.y + WALL_TOP - s.position.y)
+			fit_ladder(s, stack_top(wn).position.y + WALL_TOP - s.position.y)
 		s.add_to_group("ladders")
 	for c in s.cells:
 		structures[c] = s
@@ -13026,6 +13390,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	else:
 		merge_parts(s)
 	_refresh_ramparts(cell)
+	if id == "stairs":
+		_stairs_on_wall(s)
 	if id in FOLLOW:
 		_refresh_wall_arms(cell)
 	nav_cache.clear()
@@ -13371,6 +13737,8 @@ func _on_structure_destroyed(s: Node) -> void:
 		_refresh_palisades(s.cells[0])
 	if s.id == "fence":
 		_refresh_fences(s.cells[0], s)
+	if s.id == "stairs":
+		_stairs_on_wall(s)
 	if s.id in ["rampart", "ladder", "stone_wall"]:
 		_refresh_ramparts(s.cells[0])
 		_refresh_wall_arms(s.cells[0])
@@ -13551,6 +13919,29 @@ func _is_rampart(cell: Vector3i) -> bool:
 	return n != null and is_instance_valid(n) and n.id == "rampart" and n.cells[0] == cell
 
 
+const STACK_MAX := 4   # so viele Mauern stehen höchstens übereinander (die Wegsuche sieht 8 Felder hoch)
+
+
+## Wie viele Mauern diese hier samt ihren unteren Stockwerken hoch steht.
+func stack_h(n: Node) -> int:
+	var k := 1
+	var m := _struct_at(n.cells[0] + Vector3i.DOWN)
+	while m != null and m.id in FOLLOW and k < 20:
+		k += 1
+		m = _struct_at(m.cells[0] + Vector3i.DOWN)
+	return k
+
+
+## Oberste Mauer auf dieser (oder sie selbst).
+func stack_top(n: Node) -> Node:
+	for i in 20:
+		var m := _struct_at(n.cells[0] + Vector3i.UP * 2)
+		if m == null or not m.id in FOLLOW:
+			break
+		n = m
+	return n
+
+
 ## Wehrmauer in der Nachbarsäule, deren Fuß höchstens 1 Block höher/tiefer liegt (oder null).
 func _rampart_near(c: Vector3i) -> Node:
 	for k in [0, -1, 1]:
@@ -13569,7 +13960,7 @@ func _wall_near(c: Vector3i) -> Node:
 
 
 func _ladder_below(c: Vector3i) -> bool:
-	for k in range(-2, 3):
+	for k in range(-STACK_MAX * 2, 3):   # auch die lange Leiter an gestapelten Mauern
 		var n = structures.get(c + Vector3i.UP * k)
 		if n != null and is_instance_valid(n) and n.id == "ladder":
 			return true
@@ -13984,11 +14375,21 @@ func _walk_load(delta: float) -> void:
 	_fall(hit.filter(func(n): return _strain(n, ctx) > 1.0))
 
 
+## Brüstung der Wehrmauern unter einer Treppe weg- oder wieder hinbauen.
+func _stairs_on_wall(s: Node) -> void:
+	for c: Vector3i in s.cells:
+		if _is_rampart(c - Vector3i.UP * 2):
+			_rebuild_rampart(structures[c - Vector3i.UP * 2])
+
+
 func _refresh_ramparts(cell: Vector3i) -> void:
+	var done := []
 	for d in [Vector3i.ZERO] + PAL_DIRS + PAL_DIAG:
-		var r := _rampart_near(cell + d)
-		if r:
-			_rebuild_rampart(r)
+		for k in range(-STACK_MAX, STACK_MAX):   # alle Stockwerke: unter einer Mauer fallen die Zinnen weg
+			var r := _rampart_near(cell + d + Vector3i.UP * k * 2)
+			if r and not r in done:
+				done.append(r)
+				_rebuild_rampart(r)
 
 
 ## Zinnen nur an den Außenkanten: wo keine Wehrmauer anschließt. Mehrere Reihen
@@ -14008,6 +14409,9 @@ func _rebuild_rampart(s: Node) -> void:
 				continue   # hier geht es schräg weiter
 			if _wall_near(s.cells[0] + d) == null and not _ladder_below(s.cells[0] + d):
 				open.append(d)   # an einer Leiter oder anschließenden Mauer bleibt die Brüstung offen
+	var above := _struct_at(s.cells[0] + Vector3i.UP * 2)
+	if stack_top(s) != s or above != null and above.id == "stairs":
+		open = []   # darauf steht die nächste Mauer oder eine Treppe (die hat ihr eigenes Geländer)
 	_rampart_merlons(s, open, Game.BLUEPRINTS.rampart.color, 1.414 if s.has_meta("diag") else 1.0)
 	s._shade()
 
@@ -14258,7 +14662,7 @@ func _update_waves(delta: float) -> void:
 		Game.set_wave_text("")
 		return
 	# abends (18-24 Uhr) ansagen, welche Sippen heute Nacht kommen
-	var ahead := "" if hour < 18.0 else "Tonight: " + " + ".join(wave_themes(wave + 1).map(func(t): return TROOP_SHORT[t]))
+	var ahead := "" if hour < 18.0 else "Tonight: " + " + ".join(wave_themes(wave + 1).map(func(t): return TROOPS[t].name))
 	if Game.waves_done < 1:   # vor der ersten Welle bleibt es ruhig (keine Streuner), angesagt wird sie trotzdem
 		Game.set_wave_text(ahead if hour >= 18.0 else "")
 		return
@@ -14379,9 +14783,9 @@ func _wave_kinds_base(n: int) -> Array:
 		kinds.append("ram")
 	for i in 1 + int(n / 3.0):   # Leiterträger
 		kinds.append("ladder")
-	if n % 10 == 0:   # alle 10 Wellen führt der Schwarze Ritter an
+	if boss_wave(n) and n % 10 == 0:   # alle 10 Wellen führt der Schwarze Ritter an
 		kinds.append("dark_knight")
-	elif n % 5 == 0:   # sonst alle 5 Wellen ein Ork-Häuptling
+	elif boss_wave(n):   # sonst alle 5 Wellen ein Ork-Häuptling
 		kinds.append("chief")
 	else:   # später hat jede Welle einen Schwerpunkt: ein paar mehr von einer Art
 		for i in 2 + int(n / 4.0):
@@ -14399,23 +14803,26 @@ func wave_hp_mult(n: int) -> float:
 	return 1.15 + 0.05 * maxi(0, n - 3)
 
 
-## Sippen der Wellentrupps: [id, Ansage, Gegnerarten]
-const TROOP_SHORT := {"wild": "Wild Wave", "orc": "Orc Wave", "mountain": "Mountain Wave", "undead": "Undead Wave", "frost": "Frost Wave", "desert": "Desert Wave"}   # Ansage
-const TROOP_THEMES := [
-	["wild", "The Wild Horde (wolves, rats, spiders)", ["wolf", "rat", "spider"]],
-	["orc", "The Orc Troop", ["orc", "orc_archer", "ladder", "ram", "chief"]],
-	["mountain", "The Mountain Folk (dwarves and trolls)", ["dwarf", "troll"]],
-	["undead", "The Army of the Dead (skeletons, ghosts, witches, cultists)", ["skeleton", "skeleton_small", "wraith", "witch", "cultist", "dark_knight"]],
-	["frost", "The Frost Pack (ice wolves)", ["ice_wolf"]],   # nur wenn der Schnee übers Lager hinausreicht
-	["desert", "The Desert Brood (scorpions)", ["scorpion"]],   # nur wenn die Wüste übers Lager hinausreicht
-]
-
-
-func troop_theme(k: String) -> String:
-	for th in TROOP_THEMES:
-		if k in th[2]:
-			return th[0]
-	return "orc"
+## Trupps der Nacht nach Stärke (1 = schwach, 2 = mittel, 3 = stark): Jede Nacht würfelt aus den Stärkegruppen.
+## kinds: Gegnerarten des Trupps (öfter genannt = häufiger)
+const TROOPS := {
+	"rats": {"name": "Rat Swarm", "tier": 1, "kinds": ["rat"]},
+	"wolves": {"name": "Wolf Pack", "tier": 1, "kinds": ["wolf", "wolf", "rat"]},
+	"bones": {"name": "Bone Wights", "tier": 1, "kinds": ["skeleton_small", "skeleton_small", "skeleton"]},
+	"orcs": {"name": "Orc Band", "tier": 2, "kinds": ["orc", "orc", "orc_archer"]},
+	"spiders": {"name": "Spider Brood", "tier": 2, "kinds": ["spider"]},
+	"undead": {"name": "Undead Host", "tier": 2, "kinds": ["skeleton", "skeleton", "cultist"]},
+	"cult": {"name": "Dark Cult", "tier": 2, "kinds": ["cultist", "cultist", "witch"]},
+	"mountain": {"name": "Mountain Clan", "tier": 3, "kinds": ["dwarf", "dwarf", "troll"]},
+	"ghosts": {"name": "Ghost Host", "tier": 3, "kinds": ["wraith", "wraith", "witch"]},
+	"warband": {"name": "Orc Warband", "tier": 3, "kinds": ["orc", "orc", "orc_archer", "troll"]},
+	"frost": {"name": "Ice Wolf Pack", "tier": 2, "kinds": ["ice_wolf"]},   # nur wenn der Schnee übers Lager hinausreicht
+	"desert": {"name": "Scorpion Brood", "tier": 2, "kinds": ["scorpion"]},   # nur wenn die Wüste übers Lager hinausreicht
+}
+## Kampfkraft je Gegner (Ork = 0,8): davon hängt ab, wie viele in einen Trupp passen.
+const KIND_POWER := {"rat": 0.35, "wolf": 0.6, "skeleton_small": 0.4, "skeleton": 1.0, "orc": 0.8, "orc_archer": 0.8, "spider": 0.8,
+	"cultist": 0.8, "witch": 1.1, "wraith": 1.1, "dwarf": 1.5, "troll": 3.0, "ice_wolf": 0.8, "scorpion": 1.1}
+const LEADERS := ["chief", "dark_knight", "ram", "ladder"]   # zählen nicht zum Fußvolk
 
 
 ## Stufe eines Wellengegners: alle zwei Wellen eine höher, manche eine Stufe drüber.
@@ -14434,48 +14841,71 @@ func _wave_focus(n: int) -> String:
 	return WAVE_FOCUS[(n - 6) % WAVE_FOCUS.size()]
 
 
-## Wellen heißen nach ihrem gefährlichsten Gegner (statt Welle 1, 2, ...).
-const WAVE_NAMES := [["dark_knight", "Knight Wave"], ["chief", "Chieftain Wave"], ["troll", "Troll Wave"], ["wraith", "Ghost Wave"],
-	["spider", "Spider Wave"], ["dwarf", "Dwarf Wave"], ["wolf", "Wolf Wave"], ["orc", "Orc Wave"]]
+## Wellen heißen nach ihrem Anführer, sonst nach dem stärksten Trupp.
+const FIRST_BOSS_NIGHT := 10   # vorher führt kein Boss die Nachtwelle an
 
-const FOCUS_NAMES := {"skeleton": "Skeleton Wave", "wolf": "Wolf Wave", "spider": "Spider Wave", "wraith": "Ghost Wave",
-	"dwarf": "Dwarf Wave", "troll": "Troll Wave", "cultist": "Cultist Wave", "orc_archer": "Archer Wave", "witch": "Witch Wave"}
+
+## Führt ein Boss diese Nacht an? Jede fünfte Nacht, aber erst ab Nacht 10.
+func boss_wave(n: int) -> bool:
+	return n % 5 == 0 and n >= FIRST_BOSS_NIGHT
 
 
 func wave_name(n: int) -> String:
-	var th := wave_themes(n)
-	if th.size() == 1 and th[0] in ["frost", "desert"]:
-		return "Ice Wolf Wave" if th[0] == "frost" else "Scorpion Wave"
-	if n > 5 and n % 5 != 0:
-		return FOCUS_NAMES[_wave_focus(n)]
-	var kinds := _wave_kinds(n)
-	for wn in WAVE_NAMES:
-		if wn[0] in kinds:
-			return wn[1]
-	return "Wave"
+	if boss_wave(n) and n % 10 == 0:
+		return "Knight Wave"
+	if boss_wave(n):
+		return "Chieftain Wave"
+	var best := ""
+	for id in wave_themes(n):
+		if best == "" or TROOPS[id].tier > TROOPS[best].tier:
+			best = id
+	return TROOPS[best].name
 
 
-## Sippen je Welle: anfangs eine Sippe pro Nacht (reihum), ab Welle 5 zwei zusammen, ab 9 drei, ab 13 alle.
-const WAVE_THEME_ORDER := ["orc", "wild", "undead", "mountain"]
-const WAVE_THEME_SUB := {"orc": ["orc", "orc", "orc_archer"], "wild": ["wolf", "rat", "wolf", "spider"],
-	"undead": ["skeleton", "skeleton", "cultist"], "mountain": ["dwarf", ""], "frost": ["ice_wolf"], "desert": ["scorpion"]}   # Ersatz für Gegner anderer Sippen ("" = fällt weg: Zwerge sind zäh)
-
-
+## Trupps dieser Nacht in der Reihenfolge, in der sie kommen. Ausgewürfelt, aber je Welt und Nacht fest
+## (die Ansage am Abend stimmt, auch nach dem Laden). Innerhalb einer Stärke kommt jeder Trupp dran, bevor sich einer wiederholt.
 func wave_themes(n: int) -> Array:
-	var c := 1 if n <= 4 else (2 if n <= 8 else (3 if n <= 12 else 4))
+	var r := RandomNumberGenerator.new()
+	r.seed = hash([world_seed, "wave", n])
+	var tiers := []
+	if n <= 1:
+		tiers = [r.randi_range(1, 2)]
+	elif n <= 4:
+		tiers = [1, 2]
+	elif n <= 9:
+		tiers = [1, 2, 3]
+	else:
+		tiers = [1, 2, 3, r.randi_range(2, 3)]
 	var out := []
-	for i in c:
-		out.append(WAVE_THEME_ORDER[(n - 1 + i) % 4])
-	if n % 5 == 0 and not "orc" in out:   # Häuptling führt immer Orks an
-		out[out.size() - 1] = "orc"
-	if n % 10 == 0 and not "undead" in out:   # Schwarzer Ritter: Totenheer
-		out[0] = "undead"
+	for t in tiers:
+		var pool: Array = TROOPS.keys().filter(func(o): return TROOPS[o].tier == t and not o in ["frost", "desert"])
+		var again: bool = out.any(func(o): return TROOPS[o].tier == t)   # zweiter Trupp derselben Stärke: eine andere Art
+		var turn: int = n - 1 + (pool.size() / 2 if again else 0)
+		var pr := RandomNumberGenerator.new()
+		pr.seed = hash([world_seed, "pool", t, turn / pool.size()])
+		for i in range(pool.size() - 1, 0, -1):
+			var j := pr.randi_range(0, i)
+			var x = pool[i]
+			pool[i] = pool[j]
+			pool[j] = x
+		var id: String = pool[turn % pool.size()]
+		if id in out:
+			id = pool[(turn + 1) % pool.size()]
+		out.append(id)
+	for i in range(out.size() - 1, 0, -1):   # Reihenfolge mischen: mal kommt der starke Trupp zuerst, mal zuletzt
+		var j := r.randi_range(0, i)
+		var x = out[i]
+		out[i] = out[j]
+		out[j] = x
 	var bt := camp_season_theme()
-	if bt != "":   # Schnee/Wüste reicht übers Lager hinaus: ein Trupp (bei einer Sippe die ganze Welle) kommt von dort
-		for i in range(out.size() - 1, -1, -1):
-			if not ((n % 5 == 0 and out[i] == "orc") or (n % 10 == 0 and out[i] == "undead")):
-				out[i] = bt
-				break
+	if bt != "":   # Schnee/Wüste reicht übers Lager hinaus: ein Trupp kommt von dort
+		out[0] = bt
+	if boss_wave(n):   # Häuptling bzw. Schwarzer Ritter kommt mit seinem eigenen Trupp zuletzt
+		var own := "undead" if n % 10 == 0 else "orcs"
+		out.erase(own)
+		if out.size() >= tiers.size():
+			out.pop_back()
+		out.append(own)
 	return out
 
 
@@ -14494,85 +14924,54 @@ func camp_season_theme() -> String:
 
 
 ## Gegner fremder Sippen durch leichte Gegner der Sippen dieser Welle ersetzen (Anzahl bleibt).
-func _theme_wave(n: int, kinds: Array) -> Array:
-	var th := wave_themes(n)
+## Trupps der Nacht: [[Name des Trupps, Gegner]...]. Die Kampfkraft der Nacht wächst wie bisher und wird nach Stärke verteilt:
+## schwache Trupps sind viele kleine Gegner, starke wenige zähe.
+func _wave_troops(n: int) -> Array:
+	var ids := wave_themes(n)
+	var power := (6.0 + 3.2 * (n - 1) + 0.12 * (n - 1) * (n - 1)) * Game.rule("count") * 0.75
+	var share := {1: 0.8, 2: 1.0, 3: 1.2}
+	var total := 0.0
+	for id in ids:
+		total += share[TROOPS[id].tier]
 	var out := []
-	var i := 0
-	for k in kinds:
-		if k in ["ram", "ladder", "chief", "dark_knight"] or troop_theme(k) in th:
-			out.append(k)
-		else:
-			var sub: Array = WAVE_THEME_SUB[th[i % th.size()]]
-			var r: String = sub[(i / th.size()) % sub.size()]
-			if r != "":
-				out.append(r)
-			i += 1
-	# gleichmäßige Kurve statt Sprüngen beim Themenwechsel (z. B. Welle 4 -> 5): Fußvolk auf Sollzahl bringen
-	var want := roundi((6.0 + 3.2 * (n - 1) + 0.12 * (n - 1) * (n - 1)) * Game.rule("count"))
-	var foot := out.filter(func(k): return k not in ["ram", "ladder", "chief", "dark_knight"])
-	var fixed := out.size() - foot.size()
-	foot.shuffle()   # gleichmäßig über alle Trupps kürzen/auffüllen
-	while foot.size() + fixed > want and foot.size() > 1:
-		foot.pop_back()
-	var base := foot.size()
-	while foot.size() + fixed < want and base > 0:
-		foot.append(foot[foot.size() % base])
-	return out.filter(func(k): return k in ["ram", "ladder", "chief", "dark_knight"]) + foot
+	for id in ids:
+		var pool: Array = TROOPS[id].kinds
+		var left: float = power * share[TROOPS[id].tier] / total
+		var troop := []
+		while left > 0.15 and troop.size() < 40:
+			var k: String = pool.pick_random()
+			if KIND_POWER[k] > left + 0.5:   # zu stark für den Rest: der Schwächste dieses Trupps
+				for p in pool:
+					if KIND_POWER[p] < KIND_POWER[k]:
+						k = p
+			troop.append(k)
+			left -= KIND_POWER[k]
+		out.append([TROOPS[id].name, troop])
+	# Anführer, Rammböcke und Leiterträger: zum Ork-Trupp, sonst zum letzten
+	var at := out.size() - 1
+	for i in ids.size():
+		if ids[i] in ["orcs", "warband"]:
+			at = i
+	for k in _wave_kinds(n):
+		if k in ["chief", "dark_knight"] and not boss_wave(n):
+			continue
+		if k in LEADERS:
+			out[out.size() - 1 if k in ["chief", "dark_knight"] else at][1].append(k)
+	return out
 
 
 func _start_wave() -> void:
 	wave += 1
-	var kinds := _theme_wave(wave, _wave_kinds(wave))
-	var boss := wave % 5 == 0
+	var boss := boss_wave(wave)
 	var a0 := next_angle()
 	next_wave_angle = -1.0
 	Game.wave_dir = Vector3.INF
 	net_send("wdir", [Vector3.INF])
-	# Etappen: die Welle kommt in Trupps nacheinander, jeder aus einer anderen Richtung –
-	# jeder Trupp ist eine Sippe: Wilde Horde, Ork-Trupp, Bergvolk, Totenheer
-	for i in range(kinds.size() - 1, 0, -1):   # mischen (Welt-Zufall: beim Host)
-		var j := rng.randi_range(0, i)
-		var t = kinds[i]
-		kinds[i] = kinds[j]
-		kinds[j] = t
-	var groups := {}
-	var wth := wave_themes(wave)
-	for k in kinds:
-		var th := troop_theme(k)
-		if k in ["ram", "ladder"] and not th in wth:
-			th = wth[0]
-		if not groups.has(th):
-			groups[th] = []
-		groups[th].append(k)
-	var troops := []
-	var names := []
-	for th in TROOP_THEMES:
-		if groups.has(th[0]):
-			var g: Array = groups[th[0]]
-			var foot := g.filter(func(k): return k not in ["chief", "dark_knight", "ram", "ladder"])
-			var keep := maxi(1, roundi(foot.size() * 0.85))   # dafür insgesamt etwas weniger
-			for i in foot.size() - keep:
-				g.erase(foot[i])
-			troops.append(g)
-			names.append(TROOP_SHORT[th[0]])
-	# kleine Trupps (unter 3) laufen beim größten Trupp mit
-	var big := 0
-	for i in troops.size():
-		if troops[i].size() > troops[big].size():
-			big = i
-	for i in range(troops.size() - 1, -1, -1):
-		if i != big and troops[i].size() < 3 and troops.size() > 1:
-			troops[big] += troops[i]
-			troops.remove_at(i)
-			names.remove_at(i)
-			if i < big:
-				big -= 1
-	# Anführer kommen mit dem letzten Trupp
-	for i in troops.size():
-		if troops[i].any(func(k): return k in ["chief", "dark_knight"]) and i != troops.size() - 1:
-			troops.append(troops.pop_at(i))
-			names.append(names.pop_at(i))
-			break
+	# Etappen: die Welle kommt in Trupps nacheinander, jeder aus einer anderen Richtung
+	var plan := _wave_troops(wave)
+	var troops := plan.map(func(t): return t[1])
+	var names := plan.map(func(t): return t[0])
+	wave_title = " + ".join(names)
 	var stages := troops.size()
 	var angles := [a0]
 	for si in range(1, stages):   # rundum verteilt, nacheinander möglichst von gegenüber
@@ -14701,6 +15100,7 @@ func wave_dawn() -> int:
 	return n
 
 
+var wave_title := ""   # Trupps der laufenden Nacht, für die Siegmeldung
 var wave_paid := 0   # bis zu welcher Welle die Belohnung schon ausgezahlt ist (nur einmal je Welle)
 
 
@@ -14718,7 +15118,9 @@ func _pay_wave() -> void:
 		if not Net.is_client():   # nur einmal auszahlen (vom Host) – in die gemeinsame Kasse, egal wie viele mitspielen
 			Game.add_money(gold)
 		Game.waves_done = maxi(Game.waves_done, wave)
-		announce_all("%s repelled! +%d gold" % [wave_name(wave), gold], "victory", -3.0)
+		if wave_title == "":   # mitten in der Nacht geladen
+			wave_title = " + ".join(wave_themes(wave).map(func(id): return TROOPS[id].name))
+		announce_all("Night %d repelled! +%d gold\n%s" % [wave, gold, wave_title], "victory", -3.0)
 
 
 ## Fällt auch nur ein Bewohner, ist das Spiel verloren.

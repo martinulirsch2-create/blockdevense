@@ -86,7 +86,7 @@ func chop(tool := "axe", quiet := false, bag = null, strength := 1.0, luck := 0.
 		return false
 	if hp <= 0:
 		return false
-	prog += (2.0 if tool.begins_with("iron") else (0.65 if tool == "hand_axe" else (0.45 if tool.begins_with("wood") else 1.0))) * strength   # Faustkeil schwach, Holzwerkzeug sehr schwach
+	prog += (2.0 if tool.begins_with("iron") else (0.85 if tool == "hand_axe" else (0.45 if tool.begins_with("wood") else 1.0))) * strength   # Faustkeil schwach, Holzwerkzeug sehr schwach
 	var power := floori(prog)
 	prog -= power
 	if power > 0 and not quiet:   # Mehrspieler: Mitspieler sehen den Treffer (Arbeiter folgen später)

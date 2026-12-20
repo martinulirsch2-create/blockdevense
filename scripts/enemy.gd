@@ -100,6 +100,11 @@ var ram_left := 0             # lebende Orks nach dem Zerbrechen
 var path_pts: Array = []
 var path_walls: Array = []
 var path_t := 0.0
+var path_found := true        # der letzte Weg führt wirklich bis zum Ziel
+var _see := true              # freie Sicht zum Ziel (eigene Bauten der Spieler zählen als frei)
+var _see_t := 0.0
+var _prowl_to := Vector3.INF  # Ziel unerreichbar: Umherstreifen statt gegen die Wand zu laufen
+var _prowl_t := 0.0
 var path_target: Node3D = null
 var wall_goal: Node = null    # Bauwerk auf dem Weg, das zerschlagen wird
 # Taktik: Wellen sammeln sich erst und greifen dann gemeinsam an; Verwundete ziehen sich kurz zurück
@@ -903,11 +908,18 @@ func _physics_process(delta: float) -> void:
 		goal = _wander(delta)
 		walk_speed = speed * 0.45
 		reach = 0.6
+		if Vector2(home.x - global_position.x, home.z - global_position.z).length() > WANDER_RADIUS + 4.0:   # weit weg: auf einem richtigen Weg nach Hause
+			var back := _path_goal(delta, null, 1.0, home)
+			if back != Vector3.INF:
+				goal = back
+				walk_speed = speed * 0.7
+				reach = 0.3
 	var td := INF   # Abstand zum Ziel (nicht zum nächsten Wegpunkt)
 	if target:
 		td = Vector2(target.global_position.x - global_position.x, target.global_position.z - global_position.z).length()
 	if kind == "witch" and target and td < 24.0:
 		_witch_tick(delta)
+	var strike := reach   # echte Reichweite (reach gilt gleich für den nächsten Wegpunkt)
 	if not (guard and target == null) and not sentry:
 		var follow := _path_goal(delta, target, reach)
 		if follow != Vector3.INF:   # Wegpunkt um (oder durch) Mauern
@@ -919,7 +931,7 @@ func _physics_process(delta: float) -> void:
 	var moving := false
 	if dist > 0.05:
 		rotation.y = lerp_angle(rotation.y, atan2(to.x, to.z), 8 * delta)
-	if target and (sentry or (ranged and td <= reach)):   # Schützen (auch auf Türmen) drehen sich zum Ziel
+	if target and (sentry or (ranged and td <= reach and _see)):   # Schützen (auch auf Türmen) drehen sich zum Ziel
 		rotation.y = lerp_angle(rotation.y, atan2(target.global_position.x - global_position.x, target.global_position.z - global_position.z), 8 * delta)
 	var smash: Node = blocker if is_instance_valid(blocker) else (wall_goal if is_instance_valid(wall_goal) else null)
 	if carried and smash and smash.is_in_group("structures") and get_parent().has_method("place_enemy_ladder"):
@@ -958,7 +970,7 @@ func _physics_process(delta: float) -> void:
 			var side := global_transform.basis.x * strafe * speed * 0.55
 			velocity.x = side.x
 			velocity.z = side.z
-		if target and attack_cd <= 0 and (not sentry or td < STATS[kind].get("range", CAST_RANGE) + 4.0):
+		if target and attack_cd <= 0 and (sentry or td <= strike + 0.8) and (not sentry or td < STATS[kind].get("range", CAST_RANGE) + 4.0):
 			if carried:   # kein Mauerstück auf dem Weg: Leiter fallen lassen und mit der Keule kämpfen
 				_drop_ladder(true)
 				attack_cd = 0.8
@@ -1010,6 +1022,7 @@ func _physics_process(delta: float) -> void:
 		stuck_t = 0.0
 	blocker = null
 	var on_foe := false   # steht auf einem anderen Gegner oder läuft gegen einen
+	var on_struct := false
 	for i in get_slide_collision_count():
 		var col := get_slide_collision(i)
 		var c := col.get_collider()
@@ -1022,9 +1035,19 @@ func _physics_process(delta: float) -> void:
 					off = Vector3(randf() - 0.5, 0, randf() - 0.5)
 				global_position += off.normalized() * 0.12
 				velocity.y = minf(velocity.y, 0.0)
+		if c and c.is_in_group("structures"):
+			on_struct = true
 		# Mit Plan nur das Bauwerk auf dem Weg zerschlagen (oder wenn er festhängt)
 		if c and c.is_in_group("structures") and (path_pts.is_empty() or c == wall_goal or stuck_t > 1.5):
 			blocker = c
+	if moving and stuck_t > 1.2 and blocker == null and not on_foe and not on_struct:   # Mauer, die der Weg nicht kannte: Stelle merken, anderer Weg
+		stuck_t = 0.0
+		path_t = 0.0
+		_prowl_to = Vector3.INF
+		if get_parent().has_method("nav_bump"):
+			get_parent().nav_bump(global_position + Vector3(to.x, 0, to.z).normalized() * 0.7)
+		if guard and target == null:
+			_new_wander_goal()
 	if moving and blocker == null and not on_foe and is_on_wall() and is_on_floor() and _can_jump_over():
 		velocity.y = 8.0
 	var strafing := kind == "orc_archer" and Vector2(velocity.x, velocity.z).length() > 0.3 and not moving
@@ -1116,21 +1139,65 @@ func _wander(delta: float) -> Vector3:
 
 func _new_wander_goal() -> void:
 	var np = get_parent().get("nav_pitch")
-	for i in 12:   # nicht ins Pech wandern
+	wander_wait = 0.0
+	wander_time = 0.0
+	for i in 12:   # nicht ins Pech und nicht gegen eine Mauer wandern
 		var a := randf() * TAU
 		var r := sqrt(randf()) * WANDER_RADIUS
 		wander_goal = home + Vector3(cos(a) * r, 0, sin(a) * r)
 		if not np is Dictionary:
 			break
-		var ok := true
+		var ok := _walk_clear(wander_goal)
 		for t in [0.25, 0.5, 0.75, 1.0]:   # auch der gerade Weg dorthin führt nicht hindurch
 			var q: Vector3 = global_position.lerp(wander_goal, t)
 			if np.has(Vector2i(floori(q.x), floori(q.z))):
 				ok = false
 		if ok:
-			break
-	wander_wait = 0.0
-	wander_time = 0.0
+			return
+	if np is Dictionary:   # nichts frei: hier stehen bleiben und es später wieder versuchen
+		wander_goal = global_position
+
+
+## Gerade Strecke dorthin ohne Mauer? (Mitte und beide Schultern, kniehoch)
+func _walk_clear(to: Vector3) -> bool:
+	var from := global_position + Vector3.UP * 0.7
+	var end := Vector3(to.x, from.y, to.z)
+	var dir := end - from
+	if dir.length() < 0.1:
+		return true
+	var side := Vector3(-dir.z, 0, dir.x).normalized() * (float(STATS[kind].radius) * 0.8)
+	for o: Vector3 in [Vector3.ZERO, side, -side]:
+		var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from + o, end + o, 1, [get_rid()]))
+		if not hit.is_empty():
+			return false
+	return true
+
+
+## Sieht er das Ziel? Was Spieler gebaut haben, zählt als frei: Bauten werden zerschlagen oder beschossen wie bisher.
+func _sees(delta: float, t: Node3D) -> bool:
+	_see_t -= delta
+	if _see_t <= 0.0:
+		_see_t = randf_range(0.35, 0.55)
+		var from := global_position + Vector3.UP * maxf(0.6, float(STATS[kind].height) * 0.65)
+		var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, t.global_position + Vector3.UP * 1.1, 1, [get_rid()]))
+		_see = hit.is_empty() or hit.collider == t
+		for g in ["player", "workers", "inhabitants", "structures"]:
+			_see = _see or hit.collider.is_in_group(g)
+	return _see
+
+
+## Ziel nicht erreichbar (z. B. oben auf einer Ruine): in der Nähe umherstreifen.
+func _prowl(delta: float) -> Vector3:
+	_prowl_t -= delta
+	if _prowl_to == Vector3.INF or _prowl_t <= 0.0 or Vector2(_prowl_to.x - global_position.x, _prowl_to.z - global_position.z).length() < 0.8:
+		_prowl_t = randf_range(2.0, 3.5)
+		_prowl_to = global_position
+		for i in 8:
+			var p := global_position + Vector3.RIGHT.rotated(Vector3.UP, randf() * TAU) * randf_range(2.5, 6.0)
+			if _walk_clear(p):
+				_prowl_to = p
+				break
+	return _prowl_to
 
 
 ## Kultist: lila Kugel auf das Ziel schießen.
@@ -1799,13 +1866,16 @@ func _on_carrier_killed(_e: Node) -> void:
 
 ## Nächster Wegpunkt (Vector3.INF = direkt aufs Ziel). Plant alle 2-3 s neu; pro Bild
 ## rechnet nur ein Gegner, damit es nicht ruckelt.
-func _path_goal(delta: float, target: Node3D, reach: float) -> Vector3:
+## at: ohne Ziel zu diesem Punkt laufen (Wächter auf dem Heimweg).
+func _path_goal(delta: float, target: Node3D, reach: float, at := Vector3.INF) -> Vector3:
 	var w := get_parent()
-	if target == null or not w.has_method("enemy_path") or STATS[kind].get("ram", false):
+	if (target == null and at == Vector3.INF) or not w.has_method("enemy_path") or STATS[kind].get("ram", false):
 		path_pts.clear()
 		wall_goal = null
 		return Vector3.INF
-	var flat := Vector2(target.global_position.x - global_position.x, target.global_position.z - global_position.z).length()
+	var dest := target.global_position if target else at
+	var flat := Vector2(dest.x - global_position.x, dest.z - global_position.z).length()
+	var open := target == null or _sees(delta, target)
 	path_t -= delta
 	if target != path_target:
 		path_t = minf(path_t, 0.0)
@@ -1814,13 +1884,19 @@ func _path_goal(delta: float, target: Node3D, reach: float) -> Vector3:
 		path_target = target
 		path_pts.clear()
 		path_walls.clear()
-		if flat > reach + 1.0:
+		path_found = true
+		if flat > reach + 1.0 or not open:
 			var bc := 0.0 if carried else speed * 1.2 / maxf(damage, 1.0)   # Leiterträger: Mauern sind kein Hindernis
-			var r: Dictionary = w.enemy_path(global_position, target.global_position, maxf(reach - 0.3, 0.8), bc, STATS[kind].radius > 0.5)
+			var r: Dictionary = w.enemy_path(global_position, dest, maxf(reach - 0.3, 0.8) if open or flat > reach + 2.0 else 0.9, bc, STATS[kind].radius > 0.5)
 			path_pts = r.pts
 			path_walls = r.walls
+			path_found = r.found
+			if r.partial:   # noch nicht alles abgetastet: gleich weitersuchen
+				path_t = 0.35
+			elif not r.found:
+				path_t = randf_range(3.0, 5.0)
 	wall_goal = null
-	if flat <= reach + 0.5:
+	if flat <= reach + 0.5 and open:   # nah dran, aber eine Mauer dazwischen: weiter dem Weg folgen
 		return Vector3.INF
 	while not path_pts.is_empty():
 		var p: Vector3 = path_pts[0]
@@ -1851,6 +1927,10 @@ func _path_goal(delta: float, target: Node3D, reach: float) -> Vector3:
 			path_walls.pop_front()
 			continue
 		return p
+	if target != null and not open and flat < 14.0:   # Weg zu Ende, Mauer dazwischen: nicht dagegen laufen
+		if path_found:
+			path_t = minf(path_t, 0.4)
+		return _prowl(delta)
 	return Vector3.INF
 
 

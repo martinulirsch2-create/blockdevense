@@ -60,13 +60,13 @@ func _ready() -> void:
 	_man("fish", "fish", "fishing_rod", {"lake": 0})
 	_man("wood", "wood", "axe", {"circle": Vector2.ZERO, "r": 60.0})
 	_man("stone", "stone", "pickaxe", {"circle": Vector2.ZERO, "r": 70.0})
-	_man("farm", "farm", "hoe", {"lake": 0})
-	_man("farm2", "farm", "hoe", {"lake": 1})
+	_man("farm", "farm", "hoe")
+	_man("farm2", "farm", "hoe")
 	_man("hunt", "hunt", "bow", {"circle": Vector2(-34, -12), "r": 45.0})
 	for n in ["farm", "farm2"]:
 		ws[n].bag.add("seed_wheat", 8)
-	for i in 10:   # reife Beete am ersten See
-		var c: Vector2i = main.next_plot_cell(0)
+	for i in 10:   # reife Beete am Bauernhof
+		var c: Vector2i = main.next_plot_cell()
 		if c.x != 99999 and main.till(Vector3(c.x + 0.5, main.h_at(c.x, c.y), c.y + 0.5)):
 			main.plant_crop("wheat", Vector3(c.x + 0.5, 0, c.y + 0.5))
 	_keep()

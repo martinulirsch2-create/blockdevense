@@ -77,6 +77,23 @@ func _update_door(delta: float) -> void:
 	door.rotation.y = -door_open * 1.7
 
 
+## Reparieren geht erst, wenn das Bauwerk so lange keinen Schaden mehr genommen hat (Spielzeit der Welt, in der Pause steht sie).
+const REPAIR_WAIT := 180.0
+var hurt_t := -INF
+
+
+func repair_wait() -> float:
+	return maxf(0.0, REPAIR_WAIT - (get_parent().t - hurt_t))
+
+
+func _repair_line() -> String:
+	var pc := int(hp / max_hp * 100.0)
+	var w := ceili(repair_wait())
+	if w > 0:
+		return "Damaged (%d %%) – can be repaired in %d:%02d" % [pc, w / 60, w % 60]
+	return "[E] Repair (%d %%) – %s" % [pc, Game.cost_text(repair_cost())]
+
+
 ## Reparieren mit E: kostet ein Viertel der Baukosten, macht das Bauwerk wieder heil.
 func repair_cost() -> Dictionary:
 	var cost: Dictionary = Game.BLUEPRINTS[id].cost
@@ -92,6 +109,8 @@ func _fill_bucket_wanted() -> bool:
 
 
 func get_prompt() -> String:
+	if id == "personal_chest":
+		return "[E] Open your personal chest  (%d %% full)" % int(Game.chest_inv().fill() * 100.0)
 	if inv != null:
 		return "[E] Open %s  (%d %% full)" % [Game.BLUEPRINTS[id].name.get_slice(" (", 0), int(inv.fill() * 100.0)]
 	if id == "oven":
@@ -102,8 +121,7 @@ func get_prompt() -> String:
 		var who := hut_residents().map(func(w): return w.worker_name + (" (sleeping)" if w.sleeping == 1 else ""))
 		var t := "%s (%d/%d): %s%s" % [Game.BLUEPRINTS[id].name.get_slice(" (", 0), who.size(), Game.HOUSE_BEDS[id], "occupied" if who.size() > 0 else "frei", (" – " + ", ".join(PackedStringArray(who))) if not who.is_empty() else ""]
 		if hp < max_hp - 0.5:
-			t += "
-[E] Repair (%d %%) – %s" % [int(hp / max_hp * 100.0), Game.cost_text(repair_cost())]
+			t += "\n" + _repair_line()
 		elif get_parent().HOUSE_NEXT.has(id) and get_parent().HOUSE_NEXT[id] in Game.blueprints:
 			var to: String = get_parent().HOUSE_NEXT[id]
 			var block: String = get_parent().upgrade_blocker(self)
@@ -157,7 +175,7 @@ func get_prompt() -> String:
 		return "[E] Refill – %s  (%d/%d)" % [Game.cost_text(STONE_FILL), n, High.STONES_MAX] if n < High.STONES_MAX else "Throwing stones  (%d/%d)" % [n, n]
 	if hp >= max_hp - 0.5:
 		return ""
-	return "[E] Repair (%d %%) – %s" % [int(hp / max_hp * 100.0), Game.cost_text(repair_cost())]
+	return _repair_line()
 
 
 ## Opfer am Altar: je Element ein eigener Effekt, umso größer, je mehr davon das Opfer gebracht hat.
@@ -259,7 +277,7 @@ func _use_stones() -> void:
 
 
 func interact(p: Node) -> void:
-	if inv != null:
+	if inv != null or id == "personal_chest":
 		if p.get("hud"):
 			p.hud.open_store(self)
 		return
@@ -338,6 +356,9 @@ func interact(p: Node) -> void:
 			var err: String = get_parent().upgrade_house(self)
 			if err != "":
 				Game.notify(err)
+		return
+	if repair_wait() > 0.0:
+		Game.notify(_repair_line())
 		return
 	var cost := repair_cost()
 	if not Game.has_items(cost):
@@ -655,6 +676,7 @@ func take_damage(amount: float) -> void:
 	if hp <= 0:
 		return
 	hp -= amount
+	hurt_t = get_parent().t
 	_shade()
 	if amount >= 1.0:
 		Sfx.play("hit_wood", global_position + Vector3.UP * 0.8, -6.0, 0.12, 0.2)

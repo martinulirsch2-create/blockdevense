@@ -33,7 +33,7 @@ func _ready() -> void:
 	print("TEST theme snow='", main.camp_season_theme(), "' themes3=", main.wave_themes(3), " themes7=", main.wave_themes(7), " name3=", main.wave_name(3))
 	main.snow_front = main.SNOW_LINE
 	main.sand_front = -80.0
-	print("TEST theme sand='", main.camp_season_theme(), "' themes3=", main.wave_themes(3), " kinds=", main._theme_wave(3, main._wave_kinds(3)))
+	print("TEST theme sand='", main.camp_season_theme(), "' themes3=", main.wave_themes(3), " kinds=", main._wave_troops(3).reduce(func(a, t): return a + t[1], []))
 	# Magie
 	Game.player_class = "magier"
 	var ml := Game.magic_level()

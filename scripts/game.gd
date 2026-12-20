@@ -317,6 +317,7 @@ const BLUEPRINTS := {
 	"silver_arrows": {"name": "Silver Arrows", "cat": "Ammunition", "cost": {"stick": 5, "silver_bar": 1, "feather": 5}, "item": "silver_arrow", "amount": 5},
 	"stone_balls": {"name": "Stone Balls", "cat": "Ammunition", "cost": {"stone": 4}, "item": "stone_ball", "amount": 3, "bench": true},
 	"storage": {"name": "Material Storage", "cat": "Settlement", "cost": {"wood": 16}, "hp": 300.0, "color": Color(0.5, 0.35, 0.18)},
+	"personal_chest": {"name": "Personal Chest", "cat": "Settlement", "cost": {"wood": 12}, "hp": 300.0, "color": Color(0.4, 0.24, 0.1)},   # jeder Spieler sieht darin nur seine eigenen Sachen
 	"ammo_depot": {"name": "Ammo Depot", "cat": "Siege Weapons", "cost": {"wood": 24, "stone": 12, "nail": 4}, "hp": 300.0, "color": Color(0.45, 0.32, 0.18)},
 	"ammo_box": {"name": "Ammo Crate", "cat": "Siege Weapons", "cost": {"wood": 8}, "hp": 90.0, "color": Color(0.55, 0.4, 0.2)},
 	"farmhouse": {"name": "Farmhouse", "cat": "Workshops", "cost": {"wood": 40, "stone": 10, "nail": 6}, "hp": 400.0, "color": Color(0.6, 0.45, 0.25)},   # Bauer und Jäger brauchen ihn
@@ -401,7 +402,7 @@ var wave_dir := Vector3.INF   # Wachturm: woher die nächste Welle kommt (Kompas
 # Forschung beim Gelehrten: id -> {name, desc, cost (Gegenstände + "gold"), time (s), blueprint (optional)}
 ## Alles Nützliche (Kupfer, Eisen, Brandpfeile ...). Pläne, die man erkämpfen muss (Katapult, Kanone ...), gibt es hier nicht.
 const RESEARCH := {
-	"copper": {"name": "Copper Smithing", "desc": "Copper armor and the foundry.", "cost": {"copper_bar": 6, "hide": 4, "wood": 20, "gold": 40}, "time": 60.0,
+	"copper": {"name": "Smithing", "desc": "Copper armor and the foundry.", "cost": {"copper_bar": 6, "hide": 4, "wood": 20, "gold": 40}, "time": 60.0,
 		"blueprint": ["copper_helmet", "copper_armor", "copper_legs", "copper_boots", "foundry"]},
 	"iron_tools": {"name": "Iron Tools", "desc": "Iron axe and pickaxe.", "cost": {"iron": 10, "wood": 20, "gold": 50}, "time": 60.0,
 		"blueprint": ["iron_axe", "iron_pickaxe"]},
@@ -1469,7 +1470,19 @@ func _ready() -> void:
 	reset()
 
 
+## Eigene Truhe im Lager: ein Inhalt je Spieler, gehört zu seinem Spielstand (geht nicht verloren, wenn die Truhe zerstört wird).
+const CHEST_SLOTS := 27
+var _chest = null
+
+
+func chest_inv():
+	if _chest == null:
+		_chest = load("res://scripts/inv.gd").new(CHEST_SLOTS)
+	return _chest
+
+
 func reset() -> void:
+	_chest = null
 	Net.guest_saves.clear()
 	inv_order = []
 	inv_n = []
@@ -1817,7 +1830,7 @@ func save_state() -> Dictionary:
 		"xp_unlocked": xp_unlocked, "quest_ver": QUEST_VER,
 		"research": research.duplicate(), "research_active": research_active, "research_left": research_left, "research_paid": research_paid.duplicate(true),
 		"player_gear": player_gear.duplicate(), "axe_item": true, "wear": wear.duplicate(), "chests": opened_chests.duplicate(),
-		"achievements": achievements.duplicate(), "inv_order": inv_order.duplicate(), "inv_n": inv_n.duplicate(), "cheat_carry": cheat_carry, "wand_wear": wand_wear.duplicate(), "npc_progress": npc_progress.duplicate(true)}
+		"achievements": achievements.duplicate(), "inv_order": inv_order.duplicate(), "inv_n": inv_n.duplicate(), "cheat_carry": cheat_carry, "wand_wear": wand_wear.duplicate(), "npc_progress": npc_progress.duplicate(true), "chest_slots": chest_inv().slots.duplicate(true)}
 
 
 ## Ältere Spielstände: fertige Feuerpfeile werden überall (Rucksack, Lager, Arbeiter, Mitspieler) zu normalen Pfeilen.
@@ -1842,6 +1855,10 @@ func no_fire_arrows(v):
 
 
 func load_state(d: Dictionary) -> void:
+	_chest = null
+	if d.has("chest_slots"):
+		chest_inv().slots = d.chest_slots.duplicate(true)
+		chest_inv().resize(CHEST_SLOTS)
 	inventory = d.get("inventory", {})
 	stats = d.get("stats", {})
 	wear = d.get("wear", {})

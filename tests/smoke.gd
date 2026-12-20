@@ -163,7 +163,12 @@ func _ready() -> void:
 	var dry_spot := Vector3(player.global_position.x + 2.5, 0, player.global_position.z)
 	dry_spot.y = main.h_at(floori(dry_spot.x), floori(dry_spot.z))
 	var dry_till: bool = main.till(dry_spot)   # weit weg vom Wasser: kein Feld
-	var pc: Vector2i = main.next_plot_cell(0)   # Feld am Ufer von Teich 1
+	var pc := Vector2i(99999, 0)   # Feld am Ufer von Teich 1
+	var l0: Dictionary = main.lakes[0]
+	for a in 720:
+		var q: Vector2 = Vector2(l0.center) + Vector2.from_angle(a * 0.35) * (l0.r + (a / 90))
+		if pc.x == 99999 and main.can_till(floori(q.x), floori(q.y)):
+			pc = Vector2i(q.floor())
 	var free_spot := Vector3(pc.x + 0.5, main.h_at(pc.x, pc.y), pc.y + 0.5)
 	var n_crops := get_tree().get_nodes_in_group("crops").size()
 	var bare: bool = main.plant_crop(crops[0].item, free_spot)   # ohne Acker: geht nicht

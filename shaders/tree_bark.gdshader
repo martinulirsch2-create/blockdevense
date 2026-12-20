@@ -5,6 +5,7 @@ uniform sampler2D bark : source_color, filter_linear_mipmap, repeat_enable;
 uniform vec4 tint : source_color = vec4(1.0);
 uniform float scale = 6.0;
 uniform bool brown_mask = false;
+uniform vec2 trunk_uv = vec2(-1.0);   // Stelle im Atlas, auf der der ganze glatte Stamm liegt (Fichte): dort immer Rinde
 uniform float snow = 0.0;   // Schneegebiet: Schnee auf allem, was nach oben zeigt   // Fichte: Nadeln sind matt grün, nur bräunliche Stellen sind Rinde   // Wiederholungen pro Modelleinheit
 global uniform float winter;
 #include "res://shaders/season.gdshaderinc"
@@ -22,6 +23,7 @@ void fragment() {
 	vec4 o = texture(atlas, UV);
 	float green = o.g - max(o.r, o.b);
 	float m = brown_mask ? smoothstep(0.01, 0.06, o.r - o.g) : 1.0 - smoothstep(0.03, 0.10, green);
+	m = distance(UV, trunk_uv) < 0.002 ? 1.0 : m;
 	vec3 w = pow(abs(normalize(ln)), vec3(4.0));
 	w /= (w.x + w.y + w.z);
 	vec3 b = texture(bark, lp.zy * scale).rgb * w.x + texture(bark, lp.xz * scale).rgb * w.y + texture(bark, lp.xy * scale).rgb * w.z;
