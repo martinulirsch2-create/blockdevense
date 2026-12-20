@@ -12475,6 +12475,7 @@ func make_visual(id: String, ghost := false) -> Node3D:
 		"stone_wall":
 			# Steinmauer: 1 x 1 Feld, 2,3 m hoch (passt zur Leiter), oben flach; Steine aus dem Modell stone_wall.glb
 			root.add_child(WallMesh.instance())
+			root.add_child(WallMesh.cap_instance())
 		"gate" when ResourceLoader.exists("res://assets/models/gate_door.glb"):
 			# Holztor (Modell Tür.glb): Rahmen fest, Türblatt "Door" schwingt für Freunde auf (Angel links)
 			_model_parts(root, "res://assets/models/gate_door.glb")
@@ -12724,6 +12725,7 @@ func make_visual(id: String, ghost := false) -> Node3D:
 		"rampart":
 			# dicke Wehrmauer: gleicher Mauerblock wie die Steinmauer, Zinnen setzt _rebuild_rampart
 			root.add_child(WallMesh.instance())
+			root.add_child(WallMesh.cap_instance())
 			if ghost:
 				_rampart_merlons(root, [Vector3i(0, 0, -1), Vector3i(0, 0, 1)], col)
 		"ladder":
@@ -12816,7 +12818,7 @@ func _flush_wall_mesh(src: Mesh) -> Mesh:
 	return out
 
 
-## Mauerstück als einzelnes Modell (der Rundturm biegt es sich zurecht).
+## Mauerstück als einzelnes Modell (Rundturm und Mauerstufe schneiden es sich zurecht).
 func wall_model() -> Node3D:
 	var root := Node3D.new()
 	_model_parts(root, "res://assets/models/stone_wall.glb")
@@ -13802,8 +13804,6 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	if id in FOLLOW:
 		_refresh_wall_arms(cell)
 		_refresh_wall_faces(cell)
-	if id == "wall_step":
-		_wall_in_world(s)
 	if id in CLIMBABLE:
 		for c in s.cells:
 			_refresh_ladders(c)
@@ -14405,7 +14405,7 @@ func _wall_skirt(root: Node3D, drop: float) -> void:
 	for ch in root.get_children():
 		if ch.has_meta("wall"):
 			ch.set_instance_shader_parameter("foot", drop)
-		elif ch is Node3D and not ch is CollisionShape3D and not ch.has_meta("merlon"):
+		elif ch is Node3D and not ch is CollisionShape3D and not ch.has_meta("merlon") and not ch.has_meta("cap"):
 			ch.position.y = ch.position.y * k - drop
 			ch.scale.y *= k
 
@@ -14442,13 +14442,6 @@ func _refresh_wall_arms(cell: Vector3i) -> void:
 			_rebuild_wall_arms(n)
 
 
-## Steine in Weltlage zeichnen: das Mauerwerk läuft über alle Felder durch.
-func _wall_in_world(s: Node) -> void:
-	for mi in s.find_children("*", "MeshInstance3D", true, false):
-		if mi.has_meta("wall"):
-			mi.set_instance_shader_parameter("world_map", 1.0)
-
-
 ## Mauern rings um diese Zelle an ihre Nachbarn anpassen: alle Stockwerke, auch die unter und über ihr.
 func _refresh_wall_faces(cell: Vector3i) -> void:
 	for x in range(-1, 2):
@@ -14463,14 +14456,6 @@ func _refresh_wall_faces(cell: Vector3i) -> void:
 func _has_cap(n: Node) -> bool:
 	var up := _struct_at(n.cells[0] + Vector3i.UP * 2)
 	return up == null or not up.id in FOLLOW
-
-
-const WALL_EVEN := 0.36   # so kleine Höhenunterschiede zwischen Nachbarkronen werden glattgezogen
-
-
-func _even(a: Node, b: Node) -> bool:   # Zinnen stehen gerade: dort nur kleine Unterschiede ausgleichen
-	var lim := 0.15 if a.id == "rampart" or b.id == "rampart" else WALL_EVEN
-	return absf(a.position.y - b.position.y) <= lim
 
 
 func _wall_face(s: Node) -> void:
@@ -14493,28 +14478,9 @@ func _wall_face(s: Node) -> void:
 			if _wall_near(c + Vector3i(1 if k & 1 else -1, 0, 1 if k & 2 else -1)) != null:
 				mask |= 32 << k
 	var cap := _has_cap(s)
-	var lift := Vector4.ZERO
-	if cap and not diag:   # Ecken der Krone auf die mittlere Höhe der angrenzenden Mauern
-		for k in 4:
-			var dx := 1 if k & 1 else -1
-			var dz := 1 if k & 2 else -1
-			var sum := 0.0
-			var cnt := 1
-			for d in [Vector3i(dx, 0, 0), Vector3i(0, 0, dz), Vector3i(dx, 0, dz)]:
-				var n := _wall_near(c + d)
-				if n != null and not n.has_meta("diag") and _has_cap(n) and _even(n, s):
-					sum += n.position.y - s.position.y
-					cnt += 1
-			lift[k] = sum / cnt
-	if cap and diag:
-		for i in 2:
-			var w: Vector3 = (Vector3(PAL_DIRS[i]) * 1.4142).rotated(Vector3.UP, s.rotation.y)
-			var n := _wall_near(c + Vector3i(roundi(w.x), 0, roundi(w.z)))
-			if n != null and n.has_meta("diag") and _has_cap(n) and _even(n, s):
-				var h: float = (n.position.y - s.position.y) / 2.0
-				lift[1 - i] = h
-				lift[3 - i] = h
 	for mi in s.find_children("*", "MeshInstance3D", true, false):
+		if mi.has_meta("cap"):
+			mi.visible = cap   # zwischen zwei Stockwerken keine Platte
 		if not mi.has_meta("wall"):
 			continue
 		var own: bool = mi.get_parent() == s
@@ -14522,7 +14488,6 @@ func _wall_face(s: Node) -> void:
 		if own and not diag:
 			mi.rotation.y = -s.rotation.y   # Seiten in Weltrichtung, unabhängig von der Drehung beim Bauen
 		mi.set_instance_shader_parameter("world_map", 1.0)
-		mi.set_instance_shader_parameter("lift", lift if own else Vector4.ZERO)
 
 
 func _rebuild_wall_arms(s: Node) -> void:
@@ -14602,8 +14567,7 @@ func snap_step(cell: Vector3i) -> Vector3i:
 
 ## Keil aus dem Mauermodell selbst (gleicher Stein): die Krone wird schräg gestellt, alles darunter abgeschnitten.
 func step_visual(h: float, length: float) -> Node3D:
-	var root := Node3D.new()
-	root.add_child(WallMesh.instance(3))
+	var root := wall_model()
 	for mi in root.find_children("*", "MeshInstance3D", true, false):
 		var tr := Transform3D.IDENTITY
 		var up: Node = mi

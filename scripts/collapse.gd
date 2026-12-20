@@ -263,9 +263,10 @@ static func _spawn(world: Node, frame: Transform3D, mats: Dictionary, core: AABB
 		bm.size = core.size
 		var cm := StandardMaterial3D.new()
 		cm.albedo_color = col
-		if mats.keys().any(func(m): return m == WallMesh.material()):   # Mauer: innen derselbe Stein wie die Krone
+		if mats.keys().any(func(m): return m == WallMesh.material()):   # Mauer: innen derselbe Stein
 			cm.albedo_color = Color(0.75, 0.75, 0.75)
-			cm.albedo_texture = preload("res://assets/textures/wall_cap.png")
+			cm.albedo_texture = preload("res://assets/textures/wall_stone.png")
+			cm.uv1_scale = Vector3(0.25, 0.5, 0.25)
 			cm.uv1_triplanar = true
 		cm.roughness = 1.0
 		bm.material = cm

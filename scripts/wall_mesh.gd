@@ -3,9 +3,8 @@ extends RefCounted
 ## einfache Flächen, die freien haben genug Punkte, damit die Fugen wirklich in die Tiefe gehen.
 
 const TOP := 2.3        # wie world.gd WALL_TOP
-const CAP := 0.38       # Höhe der Krone
-const OUT := 0.515      # die Krone steht an freien Seiten etwas vor
-const BEVEL := 0.02
+const CAP := 0.4        # so hoch ist die Krone, die Fassade reicht bis knapp darunter
+const MODEL := "res://assets/models/stone_wall.glb"
 const NX := 16
 const ROW := 0.068      # Höhe einer Punktreihe, wie im Shader
 const DIRS: Array[Vector3] = [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1)]
@@ -13,6 +12,7 @@ const DIRS: Array[Vector3] = [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0,
 const INNER := 0x1E0
 static var _cache := {}
 static var _mat: ShaderMaterial
+static var _cap: ArrayMesh
 
 
 static func material() -> ShaderMaterial:
@@ -21,8 +21,6 @@ static func material() -> ShaderMaterial:
 		_mat.shader = preload("res://shaders/wall.gdshader")
 		_mat.set_shader_parameter("stone", preload("res://assets/textures/wall_stone.png"))
 		_mat.set_shader_parameter("stone_n", preload("res://assets/textures/wall_stone_n.png"))
-		_mat.set_shader_parameter("cap", preload("res://assets/textures/wall_cap.png"))
-		_mat.set_shader_parameter("cap_n", preload("res://assets/textures/wall_cap_n.png"))
 	return _mat
 
 
@@ -56,7 +54,7 @@ static func mesh(mask: int, cap: bool) -> ArrayMesh:
 			var b := t * 0.468   # schmaler: stünde sonst in den vertieften Fugen der Fassade vor
 			_quad(st, n * 0.5 - b, n * 0.5 + b, n * 0.5 + b + Vector3.UP * y1, n * 0.5 - b + Vector3.UP * y1, n, t, Color(0, 0, 0))
 			continue
-		var y2 := TOP - 0.12 if cap else TOP
+		var y2 := TOP - CAP if cap else TOP
 		var rows := ceili(y2 / ROW)
 		for r in rows:
 			for c in NX:
@@ -69,12 +67,47 @@ static func mesh(mask: int, cap: bool) -> ArrayMesh:
 					st.set_uv(Vector2(u + 0.5, y))
 					st.set_color(Color(0, deep, 0, 1.0 if r + k[1] == 0 or r + k[1] == rows else 0.0))
 					st.add_vertex(n * 0.5 + t * u + Vector3.UP * y)
-	if cap:
-		_cap(st, mask)
 	st.index()
 	var m := st.commit()
 	_cache[key] = m
 	return m
+
+
+## Mauerkrone: der obere Stein des Steinmauer-Modells, unverändert. Liegt nur auf dem obersten Stockwerk.
+static func cap_instance() -> MeshInstance3D:
+	if _cap == null:
+		var scene: Node3D = load(MODEL).instantiate()
+		var src: MeshInstance3D = scene.find_children("*", "MeshInstance3D", true, false)[0]
+		var tr := Transform3D.IDENTITY
+		var up: Node = src
+		while up != scene:
+			tr = up.transform * tr
+			up = up.get_parent()
+		tr = Transform3D(Basis.from_scale(Vector3(1, TOP / 2.0, 1)), Vector3.ZERO) * tr
+		var a: Array = src.mesh.surface_get_arrays(0)
+		var v: PackedVector3Array = tr * (a[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+		var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX]
+		var keep := PackedInt32Array()
+		for i in range(0, idx.size(), 3):
+			if v[idx[i]].y + v[idx[i + 1]].y + v[idx[i + 2]].y > (TOP - CAP - 0.06) * 3.0:
+				keep.append_array([idx[i], idx[i + 1], idx[i + 2]])
+		var nb := tr.basis.inverse().transposed()
+		var n: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
+		for i in n.size():
+			n[i] = (nb * n[i]).normalized()
+		a[Mesh.ARRAY_VERTEX] = v
+		a[Mesh.ARRAY_NORMAL] = n
+		a[Mesh.ARRAY_INDEX] = keep
+		_cap = ArrayMesh.new()
+		_cap.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		_cap.surface_set_material(0, src.mesh.surface_get_material(0))
+		scene.free()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _cap
+	mi.material_override = _cap.surface_get_material(0).duplicate()
+	mi.set_meta("base", Color.WHITE)
+	mi.set_meta("cap", true)
+	return mi
 
 
 static func _inner(mask: int, c: Vector3) -> bool:
@@ -86,34 +119,6 @@ static func _joined(mask: int, d: Vector3) -> bool:
 		if DIRS[i].dot(d) > 0.9:
 			return mask & (1 << i) != 0
 	return false
-
-
-static func _cap(st: SurfaceTool, mask: int) -> void:
-	var col := Color(1, 0, 1)
-	var y0 := Vector3.UP * (TOP - CAP)
-	var y1 := Vector3.UP * (TOP - BEVEL)
-	var y2 := Vector3.UP * TOP
-	for i in 4:
-		var n := DIRS[i]
-		var t := Vector3.UP.cross(n)
-		var open := mask & (1 << i) == 0
-		var d := OUT if open else 0.5
-		var r := 0.5 if _joined(mask, t) else OUT
-		var l := 0.5 if _joined(mask, -t) else OUT
-		var ri := r - (BEVEL if r > 0.5 else 0.0)
-		var li := l - (BEVEL if l > 0.5 else 0.0)
-		var a := n * d - t * l
-		var b := n * d + t * r
-		if not open:
-			_quad(st, a + y0, b + y0, n * d + t * ri + y2, n * d - t * li + y2, n, t, col)
-			continue
-		_quad(st, a + y0, b + y0, b + y1, a + y1, n, t, col)
-		_quad(st, a + y1, b + y1, n * (d - BEVEL) + t * ri + y2, n * (d - BEVEL) - t * li + y2, (n + Vector3.UP).normalized(), t, col)
-		_quad(st, n * 0.44 - t * l + y0, n * 0.44 + t * r + y0, b + y0, a + y0, Vector3.DOWN, t, col)
-	var e := []
-	for i in 4:
-		e.append(0.5 if mask & (1 << i) else OUT - BEVEL)
-	_quad(st, Vector3(-e[1], TOP, e[2]), Vector3(e[0], TOP, e[2]), Vector3(e[0], TOP, -e[3]), Vector3(-e[1], TOP, -e[3]), Vector3.UP, Vector3.RIGHT, col)
 
 
 ## Viereck a b c d (von außen gesehen unten links, unten rechts, oben rechts, oben links).

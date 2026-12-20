@@ -1,14 +1,14 @@
 # Durchgehendes Mauerwerk aus dem Steinmauer-Modell: Fassaden senkrecht abnehmen, die Steinlagen versetzt zu einer
-# kachelbaren Fläche (4 m x 2 m) zusammensetzen, dazu glatter Stein für die Krone (1 m x 1 m).
+# kachelbaren Fläche (4 m x 2 m) zusammensetzen.
 # blender -b --python tools/make_wall_texture.py -- assets/models/stone_wall.glb <Ordner für Zwischenbilder> assets/textures
 import bpy, sys, math, os
 import numpy as np
 src, tmp, out = (os.path.abspath(p) for p in sys.argv[-3:])
 VIEWS = {'front': ((0, -3, 1), (math.pi / 2, 0, 0)), 'back': ((0, 3, 1), (math.pi / 2, 0, math.pi)),
-         'right': ((3, 0, 1), (math.pi / 2, 0, math.pi / 2)), 'left': ((-3, 0, 1), (math.pi / 2, 0, -math.pi / 2)), 'top': ((0, 0, 5), (0, 0, 0))}
+         'right': ((3, 0, 1), (math.pi / 2, 0, math.pi / 2)), 'left': ((-3, 0, 1), (math.pi / 2, 0, -math.pi / 2))}
 # Achsen je Ansicht: rechts, oben, heraus
 AX = {'front': ((1, 0, 0), (0, 0, 1), (0, -1, 0)), 'back': ((-1, 0, 0), (0, 0, 1), (0, 1, 0)), 'right': ((0, 1, 0), (0, 0, 1), (1, 0, 0)),
-      'left': ((0, -1, 0), (0, 0, 1), (-1, 0, 0)), 'top': ((1, 0, 0), (0, 1, 0), (0, 0, 1))}
+      'left': ((0, -1, 0), (0, 0, 1), (-1, 0, 0))}
 
 
 def bake():
@@ -37,8 +37,8 @@ def bake():
         cam.location = loc
         cam.rotation_euler = rot
         sc.render.resolution_x = 512
-        sc.render.resolution_y = 512 if v == 'top' else 1024
-        cam.data.ortho_scale = 1.0 if v == 'top' else 2.0
+        sc.render.resolution_y = 1024
+        cam.data.ortho_scale = 2.0
         for k, s in socks.items():
             for l in list(em.inputs['Color'].links):
                 nt.links.remove(l)
@@ -157,20 +157,3 @@ n[..., 2] = np.maximum(n[..., 2], .25)
 n /= np.linalg.norm(n, axis=-1, keepdims=True)
 save('wall_stone', np.concatenate([img[..., :3], img[..., 6:7]], -1))
 save('wall_stone_n', n * .5 + .5)
-# Krone: Mitte der Abdeckplatte, kachelbar überblendet
-c = np.concatenate([np.clip(load('top_col'), 0, 1) ** (1 / 2.2), tangent(load('top_nor'), 'top')], -1)[30:482, 30:482]
-c[..., :3] -= (resize(resize(c[..., :3], 4, 4), 452, 452) - c[..., :3].mean((0, 1)))   # große Flecken glätten
-p, f = 384, 68
-t = c[:p, :p].copy()
-k = np.linspace(0, 1, f)[:, None, None]
-k = k * k * (3 - 2 * k)
-a = c[:p, :].copy()
-a[:f] = c[p:p + f, :] * (1 - k) + c[:f, :] * k
-t = a[:, :p].copy()
-k2 = k.transpose(1, 0, 2)
-t[:, :f] = a[:, p:p + f] * (1 - k2) + a[:, :f] * k2
-t = resize(t, 512, 512)
-nn = t[..., 3:6]
-nn /= np.linalg.norm(nn, axis=-1, keepdims=True)
-save('wall_cap', t[..., :3])
-save('wall_cap_n', nn * .5 + .5)
