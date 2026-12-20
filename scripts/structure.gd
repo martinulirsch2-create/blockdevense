@@ -716,7 +716,8 @@ func _shade() -> void:
 		if c.material_override is StandardMaterial3D:
 			var m: StandardMaterial3D = c.material_override
 			var base: Color = c.get_meta("base", Color.WHITE)
-			m.albedo_color = Color(base.r * k, base.g * k, base.b * k)
+			var kk := 1.0 if hp <= 0.0 and c.has_meta("cap") else k   # Trümmer der Krone so hell wie die der Fassade
+			m.albedo_color = Color(base.r * kk, base.g * kk, base.b * kk)
 		elif c.has_meta("wall"):
 			c.set_instance_shader_parameter("worn", pow(k, 2.2))
 		elif c.material_override is ShaderMaterial and c.material_override.shader == preload("res://shaders/block.gdshader"):
