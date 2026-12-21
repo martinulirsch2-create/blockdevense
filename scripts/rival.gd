@@ -59,11 +59,11 @@ static func plan(world: Node, save: Dictionary) -> void:
 		built.append(Vector2(s.cell.x, s.cell.z))
 	var got: Array[Vector2i] = []
 	for i in 2:
-		for attempt in 900:
-			var a := r.randf() * TAU
-			var d := r.randf_range(175.0, 290.0)
-			var c := Vector2i(roundi(cos(a) * d), roundi(sin(a) * d))
-			var lax := attempt / 300   # erst streng, dann großzügiger
+		for attempt in 1200:   # eins ganz im Westen, eins ganz im Osten
+			var lax := mini(attempt / 300, 2)   # erst streng, dann großzügiger
+			var c := Vector2i(roundi(r.randf_range([240.0, 225.0, 190.0][lax], 300.0)), roundi(r.randf_range(-1.0, 1.0) * [90.0, 150.0, 220.0][lax]))
+			if i == 0:
+				c.x = -c.x
 			if not world._wild_free(c, [24.0, 18.0, 15.0][lax]) or world.biome_amount(c.x, c.y, world.BIOME_DESERT) > 0.6:
 				continue
 			if got.any(func(o): return Vector2(o).distance_to(Vector2(c)) < [230.0, 170.0, 120.0][lax]):

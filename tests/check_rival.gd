@@ -592,3 +592,32 @@ func _part_anger() -> void:
 			e.queue_free()
 		rv._party[0] = []
 		await get_tree().process_frame
+
+
+## Der König schießt, wenn man ihm nahe kommt: frei und über die Mauer hinweg.
+func _part_king() -> void:
+	var p = main.player
+	for a in [0.0, 6.0]:
+		_put(0, 30, 0)
+		await _age(0, a, {"men": 1, "army": 0, "next": 99, "scout": 2})
+		await get_tree().create_timer(3.0).timeout
+		var king = rv._folk[0].filter(func(e): return e.base_kind == "rival_king")[0]
+		for spot in [[8.0, 0.0], [rv.R + 7.0, 6.0], [rv.R + 5.0, 0.0], [2.0, rv.R + 6.0]]:
+			_put(0, spot[0], spot[1])
+			p.hp = 100.0
+			var shots := 0
+			var seen := {}
+			var t := 0.0
+			var pic := false
+			while t < 6.0:
+				await get_tree().physics_frame
+				t += 1.0 / 60.0
+				for n in get_tree().current_scene.get_children():
+					if n is Area3D and n.get("source") == king and not seen.has(n):
+						seen[n] = true
+						shots += 1
+				if shots == 2 and not pic:
+					pic = true
+					await _shot("king_%d_%d" % [a, spot[0]], king.global_position + Vector3.UP, king.global_position + (p.global_position - king.global_position).normalized().rotated(Vector3.UP, 0.7) * 3.5 + Vector3.UP * 1.5, 60)
+			print("TEST koenig tag=", a, " abstand=", snappedf(king.global_position.distance_to(p.global_position), 0.1), " schuesse=", shots, " leben=", snappedf(p.hp, 0.1))
+			p.hp = 100.0

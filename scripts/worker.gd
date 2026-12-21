@@ -126,6 +126,11 @@ var area := {}
 var path: Array = []
 var path_goal := Vector3(1e9, 0, 0)
 var path_t := 0.0
+var plan_at := 0.0      # wann zuletzt geplant
+var plan_ms := 0         # so lange hat das gerechnet
+var way_ok := true      # führt der Weg wirklich bis ans Ziel?
+var no_way := false     # steht gerade, weil es keinen Weg gibt
+var _rev := -1
 var moving := false
 var restock_t := 0.0
 var ammo_check_t := 0.0
@@ -814,6 +819,7 @@ func _physics_process(delta: float) -> void:
 		pose.aim = 0.0
 	var world := get_parent()
 	moving = false
+	no_way = false
 	if job == "warrior":
 		if errand.is_empty() and hunger < 30.0 and not fighting:
 			_want_food()
@@ -887,13 +893,15 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 	# festgefahren? Weg neu planen, notfalls Ziel für eine Weile meiden
 	# in/an Höhlen zählt auch Hüpfen auf der Stelle als festhängen (springt sonst endlos gegen die Kante)
-	if moving and Vector2(get_real_velocity().x, get_real_velocity().z).length() < 0.4 and (absf(get_real_velocity().y) < 0.5 or mine_wp != Vector3.INF):
+	if no_way or moving and Vector2(get_real_velocity().x, get_real_velocity().z).length() < 0.4 and (absf(get_real_velocity().y) < 0.5 or mine_wp != Vector3.INF):
 		stuck_t += delta
 		if stuck_t > 0.8 and unstick_t <= 0.0:   # seitlich ausweichen
 			unstick = global_transform.basis.x * (1.0 if randf() < 0.5 else -1.0)
 			unstick_t = 0.6
-		if stuck_t > 1.5 and path_t > clock + 0.5:
-			path_t = clock   # neu planen
+		if stuck_t > 1.5 and path_t > clock + 0.5 and not no_way:
+			path_t = maxf(clock, plan_at + 1.5)   # neu planen
+		if no_way and stuck_t > 3.0 and _climb_out():
+			stuck_t = 0.0
 		if stuck_t > 3.0 and mine_wp != Vector3.INF:   # in/an der Höhle verkeilt: auf den nächsten Wegpunkt setzen
 			global_position = mine_wp + Vector3.UP * 0.3
 			velocity = Vector3.ZERO
@@ -942,17 +950,67 @@ func _go(goal: Vector3, reach: float, delta: float, dy_tol := 2.5) -> bool:
 	else:
 		if mine_wp != Vector3.INF:
 			goal = mine_wp   # draußen: normal per Wegsuche bis vor den Eingang (nicht geradeaus über die Kante)
-		if path_goal.distance_to(goal) > 1.0 or clock > path_t:
+		if _rev != world.nav_rev:   # etwas gebaut, abgerissen oder gegraben: gleich neu schauen, ob es jetzt (besser) geht
+			_rev = world.nav_rev
+			path_t = minf(path_t, maxf(clock + randf() * (2.5 if way_ok and stuck_t < 0.5 else 0.3), plan_at + (0.7 if plan_ms < 40 else 3.0)))
+			ignore.clear()
+		if (path_goal.distance_to(goal) > 1.0 or clock > path_t) and Time.get_ticks_msec() >= world.way_ms:
+			var t0 := Time.get_ticks_msec()
 			path = world.find_path(global_position, goal, maxf(reach - 0.1, 0.9))   # 1,6 m: das Feld neben einem 2x2-Lager zählt als angekommen
+			way_ok = world.nav_found
 			path_goal = goal
-			path_t = clock + 5.0 + randf() * 2.0
+			plan_at = clock
+			var took := Time.get_ticks_msec() - t0
+			plan_ms = took
+			world.way_ms = t0 + took + took * 2   # nach einer langen Suche warten die anderen kurz
+			path_t = clock + (5.0 if took < 40 else 12.0) + randf() * 2.0
 		while not path.is_empty() and _flat(path[0]) < (0.15 if _by_stairs() else 0.4) and global_position.y > path[0].y - 0.6:
 			path.pop_front()
+		if path.is_empty() and not way_ok and not _straight(goal):   # weiter geht es nicht: stehen bleiben statt gegen die Wand laufen
+			no_way = true
+			velocity.x = 0
+			velocity.z = 0
+			return false
 		wp = path[0] if not path.is_empty() else goal
 		if is_on_wall() and is_on_floor() and world.quarry_at(Vector2(global_position.x, global_position.z), world.QUARRY_S * 1.3) >= 0:
 			velocity.y = 8.2   # Steinbruch: über die unregelmäßigen Felsstufen springen
 	_steer(wp, delta)
 	return false
+
+
+## Sitzt in einem Graben fest (Wände höher als eine Stufe): hinausklettern, am liebsten zum Ziel hin.
+func _climb_out() -> bool:
+	var world := get_parent()
+	var me := Vector2i(floori(global_position.x), floori(global_position.z))
+	if not world.dug.has(me) or not is_on_floor():
+		return false
+	var h: int = world.h_at(me.x, me.y)
+	var best := Vector2i.MAX
+	var bd := INF
+	for dz in range(-3, 4):
+		for dx in range(-3, 4):
+			var c := me + Vector2i(dx, dz)
+			var up: int = world.nav_h(c) - h
+			if up < 2 or up > 4 or world.nav_h(c) != world.h_at(c.x, c.y):
+				continue
+			var s := Vector2(dx, dz).length() * 3.0 + Vector2(c.x + 0.5 - path_goal.x, c.y + 0.5 - path_goal.z).length()
+			if s < bd:
+				bd = s
+				best = c
+	if best == Vector2i.MAX:
+		return false
+	global_position = Vector3(best.x + 0.5, world.h_at(best.x, best.y) + 0.1, best.y + 0.5)
+	velocity = Vector3.ZERO
+	path_t = clock
+	return true
+
+
+## Ist das letzte Stück bis zum Ziel frei (keine Wand, kein Graben)?
+func _straight(goal: Vector3) -> bool:
+	if _flat(goal) > 6.0 or absf(goal.y - global_position.y) > 1.6:
+		return false
+	var from := global_position + Vector3.UP * 0.8
+	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, Vector3(goal.x, from.y, goal.z), 1, [get_rid()])).is_empty()
 
 
 ## Liegt der nächste oder übernächste Wegpunkt auf einer Treppe? Dann genau mittig zwischen die Geländer laufen.
@@ -2361,6 +2419,7 @@ func _sleep(delta: float) -> bool:
 		target = null
 	_drop_target()
 	moving = false
+	no_way = false
 	_sleep_walk += delta
 	if _go(_bed_spot(), 0.6, delta, 2.0) or _sleep_walk > 40.0:
 		_lie_down()

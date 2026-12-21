@@ -248,7 +248,7 @@ const BLUEPRINTS := {
 	"wall_step": {"name": "Wall Ramp", "cat": "Walls & Gates", "cost": {"stone": 4, "stone_brick": 2}, "hp": 250.0, "color": Color(0.52, 0.52, 0.54)},   # Steigung auf der Mauerkrone zum höheren Mauerstück
 	"railing": {"name": "Railing", "cat": "Walls & Gates", "cost": {"stick": 4, "nail": 2}, "hp": 40.0, "color": Color(0.62, 0.45, 0.26)},   # am Rand von Mauern und Balken
 	"stairs": {"name": "Stairs", "cat": "Walls & Gates", "cost": {"wood": 6, "plank": 8, "nail": 8}, "hp": 140.0, "color": Color(0.62, 0.45, 0.26)},   # lehnt an Mauer oder Balken, Länge nach Höhe
-	"rope_bridge": {"name": "Rope Bridge", "cat": "Walls & Gates", "per_m": "per meter, hide every 3 m", "cost": {"plank": 2, "stick": 2, "hide": 1}, "hp": 120.0, "color": Color(0.62, 0.45, 0.26)},   # Kosten je Länge: high_build.rope_cost
+	"rope_bridge": {"name": "Rope Bridge", "cat": "Walls & Gates", "per_m": "per meter, from 3 m also hide", "cost": {"plank": 2, "stick": 2}, "hp": 120.0, "color": Color(0.62, 0.45, 0.26)},   # Kosten je Länge: high_build.rope_cost
 	"hoarding": {"name": "Hoarding", "cat": "Walls & Gates", "cost": {"plank": 8, "stick": 4, "nail": 8}, "hp": 220.0, "color": Color(0.62, 0.45, 0.26)},   # überdachter Wehrgang mit Scharte und Wurfspalt
 	"stone_pile": {"name": "Throwing Stones", "cat": "Walls & Gates", "cost": {"stone": 10, "wood": 2}, "hp": 80.0, "color": Color(0.5, 0.5, 0.52)},   # [E] Steine nehmen, Linksklick wirft
 	"round_tower": {"name": "Round Stone Tower", "cat": "Walls & Gates", "cost": {"stone": 60, "stone_brick": 40, "beam": 6, "nail": 20, "iron": 6}, "hp": 3200.0, "color": Color(0.56, 0.56, 0.58)},
@@ -436,7 +436,7 @@ const RESEARCH := {
 	"wall_steps": {"name": "Wall Ramps", "desc": "Ramp between wall heights.", "cost": {"stone": 40, "stone_brick": 10, "gold": 60}, "time": 60.0, "blueprint": ["wall_step"]},
 	"hoardings": {"name": "Hoardings", "desc": "Roofed gallery for walls.", "cost": {"plank": 20, "beam": 4, "nail": 20, "gold": 90}, "time": 75.0, "blueprint": ["hoarding"]},
 	"stone_piles": {"name": "Throwing Stones", "desc": "Stones to throw down.", "cost": {"stone": 40, "wood": 10, "gold": 40}, "time": 45.0, "blueprint": ["stone_pile"]},
-	"rope_bridges": {"name": "Rope Bridges", "desc": "Rope bridge up to 30 fields.", "cost": {"plank": 20, "hide": 6, "stick": 30, "gold": 80}, "time": 75.0, "blueprint": ["rope_bridge"]},
+	"rope_bridges": {"name": "Rope Bridges", "desc": "Rope bridges up to 30 fields long (without research: 8).", "cost": {"plank": 20, "hide": 6, "stick": 30, "gold": 80}, "time": 75.0, "blueprint": ["rope_bridge"]},
 	"round_tower": {"name": "Round Stone Tower", "desc": "Tall tower for siege weapons.", "cost": {"stone": 120, "stone_brick": 60, "iron": 16, "gold": 350}, "time": 180.0, "blueprint": ["round_tower"]},
 	# Produktionsgebäude
 	"sawmill": {"name": "Sawmill", "desc": "Sawmill and charcoal kiln.", "cost": {"wood": 60, "stone": 20, "iron": 4, "gold": 60}, "time": 75.0, "blueprint": ["sawmill", "charcoal_kiln"]},
@@ -739,6 +739,8 @@ func has_research(id: String) -> bool:
 func research_known(id: String) -> bool:
 	if research.has(id):
 		return true
+	if id == "rope_bridges":   # kurze Hängebrücken kennt jeder, die Forschung macht sie länger
+		return false
 	var bps: Array = RESEARCH[id].get("blueprint", [])
 	return not bps.is_empty() and bps.all(func(b): return b in blueprints)
 
@@ -1947,7 +1949,7 @@ func load_state(d: Dictionary) -> void:
 	if "arrows" in blueprints and "feather_arrows" not in blueprints:   # ältere Spielstände: Federpfeile gehören dazu
 		blueprints.append("feather_arrows")
 	if "workbench" in blueprints:   # ältere Spielstände: Bretter/Steinblöcke von Hand
-		for b in ["planks_hand", "stone_bricks_hand", "path", "fence", "bridge"]:
+		for b in ["planks_hand", "stone_bricks_hand", "path", "fence", "bridge", "rope_bridge"]:
 			if b not in blueprints:
 				blueprints.append(b)
 	if "fire_arrows" in blueprints:   # ältere Spielstände: fertige Feuerpfeile gibt es nicht mehr, dafür die Feuerschale
@@ -2324,7 +2326,7 @@ const HOUSE_BEDS := {"hut": 1, "house": 2, "big_house": 4}
 
 const BLUEPRINT_EXTRAS := {
 	"beam": ["platform"],
-	"workbench": ["sticks", "pebbles", "nails", "planks_hand", "stone_bricks_hand", "path", "fence", "bridge", "shovel", "dirt_block", "hoe", "fur_vest", "fur_boots", "fur_helmet", "fur_legs", "water_barrel", "bucket"],
+	"workbench": ["sticks", "pebbles", "nails", "planks_hand", "stone_bricks_hand", "path", "fence", "bridge", "rope_bridge", "shovel", "dirt_block", "hoe", "fur_vest", "fur_boots", "fur_helmet", "fur_legs", "water_barrel", "bucket"],
 	"armor": ["iron_helmet", "iron_legs", "iron_boots", "forge", "anvil"],
 	"iron_axe": ["forge", "anvil"],
 	"iron_pickaxe": ["forge", "anvil"],

@@ -478,6 +478,7 @@ func _ready() -> void:
 	amb.set_script(preload("res://scripts/ambient_fx.gd"))
 	add_child(amb)
 	_make_clouds()
+	high_lake = save.is_empty() or save.get("high_lake", false)   # Spielstand von früher: See bleibt, wo er war
 	_make_heights()
 	var undug := {}
 	if not save.is_empty():   # abgegrabene Erde wieder abtragen, bevor das Gelände gebaut wird
@@ -1685,6 +1686,7 @@ func save_data() -> Dictionary:
 	d.letters = Game.letters.duplicate(true)
 	d.bank_keep = bank_keep
 	d.mount_streams = mount_streams
+	d.high_lake = high_lake
 	d.bracket_decks = true
 	d.decks = true   # Balken tragen ihren Boden als eigene Bauten (siehe load)
 	var crops := []
@@ -2975,6 +2977,9 @@ func _shuffle(arr: Array) -> void:
 		arr[j] = tmp
 
 
+const LAKE_UP := 3   # Blöcke, die der See am Dorf mindestens über dem Lagerfeuer liegt
+
+
 func _make_heights() -> void:
 	var noise := FastNoiseLite.new()
 	noise.seed = rng.randi()
@@ -3001,6 +3006,8 @@ func _make_heights() -> void:
 		m.h0 = maxi(CAMP_H, roundi(_noise_h(noise, m.start.x, m.start.y)))
 	for l in lakes:
 		l.h = maxi(3, roundi(_noise_h(noise, l.center.x, l.center.y, false)))
+	if high_lake:   # See am Dorf: sein Wasser läuft von selbst in einen Graben ums Lager
+		lakes[0].h = maxi(lakes[0].h, CAMP_H + LAKE_UP)
 	_grow_lakes(noise)
 	for q in quarries:
 		q.h = maxi(CAMP_H, roundi(_noise_h(noise, q.center.x, q.center.y, false)))
@@ -3462,6 +3469,10 @@ var nav_pitch := {}    # Vector2i -> true: Pech (Gegner laufen lieber außen her
 var nav_people := {}   # Vector2i -> true: nur Leute (für Gegner kein Hindernis, sie wollen ja zu ihnen)
 var nav_obst_t := -100.0
 var nav_deck := false  # Start oder Ziel liegt auf einem Balken oder einer Hängebrücke: dann zählt die Decke, nicht der Weg darunter
+var nav_rev := 0       # zählt jede Änderung an Bauten und Gelände: Arbeiter planen dann sofort neu
+var nav_found := true  # hat die letzte Wegsuche (find_path) ihr Ziel erreicht?
+var nav_wet := {}      # Vector2i -> Wassertiefe über dem Boden (0 = trocken)
+var way_ms := 0        # vor dieser Zeit plant kein weiterer Arbeiter (Rechenzeit verteilen)
 var nav_stairs := {}   # Vector2i -> Laufrichtung der Treppe in dieser Säule (nur längs begehbar, seitlich ist das Geländer)
 
 
@@ -3473,6 +3484,7 @@ func _nav_obstacles() -> void:
 	nav_obst.clear()
 	nav_people.clear()
 	nav_cache.clear()
+	nav_wet.clear()
 	enemy_nav.clear()
 	nav_pitch.clear()
 	for p in get_tree().get_nodes_in_group("pitch_puddles"):
@@ -3582,7 +3594,7 @@ func nav_h(c: Vector2i) -> int:
 				if out == NAV_BLOCK:
 					break
 				continue
-			if n.id in SPAN and k >= 2 and not nav_deck:
+			if n.id in SPAN and k >= 2 and not nav_deck and not n.has_meta("low"):
 				break   # Balkendecke: man geht darunter durch
 			if n.id in WALK_TOP or n.id == "rope_bridge":
 				out = maxi(out, h + k + 1)
@@ -3655,6 +3667,7 @@ func _nav_step(a: Vector2i, ha: int, b: Vector2i) -> int:
 ## ist das Ziel unerreichbar, führt der Weg so nah wie möglich heran.
 func find_path(from: Vector3, to: Vector3, reach := 1.2) -> Array:
 	_nav_obstacles()
+	nav_found = false
 	if _on_span(from) or _on_span(to):
 		nav_deck = true
 		nav_cache.clear()
@@ -3670,7 +3683,7 @@ func _on_span(p: Vector3) -> bool:
 	for y in [-0.4, -1.1]:
 		var n = structures.get(Vector3i(floori(p.x), floori(p.y + y), floori(p.z)))
 		if n != null and is_instance_valid(n):
-			return n.id in SPAN and p.y > h_at(floori(p.x), floori(p.z)) + 1.5
+			return n.id in SPAN and not n.has_meta("low") and p.y > h_at(floori(p.x), floori(p.z)) + 1.5
 	return false
 
 
@@ -3703,7 +3716,12 @@ func _find_path(from: Vector3, to: Vector3, reach: float) -> Array:
 	var found := false
 	var iters := 0
 	var stall := 0   # lange keine Annäherung: Ziel unerreichbar, der beste Punkt reicht
-	while not open_c.is_empty() and iters < 14000 and stall < 2500:
+	var asked := false
+	while not open_c.is_empty() and iters < 24000:
+		if stall >= 1500 and not asked:   # kommt nicht näher: ist das Ziel ringsum zu, oder führt nur ein weiter Umweg hin (Tor auf der anderen Seite)?
+			asked = true
+			if _sealed(to, reach, start):
+				break
 		iters += 1
 		# kleinster f-Wert aus dem Haufen
 		var cur: Vector2i = open_c[0]
@@ -3731,7 +3749,7 @@ func _find_path(from: Vector3, to: Vector3, reach: float) -> Array:
 			if nh == NAV_BLOCK:
 				continue
 			var nk: int = (nb.x + HALF) + (nb.y + HALF) * SIZE
-			var cost: float = g[ck] + (1.414 if d.x != 0 and d.y != 0 else 1.0) + (0.4 if nh != ch else 0.0)
+			var cost: float = g[ck] + (1.414 if d.x != 0 and d.y != 0 else 1.0) + (0.4 if nh != ch else 0.0) + (2.0 if nh == h_at(nb.x, nb.y) and wet_at(nb) > 0.3 else 0.0)   # lieber über die Brücke als durchs Wasser
 			if cost < g.get(nk, INF):
 				g[nk] = cost
 				came[nk] = cur
@@ -3746,6 +3764,15 @@ func _find_path(from: Vector3, to: Vector3, reach: float) -> Array:
 	while c != start:
 		cells.push_front(c)
 		c = came[key.call(c)]
+	nav_found = found
+	if not found:   # nur so weit, wie er auch wieder zurückkommt (nicht in einen Graben springen)
+		var ph := sh
+		for i in cells.size():
+			var hc: int = hts[key.call(cells[i])]
+			if ph - hc > 1:
+				cells.resize(i)
+				break
+			ph = hc
 	# Weg glätten: vom letzten Punkt so weit wie möglich geradeaus (freie Sicht, gleiche Höhe)
 	var pts: Array = []
 	var anchor := Vector2(from.x, from.z)
@@ -3767,6 +3794,34 @@ func _find_path(from: Vector3, to: Vector3, reach: float) -> Array:
 	return pts
 
 
+## Kommt von außen niemand an dieses Ziel heran? Sucht rückwärts vom Ziel aus; ein großes freies Gebiet gilt als offen.
+func _sealed(to: Vector3, reach: float, start: Vector2i) -> bool:
+	var todo: Array[Vector2i] = []
+	var seen := {}
+	var r := ceili(reach)
+	var mid := Vector2i(floori(to.x), floori(to.z))
+	for dz in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			var c := mid + Vector2i(dx, dz)
+			if Vector2(c.x + 0.5 - to.x, c.y + 0.5 - to.z).length() <= reach and nav_h(c) != NAV_BLOCK and absf(nav_h(c) - to.y) < 1.6:
+				todo.append(c)
+				seen[c] = true
+	var i := 0
+	while i < todo.size():
+		if i > 5000:
+			return false
+		var cur := todo[i]
+		i += 1
+		if cur == start:
+			return false
+		for d in NAV_DIRS:
+			var nb: Vector2i = cur + d
+			if not seen.has(nb) and nav_h(nb) != NAV_BLOCK and _nav_step(nb, nav_h(nb), cur) != NAV_BLOCK:
+				seen[nb] = true
+				todo.append(nb)
+	return true
+
+
 ## Gerade Linie von a nach b frei begehbar auf Höhe h? (prüft auch etwas Breite links und rechts)
 func _nav_clear(a: Vector2, b: Vector2, h: int, enemy: bool, half_w := 0.3) -> bool:
 	var d := b - a
@@ -3782,7 +3837,7 @@ func _nav_clear(a: Vector2, b: Vector2, h: int, enemy: bool, half_w := 0.3) -> b
 			var c := Vector2i(floori(q.x), floori(q.y))
 			if enemy:
 				var col := _enemy_col(c)
-				if col[0] != h or col[1] != null or nav_pitch.has(c):
+				if col[0] != h or col[1] != null or nav_pitch.has(c) or col[2] > 0.15:
 					return false
 			elif nav_h(c) != h or nav_stairs.has(c):   # Treppen nur Feld für Feld, sonst schneidet die Linie das Geländer
 				return false
@@ -3879,6 +3934,26 @@ func path_ready() -> bool:
 	return path_frame != Engine.get_physics_frames() and Time.get_ticks_msec() >= path_next_ms
 
 
+## Wie tief steht hier Wasser über dem Boden (0 = trocken)?
+func wet_at(c: Vector2i) -> float:
+	if not nav_wet.has(c):
+		nav_wet[c] = maxf(0.0, water_level(c.x + 0.5, c.y + 0.5) - h_at(c.x, c.y))
+	return nav_wet[c]
+
+
+## So schnell kommt ein Gegner im Wasser voran (Anteil seines Tempos).
+static func wade(deep: float) -> float:
+	return 1.0 if deep < 0.15 else lerpf(0.7, 0.4, clampf(deep, 0.0, 1.0))
+
+
+## Darf ein Gegner diese Erdstufe abtragen? Nur, wo schon jemand gegraben oder aufgeschüttet hat: Berge und Wiesen bleiben heil.
+func can_burrow(from: Vector2i, c: Vector2i) -> bool:
+	return (dug.has(c) or dug.has(from)) and terrain_locked(c.x, c.y) == "" and not farmland.has(c) and not structures.has(Vector3i(c.x, h_at(c.x, c.y), c.y))
+
+
+const BURROW_S := 2.4   # Sekunden je Erdblock
+
+
 func _enemy_col(c: Vector2i) -> Array:
 	if enemy_nav.has(c):
 		return enemy_nav[c]
@@ -3891,6 +3966,9 @@ func _enemy_col(c: Vector2i) -> Array:
 			var n = structures.get(Vector3i(c.x, h + k, c.y))
 			if n == null or not is_instance_valid(n) or n.id in ENEMY_PASS or n.has_meta("rival") or n.id in ["beam", "bracket"] and not structures.has(Vector3i(c.x, h + k, c.y) + high.DECK):
 				continue
+			if n.has_meta("low"):   # Hängebrücke von Ufer zu Ufer: man geht darüber
+				top = h + k + 1
+				continue
 			if n.id in SPAN and k >= 2:
 				break   # unter der Balkendecke durch
 			if k == 0 and n.id in WALK_TOP and n.cells.size() == 1:
@@ -3899,13 +3977,17 @@ func _enemy_col(c: Vector2i) -> Array:
 			out[1] = n
 			break
 		out[0] = top
+		out.append(wet_at(c) if top == h else 0.0)
+	else:
+		out.append(0.0)
 	enemy_nav[c] = out
 	return out
 
 
 ## Weg für Gegner: {"pts": [Vector3...], "walls": [Bauwerk oder null je Punkt]}.
 ## break_cost: Felder pro Lebenspunkt eines Bauwerks (Tempo / Schaden pro Sekunde).
-func enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wide := false) -> Dictionary:
+func enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wide := false, dig_cost := 0.0) -> Dictionary:
+	_burrow_cost = dig_cost
 	path_frame = Engine.get_physics_frames()
 	var t0 := Time.get_ticks_msec()
 	# Burgen haben nur ein Tor: wer hinein oder heraus will, läuft zuerst dorthin. Sonst tastet die Suche die
@@ -4050,6 +4132,9 @@ func nav_bump(p: Vector3) -> void:
 
 
 ## Feld für Gegner frei (begehbar, kein Bauwerk)?
+var _burrow_cost := 0.0   # Felder je Erdblock (0 = dieser Gegner gräbt nicht)
+
+
 func _enemy_open(c: Vector2i) -> bool:
 	var col := _enemy_col(c)
 	return col[0] != NAV_BLOCK and col[1] == null
@@ -4111,6 +4196,7 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wi
 			var nh: float = col[0]
 			if nh == NAV_BLOCK:
 				continue
+			var digs := 0.0
 			var nb_site := _site_cells.has(nb)
 			if nb_site and not shut_r.is_empty() and shut_r.any(func(r: Rect2i): return r.has_point(nb)):
 				continue
@@ -4120,9 +4206,16 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wi
 					continue
 				if nb_site or absf(sh - nh) > 1.6:
 					nh = sh
-			elif nh - ch > 1 or ch - nh > 4:
+			elif ch - nh > 4:
 				continue
-			var step := 1.0
+			elif nh - ch > 1:
+				if _burrow_cost <= 0.0 or di > 3 or nh - ch > 4 or col[1] != null or not can_burrow(cur, nb):
+					continue
+				digs = nh - ch - 1.0   # so viele Erdblöcke müssen weg
+				nh = ch + 1.0
+			var step := 1.0 + digs * _burrow_cost
+			if col[2] > 0.15 and digs == 0.0:
+				step /= wade(col[2])
 			if nav_bumps.has(nb):
 				if nav_bumps[nb] > now:
 					step += 12.0
@@ -4499,11 +4592,6 @@ func _water_mask(mask: Texture2D, mud: Texture2D) -> void:
 ## Seerosen eines lebendigen Sees folgen dem Wasser und verschwinden, wenn er leer läuft.
 func _lake_live(k: int) -> void:
 	var l: Dictionary = lakes[k]
-	for st in streams:
-		if st.lo == k:
-			for f in st.get("falls", []):   # Wasserfall versiegt, wenn oben nichts mehr ankommt
-				if f.has("node"):
-					f.node.visible = f.lip.any(func(c): return live_water.depth(c) > 0.03)
 	var y: float = live_water.level(Vector2i(floori(l.center.x), floori(l.center.y)))
 	for n in l.get("pads", []):
 		n.visible = not is_nan(y) and y > -INF
@@ -5008,12 +5096,9 @@ func _corner_pt_row(pz: int, pin: PackedByteArray, rough: PackedByteArray, wet: 
 			var lo := mini(mini(a, b), mini(c, d))
 			var hi := maxi(maxi(a, b), maxi(c, d))
 			var lim := SMOOTH_STEP
-			if not dug.is_empty() or not cliff_pts.is_empty():
+			if not dug.is_empty():
 				var gx := px - 1 - HALF
 				var gz := pz - 1 - HALF
-				if cliff_pts.has(Vector2i(gx + 1, gz + 1)):
-					row[px] = NAN   # Wasserfall: je Feld in _calc_corners
-					continue
 				if dug.has(Vector2i(gx, gz)) or dug.has(Vector2i(gx + 1, gz)) or dug.has(Vector2i(gx, gz + 1)) or dug.has(Vector2i(gx + 1, gz + 1)):
 					lim = -1   # Sonderfall: _calc_corners
 			if SMOOTH_TERRAIN and hi - lo <= lim and _hard_cache[i00] == 1 and _hard_cache[i10] == 1 and _hard_cache[i01] == 1 and _hard_cache[i11] == 1 					and pin[i00] == 0 and pin[i10] == 0 and pin[i01] == 0 and pin[i11] == 0 and wet[i00] + wet[i10] + wet[i01] + wet[i11] == 0:
@@ -5121,11 +5206,6 @@ func _calc_corners(x: int, z: int) -> PackedFloat32Array:
 		var pin := -9999
 		var pins_ok := true
 		var spade := false   # gegraben: nicht weit glätten, sonst hebt das Umland den Grabenboden an und verdeckt das Wasser
-		if cliff_pts.has(Vector2i(x + c.x, z + c.y)):
-			var cl := _cliff_corner(x + c.x, z + c.y, x, z)
-			if not is_nan(cl):
-				out[k] = cl
-				continue
 		for dz in [c.y - 1, c.y]:
 			for dx in [c.x - 1, c.x]:
 				var hn := h_at(x + dx, z + dz)
@@ -5147,49 +5227,6 @@ func _calc_corners(x: int, z: int) -> PackedFloat32Array:
 			# am Bach nicht weit glätten: sonst füllt der Ring aus Ufer und Umland das schmale Bett auf und das Wasser schwebt
 			out[k] = _wide_corner(x + c.x, z + c.y, sum / cnt) + _jit(x + c.x, z + c.y) if cnt == 4 and pin == -9999 and not spade and not _stream_corner(x + c.x, z + c.y) else sum / cnt
 	return out
-
-
-## Eckpunkte rund um die Bergfälle (mountain_streams.gd). Dort haben alle Felder an einer Ecke dieselbe Höhe, egal wie steil:
-## Aus der Felswand wird ein geschlossener steiler Hang statt einzelner Zacken. Nur unter dem Wasser selbst bleibt die Kante.
-var cliff_pts := {}
-
-func _cliff_corner(px: int, pz: int, x: int, z: int) -> float:
-	if dug.has(Vector2i(x, z)):
-		return NAN
-	var sum := 0.0
-	var cnt := 0
-	var top := -999
-	var low := 999
-	for q in [Vector2i(px - 1, pz - 1), Vector2i(px, pz - 1), Vector2i(px - 1, pz), Vector2i(px, pz)]:
-		var h := h_at(q.x, q.y)
-		if dug.has(q):
-			continue   # nur das gegrabene Feld bekommt eine Kante, der Hang daneben bleibt glatt
-		if _hard_cell(q.x, q.y) or _pinned_cell(q.x, q.y, h):
-			return NAN
-		sum += h
-		cnt += 1
-		var s: int = stream_cells.get(q, -999)
-		if s != -999:
-			top = maxi(top, s)
-			low = mini(low, s)
-	var own: int = stream_cells.get(Vector2i(x, z), -999)
-	if top - low < 3 or top == -999:
-		if top == -999:
-			return sum / cnt + _jit(px, pz) * 2.0
-		return sum / cnt
-	# Fallkante: Ufer reicht als Schulter bis zur Oberkante, das Bachbett oben und unten bleibt für sich
-	if own == -999:
-		return top
-	sum = 0.0
-	var n := 0
-	var shore := false
-	for q in [Vector2i(px - 1, pz - 1), Vector2i(px, pz - 1), Vector2i(px - 1, pz), Vector2i(px, pz)]:
-		if not stream_cells.has(q):
-			shore = true
-		elif absi(stream_cells[q] - own) < 3 and not dug.has(q):
-			sum += h_at(q.x, q.y)
-			n += 1
-	return float(own) if shore and own == top else sum / n
 
 
 func _stream_corner(px: int, pz: int) -> bool:
@@ -5460,6 +5497,10 @@ func _dig_apply(x: int, z: int, new_h: int) -> void:
 		soil_tex.update(soil_img)
 	refresh_terrain_at(x, z)
 	live_water.ground_changed(Vector2i(x, z))
+	nav_rev += 1
+	nav_cache.clear()
+	nav_wet.clear()
+	enemy_nav.clear()
 
 
 func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
@@ -8815,7 +8856,8 @@ var stream_cells := {}         # Bachzelle (Vector2i) -> Wasserspiegel (Blockhö
 var bank_cells := {}           # Felder direkt am Bach: genau auf Uferhöhe, nicht weit geglättet
 var bank_keep := {}            # Felder an Bauten aus älteren Spielständen: Ufer dort nicht anheben
 var streams: Array = []         # je Bach {"cells": Feld -> Wasserspiegel, "hi", "lo": Seenummern}
-var mount_streams := true        # Bergbäche mit Wasserfällen (mountain_streams.gd)
+var mount_streams := true        # Quellen am Hang mit einem Bach zum See (mountain_streams.gd)
+var high_lake := true            # der See am Dorf liegt höher als das Dorf (nur neue Welten)
 var live_water: Node3D          # lebendiges Wasser, sobald jemand am Ufer gräbt (live_water.gd)
 var stream_dir := {}           # Bachzelle -> Fließrichtung (Vector2, vom höheren zum tieferen See)
 const RivalScript := preload("res://scripts/rival.gd")
@@ -9014,8 +9056,6 @@ func _carve_streams() -> void:
 	if mount_streams:
 		MountainStreams.carve(self)
 	_level_banks()
-	cliff_pts = {}
-	MountainStreams.cliffs(self)
 
 
 ## Ufer auch in der Breite auf gleicher Höhe: zwei Felder neben dem Bach mindestens so hoch wie die Uferstufe, danach
@@ -9375,6 +9415,8 @@ func _circle_strike(i: int, bolt: bool) -> void:
 			e.queue_free()   # vom Blitz verbrannt
 	# Die neuen Wächter erscheinen erst, wenn jemand in die Nähe kommt (_circle_wake): spart Gegner, die keiner sieht.
 	_circle_pending[i] = CIRCLE_POOL[clampi((day_count - 1) / 4, 0, CIRCLE_POOL.size() - 1)].duplicate()
+	for k in mini((day_count - 1) / 3, 5):   # dazu alle drei Nächte ein Wächter mehr
+		_circle_pending[i].append(["skeleton", "wraith", "cultist"][k % 3])
 
 
 var _circle_pending := {}   # Kreis -> Wächterarten, die noch erscheinen müssen (nur beim Host)
@@ -9403,6 +9445,7 @@ func _circle_guard(i: int, kind: String, at: Vector3) -> void:
 	var e = _guard_at(kind, at)
 	e.add_to_group("circle_foes")
 	e.circle_mark(i)
+	e.set_level(e.level + day_count - 1)   # jede Nacht eine Stufe stärker
 	e.aggro_range = 14.0
 
 
@@ -9889,7 +9932,7 @@ func _make_streams() -> void:
 				low = stream_cells[n]
 			elif _in_lake(n, 0.0):
 				low = lake_h_at(n)
-			if low == -999 or s - low < 2 or _mount_fall(c, s, low):
+			if low == -999 or s - low < 2:
 				continue   # eine Stufe überbrückt die schräge Wasserfläche; Wasserfall erst ab 2 Blöcken
 			# senkrechte Wasserwand auf der Kante zwischen c und n
 			var y0 := low - 0.15
@@ -9927,17 +9970,7 @@ func _make_streams() -> void:
 		add_child(fmi)
 	for at in foams:
 		add_child(_spray(at))
-	var bm := ShaderMaterial.new()
-	bm.shader = preload("res://shaders/bigfall.gdshader")
-	MountainStreams.build_falls(self, bm)
-
-
-## Gehört diese Stufe zu einem Bergfall? Den zeichnet mountain_streams.gd.
-func _mount_fall(c: Vector2i, s: int, low: int) -> bool:
-	for st in streams:
-		if st.has("falls") and st.cells.has(c):
-			return st.falls.any(func(f): return f.top == s and f.low == low)
-	return false
+	MountainStreams.dress(self)
 
 
 func lake_h_at(c: Vector2i) -> int:
@@ -14384,6 +14417,9 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		_stairs_on_wall(s)
 	elif id == "rope_bridge":
 		high.rope_towers(s)
+		var ri: Dictionary = high.rope_info(s.cells[0], s.get_meta("hb"))
+		if ri.a.y < h_at(ri.a.x, ri.a.z) and ri.b.y < h_at(ri.b.x, ri.b.z):
+			s.set_meta("low", true)   # liegt an beiden Enden auf dem Boden: Weg für alle
 	elif id == "round_tower":
 		high.tower_update(s)
 	if id in FOLLOW:
@@ -14393,6 +14429,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		for c in s.cells:
 			_refresh_ladders(c)
 	build_rev += 1
+	nav_rev += 1
 	nav_cache.clear()
 	enemy_nav.clear()
 
@@ -14748,6 +14785,7 @@ func _on_structure_destroyed(s: Node) -> void:
 	if s.id in CLIMBABLE:
 		for c in s.cells:
 			_refresh_ladders(c)
+	nav_rev += 1
 	nav_cache.clear()
 	enemy_nav.clear()
 	support_lost(s.cells)

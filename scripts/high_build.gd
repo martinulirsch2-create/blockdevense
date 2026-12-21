@@ -14,6 +14,7 @@ const TOWER_SEG := 12
 const STAIR_MAX := 8
 const ROPE_MIN := 1
 const ROPE_MAX := 30
+const ROPE_SHORT := 8     # ohne Forschung: reicht über einen Wassergraben
 ## Boden auf Balken steht im Raster weit über der Balkenzelle: so bleibt die Zelle über dem Balken für Bauten frei.
 const DECK := Vector3i(0, 1000, 0)
 const ROPE_SAG := 0.05  # Durchhang je Meter Länge
@@ -553,7 +554,7 @@ func rope_start() -> Node3D:
 
 
 func rope_cost(fields: int) -> Dictionary:
-	return {"plank": fields * 2, "stick": fields * 2, "hide": maxi(1, ceili(fields / 3.0))}
+	return {"plank": fields * 2, "stick": fields * 2, "hide": fields / 3} if fields >= 3 else {"plank": fields * 2, "stick": fields * 2}
 
 
 ## Brücke von a nach b prüfen, gleiche Form wie world.beam_plan. Die Enden dürfen verschieden hoch liegen.
@@ -573,6 +574,9 @@ func rope_plan(a: Vector3i, b: Vector3i, player_pos: Vector3) -> Dictionary:
 		return out
 	if n - 1 < ROPE_MIN:
 		out.why = "Too short for a rope bridge (min. %d fields)" % ROPE_MIN
+		return out
+	if n - 1 > ROPE_SHORT and not w.rivals.building and not Game.has_research("rope_bridges"):
+		out.why = "Longer than %d fields: research Rope Bridges first" % ROPE_SHORT
 		return out
 	if n - 1 > ROPE_MAX:
 		out.why = "Too long for a rope bridge (max. %d fields)" % ROPE_MAX

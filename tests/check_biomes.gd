@@ -45,7 +45,7 @@ func _ready() -> void:
 	main._circle_wake(0.1)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	var eyes: bool = get_tree().get_nodes_in_group("circle_foes").any(func(e): return is_instance_valid(e) and e.has_node("CircleEyes"))
+	var eyes: bool = get_tree().get_nodes_in_group("circle_foes").any(func(e): return is_instance_valid(e) and e.has_meta("circle_eyes"))
 	print("TEST circle eyes=", eyes, " snap_circle=", get_tree().get_nodes_in_group("circle_foes")[0].snap()[13] if eyes else -9)
 	var now: Array = get_tree().get_nodes_in_group("circle_foes").filter(func(e): return e.get_meta("circle") == ci and is_instance_valid(e) and not e.is_queued_for_deletion())
 	var old_alive := now.filter(func(e): return e.get_instance_id() in first_ids).size()

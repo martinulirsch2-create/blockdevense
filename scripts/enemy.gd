@@ -51,6 +51,7 @@ const STATS := {
 	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.55, "radius": 0.25, "scale": 0.7, "scene": "res://assets/models/rat.glb", "name": "Giant Rat", "reach": 1.3},
 }
 const CAST_RANGE := 12.0       # Kultisten zaubern aus dieser Entfernung
+const NO_DIG := ["wraith", "rival_king", "rival_worker", "rival_scout"]   # graben sich nicht durch Erdstufen
 const SLOW := 0.8             # alle Gegner etwas gemächlicher als in STATS
 const GIVE_UP := 60.0          # so weit weg verlieren ausgelöste Wächter den Spieler
 const SKELETON_PARTS := [      # Knochen, in die ein Skelett zerfällt: [Knochen, Endknochen, Dicke]
@@ -191,6 +192,12 @@ func setup(k: String, the_player: Node3D) -> void:
 		_give_club(model)
 	if kind == "king" or s.has("crown"):
 		_give_crown(s)
+	if s.get("base", "") == "rival_king":
+		_king_bow = AnimUtil.item_model("bow", Vector3(0, 0.3, 0), 1.05, PI / 2, 0.95)
+		var hold := Node3D.new()
+		hold.position = Vector3(0.2, 0.74, 0.6)
+		hold.add_child(_king_bow)
+		add_child(hold)
 	if s.has("hand"):
 		preload("res://scripts/rival.gd").arm(model, s.hand)
 	if kind == "witch" and s.scene.ends_with("/cultist.glb"):
@@ -921,6 +928,7 @@ func _physics_process(delta: float) -> void:
 	if base_kind == "rival_king":   # sitzt am Feuer; wird er angegriffen, eilen ihm alle zu Hilfe
 		if provoked > 0.0:
 			get_parent().rivals.alarm(get_meta("rival", 0), provoker if provoker and is_instance_valid(provoker) else _near_player())
+		_king_shoot(delta)
 		return
 	if not is_on_floor():
 		velocity.y -= gravity * delta
@@ -984,6 +992,7 @@ func _physics_process(delta: float) -> void:
 		rotation.y = lerp_angle(rotation.y, atan2(to.x, to.z), 8 * delta)
 	if target and (sentry or (ranged and td <= reach and _see)):   # Schützen (auch auf Türmen) drehen sich zum Ziel
 		rotation.y = lerp_angle(rotation.y, atan2(target.global_position.x - global_position.x, target.global_position.z - global_position.z), 8 * delta)
+	var bank := _bank()   # Erdstufe auf seinem Weg: abtragen, bis er hinaufspringen kann
 	var smash: Node = blocker if is_instance_valid(blocker) else (wall_goal if is_instance_valid(wall_goal) else null)
 	if carried and smash and smash.is_in_group("structures") and get_parent().has_method("place_enemy_ladder"):
 		if get_parent().place_enemy_ladder(global_position, smash):
@@ -996,6 +1005,11 @@ func _physics_process(delta: float) -> void:
 		fire_cd = randf_range(5.0, 8.0)
 		attack_cd = 1.8
 		_fire(target)
+		velocity.x = 0
+		velocity.z = 0
+	elif bank != Vector2i.MAX and attack_cd <= 0:
+		attack_cd = 1.2
+		_dig_bank(bank)
 		velocity.x = 0
 		velocity.z = 0
 	elif smash and attack_cd <= 0:
@@ -1031,6 +1045,15 @@ func _physics_process(delta: float) -> void:
 			else:
 				attack_cd = 1.2
 				_attack(target)
+	if (velocity.x != 0.0 or velocity.z != 0.0) and is_inside_tree():
+		_wade_t -= delta
+		if _wade_t <= 0.0:   # im Wasser geht es langsam voran
+			_wade_t = 0.15
+			var dp: float = get_parent().water_level(global_position.x, global_position.z) - global_position.y if get_parent().has_method("wade") else 0.0
+			_wade = get_parent().wade(dp) if dp > 0.15 else 1.0
+		velocity.x *= _wade
+		velocity.z *= _wade
+		walk_speed *= _wade
 	if knock.length() > 2.0:   # weggestoßen: eigene Bewegung aussetzen
 		velocity.x = knock.x
 		velocity.z = knock.z
@@ -1123,6 +1146,45 @@ func _physics_process(delta: float) -> void:
 			hp = 0.0
 			killed.emit(self)
 		queue_free()
+
+
+var _wade := 1.0
+var _wade_t := 0.0
+var _dig_n := 0
+var _dig_at := Vector2i.MAX
+
+
+## Nächstes Feld auf seinem Weg, das als Erdstufe höher liegt, als er springen kann (MAX = keins).
+func _bank() -> Vector2i:
+	if path_pts.is_empty() or path_walls[0] != null or base_kind in NO_DIG or carried:
+		return Vector2i.MAX
+	var w := get_parent()
+	var me := Vector2i(floori(global_position.x), floori(global_position.z))
+	var q := Vector2i(floori(path_pts[0].x), floori(path_pts[0].z))
+	if maxi(absi(q.x - me.x), absi(q.y - me.y)) != 1 or w.h_at(q.x, q.y) - global_position.y < 1.4 or not w.can_burrow(me, q):
+		return Vector2i.MAX
+	return q
+
+
+## Ein Hieb in die Erde; nach dem zweiten fällt ein Block (alle sehen es).
+func _dig_bank(c: Vector2i) -> void:
+	var w := get_parent()
+	if c != _dig_at:
+		_dig_at = c
+		_dig_n = 0
+	AnimUtil.once(anim, "attack")
+	act_n += 1
+	act_anim = "attack"
+	Sfx.play("step_dirt", global_position + Vector3.UP * 0.5, -6.0)
+	_dig_n += 1
+	if _dig_n < 2:
+		return
+	_dig_n = 0
+	var h: int = w.h_at(c.x, c.y) - 1
+	w.net_send("dig", [c.x, c.y, h])
+	w._dig_apply(c.x, c.y, h)
+	FxLib.burst(w, Vector3(c.x + 0.5, h + 1.0, c.y + 0.5), Color(0.36, 0.25, 0.14), 16, 2.5, 0.09)
+	path_t = maxf(path_t, 0.3)
 
 
 ## Ausweichrichtung, wenn er festhängt: eine Seite (oder schräg zurück), die wirklich frei ist,
@@ -1283,6 +1345,54 @@ func _clear_shot(from: Vector3, to: Vector3, target: Node) -> bool:
 	var q := PhysicsRayQueryParameters3D.create(from, to, 1, [get_rid()])
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	return hit.is_empty() or hit.collider == target or hit.collider.is_in_group("player") or hit.collider.is_in_group("workers") or hit.collider.is_in_group("inhabitants")
+
+
+const KING_RANGE := 26.0
+const KING_DAMAGE := 11.0
+var _king_bow: Node3D
+
+
+## Fremder König: kommt ihm ein Spieler nahe, dreht er sich um und schießt; steht eine Mauer dazwischen, im hohen Bogen darüber.
+func _king_shoot(delta: float) -> void:
+	var t := _near_player()
+	if t == null or not is_instance_valid(t) or t.get("downed") != null and t.downed > 0.0:
+		return
+	var to := t.global_position - global_position
+	var d := Vector2(to.x, to.z).length()
+	if d > KING_RANGE or absf(to.y) > 14.0:
+		return
+	rotation.y = lerp_angle(rotation.y, atan2(to.x, to.z), minf(1.0, 5.0 * delta))
+	if attack_cd > 0.0:
+		return
+	attack_cd = randf_range(1.9, 2.6)
+	var from := global_position + Vector3.UP * 1.0 + Vector3(to.x, 0, to.z).normalized() * 0.7
+	var aim := t.global_position + Vector3(randf_range(-0.4, 0.4), 1.0 + randf_range(-0.2, 0.3), randf_range(-0.4, 0.4))
+	var p := Area3D.new()
+	p.set_script(preload("res://scripts/projectile.gd"))
+	p.source = self
+	var v := (aim - from).normalized() * 26.0
+	if not _clear_shot(from, aim, t):
+		var g := 14.0
+		var up := 1.9   # steil hinauf (62 Grad)
+		var drop := d * up - (aim.y - from.y)
+		if d < 5.0 or drop <= 0.5:
+			p.free()
+			return
+		var flat := sqrt(g * d * d / (2.0 * drop))
+		v = Vector3(to.x, 0, to.z).normalized() * flat + Vector3.UP * flat * up
+		var fly := d / flat
+		var a := from
+		for k in range(1, 11):   # Bahn stückweise prüfen: Dach oder Turm im Weg?
+			var s := fly * k / 10.0
+			var b := from + v * s + Vector3.DOWN * g * s * s / 2.0
+			if not _clear_shot(a, b, t):
+				p.free()
+				return
+			a = b
+		p.fall = g
+	Sfx.play("bow", global_position + Vector3.UP, -3.0)
+	get_tree().current_scene.add_child(p)
+	p.setup(from, from + v, v.length(), KING_DAMAGE * Game.rule("rv_dmg"), Color(0.45, 0.3, 0.15), 0.06, false)
 
 
 ## Ork-Bogenschütze: Bogen heben, Sehne ziehen, Pfeil loslassen (passend zur Animation).
@@ -1592,11 +1702,21 @@ func snap() -> Array:
 	return [net_id, kind, global_position, rotation.y, hp, act_n, act_anim, has_meta("castle"), carried != null, cloak_alpha, enraged, boss_phase, level, get_meta("circle", -1)]
 
 
+## Augen der Kreiswächter im Kopfknochen: [rechtes Auge, linkes Auge, Halbmesser]
+const CIRCLE_EYES := {
+	"skeleton": [Vector3(-0.03, 0.213, 0.15), Vector3(0.054, 0.203, 0.15), 0.02],
+	"wraith": [Vector3(-0.063, 0.21, 0.148), Vector3(0.12, 0.213, 0.15), 0.02],
+	"cultist": [Vector3(-0.053, 0.277, 0.125), Vector3(0.036, 0.275, 0.142), 0.013],
+	"troll": [Vector3(-0.055, 0.253, 0.132), Vector3(0.023, 0.249, 0.128), 0.014],
+}
+
+
 ## Wächter eines Steinkreises: Kreis merken und blau glühende Augen (unterscheidet sie von normalen Gegnern).
 func circle_mark(i: int) -> void:
 	set_meta("circle", i)
-	if has_node("CircleEyes"):
+	if has_meta("circle_eyes"):
 		return
+	set_meta("circle_eyes", true)
 	var s: Dictionary = STATS[kind]
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -1604,18 +1724,30 @@ func circle_mark(i: int) -> void:
 	var eyes := Node3D.new()
 	eyes.name = "CircleEyes"
 	eyes.position = Vector3(0, s.height * 0.86, minf(s.radius, 0.5) * 0.55)
-	add_child(eyes)
-	for side in [-1.0, 1.0]:
+	var spots := [Vector3(-0.08, 0, 0) * maxf(s.height / 1.8, 0.8), Vector3(0.08, 0, 0) * maxf(s.height / 1.8, 0.8)]
+	var rad := 0.045 * maxf(s.height / 1.8, 0.8)
+	var sks := model.find_children("*", "Skeleton3D", true, false) if model else []
+	if CIRCLE_EYES.has(kind) and not sks.is_empty() and sks[0].find_bone("head") >= 0:   # sitzen im Schädel und gehen mit jeder Bewegung mit
+		var ba := BoneAttachment3D.new()
+		ba.bone_name = "head"
+		sks[0].add_child(ba)
+		eyes.position = Vector3.ZERO
+		ba.add_child(eyes)
+		spots = CIRCLE_EYES[kind].slice(0, 2)
+		rad = CIRCLE_EYES[kind][2]
+	else:
+		add_child(eyes)
+	for at in spots:
 		var e := MeshInstance3D.new()
 		var sp := SphereMesh.new()
-		sp.radius = 0.045 * maxf(s.height / 1.8, 0.8)
+		sp.radius = rad
 		sp.height = sp.radius * 2.0
-		sp.radial_segments = 6
-		sp.rings = 3
+		sp.radial_segments = 10
+		sp.rings = 6
 		e.mesh = sp
 		e.material_override = m
 		e.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		e.position.x = side * 0.08 * maxf(s.height / 1.8, 0.8)
+		e.position = at
 		eyes.add_child(e)
 	var lt := OmniLight3D.new()
 	lt.light_color = Color(0.5, 0.8, 1.0)
@@ -1624,6 +1756,7 @@ func circle_mark(i: int) -> void:
 	lt.distance_fade_enabled = true
 	lt.distance_fade_begin = 25.0
 	lt.distance_fade_length = 10.0
+	lt.position = (spots[0] + spots[1]) * 0.5 + Vector3(0, 0, 0.12)
 	eyes.add_child(lt)
 
 
@@ -1808,12 +1941,16 @@ func _club_fist(m: Node3D, sk: Skeleton3D) -> void:
 	k *= hand.basis.get_scale().x
 	var club: Node3D = load("res://assets/models/items/club.glb").instantiate()
 	club.name = "Club"
-	var bas := Basis(up.cross(fwd), up, fwd).orthonormalized()
-	club.transform = Transform3D(bas.scaled(Vector3.ONE * CLUB_SCALE / k), fingers * 0.8 + up.cross(fwd) * CLUB_PALM / k - up * 0.12 * CLUB_SCALE / k)
+	var palm := up.cross(fwd)
+	var ax := (up + fwd * CLUB_TILT.x + palm * CLUB_TILT.y).normalized()   # Keulenkopf nach oben und vom Körper weg: sonst geht er beim Gehen durchs Bein
+	var side := palm.slide(ax).normalized()
+	var bas := Basis(side, ax, side.cross(ax)).orthonormalized()
+	club.transform = Transform3D(bas.scaled(Vector3.ONE * CLUB_SCALE / k), fingers * 0.8 + up.cross(fwd) * CLUB_PALM / k - ax * 0.12 * CLUB_SCALE / k)
 	ba.add_child(club)
 
 
 const CLUB_SCALE := 1.1
+static var CLUB_TILT := Vector2(-0.6, -0.6)
 const CLUB_PALM := 0.05   # Meter von der Handmitte in die Handfläche
 
 
@@ -1989,7 +2126,7 @@ func _path_goal(delta: float, target: Node3D, reach: float, at := Vector3.INF) -
 		path_found = true
 		if flat > reach + 1.0 or not open:
 			var bc := 0.0 if carried else speed * 1.2 / maxf(damage, 1.0)   # Leiterträger: Mauern sind kein Hindernis
-			var r: Dictionary = w.enemy_path(global_position, dest, maxf(reach - 0.3, 0.8) if open or flat > reach + 2.0 else 0.9, bc, STATS[kind].radius > 0.5)
+			var r: Dictionary = w.enemy_path(global_position, dest, maxf(reach - 0.3, 0.8) if open or flat > reach + 2.0 else 0.9, bc, STATS[kind].radius > 0.5, 0.0 if carried or base_kind in NO_DIG else speed * w.BURROW_S)
 			path_pts = r.pts
 			path_walls = r.walls
 			path_found = r.found

@@ -9,14 +9,17 @@ const Shade := preload("res://shaders/live_water.gdshader")
 const DT := 0.1                # Sekunden je Rechenschritt
 const G := 9.0
 const DRAG := 0.012            # Reibung am Grund
-const FLOW := 0.9              # so viel führt jeder Bach (m³ je Sekunde)
+const FLOW := 0.9              # so viel führt ein Bach zwischen zwei Seen (m³ je Sekunde)
+const SPRING := 2.7            # so viel gibt eine Quelle her, am Hang oder im See am Dorf (3x FLOW)
+const BED_SPRING := 1.0        # dasselbe für den Bach einer Quelle
 const BED_MAX := 0.31          # höchster Durchfluss je Meter im alten Bachbett: ein steiler Bach leert den See darüber nicht
 const SILL := 0.3              # Steinschwelle vor jeder Stufe im Bachbett: davor staut sich das Wasser wie gewohnt
 const VMAX := 3.5
 const WET := 0.02              # darunter gilt ein Feld als trocken
 const DEEP := 0.12             # ab hier ist es Wasser fürs Spiel (Schwimmen, Eimer, Felder)
-const SEEP := 0.0012           # so viel versickert außerhalb der alten Betten je Sekunde
-const SEEP_BED := 0.0004       # und im alten Bachbett
+const SEEP := 0.0025           # so viel versickert in gegrabenen Gräben je Sekunde
+const SEEP_LAND := 0.02        # auf Wiese und Wald: übergelaufenes Wasser steht nicht lange
+const SEEP_BED := 0.0012       # und im alten Bachbett
 const DRY_TIME := 420.0        # so lange (s) braucht ein See ohne Zufluss etwa, bis er leer ist
 const SETTLE := 160            # Schritte, bis die Strömung eingelaufen ist (im Hintergrund, bevor man sie sieht)
 const TILE := 32
@@ -30,6 +33,8 @@ var g := PackedFloat32Array()      # sichtbarer Boden je Feld (NAN = noch nicht 
 var d := PackedFloat32Array()      # Wassertiefe
 var fx := PackedFloat32Array()     # Durchfluss zum rechten Nachbarn
 var fz := PackedFloat32Array()     # Durchfluss zum hinteren Nachbarn
+var rush := PackedByteArray()      # 1 = Bachbett einer Quelle (führt mehr Wasser)
+var turf := PackedByteArray()      # 1 = nie gegrabenes Land
 var kind := PackedByteArray()      # 0 frei, 1 alter Seegrund, 2 fester See (Spiegel bleibt), 3 Abfluss (Rand, Lager), 4 altes Bachbett
 var on := PackedByteArray()        # wird gerechnet
 var wet_age := PackedByteArray()   # 255 = nass, trocknet dann langsam (dunkler Boden)
@@ -184,7 +189,7 @@ func join(list: Array, settle := true) -> void:
 			arr.resize(S * S)
 			set(a, arr)
 		g.fill(NAN)
-		for a in ["kind", "on", "wet_age"]:
+		for a in ["kind", "on", "wet_age", "rush", "turf"]:
 			var arr := PackedByteArray()
 			arr.resize(S * S)
 			set(a, arr)
@@ -222,17 +227,20 @@ func join(list: Array, settle := true) -> void:
 		for c in st.cells:
 			var i := _idx(c)
 			kind[i] = 4
+			rush[i] = 1 if st.hi < 0 else 0
 			g[i] = _ground(i)
 			d[i] = maxf(0.0, st.cells[c] - w.WATER_DROP - g[i])
-			var v: Vector2 = w.stream_dir.get(c, Vector2.ZERO) * FLOW / 3.0
+			var v: Vector2 = w.stream_dir.get(c, Vector2.ZERO) * (SPRING if st.hi < 0 else FLOW) / 3.0
 			fx[i] = v.x
 			fz[i] = v.y
 			_start(i)
 	for k in live_lakes:   # Haushalt: so viele Bäche entspringen hier mehr, als münden
-		var bal := 0
+		var bal := 0.0
 		for st in w.streams:
-			bal += (1 if st.hi == k else 0) - (1 if st.lo == k else 0)
-		live_lakes[k].net = bal * FLOW
+			bal += (FLOW if st.hi == k else 0.0) - ((SPRING if st.hi < 0 else FLOW) if st.lo == k else 0.0)
+		live_lakes[k].net = bal
+		if k == 0 and w.high_lake:   # der See am Dorf hat unten noch eine eigene Quelle
+			live_lakes[k].own = FLOW if w.streams.any(func(st): return st.hi < 0 and st.lo == k) else SPRING
 	for i in act.duplicate():   # trockener Rand gehört dazu
 		_ring(i)
 	if settle:
@@ -288,6 +296,7 @@ func _ground(i: int) -> float:
 	var c := _cell(i)
 	if c.x <= -H + 2 or c.x >= H - 3 or c.y <= -H + 2 or c.y >= H - 3 or w.in_safe_zone(Vector3i(c.x, 0, c.y)):
 		kind[i] = 3
+	turf[i] = 0 if w.dug.has(c) else 1
 	if w.dug.has(c):
 		if kind[i] == 4:
 			kind[i] = 1
@@ -313,12 +322,14 @@ func _ground(i: int) -> float:
 		for dz in [-1, 0, 1]:
 			for dx in [-1, 0, 1]:
 				out = maxf(out, w.stream_cells.get(c + Vector2i(dx, dz), -99))
-	for k in live_lakes:
-		var l: Dictionary = w.lakes[k]
+	for l in w.lakes:   # auch am festen See: sonst liefe sein Spiegel endlos über das geglättete Ufer
 		if w._lake_near(l, c.x + 0.5, c.y + 0.5, 2.0):
 			var ld: float = w.lake_d(l, c.x + 0.5, c.y + 0.5)
 			if ld >= l.r and ld < l.r + 2.0:
 				out = maxf(out, l.h)
+			elif ld < l.r and kind[i] == 0 and not l.get("frozen", false):   # mitten im festen See: auch sein Wasser bleibt, wie es ist
+				kind[i] = 2
+				d[i] = maxf(0.05, l.h - w.WATER_DROP - out)
 	return out
 
 
@@ -419,13 +430,13 @@ func _work(n: int, settling: bool, last: bool) -> void:
 ## Quellen und Versickern je See: ein See, aus dem mehr Bäche entspringen als münden, hat eine Quelle; einer, in den mehr
 ## münden, einen Abfluss. Beide regeln sich nach dem Füllstand, sonst liefe der See hinter einem langen flachen Bach leer. Bleibt der Zufluss aus, läuft er darum langsam leer.
 func _springs() -> void:
-	for s in live_streams:   # Bergquelle: füllt ihr Becken immer wieder bis zum alten Spiegel
+	for s in live_streams:   # Quelle am Hang: füllt ihren Topf immer wieder bis zum alten Spiegel
 		var st: Dictionary = w.streams[s]
 		if st.hi < 0:
 			for c in st.src:
 				var i := _idx(c)
 				if g[i] + d[i] < st.cells[c] - w.WATER_DROP + 0.05:
-					d[i] += FLOW * 1.4 * DT / st.src.size()
+					d[i] += SPRING * 1.4 * DT / st.src.size()
 	for k in live_lakes:
 		var e: Dictionary = live_lakes[k]
 		var cells: PackedInt32Array = e.cells
@@ -439,7 +450,9 @@ func _springs() -> void:
 				wetn += 1
 		var full: float = have / e.vol
 		var add := 0.0
-		if e.net > 0.0:
+		if e.has("own"):   # hält seinen Spiegel; zu viel läuft unterirdisch ab
+			add = clampf((1.05 - full) * 8.0 * SPRING, -SPRING * 1.6, e.own)
+		elif e.net > 0.0:
 			add = e.net * clampf((1.2 - full) * 5.0, 0.0, 1.15)
 		elif e.net < 0.0:
 			add = e.net * clampf((full - 0.9) * 10.0, 0.0, 1.25)
@@ -471,7 +484,7 @@ func _flows(s: int, l: Dictionary) -> bool:
 	var flow := 0.0
 	for i in st.mouth:
 		flow += absf(fx[i]) + absf(fz[i])
-	return flow > 0.06 * st.mouth.size()
+	return flow > (0.15 if st.hi < 0 else 0.06) * st.mouth.size()
 
 
 func _step() -> void:
@@ -512,7 +525,7 @@ func _step() -> void:
 			f /= 1.0 + DT * (DRAG * absf(f) / (deep * deep) + 0.008)
 			var top := deep * VMAX
 			if (ki == 4 and kind[j] != 0) or (ki == 1 and kind[j] == 4):
-				top = minf(top, BED_MAX)
+				top = minf(top, BED_SPRING if rush[i] == 1 or rush[j] == 1 else BED_MAX)
 			f = clampf(f, -top, top)
 			if side == 0:
 				ax[i] = f
@@ -555,7 +568,7 @@ func _step() -> void:
 		if kk == 1 or kk == 4:
 			nd -= SEEP_BED * DT
 		elif kk == 0:
-			nd -= (SEEP + (0.004 if nd < 0.04 else 0.0)) * DT
+			nd -= ((SEEP_LAND if turf[i] == 1 else SEEP) + (0.004 if nd < 0.04 else 0.0)) * DT
 		elif kk == 3:
 			nd = 0.0
 		if nd < 0.0005:

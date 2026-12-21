@@ -16,21 +16,21 @@ const KINDS := {
 ## Ware je Strecke (world.caravan_plan "road"): sell = was sie verkauft, buy = was sie ankauft (Preis je Stück).
 const ROADS := {
 	"snow": {"sell": {"hide": 12.0, "fur_vest": 90.0, "fur_boots": 55.0, "silver_ore": 24.0, "iron_ore": 10.0, "feather": 4.0, "ring_frost": 900.0},
-		"buy": {"wool": 6.0, "bread": 3.0, "cooked_meat": 3.5, "wheat": 1.6, "wood": 1.0, "pitch": 7.0, "copper_bar": 11.0}},
+		"buy": {"wool": 6.0, "bread": 3.0, "cooked_meat": 3.5, "wheat": 1.6, "wood": 0.5, "pitch": 7.0, "copper_bar": 11.0}},
 	"meadow": {"sell": {"seed_wheat": 3.0, "sapling": 6.0, "plank": 5.0, "nail": 6.0, "feather_arrow": 4.0, "bucket": 18.0, "copper_helmet": 75.0, "ring_hearth": 800.0},
 		"buy": {"egg": 1.8, "fish": 2.5, "potato": 1.2, "carrot": 1.2, "mushroom": 1.5, "stone_brick": 1.2, "iron": 7.0}},
 	"desert": {"sell": {"pitch": 18.0, "copper_bar": 26.0, "copper_ore": 10.0, "seed_potato": 4.0, "seed_carrot": 4.0, "ring_oasis": 850.0},
-		"buy": {"silver_ore": 9.0, "silver_bar": 26.0, "hide": 5.0, "cooked_fish": 4.0, "wood": 1.0, "water_bucket": 3.0}},
+		"buy": {"silver_ore": 9.0, "silver_bar": 26.0, "hide": 5.0, "cooked_fish": 4.0, "wood": 0.5, "water_bucket": 3.0}},
 }
 
 ## Kauft jede Karawane an; ROADS "buy" zahlt für das, was am Ziel gefragt ist, mehr. Immer weniger als irgendein Verkaufspreis.
 const BUY_ALL := {
-	"stone_brick": 0.9, "stone": 0.5, "cobble": 0.4, "pebble": 0.2, "stone_ball": 0.7, "stone_tip": 0.4, "dirt": 0.2, "coal": 1.5,
-	"wood": 0.5, "plank": 0.7, "beam": 2.0, "stick": 0.2, "sapling": 0.5, "pitch": 5.0, "nail": 1.8,
+	"stone_brick": 0.9, "stone": 0.8, "cobble": 0.7, "pebble": 0.6, "stone_ball": 1.0, "stone_tip": 0.8, "dirt": 0.6, "coal": 1.5,
+	"wood": 0.5, "plank": 0.9, "beam": 2.0, "stick": 0.6, "sapling": 1.0, "pitch": 5.0, "nail": 1.8,
 	"iron": 6.0, "iron_ore": 2.5, "copper_ore": 3.0, "copper_bar": 9.0, "silver_ore": 7.0, "silver_bar": 20.0,
 	"wheat": 1.0, "potato": 1.0, "carrot": 1.0, "mushroom": 1.0, "egg": 1.2, "fish": 1.5, "meat": 1.5, "wool": 4.0, "hide": 3.5, "feather": 1.0,
 	"bread": 3.0, "baked_potato": 2.0, "mushroom_soup": 2.5, "cooked_fish": 3.0, "cooked_meat": 3.0, "fried_egg": 1.8,
-	"arrow": 0.5, "feather_arrow": 1.2, "silver_arrow": 5.0,
+	"arrow": 0.8, "feather_arrow": 1.2, "silver_arrow": 5.0,
 	"fur_boots": 16.0, "fur_vest": 32.0, "fur_helmet": 12.0, "fur_legs": 24.0,
 	"copper_boots": 38.0, "copper_helmet": 38.0, "copper_legs": 57.0, "copper_armor": 57.0,
 	"iron_boots": 40.0, "iron_helmet": 53.0, "iron_legs": 80.0, "armor": 105.0,

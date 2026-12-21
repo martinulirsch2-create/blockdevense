@@ -122,6 +122,7 @@ func _ready() -> void:
 	var a := Vector3i(x + 9, g + 3, z)
 	var b := Vector3i(x + 20, g + 5, z)
 	Game.unlock_blueprint("rope_bridge")
+	Game.research["rope_bridges"] = true
 	Game.hotbar[0] = "rope_bridge"
 	Game.hotbar_changed.emit()
 	p.set_physics_process(true)
