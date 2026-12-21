@@ -785,9 +785,24 @@ func _tower_stone() -> MeshInstance3D:
 	return mi
 
 
+## Alle zwölf Stücke sind gleich, nur gedreht: gebogen wird nur eins mit und eins ohne Zinne, der Turm daraus zusammengesetzt.
 func _tower_mesh_for(open: int) -> ArrayMesh:
 	open |= 1   # Stück 0: über der Leiter immer offen
 	if not _tower_meshes.has(open):
+		var st := SurfaceTool.new()
+		for s in TOWER_SEG:
+			st.append_from(_tower_seg(open >> s & 1 == 1), 0, Transform3D(Basis(Vector3.UP, s * TAU / TOWER_SEG), Vector3.ZERO))
+		var am: ArrayMesh = st.commit()
+		am.surface_set_material(0, _tower_seg(true).surface_get_material(0))
+		_tower_meshes[open] = am
+	return _tower_meshes[open]
+
+
+static var _tower_segs := {}   # offen? -> Mesh eines Zwölftels
+
+
+func _tower_seg(open: bool) -> ArrayMesh:
+	if not _tower_segs.has(open):
 		var wall: Node3D = w.wall_model()
 		var src: MeshInstance3D = wall.find_children("*", "MeshInstance3D", true, false)[0]
 		var tr := Transform3D.IDENTITY
@@ -801,17 +816,17 @@ func _tower_mesh_for(open: int) -> ArrayMesh:
 		var uv: PackedVector2Array = a[Mesh.ARRAY_TEX_UV]
 		var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX]
 		var st := _begin()
-		for s in TOWER_SEG:
-			for r in 3:
-				_bend(st, v, nm, uv, idx, tr, s, Vector2(0.0, 1.0), r * 2.0, 1.0, 2.0 if r == 2 and open >> s & 1 else 9.0)
-			if not open >> s & 1:   # Zinnen: je Stück eine, dazwischen Scharten
-				_bend(st, v, nm, uv, idx, tr, s, Vector2(0.24, 0.76), 6.2, 0.4, 9.0)
+		for r in 3:
+			_bend(st, v, nm, uv, idx, tr, 0, Vector2(0.0, 1.0), r * 2.0, 1.0, 2.0 if r == 2 and open else 9.0)
+		if not open:   # Zinnen: je Stück eine, dazwischen Scharten
+			_bend(st, v, nm, uv, idx, tr, 0, Vector2(0.24, 0.76), 6.2, 0.4, 9.0)
 		st.generate_tangents()
+		st.index()
 		var am: ArrayMesh = st.commit()
 		am.surface_set_material(0, src.mesh.surface_get_material(0))
-		_tower_meshes[open] = am
+		_tower_segs[open] = am
 		wall.free()
-	return _tower_meshes[open]
+	return _tower_segs[open]
 
 
 func _bend(st: SurfaceTool, v: PackedVector3Array, nm: PackedVector3Array, uv: PackedVector2Array, idx: PackedInt32Array, tr: Transform3D, s: int, part: Vector2, y0: float, ky: float, ymax: float) -> void:

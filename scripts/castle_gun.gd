@@ -14,6 +14,13 @@ const KINDS := {
 		"color": Color(0.12, 0.12, 0.13), "name": "Castle Cannon"},
 	"catapult": {"range": 44.0, "cd": 6.0, "damage": 34.0, "speed": 30.0, "gravity": 20.0, "splash": 3.2, "radius": 0.32, "hp": 450.0,
 		"color": Color(0.5, 0.48, 0.45), "name": "Castle Catapult"},
+	# nur in den fremden Lagern (rival.gd)
+	"crossbow_tower": {"range": 27.0, "cd": 1.9, "damage": 9.0, "speed": 46.0, "gravity": 0.0, "splash": 0.0, "radius": 0.07, "hp": 220.0,
+		"color": Color(0.35, 0.25, 0.15), "name": "Crossbow Tower"},
+	"archer_tower": {"range": 25.0, "cd": 2.4, "damage": 7.0, "speed": 40.0, "gravity": 0.0, "splash": 0.0, "radius": 0.06, "hp": 200.0,
+		"color": Color(0.35, 0.25, 0.15), "name": "Bow Tower"},
+	"wall_crossbow": {"range": 26.0, "cd": 2.0, "damage": 9.0, "speed": 46.0, "gravity": 0.0, "splash": 0.0, "radius": 0.07, "hp": 150.0,
+		"color": Color(0.35, 0.25, 0.15), "name": "Crossbow Station"},
 }
 
 var kind := "ballista"
@@ -42,13 +49,13 @@ func setup(visual: Node3D) -> void:
 	head = get_node_or_null("Head")
 	var cs := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(1.0, 1.1, 1.0)
+	box.size = Vector3(1.0, 2.28 if kind.ends_with("_tower") else 1.1, 1.0)
 	cs.shape = box
-	cs.position.y = 0.55
+	cs.position.y = box.size.y / 2.0
 	add_child(cs)
 	add_to_group("foe_guns")
 	cd = randf_range(0.5, k.cd)
-	if not Net.is_client():
+	if not Net.is_client() and not has_meta("rival"):
 		_spawn_crew.call_deferred()
 
 
@@ -185,8 +192,8 @@ func _fire(dir: Vector3) -> void:
 	p.splash = k.splash
 	p.life = 8.0 if k.gravity > 10.0 else k.range * 1.3 / k.speed
 	get_tree().current_scene.add_child(p)
-	p.setup(from, from + dir * 60.0, k.speed, k.damage, k.color, k.radius, false, k.splash > 0.0)
-	Sfx.play(kind if kind != "ballista" else "ballista", global_position + Vector3.UP, 0.0, 0.06, 0.0)
+	p.setup(from, from + dir * 60.0, k.speed, k.damage * (0.5 if has_meta("rival") else 1.0), k.color, k.radius, false, k.splash > 0.0)
+	Sfx.play(kind if kind in ["cannon", "catapult"] else "ballista", global_position + Vector3.UP, 0.0, 0.06, 0.0)
 	if kind == "cannon" and head:
 		var m := head.global_position - head.global_transform.basis.z * 1.0
 		FxLib.muzzle_smoke(self, m, -head.global_transform.basis.z)
@@ -212,7 +219,9 @@ func take_damage(amount: float, _from := Vector3.INF) -> void:
 	hp -= amount
 	FxLib.burst(self, global_position + Vector3.UP * 0.7, Color(0.5, 0.4, 0.3), 6, 2.0, 0.05)
 	var w := get_parent()
-	if w and w.has_method("net_send"):
+	if has_meta("rival"):
+		w.rivals.hit(self, amount)
+	elif w and w.has_method("net_send"):
 		w.net_send("cgun_hp", [idx, hp])
 	if hp <= 0:
 		destroyed(true)

@@ -1420,6 +1420,8 @@ func net_apply(kind: String, a: Array) -> void:
 					Game.announce("A resource trader moves into the castle")
 		"rival":   # Host: Zustand eines fremden Lagers [Nummer, Zustand]
 			rivals.apply(a[0], a[1])
+		"rhit":   # Mitspieler schlägt auf ein Bauwerk eines fremden Lagers ein [Lager, Stück, Schaden]
+			rivals.net_hit(a[0], a[1], a[2])
 		"heat":   # Host: Heizen [Einstellung, Wärme, warm?, Stunden ohne Wärme]
 			if Net.is_client():
 				heating.mode = a[0]
@@ -3838,13 +3840,13 @@ func _enemy_col(c: Vector2i) -> Array:
 	if enemy_nav.has(c):
 		return enemy_nav[c]
 	var out := [NAV_BLOCK, null]
-	if c.x >= -HALF and c.x < HALF and c.y >= -HALF and c.y < HALF and (not nav_obst.has(c) or nav_people.has(c)):
+	if c.x >= -HALF and c.x < HALF and c.y >= -HALF and c.y < HALF and (not nav_obst.has(c) or nav_people.has(c)) and not (rivals != null and rivals.cells.has(c)):
 		var h := h_at(c.x, c.y)
 		out = [h, null]
 		var top := h
 		for k in range(0, 4):
 			var n = structures.get(Vector3i(c.x, h + k, c.y))
-			if n == null or not is_instance_valid(n) or n.id in ENEMY_PASS or n.id in ["beam", "bracket"] and not structures.has(Vector3i(c.x, h + k, c.y) + high.DECK):
+			if n == null or not is_instance_valid(n) or n.id in ENEMY_PASS or n.has_meta("rival") or n.id in ["beam", "bracket"] and not structures.has(Vector3i(c.x, h + k, c.y) + high.DECK):
 				continue
 			if n.id in SPAN and k >= 2:
 				break   # unter der Balkendecke durch
@@ -3941,7 +3943,7 @@ func _in_castle(cv: Dictionary, p: Vector3) -> bool:
 
 ## Gebautes, Leute, Bäume und Felsen kennt die Wegsuche schon selbst: beim Tasten überspringen.
 func _site_solid(o) -> bool:
-	return o is Node and not (o is CharacterBody3D) and not o.is_in_group("structures") and not o.is_in_group("inhabitants") \
+	return o is Node and not (o is CharacterBody3D) and not o.is_in_group("structures") and not o.is_in_group("rival_built") and not o.is_in_group("inhabitants") \
 		and not o.is_in_group("harvest_wood") and not o.is_in_group("harvest_stone")
 
 
@@ -4094,6 +4096,8 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wi
 					sb = _enemy_col(Vector2i(cur.x, cur.y + d.y))
 				if sa[1] != null or sb[1] != null:
 					continue
+				if rivals != null and rivals.cells.has(Vector2i(cur.x + d.x, cur.y)) and rivals.cells.has(Vector2i(cur.x, cur.y + d.y)):
+					continue   # nicht quer durch eine schräge Mauer
 				step += 0.414
 			elif wide and not in_site and col[1] == null and not _enemy_open(nb + Vector2i(d.y, d.x)) and not _enemy_open(nb - Vector2i(d.y, d.x)):
 				continue   # Lücke zu eng für ihn: lieber herum oder eine Mauer zerschlagen
@@ -5841,7 +5845,7 @@ func rebuild_house_paths() -> void:
 		return
 	var houses := {}
 	for n in structures.values():
-		if is_instance_valid(n) and n.id in Game.HOUSE_BEDS and not n.cells.is_empty():
+		if is_instance_valid(n) and n.id in Game.HOUSE_BEDS and not n.cells.is_empty() and not n.has_meta("rival"):
 			houses[str(n.cells[0])] = n
 	for key in house_paths.keys():
 		_erase_house_path(key)
@@ -12244,7 +12248,7 @@ func _bridge_posts(s: Node3D, span: Dictionary) -> void:
 
 ## Gesperrte Kachel: Schutzzone am Lager oder im Gewölbe (Türen und Gänge bleiben frei).
 func _no_build(c: Vector3i) -> bool:
-	if in_safe_zone(c):
+	if in_safe_zone(c) or rivals != null and rivals.holds(c):
 		return true
 	var dgc := dungeon_cell(c.x, c.z)
 	return not dgc.is_empty() and dgc.t != "wall" and c.y < dgc.d.h
@@ -12488,6 +12492,9 @@ func structure_center(id: String, cell: Vector3i) -> Vector3:
 	return Vector3(cell) + Vector3(size / 2.0, 0, size / 2.0)
 
 
+static var _trimesh := {}   # Netz -> Hitbox (dasselbe Modell nicht zweimal rechnen)
+
+
 ## Umriss und Beschriftung der freien Plätze: feine Linien am Boden.
 ## Kastenhitbox cs durch Netz-Hitboxen aus den Modellteilen von s ersetzen (bleibt, wenn kein Modell da ist).
 func _mesh_hitbox(s: Node3D, cs: CollisionShape3D) -> void:
@@ -12500,7 +12507,9 @@ func _mesh_hitbox(s: Node3D, cs: CollisionShape3D) -> void:
 		while n != s and n is Node3D:
 			t = (n as Node3D).transform * t
 			n = n.get_parent()
-		shapes.append([mi.mesh.create_trimesh_shape(), t])
+		if not _trimesh.has(mi.mesh):
+			_trimesh[mi.mesh] = mi.mesh.create_trimesh_shape()
+		shapes.append([_trimesh[mi.mesh], t])
 	if shapes.is_empty():
 		return
 	cs.disabled = true
@@ -13795,6 +13804,9 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	var s = StaticBody3D.new()
 	s.set_script(BallistaScript if id in BallistaScript.WEAPONS else StructureScript)
 	s.id = id
+	var foreign: bool = rivals != null and rivals.building   # ein fremdes Lager baut (rival.gd)
+	if foreign:
+		s.set_meta("rival_at", rivals.origin)
 	s.set_meta("rp", perks)   # Forschung des Erbauers: Mauerwerk, Gehärtetes Holz, Spitze Bolzen
 	s.set_meta("by", by)
 	var hp_mult := 1.2 if perks & Game.PERK_BITS.masonry and bp.cost.get("stone", 0) > bp.cost.get("wood", 0) else 1.0
@@ -13988,7 +14000,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		s.rotation.y = hb.yaw
 	elif rot >= 0:
 		s.rotation.y = (rot % 2) * PI if id in RECT else rot * PI / 2   # Rechteck: nur 0° oder 180°
-	if id in PLOTS:   # feste Plätze: immer zum Lagerfeuer gedreht
+	if id in PLOTS and not foreign:   # feste Plätze: immer zum Lagerfeuer gedreht
 		s.rotation.y = PLOTS[id].get("rot", 0) * PI / 2
 	if s.has_meta("bridge_rot"):
 		s.rotation.y = s.get_meta("bridge_rot")
@@ -14129,7 +14141,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			s.set_meta("turret", t)
 			var d: Vector3 = t.global_position - s.position
 			s.rotation.y = atan2(d.x, d.z)
-	if id in PLOTS:
+	if id in PLOTS and not foreign:
 		plot_markers[id].visible = false
 	s.cells = _cells_for(id, cell)
 	if hb.has("cells"):
@@ -14145,14 +14157,14 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		structures[c] = s
 		if id != "fence" and absi(c.y - h_at(c.x, c.z)) <= 1 and c.y == cell.y:   # steht am Boden: kein Gras durchs Bauwerk
 			_grass_clear(Vector2i(c.x, c.z))
-	if flattens(id):
+	if flattens(id) and not foreign:
 		_flatten(s, id, cell)
 	_terrain_cells_changed(s.cells)
 	s.destroyed.connect(_on_structure_destroyed)
 	if id in SPAN:
 		s.add_to_group("span")
 	add_child(s)
-	if flattens(id):
+	if flattens(id) and not foreign:
 		_add_foundation(s, id, cell)
 	if id in STORE_SLOTS:
 		refresh_store(s)
@@ -15266,6 +15278,8 @@ func _rebuild_rampart(s: Node) -> void:
 		if not -o in open:
 			return true
 		var w := Vector3(o).rotated(Vector3.UP, s.rotation.y) if s.has_meta("diag") else Vector3(o)
+		if s.has_meta("rival_at"):
+			mid = Vector3(s.cells[0]) - s.get_meta("rival_at")   # nach außen vom fremden Lager
 		var k := w.x * mid.x + w.z * mid.z
 		return k > 0.01 or absf(k) <= 0.01 and (o.x + o.z) > 0)
 	var above := _struct_at(s.cells[0] + Vector3i.UP * 2)

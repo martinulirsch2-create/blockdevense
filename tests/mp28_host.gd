@@ -18,18 +18,18 @@ func _ready() -> void:
 	main.player.set_physics_process(false)
 	main.player.hp = 1.0e6
 	var rv = main.rivals
-	rv.camps[0].merge({"step": 7, "men": 4, "army": 2}, true)
-	rv._show(0, true)
+	rv.camps[0].merge({"age": 5.6, "men": 4, "army": 2}, true)
+	rv._dirty[0] = true
 	print("TEST host ready")
 	while Net.remotes.is_empty():
 		await get_tree().create_timer(0.5).timeout
 	await get_tree().create_timer(9.0).timeout
-	rv.camps[0].left = 0.01   # ein Bau wird fertig
+	rv.camps[0].age = 6.2   # weitergebaut
 	rv._economy(0, 0.05)
 	for k in 22:
 		await get_tree().create_timer(2.0).timeout
 		if k == 1 or rv.camps[0].dead:
-			print("TEST host at=", rv.camps[0].at, " step=", rv.camps[0].step, " folk=", rv._folk[0].size(), " dead=", rv.camps[0].dead, " heat=", main.heating.mode, " warm=", main.heating.warm)
+			print("TEST host at=", rv.camps[0].at, " age=", snappedf(rv.camps[0].age, 0.01), " made=", rv._made[0].size(), " gone=", rv.camps[0].gone.map(func(g): return rv.plans[0][g[0]].id), " folk=", rv._folk[0].size(), " dead=", rv.camps[0].dead, " heat=", main.heating.mode, " warm=", main.heating.warm)
 		if rv.camps[0].dead:
 			break
 	await get_tree().create_timer(5.0).timeout

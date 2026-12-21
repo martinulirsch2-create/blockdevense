@@ -2,34 +2,35 @@ extends Node3D
 ## Zwei fremde Lager weit draußen mit eigener KI (rot und blau). Sie machen dasselbe wie der Spieler: Holz fällen, Stein
 ## holen, Hütten, Palisade und Werkstätten bauen, Krieger ausbilden. Später spähen sie das Lager des Spielers aus und
 ## schicken Krieger. Am Feuer sitzt nur der alte Mann mit einer Krone; fällt er, sterben alle seine Leute.
-## Gerechnet wird nur beim Host; Figuren stehen erst da, wenn ein Spieler in der Nähe ist (die Wirtschaft läuft immer).
+## Gebaut wird mit den Bauwerken des Spielers (rival_plan.gd sagt, was wann wo). Gerechnet wird nur beim Host; Figuren stehen erst da, wenn ein Spieler in der Nähe ist (die Wirtschaft läuft immer).
 ## Der Platz ist ein Eintrag in world.landmarks (kind "rival"): Gelände, Bäume, Bäche und Karte kennen ihn dadurch schon.
 
+const Plan := preload("res://scripts/rival_plan.gd")
+const Gun := preload("res://scripts/castle_gun.gd")
 const AnimUtil := preload("res://scripts/anim_util.gd")
 const R := 14                 # Halbmesser der Palisade
 const SITE_R := 18.0          # eingeebneter Platz (landmark.r)
 const NAMES := ["Crimson King", "Azure King"]
-const CLOTH := [Color(0.72, 0.05, 0.04), Color(0.05, 0.17, 0.72)]     # Banner
-const HOUSE := [Color(1.45, 0.62, 0.55), Color(0.6, 0.8, 1.55)]       # Färbung der Gebäude
+const CLOTH := [Color(0.72, 0.05, 0.04), Color(0.05, 0.17, 0.72)]     # Kleidung der Leute, Kartensymbol
 const NEAR := 125.0           # so nah an einem Spieler stehen die Leute wirklich da
 const FAR := 155.0
-## Bauplan: [Bauwerk, vor (+ = zum Tor), seitlich, halbe Größe, Höhe, Holz, Stein]; "pal" = ein Viertel der Palisade.
-const PLAN := [
-	["storage", 1.0, -5.5, 1.0, 1.4, 0, 0], ["hut", -5.5, -5.0, 1.0, 2.4, 0, 0],
-	["hut", -5.5, 5.0, 1.0, 2.4, 30, 0], ["pal", 0, 0, 0, 0, 35, 0], ["sawmill", 4.0, -9.0, 2.5, 3.6, 45, 5],
-	["pal", 1, 0, 0, 0, 35, 0], ["hut", -9.0, -7.0, 1.0, 2.4, 35, 0], ["well", 5.0, 4.5, 0.7, 1.8, 10, 15],
-	["pal", 2, 0, 0, 0, 40, 0], ["forge", 0.5, 6.0, 0.5, 1.8, 20, 25], ["pal", 3, 0, 0, 0, 40, 0],
-	["tent", 9.0, -4.5, 1.4, 2.4, 40, 0], ["watchtower", 11.5, 4.0, 0.6, 3.0, 40, 10], ["stonemason", 4.5, 9.0, 2.0, 3.4, 50, 25],
-	["hut", -9.0, 7.0, 1.0, 2.4, 40, 5], ["watchtower", 11.5, -4.0, 0.6, 3.0, 45, 10], ["farmhouse", -10.5, 0.0, 2.0, 3.4, 60, 15],
-	["tent", 9.0, 7.0, 1.4, 2.4, 50, 0],
-]
-const START := 2              # so viel steht von Anfang an
-const FORGE_AT := 10          # ab hier (Schmiede steht) gibt es Krieger und Kundschafter
+const BUILD := 200.0          # so nah werden die Bauwerke wirklich hingestellt (dann bleiben sie stehen)
+const WAR_AT := 3.2           # ab diesem Bautag gibt es Kundschafter und Angriffe
+const ARMY_AT := 2.6          # ab hier (Schmiede steht) werden Krieger ausgebildet
 const ATTACK_EVERY := 3       # Tage zwischen zwei Angriffen
 
 var w: Node                   # Welt
 var camps: Array = []         # je Lager der Zustand (wird gespeichert und an Mitspieler geschickt)
-var _shown := []              # je Lager: so viele Bauwerke stehen schon da
+var plans := []               # je Lager der Bauplan (rival_plan.gd)
+var origin := Vector3.ZERO    # Mitte des Lagers, das gerade baut (Feld)
+var building := false         # gerade setzt ein Lager selbst etwas hin (world.place_structure)
+var _made := []               # je Lager: Nummer im Bauplan -> Bauwerk
+var _queue := []              # je Lager: was noch hingestellt werden muss
+var _dirty := []              # je Lager: Warteschlange neu berechnen
+var _ready_once := []         # je Lager: steht alles, was stehen soll (erst dann kommen Leute)
+var _upto := []               # je Lager: so viele Stücke sind laut Bautag fertig (Änderung geht an die Mitspieler)
+var slow := {}                # Bauwerke, deren Aufstellen lange dauerte (ms, für Tests)
+var failed := []              # Stücke, die nicht passten (für Tests)
 var _folk := []               # je Lager: Figuren am Platz
 var _party := []              # je Lager: Krieger und Kundschafter unterwegs
 var _roots := []
@@ -88,10 +89,15 @@ func setup(world: Node) -> void:
 	w = world
 	for lm in w.landmarks:
 		if lm.kind == "rival":
-			camps.append({"at": lm.center, "step": START, "wood": 20.0, "stone": 5.0, "men": 2, "army": 0, "left": 0.0, "grow": 0.0, "drill": 0.0,
+			camps.append({"at": lm.center, "age": -1.0, "gone": [], "wood": 20.0, "stone": 5.0, "men": 1, "army": 0, "grow": 0.0, "drill": 0.0,
 				"scout": 0, "scout_day": 0, "next": 0, "waves": 0, "king": -1.0, "dead": false})
 	for i in camps.size():
-		_shown.append(0)
+		plans.append(Plan.make(w, camps[i].at, _fwd(i)))
+		_made.append({})
+		_queue.append([])
+		_dirty.append(true)
+		_ready_once.append(false)
+		_upto.append(-1)
 		_folk.append([])
 		_party.append([])
 		var root := Node3D.new()
@@ -100,7 +106,6 @@ func setup(world: Node) -> void:
 		add_child(root)
 		_roots.append(root)
 		_fire(root)
-		_show(i, true)
 
 
 func _lm(i: int) -> Dictionary:
@@ -147,12 +152,12 @@ func load_state(list: Array) -> void:
 
 
 ## Zustand übernehmen (Spielstand oder Nachricht vom Host).
-func apply(i: int, s: Dictionary, quiet := false) -> void:
+func apply(i: int, s: Dictionary, _quiet := false) -> void:
 	if i >= camps.size():
 		return
 	var was: bool = camps[i].dead
 	camps[i].merge(s.duplicate(true), true)
-	_show(i, quiet)
+	_dirty[i] = true
 	if camps[i].dead and not was:
 		_ruin(i)
 
@@ -172,11 +177,226 @@ func _local(i: int, a: float, b: float) -> Vector3:
 	return Vector3(f.x * a - f.y * b, 0, f.y * a + f.x * b)
 
 
-func _show(i: int, quiet := false) -> void:
-	while _shown[i] < camps[i].step:
-		_build(i, _shown[i], quiet)
-		_shown[i] += 1
+## Steht dieses Stück laut Bautag? (nicht zerschlagen, nicht durch etwas Besseres ersetzt)
+func _due(i: int, k: int) -> bool:
+	var p: Dictionary = plans[i][k]
+	var age: float = maxf(0.0, camps[i].age)
+	return p.d <= age and age < p.until and not camps[i].gone.any(func(g): return g[0] == k)
+
+
+## Hinstellen, was fehlt: nur wenn jemand in der Nähe ist, wenige Millisekunden je Bild.
+func _raise(i: int) -> void:
+	if _dirty[i]:
+		if not _close(_roots[i].position, BUILD + 60.0):
+			return
+		if not _warm():   # die großen Modelle erst im Hintergrund laden: sonst ruckelt es beim Näherkommen
+			return
+		if not _close(_roots[i].position, BUILD):
+			return
+		_dirty[i] = false
+		_queue[i] = range(plans[i].size()).filter(func(k): return not _made[i].has(k) and not k in failed and _due(i, k))
+	if _queue[i].is_empty():
+		_ready_once[i] = true
+		return
+	var t0 := Time.get_ticks_msec()
+	while not _queue[i].is_empty() and Time.get_ticks_msec() - t0 < 6:
+		var t1 := Time.get_ticks_usec()
+		var k: int = _queue[i].pop_front()
+		_make(i, k)
+		if Time.get_ticks_usec() - t1 > 25000:
+			slow[plans[i][k].id] = maxi(slow.get(plans[i][k].id, 0), (Time.get_ticks_usec() - t1) / 1000)
+	if _queue[i].is_empty():
+		_recell()
+
+
+var _models := {}   # Pfad -> Modell (bleibt geladen) oder null, solange es noch lädt
+
+
+func _warm() -> bool:
+	if _models.is_empty():
+		for p in w.PROD_MODELS.values() + [w.FARM_MODEL, "res://assets/models/Magietisch.glb", "res://assets/models/catapult.glb", "res://assets/models/cannon.glb"]:
+			if ResourceLoader.exists(p):
+				_models[p] = null
+				ResourceLoader.load_threaded_request(p)
+	var done := true
+	for p in _models:
+		if _models[p] == null:
+			if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				done = false
+			else:
+				_models[p] = ResourceLoader.load_threaded_get(p)
+	return done
+
+
+func _make(i: int, k: int) -> void:
+	var p: Dictionary = plans[i][k]
+	for o in p.over:
+		_unmake(i, o)
+	var c := Vector3i(p.c.x, w.h_at(p.c.x, p.c.y) + p.up, p.c.y)
+	var rot: int = p.rot
+	building = true
+	origin = Vector3(camps[i].at.x, 0, camps[i].at.y)
+	if p.has("to"):   # Balken und Hängebrücke: Lage aus beiden Enden
+		var b := Vector3i(p.to.x, w.h_at(p.to.x, p.to.y) + p.up, p.to.y)
+		var r: Dictionary = w.span_plan(p.id, c, b, Vector3(0, 900, 0))
+		if r.why != "":
+			_fail(k, p, r.why)
+			return
+		c = r.cell
+		rot = r.rot
+	elif p.id == "stairs":
+		var e: Dictionary = w.high._stairs(c, rot)
+		if e.is_empty():
+			_fail(k, p, "no wall")
+			return
+		c = e.cell
+		rot = e.rot
+	elif p.id == "platform":
+		c += w.high.DECK
+	if w.structures.has(c):
+		_fail(k, p, "taken by " + str(w.structures[c].id))
+		return
+	var s: Node3D
+	if p.id in Plan.GUNS:
+		s = _gun(i, p, c)
+	else:
+		var q: bool = w.net_quiet
+		var paths: bool = w._paths_dirty
+		w.net_quiet = true   # jeder Spieler stellt sie selbst hin
+		w.place_structure(p.id, c, rot, 0, "rival")
+		w.net_quiet = q
+		w._paths_dirty = paths
+		s = w.structures.get(c)
+		for g in s.get_groups():   # gehört nicht dem Spieler: in keiner seiner Listen
+			if g != "span" and not String(g).begins_with("_"):
+				s.remove_from_group(g)
+		s.add_to_group("rival_built")
+		if p.id == "gate":
+			s.collision_layer = 1   # hält hier auch den Spieler auf
+		s.set_physics_process(p.id in ["gate", "spikes"])
+		if s.spike_area:
+			s.spike_area.collision_mask = 1
+	building = false
+	s.set_meta("rival", i)
+	s.set_meta("piece", k)
+	w.far_cull(s, 190.0)
+	_made[i][k] = s
+	if _ready_once[i]:
+		w.upgrade_fx(s.global_position, clampf(sqrt(p.cells.size()), 0.6, 4.0), false)
+
+
+func _fail(k: int, p: Dictionary, why: String) -> void:
+	building = false
+	failed.append(k)
+	print("rival: %s does not fit at %s: %s" % [p.id, p.c, why])
+
+
+## Geschütz: schießt selbst auf Spieler (castle_gun.gd), solange der König lebt.
+func _gun(i: int, p: Dictionary, c: Vector3i) -> Node3D:
+	var g := StaticBody3D.new()
+	g.set_script(Gun)
+	g.kind = p.id
+	g.set_meta("rival", i)
+	g.display_name = Game.BLUEPRINTS[p.id].name.get_slice(" (", 0)
+	g.position = Vector3(c) + Vector3(0.5, w.top_lift(c + Vector3i.DOWN), 0.5)
+	g.rotation.y = p.rot * PI / 2
+	w.add_child(g)
+	g.setup(w.make_visual(p.id))
+	g.manned = not camps[i].dead
+	return g
+
+
+## Altes Stück weg, weil etwas Besseres an seine Stelle kommt.
+func _unmake(i: int, k: int) -> void:
+	var s = _made[i].get(k)
+	_made[i].erase(k)
+	if s == null or not is_instance_valid(s) or s.is_queued_for_deletion():
+		return
+	if s.get("id") != null:
+		var q: bool = w.net_quiet
+		w.net_quiet = true
+		w._on_structure_destroyed(s)
+		w.net_quiet = q
+	s.queue_free()
+
+
+## Felder am Boden, um die alle herumlaufen (Tore nicht).
+func _recell() -> void:
+	cells.clear()
+	for i in camps.size():
+		_block(_roots[i], Vector3.ZERO, 1.0)
+		for k in _made[i]:
+			if plans[i][k].id != "gate":
+				for c in plans[i][k].cells:
+					cells[c] = true
 	w.nav_obst_t = -99.0
+	w.nav_cache.clear()
+	w.enemy_nav.clear()
+
+
+## Gehört dieses Feld zu einem fremden Lager? Dort baut der Spieler nichts, solange der König lebt.
+func holds(c: Vector3i) -> bool:
+	if building:
+		return false
+	for q in camps:
+		if not q.dead and Vector2(c.x - q.at.x, c.z - q.at.y).length() < SITE_R + 2.0:
+			return true
+	return false
+
+
+## Ein Spieler schlägt auf ein Bauwerk ein: Mitspieler sagen, Wachen kommen.
+func hit(s: Node, amount: float) -> void:
+	var i: int = s.get_meta("rival")
+	w.net_send("rhit", [i, s.get_meta("piece", -1), amount])
+	_guards(i)
+
+
+func net_hit(i: int, k: int, amount: float) -> void:
+	var s = _made[i].get(k) if i < _made.size() else null
+	if s and is_instance_valid(s) and s.hp > 0:
+		if s.get("id") != null:
+			s.take_damage(amount)
+		else:
+			s.hp -= amount
+			if s.hp <= 0:
+				s.destroyed(false)
+	_guards(i)
+
+
+func _guards(i: int) -> void:
+	if Net.is_client():
+		return
+	for e in _folk[i]:
+		if is_instance_valid(e) and e.hp > 0 and e.base_kind == "rival_warrior":
+			e.alerted = true
+
+
+## Zerschlagenes merken; am nächsten Tag bauen sie es wieder auf, wenn niemand mehr da ist.
+func _losses(i: int) -> void:
+	var c: Dictionary = camps[i]
+	var n: int = c.gone.size()
+	for k in _made[i].keys():
+		var s = _made[i][k]
+		if not is_instance_valid(s) or s.is_queued_for_deletion() or s.hp <= 0:
+			_made[i].erase(k)
+			if plans[i][k].until > c.age:
+				c.gone.append([k, w.day_count])
+			_recell()
+	if n == c.gone.size() and not c.dead and n > 0 and w.hour > 7.0 and not _seen(i, 60.0):
+		c.gone = c.gone.filter(func(g): return g[1] >= w.day_count)
+	if n != c.gone.size():
+		_dirty[i] = true
+		if not Net.is_client():
+			_share(i)
+
+
+## Nachts Licht in den Fenstern, tagsüber Rauch aus dem Schornstein.
+func _lights(i: int) -> void:
+	var night: bool = not camps[i].dead and (w.hour > 18.0 or w.hour < 6.5)
+	for k in _made[i]:
+		if plans[i][k].id in Game.HOUSE_BEDS and is_instance_valid(_made[i][k]):
+			_made[i][k].get_node("WinLight").visible = night
+			_made[i][k].get_node("Smoke").emitting = not camps[i].dead and _seen(i, 60.0)
 
 
 func _fire(root: Node3D) -> void:
@@ -197,95 +417,6 @@ func _block(root: Node3D, at: Vector3, half: float) -> void:
 	for x in range(floori(c.x - half + 0.05), ceili(c.x + half - 0.05)):
 		for z in range(floori(c.z - half + 0.05), ceili(c.z + half - 0.05)):
 			cells[Vector2i(x, z)] = true
-
-
-func _build(i: int, k: int, quiet: bool) -> void:
-	var p: Array = PLAN[k]
-	var body := StaticBody3D.new()
-	body.add_to_group("rival_built")
-	_roots[i].add_child(body)
-	if p[0] == "pal":
-		_palisade(i, body, int(p[1]))
-	else:
-		var at := _local(i, p[1], p[2])
-		body.position = at
-		body.rotation.y = roundf(atan2(-at.x, -at.z) / (PI / 2)) * PI / 2
-		if p[0] == "tent":
-			w._fit_model(body, "res://assets/models/tent.glb", Vector3(3.0, 2.6, 3.0))
-		elif p[0] == "storage":
-			w._model_parts(body, "res://assets/models/storage2.glb")
-		else:
-			body.add_child(w.make_visual(p[0]))
-		var cs := CollisionShape3D.new()
-		var box := BoxShape3D.new()
-		box.size = Vector3(p[3] * 2.0, p[4], p[3] * 2.0)
-		cs.shape = box
-		cs.position.y = p[4] / 2.0
-		body.add_child(cs)
-		_block(_roots[i], at, p[3])
-		tint(body, HOUSE[i % 2])
-		body.add_child(_flag(i, Vector3(p[3] * 0.8, 0, p[3] * 0.8), p[4] + 1.3))
-		if not quiet:
-			w.upgrade_fx(_roots[i].position + at, p[3] * 1.6, false)
-	w.far_cull(body, 190.0)
-
-
-## Runde Palisade in vier Teilen, vom Tor nach hinten; gefärbt wie die Häuser, am Tor zwei hohe Banner.
-func _palisade(i: int, body: Node3D, part: int) -> void:
-	var f := _fwd(i)
-	var ring := {}
-	var lim := (R + 0.45) * (R + 0.45)
-	for x in range(-R, R + 1):
-		for z in range(-R, R + 1):
-			if x * x + z * z > lim:
-				continue
-			var edge := false
-			for n in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-				edge = edge or Vector2i(x + n.x, z + n.y).length_squared() > lim
-			var along := -x * f.y + z * f.x
-			if edge and not (x * f.x + z * f.y > 0 and absi(along) <= 1):
-				ring[Vector2i(x, z)] = true
-	for q: Vector2i in ring:
-		var a := absf(Vector2(f).angle_to(Vector2(q)))
-		if mini(3, int(a / PI * 4.0)) != part:
-			continue
-		var arms := []
-		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-			if ring.has(q + d):
-				arms.append(d)
-		for d in [Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
-			if ring.has(q + d) and not ring.has(q + Vector2i(d.x, 0)) and not ring.has(q + Vector2i(0, d.y)):
-				arms.append(d)
-		var cell := Node3D.new()
-		cell.position = Vector3(q.x, 0, q.y)
-		body.add_child(cell)
-		var inner := Vector3(-q.x, 0, -q.y).normalized()
-		if arms.size() == 2 and arms[0] == -arms[1] and absi(arms[0].x) + absi(arms[0].y) == 1:
-			w._pal_piece(cell, "palisade", Vector3(arms[0].x, 0, arms[0].y), inner)
-		else:
-			for d in arms:
-				w._pal_piece(cell, "palisade_half", Vector3(d.x, 0, d.y), inner)
-		var cs := CollisionShape3D.new()
-		var box := BoxShape3D.new()
-		box.size = Vector3(1, 2, 1)
-		cs.shape = box
-		cs.position = Vector3(q.x, 1, q.y)
-		body.add_child(cs)
-		_block(_roots[i], Vector3(q.x, 0, q.y), 0.5)
-	w.merge_parts(body)
-	tint(body, HOUSE[i % 2])
-	if part == 0:
-		for s in [-2.6, 2.6]:
-			body.add_child(_flag(i, _local(i, R + 0.6, s), 4.6, 1.5))
-
-
-func _flag(i: int, at: Vector3, h: float, k := 1.0) -> Node3D:
-	var n := Node3D.new()
-	n.position = at
-	n.add_child(w._part_cyl(0.04 * k, 0.05 * k, h, Color(0.3, 0.2, 0.1), Vector3(0, h / 2.0, 0)))
-	n.add_child(w._part_box(Vector3(0.03, 0.95 * k, 0.6 * k), CLOTH[i % 2], Vector3(0, h - 0.55 * k, 0.34 * k)))
-	n.add_child(w._part_box(Vector3(0.04, 0.12 * k, 0.6 * k), Color(0.95, 0.75, 0.2), Vector3(0, h - 0.95 * k, 0.34 * k)))
-	return n
 
 
 ## Kleidung der Leute in der Farbe des Lagers; Kopf und Hände bleiben (shaders/cloth_tint.gdshader). Je Figurart nur einmal.
@@ -347,14 +478,6 @@ static func _mask(mi: MeshInstance3D) -> ArrayMesh:
 	return out
 
 
-static func tint(root: Node, c: Color) -> void:
-	for mi in root.find_children("*", "MeshInstance3D", true, false):
-		if mi.material_override is BaseMaterial3D:
-			var m: BaseMaterial3D = mi.material_override.duplicate()
-			m.albedo_color = Color(m.albedo_color.r * c.r, m.albedo_color.g * c.g, m.albedo_color.b * c.b, m.albedo_color.a)
-			mi.material_override = m
-
-
 ## Gegenstand in die rechte Hand einer Arbeiterfigur (Ausrichtung wie beim Jungen, siehe worker._hand_fix).
 static var _boy := Basis.IDENTITY
 static var _boy_ok := false
@@ -393,12 +516,19 @@ static func _rest(sk: Skeleton3D, root: Node) -> Basis:
 
 # ---------------------------------------------------------------- Wirtschaft (nur Host)
 func _process(delta: float) -> void:
-	if Net.is_client() or w == null or w.player == null or w.game_over or camps.is_empty():
+	if w == null or w.player == null or camps.is_empty():
 		return
+	for i in camps.size():
+		_raise(i)
 	_t -= delta
 	if _t > 0.0:
 		return
 	_t = 0.5
+	for i in camps.size():
+		_losses(i)
+		_lights(i)
+	if Net.is_client() or w.game_over:
+		return
 	if _hour < 0.0:
 		_hour = w.hour
 	var dh := fposmod(w.hour - _hour, 24.0)
@@ -414,32 +544,55 @@ func _process(delta: float) -> void:
 		_people(i)
 
 
-func men_cap(i: int) -> int:
+## Betten in allen Häusern, die schon stehen.
+func beds(i: int) -> int:
 	var n := 0
-	for k in camps[i].step:
-		n += 2 if PLAN[k][0] == "hut" else 0
+	for k in plans[i].size():
+		if plans[i][k].id in Game.HOUSE_BEDS and _due(i, k):
+			n += Game.HOUSE_BEDS[plans[i][k].id]
 	return n
+
+
+## Arbeiter: am ersten Tag einer, am zweiten zwei und so weiter.
+func men_cap(i: int) -> int:
+	return mini(mini(beds(i), 9), 1 + int(maxf(0.0, camps[i].age)))
 
 
 func army_cap(i: int) -> int:
-	if camps[i].step < FORGE_AT:
-		return 0
-	var n := 2
-	for k in camps[i].step:
-		n += 3 if PLAN[k][0] == "tent" else 0
-	return n
+	return 0 if camps[i].age < ARMY_AT else clampi(2 + int(camps[i].age - 3.0), 2, 8)
+
+
+func _own_builds() -> int:
+	return get_tree().get_nodes_in_group("structures").filter(func(s): return not s.id in ["path", "fence", "torch"]).size()
+
+
+## Tempo im Vergleich zum Spieler: baut er schnell, zieht das Lager mit; ohne ihn geht es nach Tagen.
+func pace(i: int) -> float:
+	var usual: float = 12.0 + 30.0 * camps[i].age
+	return clampf((_own_builds() + 12.0) / usual, 0.95, 1.6) * (1.0 if i == 0 else 0.92)
 
 
 func _economy(i: int, dh: float) -> void:
 	var c: Dictionary = camps[i]
+	if c.age < 0.0:   # neu, oder ein Spielstand von früher: das Lager holt auf
+		c.age = 0.0 if w.day_count <= 1 else minf(w.day_count - 1.0, 1.0 + _own_builds() / 25.0)
+		_dirty[i] = true
 	var rate := 1.0 if i == 0 else 0.75   # das zweite Lager ist langsamer: nicht beide greifen gleichzeitig an
 	if w.hour >= 6.0 and w.hour < 20.0:
 		var miners: int = c.men / 3
 		c.wood = minf(400.0, c.wood + (c.men - miners) * 2.4 * rate * dh)
 		c.stone = minf(200.0, c.stone + (miners * 2.0 + 0.3) * rate * dh)
+		c.age += dh / 14.0 * pace(i) * clampf((c.men + 1) / float(maxi(1, men_cap(i))), 0.4, 1.0)   # ohne Arbeiter geht wenig voran
+	var n := 0
+	while n < plans[i].size() and plans[i][n].d <= c.age:
+		n += 1
+	if n != _upto[i]:
+		_upto[i] = n
+		_dirty[i] = true
+		_share(i)
 	if c.men < men_cap(i):   # neue Leute ziehen zu
 		c.grow += dh * rate
-		if c.grow >= 7.0:
+		if c.grow >= 5.0:
 			c.grow = 0.0
 			c.men += 1
 	if c.army < army_cap(i) and c.wood >= 15.0 and _party[i].is_empty():
@@ -448,17 +601,6 @@ func _economy(i: int, dh: float) -> void:
 			c.drill = 0.0
 			c.wood -= 15.0
 			c.army += 1
-	if c.left > 0.0:   # Bau läuft
-		c.left -= dh
-		if c.left <= 0.0:
-			c.left = 0.0
-			c.step += 1
-			_show(i)
-			_share(i)
-	elif c.step < PLAN.size() and w.hour >= 6.0 and w.hour < 20.0 and c.wood >= PLAN[c.step][5] and c.stone >= PLAN[c.step][6]:
-		c.wood -= PLAN[c.step][5]
-		c.stone -= PLAN[c.step][6]
-		c.left = 1.0
 
 
 # ---------------------------------------------------------------- Kundschafter und Angriffe
@@ -473,7 +615,7 @@ func _war(i: int) -> void:
 				else:
 					c.scout = 0
 				e.queue_free()
-	if c.step < FORGE_AT or _seen(i, 95.0):   # solange ein Spieler am Lager ist, bleibt die Truppe zur Verteidigung da
+	if c.age < WAR_AT or _seen(i, 95.0):   # solange ein Spieler am Lager ist, bleibt die Truppe zur Verteidigung da
 		return
 	if w.hour < 9.0 or w.hour > 16.0 or not _party[i].is_empty():
 		return
@@ -533,7 +675,7 @@ func _people(i: int) -> void:
 			e.queue_free()
 		_folk[i] = []
 		return
-	if not _seen(i, NEAR):
+	if not _seen(i, NEAR) or not _ready_once[i]:
 		return
 	var n := {"king": 0, "worker": 0, "miner": 0, "warrior": 0}
 	for e in _folk[i]:
@@ -597,7 +739,7 @@ func goal(e: Node, delta: float) -> Vector3:
 	var slot: int = e.get_meta("slot")
 	var ring := Vector3(cos(slot * TAU / 12.0), 0, sin(slot * TAU / 12.0))
 	if e.base_kind == "rival_warrior":   # Wache: links und rechts vor dem Tor und um das Feuer
-		return root + (_local(i, R + 2.0 + slot % 3, (3.4 + slot / 4 * 1.5) * (1.0 if slot % 4 == 0 else -1.0)) if slot % 2 == 0 else ring * 4.4)
+		return root + (_local(i, R + 3.0 + slot / 4 * 1.6, 2.0 if slot % 4 == 0 else -2.0) if slot % 2 == 0 else ring * 3.9)
 	var rest := root + ring * 3.5
 	if w.hour < 6.0 or w.hour >= 20.0:
 		return rest
@@ -607,7 +749,7 @@ func goal(e: Node, delta: float) -> Vector3:
 		e.set_meta("spot", at)
 	if Vector2(at.x - e.global_position.x, at.z - e.global_position.z).length() > 1.3:
 		e.set_meta("late", e.get_meta("late", 0.0) + delta)
-		if e.get_meta("late") > 50.0:   # kommt nicht hin: etwas anderes
+		if e.get_meta("late") > 100.0:   # kommt nicht hin: etwas anderes
 			e.set_meta("late", 0.0)
 			e.set_meta("spot", Vector3.INF)
 		return at
@@ -638,14 +780,15 @@ func _work_spot(e: Node, i: int, rest: Vector3) -> Vector3:
 	var c: Dictionary = camps[i]
 	var root: Vector3 = _roots[i].position
 	e.set_meta("tree", null)
-	if c.left > 0.0 and c.step < PLAN.size() and e == _folk[i].filter(func(o): return is_instance_valid(o) and o.get_meta("job") == "worker").front():
-		e.set_meta("hits", 5)
-		var p: Array = PLAN[c.step]
-		if p[0] == "pal":
-			var a: float = (p[1] + 0.5) * PI / 4.0
-			return root + _local(i, cos(a) * (R - 1.6), sin(a) * (R - 1.6))
-		var v := _local(i, p[1], p[2])
-		return root + v - v.normalized() * (p[3] * 1.3 + 0.9)
+	if e == _folk[i].filter(func(o): return is_instance_valid(o) and o.get_meta("job") == "worker").front():
+		for p in plans[i]:   # einer baut mit: am nächsten Stück, das gleich fertig wird
+			if p.d > c.age:
+				if p.d < c.age + 0.12 and p.up == 0:
+					e.set_meta("hits", 5)
+					var v := Vector3(p.c.x + 0.5 - root.x, 0, p.c.y + 0.5 - root.z)
+					var far: float = 1.4 + (sqrt(p.cells.size()) * 0.9 if p.cells.size() > 1 else 0.0)
+					return root + v - v.normalized() * far
+				break
 	if e.get_meta("loaded", false):
 		e.set_meta("loaded", false)
 		e.set_meta("hits", 1)
@@ -703,7 +846,6 @@ func fall(i: int) -> void:
 	if camps[i].dead:
 		return
 	camps[i].dead = true
-	camps[i].left = 0.0
 	for e in _folk[i] + _party[i]:
 		if is_instance_valid(e) and e.hp > 0 and e.base_kind != "rival_king":
 			e.process_mode = Node.PROCESS_MODE_INHERIT
@@ -721,6 +863,9 @@ func fall(i: int) -> void:
 ## Erloschenes Feuer, auf der Karte grau.
 func _ruin(i: int) -> void:
 	_lm(i).cleared = true
+	for k in _made[i]:
+		if is_instance_valid(_made[i][k]) and _made[i][k].is_in_group("foe_guns"):
+			_made[i][k].manned = false
 	for n in _roots[i].get_children():
 		if n is OmniLight3D or n is CPUParticles3D or n.has_meta("far_view") or n is AudioStreamPlayer3D:
 			n.queue_free()

@@ -233,7 +233,7 @@ func _on_body(b: Node) -> void:
 			Sfx.play("magic_hit", global_position, -4.0, 0.1, 0.1)
 		else:
 			Sfx.play("arrow_hit", global_position, -4.0, 0.1, 0.05)
-		if not hit_enemies or n.is_in_group("enemies") or n.is_in_group("animals") or n.is_in_group("foe_guns"):   # Pfeile verletzen nur Gegner (und Wild)
+		if not hit_enemies and not n.is_in_group("rival_built") or n.is_in_group("enemies") or n.is_in_group("animals") or n.is_in_group("foe_guns"):   # Pfeile verletzen nur Gegner (und Wild)
 			var hp0: float = float(n.get("hp")) if n.get("hp") != null else 0.0
 			if silver and Game.silver_mult(n) > 1.0:
 				damage *= Game.silver_mult(n)
