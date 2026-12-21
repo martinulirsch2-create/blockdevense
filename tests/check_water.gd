@@ -26,6 +26,8 @@ func _ready() -> void:
 	var bd := INF
 	for s in main.streams.size():
 		var st: Dictionary = main.streams[s]
+		if st.hi < 0:
+			continue   # Bergbäche: check_falls.gd
 		if main.lakes[st.hi].get("frozen", false) or main.lakes[st.lo].get("frozen", false):
 			continue
 		var dd: float = Vector2(st.cells.keys()[0]).length()
@@ -128,10 +130,7 @@ func _ready() -> void:
 	main.player.set_physics_process(false)
 	main.hour = 11.0
 	await _look("8_geladen", mid + Vector2i(dir * 9.0))
-	var sheet := Image.create(1600, 450 * ((shots.size() + 1) / 2), false, Image.FORMAT_RGB8)
-	for k in shots.size():
-		sheet.blit_rect(shots[k], Rect2i(0, 0, 800, 450), Vector2i(800 * (k % 2), 450 * (k / 2)))
-	sheet.save_jpg(OS.get_environment("SHOT_DIR") + "/sheet.jpg", 0.88)
+	_sheet()
 	print("TEST DONE")
 	get_tree().quit()
 
@@ -215,3 +214,10 @@ func _map(st: Dictionary, k: int) -> void:
 			var i: int = lw._idx(c)
 			row += " %d%s%5.2f/%5.2f" % [lw.kind[i], "s" if main.stream_cells.has(c) else ("L" if main.lake_d(l, c.x + 0.5, c.y + 0.5) < l.r else "."), lw.g[i], lw.g[i] + lw.d[i]]
 		print("TEST ", row)
+
+
+func _sheet() -> void:
+	var sheet := Image.create(1600, 450 * ((shots.size() + 1) / 2), false, Image.FORMAT_RGB8)
+	for k in shots.size():
+		sheet.blit_rect(shots[k], Rect2i(0, 0, 800, 450), Vector2i(800 * (k % 2), 450 * (k / 2)))
+	sheet.save_jpg(OS.get_environment("SHOT_DIR") + "/sheet.jpg", 0.88)

@@ -502,6 +502,7 @@ func _ready() -> void:
 	for c in undug:   # Bäche verlaufen wie beim ersten Mal: ein gegrabener Kanal oder Damm darf ihren Lauf beim Laden nicht ändern
 		if h_at(c.x, c.y) == dig_log[c]:
 			heights[(c.x + HALF) + (c.y + HALF) * SIZE] = undug[c]
+	mount_streams = save.is_empty() or save.get("mount_streams", false)   # Spielstand von früher: Gelände bleibt, wie es war
 	_carve_streams()
 	for c in dig_log:   # abgegrabene Erde gilt auch an Bächen und Steinkreisen
 		heights[(c.x + HALF) + (c.y + HALF) * SIZE] = dig_log[c]
@@ -1683,6 +1684,7 @@ func save_data() -> Dictionary:
 	d.structures = sts
 	d.letters = Game.letters.duplicate(true)
 	d.bank_keep = bank_keep
+	d.mount_streams = mount_streams
 	d.bracket_decks = true
 	d.decks = true   # Balken tragen ihren Boden als eigene Bauten (siehe load)
 	var crops := []
@@ -4497,6 +4499,11 @@ func _water_mask(mask: Texture2D, mud: Texture2D) -> void:
 ## Seerosen eines lebendigen Sees folgen dem Wasser und verschwinden, wenn er leer läuft.
 func _lake_live(k: int) -> void:
 	var l: Dictionary = lakes[k]
+	for st in streams:
+		if st.lo == k:
+			for f in st.get("falls", []):   # Wasserfall versiegt, wenn oben nichts mehr ankommt
+				if f.has("node"):
+					f.node.visible = f.lip.any(func(c): return live_water.depth(c) > 0.03)
 	var y: float = live_water.level(Vector2i(floori(l.center.x), floori(l.center.y)))
 	for n in l.get("pads", []):
 		n.visible = not is_nan(y) and y > -INF
@@ -8757,6 +8764,7 @@ var stream_cells := {}         # Bachzelle (Vector2i) -> Wasserspiegel (Blockhö
 var bank_cells := {}           # Felder direkt am Bach: genau auf Uferhöhe, nicht weit geglättet
 var bank_keep := {}            # Felder an Bauten aus älteren Spielständen: Ufer dort nicht anheben
 var streams: Array = []         # je Bach {"cells": Feld -> Wasserspiegel, "hi", "lo": Seenummern}
+var mount_streams := true        # Bergbäche mit Wasserfällen (mountain_streams.gd)
 var live_water: Node3D          # lebendiges Wasser, sobald jemand am Ufer gräbt (live_water.gd)
 var stream_dir := {}           # Bachzelle -> Fließrichtung (Vector2, vom höheren zum tieferen See)
 const RivalScript := preload("res://scripts/rival.gd")
@@ -8927,6 +8935,9 @@ func _grow_lakes(noise: FastNoiseLite) -> void:
 ## Bäche: jeder See ist mit seinen zwei nächsten Nachbarn verbunden (wenn nah genug und der Weg frei ist).
 ## Das Wasser fließt vom höheren See zum tieferen, folgt dem Gelände nach unten und stürzt
 ## an Stufen als kleiner Wasserfall hinab. Die Ufer werden flach abgeböscht (begehbar).
+const MountainStreams := preload("res://scripts/mountain_streams.gd")
+
+
 func _carve_streams() -> void:
 	stream_cells = {}
 	streams = []
@@ -8949,6 +8960,8 @@ func _carve_streams() -> void:
 				pairs.append(pr)
 	for pr in pairs:
 		_carve_stream(lakes[pr.x], lakes[pr.y])
+	if mount_streams:
+		MountainStreams.carve(self)
 	_level_banks()
 
 
@@ -9743,7 +9756,7 @@ func _make_streams() -> void:
 		var n := 0
 		for d in [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 0)]:
 			var q: Vector2i = Vector2i(px, pz) + d
-			if stream_cells.has(q):
+			if stream_cells.has(q) and absf(stream_cells[q] - WATER_DROP - fallback) < 1.5:   # über einen Wasserfall hinweg nicht mitteln
 				s += stream_cells[q] - WATER_DROP
 				n += 1
 		return s / n if n > 0 else fallback
@@ -9823,7 +9836,7 @@ func _make_streams() -> void:
 				low = stream_cells[n]
 			elif _in_lake(n, 0.0):
 				low = lake_h_at(n)
-			if low == -999 or s - low < 2:
+			if low == -999 or s - low < 2 or _mount_fall(c, s, low):
 				continue   # eine Stufe überbrückt die schräge Wasserfläche; Wasserfall erst ab 2 Blöcken
 			# senkrechte Wasserwand auf der Kante zwischen c und n
 			var y0 := low - 0.15
@@ -9861,6 +9874,17 @@ func _make_streams() -> void:
 		add_child(fmi)
 	for at in foams:
 		add_child(_spray(at))
+	var bm := ShaderMaterial.new()
+	bm.shader = preload("res://shaders/bigfall.gdshader")
+	MountainStreams.build_falls(self, bm)
+
+
+## Gehört diese Stufe zu einem Bergfall? Den zeichnet mountain_streams.gd.
+func _mount_fall(c: Vector2i, s: int, low: int) -> bool:
+	for st in streams:
+		if st.has("falls") and st.cells.has(c):
+			return st.falls.any(func(f): return f.top == s and f.low == low)
+	return false
 
 
 func lake_h_at(c: Vector2i) -> int:

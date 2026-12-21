@@ -23,6 +23,20 @@ const ROADS := {
 		"buy": {"silver_ore": 9.0, "silver_bar": 26.0, "hide": 5.0, "cooked_fish": 4.0, "wood": 1.0, "water_bucket": 3.0}},
 }
 
+## Kauft jede Karawane an; ROADS "buy" zahlt für das, was am Ziel gefragt ist, mehr. Immer weniger als irgendein Verkaufspreis.
+const BUY_ALL := {
+	"stone_brick": 0.9, "stone": 0.5, "cobble": 0.4, "pebble": 0.2, "stone_ball": 0.7, "stone_tip": 0.4, "dirt": 0.2, "coal": 1.5,
+	"wood": 0.5, "plank": 0.7, "beam": 2.0, "stick": 0.2, "sapling": 0.5, "pitch": 5.0, "nail": 1.8,
+	"iron": 6.0, "iron_ore": 2.5, "copper_ore": 3.0, "copper_bar": 9.0, "silver_ore": 7.0, "silver_bar": 20.0,
+	"wheat": 1.0, "potato": 1.0, "carrot": 1.0, "mushroom": 1.0, "egg": 1.2, "fish": 1.5, "meat": 1.5, "wool": 4.0, "hide": 3.5, "feather": 1.0,
+	"bread": 3.0, "baked_potato": 2.0, "mushroom_soup": 2.5, "cooked_fish": 3.0, "cooked_meat": 3.0, "fried_egg": 1.8,
+	"arrow": 0.5, "feather_arrow": 1.2, "silver_arrow": 5.0,
+	"fur_boots": 16.0, "fur_vest": 32.0, "fur_helmet": 12.0, "fur_legs": 24.0,
+	"copper_boots": 38.0, "copper_helmet": 38.0, "copper_legs": 57.0, "copper_armor": 57.0,
+	"iron_boots": 40.0, "iron_helmet": 53.0, "iron_legs": 80.0, "armor": 105.0,
+	"iron_axe": 42.0, "iron_pickaxe": 42.0, "iron_sword": 66.0, "silver_sword": 100.0, "bow": 6.0,
+}
+
 var kind := "north"
 var plan := {}
 var BASE := {}   # Ankaufspreise (so heißt das Feld auch beim Rohstoffhändler: das HUD liest es)
@@ -37,7 +51,7 @@ var _last_h := -1.0
 func setup(p: Dictionary) -> void:
 	plan = p
 	kind = p.kind
-	BASE = ROADS[p.get("road", "meadow")].buy
+	BASE = BUY_ALL.merged(ROADS[p.get("road", "meadow")].buy, true)
 	title = KINDS[kind].name
 
 

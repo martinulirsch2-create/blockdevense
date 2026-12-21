@@ -88,6 +88,10 @@ func level(c: Vector2i) -> float:
 	return -INF if kind[i] == 1 or kind[i] == 4 else NAN
 
 
+func depth(c: Vector2i) -> float:
+	return d[_idx(c)] if running else 0.0
+
+
 func owns_lake(k: int) -> bool:
 	return running and live_lakes.has(k)
 
@@ -164,7 +168,7 @@ func wake(c: Vector2i) -> void:
 			lk[b[1]] = true
 		else:
 			for k in [w.streams[b[1]].hi, w.streams[b[1]].lo]:
-				if not w.lakes[k].get("frozen", false):
+				if k >= 0 and not w.lakes[k].get("frozen", false):   # -1: Quelle am Berg
 					lk[k] = true
 	var fresh := lk.keys().filter(func(k): return not live_lakes.has(k))
 	if not fresh.is_empty():
@@ -210,7 +214,7 @@ func join(list: Array, settle := true) -> void:
 		if live_lakes.has(st.lo) and not s in live_lakes[st.lo].in:
 			live_lakes[st.lo].in.append(s)
 		for k in [st.hi, st.lo]:   # der See am anderen Ende bleibt fest: sein Spiegel ändert sich nicht
-			if not live_lakes.has(k):
+			if k >= 0 and not live_lakes.has(k):
 				_fix_shore(w.lakes[k], st.cells)
 		if live_streams.has(s):
 			continue
@@ -415,6 +419,13 @@ func _work(n: int, settling: bool, last: bool) -> void:
 ## Quellen und Versickern je See: ein See, aus dem mehr Bäche entspringen als münden, hat eine Quelle; einer, in den mehr
 ## münden, einen Abfluss. Beide regeln sich nach dem Füllstand, sonst liefe der See hinter einem langen flachen Bach leer. Bleibt der Zufluss aus, läuft er darum langsam leer.
 func _springs() -> void:
+	for s in live_streams:   # Bergquelle: füllt ihr Becken immer wieder bis zum alten Spiegel
+		var st: Dictionary = w.streams[s]
+		if st.hi < 0:
+			for c in st.src:
+				var i := _idx(c)
+				if g[i] + d[i] < st.cells[c] - w.WATER_DROP + 0.05:
+					d[i] += FLOW * 1.4 * DT / st.src.size()
 	for k in live_lakes:
 		var e: Dictionary = live_lakes[k]
 		var cells: PackedInt32Array = e.cells
@@ -639,18 +650,32 @@ func _paint(key: Vector2i) -> PackedFloat32Array:
 				out[o + 2] = clampf((fx[i] + fx[i - 1]) * k, -VMAX, VMAX)
 				out[o + 3] = clampf((fz[i] + fz[i - S]) * k, -VMAX, VMAX)
 			else:
-				var sum := 0.0
-				var c := 0
-				for j in [i - 1, i + 1, i - S, i + S, i - S - 1, i - S + 1, i + S - 1, i + S + 1]:
-					if dd[j] > WET:
-						sum += gg[j] + dd[j]
-						c += 1
 				if gi != gi:
 					gi = hh[i]
+				var sum := 0.0
+				var c := 0
+				var lo := 1e9
+				var hi := -1e9
+				var edge := false
+				var under := -1e9   # höchster Spiegel, der nicht über diesem Boden steht
+				for j in [i - 1, i + 1, i - S, i + S, i - S - 1, i - S + 1, i + S - 1, i + S + 1]:
+					if dd[j] > WET:
+						var hj := gg[j] + dd[j]
+						sum += hj
+						c += 1
+						lo = minf(lo, hj)
+						hi = maxf(hi, hj)
+						if hj <= gi + 0.06:
+							under = maxf(under, hj)
 				if c == 0:
 					out[o] = gi - 0.8
 				else:
-					sum /= c
+					sum = sum / c if hi - lo < 1.2 else (under if under > -1e8 else lo)   # am Wasserfall nicht mitteln
+					for j in [i - 1, i + 1, i - S, i + S, i - S - 1, i - S + 1, i + S - 1, i + S + 1]:
+						if hh[j] < sum - 0.9 and dd[j] <= WET or dd[j] > WET and gg[j] + dd[j] < sum - 1.2:
+							edge = true
+					if edge:
+						sum = gi - 0.8   # Rand über einer Felswand: hier ragte sonst eine Wasserplatte ins Freie
 					out[o] = sum if gi >= sum - 0.06 else gi - 0.06   # Ufer: Fläche läuft in den Hang; tiefer gelegen: Wasserkante dünn auslaufen lassen
 			o += 4
 	return out
@@ -679,23 +704,41 @@ func _show(key: Vector2i, px: PackedFloat32Array) -> void:
 	s.mi.visible = true
 
 
-## Gitter einer Kachel: ein Punkt je Feldecke wie das Gelände (gleiche Diagonale, darum liegt das Wasser sauber am Ufer), Höhe kommt aus dem Bild (Vertex-Shader).
+## Gitter einer Kachel: je Feld ein eigenes Viereck (Höhe kommt aus dem Bild, siehe Shader), dazu senkrechte Stücke zu den
+## Nachbarn rechts und hinten. Die haben keine Höhe, solange das Wasser eben ist, und werden an Stufen zum Wasserfall.
 func _grid() -> ArrayMesh:
 	if _mesh:
 		return _mesh
-	var n := TILE
 	var v := PackedVector3Array()
+	var nm := PackedVector3Array()
+	var own := PackedVector2Array()
+	var other := PackedVector2Array()
 	var ix := PackedInt32Array()
-	for z in n + 1:
-		for x in n + 1:
-			v.append(Vector3(x, 0, z))
-	for z in n:
-		for x in n:
-			var a := x + z * (n + 1)
-			ix.append_array([a, a + 1, a + n + 2, a, a + n + 2, a + n + 1])
+	for z in TILE:
+		for x in TILE:
+			var c := Vector2(x, z)
+			var o := v.size()
+			for q in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]:
+				v.append(Vector3(x + q.x, 0, z + q.y))
+				nm.append(Vector3.UP)
+				own.append(c)
+				other.append(c)
+			ix.append_array([o, o + 1, o + 2, o, o + 2, o + 3])   # gleiche Diagonale wie das Gelände
+			for side in [Vector2(1, 0), Vector2(0, 1)]:
+				o = v.size()
+				for k in 4:
+					var e: Vector2 = side + (Vector2(side.y, side.x) if k in [1, 2] else Vector2.ZERO)
+					v.append(Vector3(x + e.x, 0, z + e.y))
+					nm.append(Vector3(side.x, 0, side.y))
+					own.append(c if k < 2 else c + side)
+					other.append(c + side if k < 2 else c)
+				ix.append_array([o, o + 1, o + 2, o, o + 2, o + 3])
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_NORMAL] = nm
+	arr[Mesh.ARRAY_TEX_UV] = own
+	arr[Mesh.ARRAY_TEX_UV2] = other
 	arr[Mesh.ARRAY_INDEX] = ix
 	_mesh = ArrayMesh.new()
 	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)

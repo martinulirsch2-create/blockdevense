@@ -29,22 +29,38 @@ float noise(vec2 p) {
 float waves(vec2 p, float t) {
 	return noise(p * 0.9 + vec2(t * 0.35, t * 0.2)) * 0.55 + noise(p * 2.3 - vec2(t * 0.5, -t * 0.3)) * 0.3 + noise(p * 5.1 + vec2(t * 0.9, t * 0.7)) * 0.15;
 }
-vec4 state(vec2 p) {
-	vec2 uv = (p + 1.0) / 34.0;
-	return mix(textureLod(a, uv, 0.0), textureLod(b, uv, 0.0), k);
+varying float fall;
+
+vec4 cell(ivec2 c) {   // Rand von einem Feld
+	c = clamp(c + 1, ivec2(0), ivec2(33));
+	return mix(texelFetch(a, c, 0), texelFetch(b, c, 0), k);
 }
 
 void vertex() {
-	vec4 s = state(VERTEX.xz);
-	float hx = state(VERTEX.xz + vec2(1.0, 0.0)).r - state(VERTEX.xz - vec2(1.0, 0.0)).r;
-	float hz = state(VERTEX.xz + vec2(0.0, 1.0)).r - state(VERTEX.xz - vec2(0.0, 1.0)).r;
-	up = normalize(vec3(-hx, 2.0, -hz));
+	ivec2 o = ivec2(UV + 0.5);
+	vec4 me = cell(o);
+	// Ecke = Mittel der vier Felder ringsum, aber nur, was etwa gleich hoch steht: Stufen bleiben Stufen
+	ivec2 c = ivec2(VERTEX.xz + 0.5);
+	vec4 s = vec4(0.0);
+	float n = 0.0;
+	for (int j = 0; j < 4; j++) {
+		vec4 q = cell(c - ivec2(j & 1, j >> 1));
+		if (abs(q.r - me.r) < 1.2) {
+			s += q;
+			n += 1.0;
+		}
+	}
+	s = n > 0.0 ? s / n : me;
+	float hx = clamp(cell(o + ivec2(1, 0)).r - me.r, -0.6, 0.6) - clamp(cell(o - ivec2(1, 0)).r - me.r, -0.6, 0.6);
+	float hz = clamp(cell(o + ivec2(0, 1)).r - me.r, -0.6, 0.6) - clamp(cell(o - ivec2(0, 1)).r - me.r, -0.6, 0.6);
+	fall = 1.0 - abs(NORMAL.y);
+	up = fall > 0.5 ? NORMAL : normalize(vec3(-hx, 2.0, -hz));
 	NORMAL = up;
-	deep = s.g;
+	deep = fall > 0.5 ? min(me.g, cell(ivec2(UV2 + 0.5)).g) : s.g;
 	flow = s.ba;
 	VERTEX.y = s.r;
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	float calm = smoothstep(0.05, 0.5, deep) * (1.0 - winter);
+	float calm = smoothstep(0.05, 0.5, s.g) * (1.0 - winter);
 	VERTEX.y += (sin(wpos.x * 1.3 + TIME * 1.4) + cos(wpos.z * 1.1 + TIME * 1.1)) * 0.025 * calm;
 }
 
@@ -88,6 +104,14 @@ void fragment() {
 	SPECULAR = 0.65;
 	float body = mix(0.4, 0.86, 1.0 - exp(-vert * 4.0));
 	ALPHA = clamp(body + fres * 0.25 + foam * 0.35, 0.0, 0.97) * smoothstep(0.0, 0.035, vert) * smoothstep(0.0, 0.03, deep);
+	if (fall > 0.5) {   // Wasserfall an einer Stufe
+		float side = wpos.x + wpos.z;
+		float st = noise(vec2(side * 5.0, wpos.y * 0.9 + t * 3.4)) * 0.6 + noise(vec2(side * 14.0, wpos.y * 1.7 + t * 5.0)) * 0.4;
+		float white = smoothstep(0.35, 0.8, st);
+		ALBEDO = mix(shallow_color * 1.3, vec3(0.9, 0.95, 0.97), white) * mix(0.9, 0.35, night);
+		ROUGHNESS = 0.4;
+		ALPHA = (0.6 + white * 0.35) * smoothstep(0.02, 0.1, deep);
+	}
 	float ice = smoothstep(0.4, 0.6, season_cover(wpos.xz).x);
 	if (ice > 0.01) {
 		float c = noise(wpos.xz * 0.9);
