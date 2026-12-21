@@ -1,6 +1,6 @@
 extends Node
 ## Stand 27: Keule in der Ork-Faust, Hängebrücke am Rundturm, Spielstand mit Bäumen/Felsen/Karte, Hotbar ins Lager,
-## Tierflucht, Arbeiterzeiten, Gras unter Bauwerken, Gelehrter, langsames Heilen. Teil über BD_PART: orc rope save hud misc
+## Tierflucht, Arbeiterzeiten, Gras unter Bauwerken, Gelehrter, langsames Heilen. Teil über BD_PART: orc rope save hud misc worker circle wave
 const Set := preload("res://tests/high_set.gd")
 const Piles := preload("res://scripts/piles.gd")
 const FILE := "user://test_dec27.dat"
@@ -302,3 +302,112 @@ func _part_misc() -> void:
 			await get_tree().process_frame
 		_look(Vector3(20, y + 22, 40), Vector3(80, y, 100))
 		await _shot("d27_trees_%d" % int(k), 0.8)
+
+
+## Arbeiter auf Streife: vom Boden über eine Leiter auf eine schräge Mauer, oben entlang und wieder herunter.
+func _part_worker() -> void:
+	for g in ["harvest_wood", "harvest_stone"]:
+		for t in get_tree().get_nodes_in_group(g):
+			if Vector2(t.global_position.x, t.global_position.z).distance_to(Vector2(4, 24)) < 26.0:
+				t.free()
+	main.pause_menu._unlock_all()
+	for i in 6:
+		main.place_structure("stone_wall", Vector3i(2 + i, main.h_at(2 + i, 18 + i), 18 + i), 4)
+	main.place_structure("ladder", Vector3i(4, main.h_at(4, 19), 19), 0)
+	await get_tree().create_timer(0.5).timeout
+	var w = main.spawn_worker("Q", {"speed": 8}, true)
+	w.set_job("ballista", true)
+	w.global_position = Vector3(8.5, main.ground_y(8.5, 17.5) + 0.2, 17.5)
+	main.hour = 17.0   # Schützen schlafen tagsüber
+	var way := PackedVector3Array([w.global_position])
+	for x in [4, 6, 3]:
+		var s = main.structures[Vector3i(x, main.h_at(x, 16 + x), 16 + x)]
+		way.append(Vector3(x + 0.5, s.position.y + main.WALL_TOP, 16.5 + x))
+	w.set_area({"patrol": way})
+	Engine.time_scale = 2.0
+	var hit := [false, false, false, false]
+	var again := false
+	var log := []
+	for i in 120:
+		await get_tree().create_timer(0.4).timeout
+		for k in 4:
+			if w.global_position.distance_to(way[k]) < 1.0:
+				if k == 0 and hit[3]:
+					again = true
+				hit[k] = true
+		if i % 15 == 0:
+			log.append([w.global_position.snappedf(0.1), w._patrol_i, w.errand, w.job, w.area.keys(), w.label.text.replace("\n", " ") if "label" in w else ""])
+		if again:
+			break
+	Engine.time_scale = 1.0
+	print("TEST worker ladder reached=", hit, " back down=", again, " way=", way, " log=", log)
+
+
+## Steinkreis: 400-mal berühren – was der Text verspricht, muss im Rucksack liegen (oder vor den Füßen).
+func _part_circle() -> void:
+	var lm = null
+	for n in main.get_children():
+		if n.get_script() == preload("res://scripts/landmark.gd") and n.kind == "circle":
+			lm = n
+			break
+	p.set_physics_process(false)
+	p.global_position = lm.global_position + Vector3(2, 0.3, 0)
+	var said := [""]
+	Game.message.connect(func(t): said[0] = t)
+	var ok := 0
+	var bad := []
+	var kinds := {}
+	for i in 400:
+		main._circle_pending.clear()
+		for e in get_tree().get_nodes_in_group("enemies"):
+			e.free()
+		main.landmarks[lm.index].claim_day = -1
+		Game.inventory.clear()
+		Game.money = 100
+		p.hp = 50.0
+		said[0] = ""
+		lm.interact(p)
+		var t: String = said[0]
+		var good := true
+		if "+" in t and "gold" in t:
+			good = Game.money == 100 + int(t.get_slice("+", 1))
+		elif "healed" in t:
+			good = p.hp >= Game.hp_max()
+		elif "altar opens" in t:
+			var n := int(t.get_slice("opens: ", 1))
+			good = Game.inventory.values() == [n]
+		elif "A ring" in t:
+			good = Game.inventory.values() == [1]
+		elif not "glow red" in t:
+			good = false
+		var k := t.get_slice(". ", 1).left(14)
+		kinds[k] = kinds.get(k, 0) + 1
+		if good:
+			ok += 1
+		else:
+			bad.append([t, Game.inventory.duplicate(), Game.money])
+	print("TEST circle ok=", ok, "/400 bad=", bad.slice(0, 3), " kinds=", kinds)
+
+
+## Welle: kommen die Gegner bis zum Lager und greifen an?
+func _part_wave() -> void:
+	for x in range(-8, 9):
+		main.place_structure("stone_wall", Vector3i(x, main.h_at(x, 16), 16), 0)
+	for n in get_tree().get_nodes_in_group("inhabitants"):
+		n.hp = 1.0e6
+	p.set_physics_process(false)
+	main.hour = 0.1
+	main._start_wave()
+	Engine.time_scale = 4.0
+	var hp0 := 0.0
+	for n in get_tree().get_nodes_in_group("inhabitants"):
+		hp0 += n.hp
+	for i in 6:
+		await get_tree().create_timer(25.0).timeout
+		p.hp = 1.0e6
+		print("TEST wave ", i, " dist=", get_tree().get_nodes_in_group("wave_foes").map(func(e): return [e.kind, roundi(Vector2(e.global_position.x, e.global_position.z).length())]))
+	var hp1 := 0.0
+	for n in get_tree().get_nodes_in_group("inhabitants"):
+		hp1 += n.hp
+	print("TEST wave damage to villagers=", hp0 - hp1)
+	Engine.time_scale = 1.0
