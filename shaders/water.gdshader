@@ -7,6 +7,10 @@ uniform vec3 deep_color : source_color = vec3(0.04, 0.17, 0.3);
 uniform vec3 shallow_color : source_color = vec3(0.12, 0.4, 0.46);
 uniform vec3 sky_color : source_color = vec3(0.55, 0.7, 0.9);
 uniform float night = 0.0;
+uniform sampler2D live_mask : filter_nearest, repeat_disable, hint_default_black;   // hier zeichnet das lebendige Wasser
+uniform float live_on = 0.0;
+uniform float world_half = 336.0;
+uniform float world_size = 672.0;
 global uniform float winter;
 #include "res://shaders/season.gdshaderinc"
 
@@ -36,6 +40,9 @@ void vertex() {
 }
 
 void fragment() {
+	if (live_on > 0.5 && texture(live_mask, (wpos.xz + world_half) / world_size).r > 0.5) {
+		discard;
+	}
 	float t = TIME;
 	// Bach: Wellenmuster treibt mit der Strömung. Zwei Phasen, die sich abwechselnd zurücksetzen – sonst
 	// zieht sich das Muster überall dort mit der Zeit in Streifen, wo sich die Fließrichtung ändert (Mündung, Kurven).

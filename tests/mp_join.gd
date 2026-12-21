@@ -12,7 +12,7 @@ func _ready() -> void:
 	c.set_script(get_script())
 	c.checker = true
 	get_tree().root.add_child.call_deferred(c)   # überlebt den Szenenwechsel
-	await get_tree().create_timer(25.0).timeout   # Host braucht etwas, bis die Welt steht
+	await get_tree().create_timer(float(OS.get_environment("BD_JOIN_WAIT")) if OS.get_environment("BD_JOIN_WAIT") != "" else 25.0).timeout   # Host braucht etwas, bis die Welt steht
 	Net.my_name = "Gast"
 	Net.status.connect(func(t): print("TEST join status: ", t))
 	Net.join("127.0.0.1")

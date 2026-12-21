@@ -23,6 +23,9 @@ uniform float grid_radius = 9.0;
 uniform vec4 grid_fp = vec4(0.0);
 uniform float grid_falloff = 0.0;
 uniform float grid_ok = 1.0;
+// Schlamm und nasser Boden, wo das lebendige Wasser stand (scripts/live_water.gd)
+uniform sampler2D mud_map : filter_linear, repeat_disable, hint_default_black;
+uniform float mud_on = 0.0;
 // Biome (wie world.gd biome_edge): Norden (-Z) Schnee, Süden (+Z) Wüste
 uniform sampler2D biome_map : filter_linear, repeat_disable, hint_default_black;
 global uniform float winter;   // Jahreszeit (world.gd _season_tick): 0 Sommer ... 1 tiefer Winter
@@ -274,6 +277,32 @@ void fragment() {
 	ROUGHNESS = px.g;
 	METALLIC = px.b;
 	SPECULAR = 0.35;
+	if (mud_on > 0.5) {
+		vec2 mt = texture(mud_map, (wpos.xz + world_half) / world_size).rg;
+		float md = smoothstep(0.35, 1.0, mt.r);   // Ufer gleich neben dem Wasser bleibt Wiese
+		if (mt.r > 0.01 || mt.g > 0.01) {
+			float lm = dot(ALBEDO, vec3(0.3, 0.59, 0.11));
+			float bed = smoothstep(0.5, 0.85, mt.g + (fbm(wpos.xz * 1.3 + 2.0) - 0.5) * 0.3) * smoothstep(0.3, 0.7, wnrm.y);
+			vec3 mudc = vec3(0.105, 0.072, 0.043) * (0.6 + lm * 2.0) * (0.65 + 0.7 * fbm(wpos.xz * 1.7 + 9.0));
+			// ganz ausgetrocknet: heller, mit Trockenrissen
+			float dryness = 1.0 - smoothstep(0.05, 0.6, md);
+			vec2 cp = wpos.xz * 1.6 + vec2(fbm(wpos.xz * 1.1), fbm(wpos.xz * 1.1 + 5.0)) * 0.7;
+			vec2 ci = floor(cp);
+			float d1c = 9.0;
+			float d2c = 9.0;
+			for (int y = -1; y <= 1; y++) {
+				for (int x = -1; x <= 1; x++) {
+					vec2 cc = ci + vec2(float(x), float(y));
+					float dc = length(cp - cc - 0.15 - 0.7 * vec2(hash2(cc + 2.1), hash2(cc + 8.4)));
+					if (dc < d1c) { d2c = d1c; d1c = dc; } else if (dc < d2c) { d2c = dc; }
+				}
+			}
+			float crackm = 1.0 - smoothstep(0.02, 0.09, d2c - d1c);
+			mudc = mix(mudc, mudc * vec3(2.0, 1.95, 1.8) * (1.0 - 0.65 * crackm), dryness);
+			ALBEDO = mix(ALBEDO * mix(1.0, 0.6, md), mudc, bed);
+			ROUGHNESS = mix(ROUGHNESS, 0.32, md * 0.8);   // nass glänzt
+		}
+	}
 	NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 	if (grid_on > 0.5) {
 		float rr = length(wpos.xz - grid_center);

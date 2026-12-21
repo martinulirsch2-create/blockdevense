@@ -479,9 +479,11 @@ func _ready() -> void:
 	add_child(amb)
 	_make_clouds()
 	_make_heights()
+	var undug := {}
 	if not save.is_empty():   # abgegrabene Erde wieder abtragen, bevor das Gelände gebaut wird
 		dig_log = save.get("dig_log", {})
 		for c in dig_log:
+			undug[c] = heights[(c.x + HALF) + (c.y + HALF) * SIZE]
 			heights[(c.x + HALF) + (c.y + HALF) * SIZE] = dig_log[c]
 		dug = save.get("dug", {})
 		wear = save.get("wear", {})
@@ -497,6 +499,9 @@ func _ready() -> void:
 		for e in save.get("farmland", []):
 			if e is Dictionary:
 				_keep_bank(e.cell)
+	for c in undug:   # Bäche verlaufen wie beim ersten Mal: ein gegrabener Kanal oder Damm darf ihren Lauf beim Laden nicht ändern
+		if h_at(c.x, c.y) == dig_log[c]:
+			heights[(c.x + HALF) + (c.y + HALF) * SIZE] = undug[c]
 	_carve_streams()
 	for c in dig_log:   # abgegrabene Erde gilt auch an Bächen und Steinkreisen
 		heights[(c.x + HALF) + (c.y + HALF) * SIZE] = dig_log[c]
@@ -506,6 +511,10 @@ func _ready() -> void:
 	_make_sea()
 	_make_streams()
 	_make_water_plants()
+	live_water = preload("res://scripts/live_water.gd").new()
+	live_water.name = "LiveWater"
+	add_child(live_water)
+	live_water.setup(self)
 	_make_landmarks()
 	_make_trees_and_rocks(save)
 	_build_splat()
@@ -1016,7 +1025,7 @@ func _season_tick() -> void:
 ## Seen, bis zu denen der Schnee gewandert ist, frieren zu: begehbar, keine Fische (im Schneegebiet immer gefroren).
 func _freeze_lakes() -> void:
 	for l in lakes:
-		if not l.has("mi_w"):
+		if not l.has("mi_w") or live_water.owns_lake(lakes.find(l)):   # lebendige Seen frieren (noch) nicht zu
 			continue
 		var on := season_amount(l.center.x, l.center.y, BIOME_SNOW) > 0.5
 		if l.frozen == on:
@@ -1221,6 +1230,8 @@ func net_struct(cell: Vector3i) -> Node:
 func net_apply(kind: String, a: Array) -> void:
 	net_quiet = true
 	match kind:
+		"water":
+			live_water.net_tiles(a[0], a[1])
 		"letter":
 			Game.letter(a[0], a[1], a[2], a[3])
 		"report":
@@ -1618,6 +1629,7 @@ func save_data() -> Dictionary:
 	d.scholar = has_node("Camp/Scholar")
 	d.yield_days = yield_days
 	d.rivals = rivals.save()
+	d.live_water = live_water.save()
 	d.heat = heating.save()
 	d.wave_foes = get_tree().get_nodes_in_group("wave_foes").filter(func(e): return e.hp > 0 and not e.is_queued_for_deletion()).map(func(e): return [e.kind, e.global_position, e.hp, e.level])
 	d.day_yield = day_yield
@@ -1860,6 +1872,7 @@ func _load_rest_inner(d: Dictionary) -> void:
 		Game.letters = d.get("letters", [])
 		if not Game.letters.is_empty():
 			Game.letter_came.emit()
+	live_water.load_state(d.get("live_water", {}))
 	if d.has("rivals"):
 		rivals.load_state(d.rivals)
 	else:   # älterer Spielstand: am neuen Platz der fremden Lager Bäume und Felsen räumen
@@ -2907,6 +2920,10 @@ static func lake_d(l: Dictionary, x: float, z: float) -> float:
 
 func water_level(x: float, z: float) -> float:
 	var sc := Vector2i(floori(x), floori(z))
+	if live_water:
+		var lv: float = live_water.level(sc)
+		if not is_nan(lv):
+			return lv
 	if coast_d(x, z) > HALF - SEA_BAND and h_at(sc.x, sc.y) < SEA_Y:
 		return SEA_Y   # Meer
 	if stream_cells.has(sc):
@@ -4462,6 +4479,31 @@ func _lake_col_at(l: Dictionary, px: float, pz: float) -> Color:
 	return Color(e, fl.x, fl.y, 1.0 - st * 0.75)
 
 
+var _fall_mat: ShaderMaterial
+
+
+## Lebendiges Wasser hat Seen und Bäche übernommen: die festen Flächen dort nicht mehr zeichnen, Grund als Schlamm.
+func _water_mask(mask: Texture2D, mud: Texture2D) -> void:
+	for m in [water_mat, _fall_mat]:
+		if m:
+			m.set_shader_parameter("live_mask", mask)
+			m.set_shader_parameter("live_on", 1.0)
+			m.set_shader_parameter("world_half", float(HALF))
+			m.set_shader_parameter("world_size", float(SIZE))
+	_terrain_material().set_shader_parameter("mud_map", mud)
+	_terrain_material().set_shader_parameter("mud_on", 1.0)
+
+
+## Seerosen eines lebendigen Sees folgen dem Wasser und verschwinden, wenn er leer läuft.
+func _lake_live(k: int) -> void:
+	var l: Dictionary = lakes[k]
+	var y: float = live_water.level(Vector2i(floori(l.center.x), floori(l.center.y)))
+	for n in l.get("pads", []):
+		n.visible = not is_nan(y) and y > -INF
+		if n.visible:
+			n.position.y = y - (l.h - WATER_DROP)
+
+
 var _mouth_cache := {}   # Seemitte -> [{p: Mündungspunkt, dir: Bachrichtung in den See hinein, inflow}]
 
 
@@ -5278,9 +5320,9 @@ func terrain_locked(x: int, z: int) -> String:
 	for d in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 		if not dungeon_cell(x + d.x, z + d.y).is_empty():
 			return "The ground is too hard here (vault)."
-	if _near_site(x + 0.5, z + 0.5) or _near_ruin(x + 0.5, z + 0.5, 12.0):
-		return "The ground is too hard here (cave, lake, camp or ruin)."
-	if _near_water(x, z, 2):
+	if _near_site(x + 0.5, z + 0.5, false) or _near_ruin(x + 0.5, z + 0.5, 12.0):
+		return "The ground is too hard here (cave, camp or ruin)."
+	if _near_water(x, z, 2, true):
 		return "At the shore the ground stays as it is."
 	return ""
 
@@ -5344,6 +5386,7 @@ func raise_ground(x: int, z: int) -> String:
 
 
 func _dig_apply(x: int, z: int, new_h: int) -> void:
+	live_water.hold()
 	heights[(x + HALF) + (z + HALF) * SIZE] = new_h
 	dig_log[Vector2i(x, z)] = new_h
 	# oberste Schicht war Gras (noch nie gegraben, keine Steinhöhe): Gras verschwindet
@@ -5356,6 +5399,7 @@ func _dig_apply(x: int, z: int, new_h: int) -> void:
 		_soil_dug(Vector2i(x, z))
 		soil_tex.update(soil_img)
 	refresh_terrain_at(x, z)
+	live_water.ground_changed(Vector2i(x, z))
 
 
 func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
@@ -6686,7 +6730,7 @@ func _make_quarries() -> void:
 		_wear_dirty = false
 
 
-func _near_site(x: float, z: float) -> bool:
+func _near_site(x: float, z: float, with_water := true) -> bool:
 	if road_cells.has(Vector2i(floori(x), floori(z))):
 		return true   # Karawanenstraße
 	if quarry_d(x, z) < QUARRY_S * 1.4 + 2.0:
@@ -6695,7 +6739,7 @@ func _near_site(x: float, z: float) -> bool:
 		if m.zone.has(Vector2i(floori(x), floori(z))):
 			return true
 	for l in lakes:
-		if lake_d(l, x, z) < l.r + 4:
+		if (with_water or l.get("frozen", false)) and lake_d(l, x, z) < l.r + 4:
 			return true
 	for c in caves:
 		if maxf(absf(x - c.center.x), absf(z - c.center.y)) < castle_style(c).r + 8:
@@ -6709,7 +6753,7 @@ func _near_site(x: float, z: float) -> bool:
 	for lm in landmarks:   # Steinkreise, Brunnen, Pyramiden und Gräber bleiben frei
 		if Vector2(x - lm.center.x - 0.5, z - lm.center.y - 0.5).length() < lm.get("r", 6.0) + 1.5:
 			return true
-	if stream_cells.has(Vector2i(floori(x), floori(z))):
+	if with_water and stream_cells.has(Vector2i(floori(x), floori(z))):
 		return true
 	for dg in dungeons:
 		var l := _dg_local(dg, floori(x), floori(z))
@@ -7428,6 +7472,10 @@ func near_water(cx: int, cz: int) -> int:
 
 ## Steht diese Zelle (teilweise) unter Wasser? (eine Ecke unter der Wasserfläche)
 func _cell_wet(x: int, z: int, surf: float) -> bool:
+	if live_water.running:
+		var lv: float = live_water.level(Vector2i(x, z))
+		if not is_nan(lv):
+			return lv > -INF
 	for v in cell_corners(x, z):
 		if v < surf - 0.02:
 			return true
@@ -7495,6 +7543,12 @@ func _swim_fish(delta: float) -> void:
 		f.a += f.spd * fast * delta / maxf(0.5, ri)
 		n.visible = not l.frozen
 		n.position = Vector3(l.center.x + cos(f.a) * ri, l.h - WATER_DROP - f.y - 0.35 * minf(1.0, scare) + sin(t * 2.0 + f.r) * 0.05, l.center.y + sin(f.a) * ri)
+		if live_water.running:   # lebendiger See: mit dem Wasser hinab, ohne Wasser kein Fisch
+			var fl: float = live_water.level(Vector2i(floori(n.position.x), floori(n.position.z)))
+			if not is_nan(fl):
+				var bed := h_at(floori(n.position.x), floori(n.position.z))
+				n.visible = fl - bed > 0.35
+				n.position.y = maxf(bed + 0.12, minf(n.position.y, fl - 0.2))
 		var tangent := Vector3(-sin(f.a), 0, cos(f.a)) * signf(f.spd)
 		n.rotation.y = atan2(tangent.x, tangent.z)
 
@@ -7648,13 +7702,13 @@ func plant_crop(item: String, p: Vector3, perks := -1) -> bool:
 
 
 ## Liegt Bach oder See näher als d Felder? (Bäume halten etwas Abstand zum Ufer)
-func _near_water(x: int, z: int, d: int) -> bool:
+func _near_water(x: int, z: int, d: int, only_sea := false) -> bool:   # only_sea: an Bach und See darf man graben
 	for l in lakes:
-		if lake_d(l, x + 0.5, z + 0.5) < l.r + d:
+		if not only_sea and lake_d(l, x + 0.5, z + 0.5) < l.r + d:
 			return true
 	for dx in range(-d, d + 1):
 		for dz in range(-d, d + 1):
-			if stream_cells.has(Vector2i(x + dx, z + dz)):
+			if not only_sea and stream_cells.has(Vector2i(x + dx, z + dz)):
 				return true
 			if coast_d(x + dx, z + dz) > HALF - SEA_BAND - 4.0 and h_at(x + dx, z + dz) < SEA_Y + 0.4:
 				return true   # Strand/Meer: keine Bäume unter Wasser
@@ -8702,6 +8756,8 @@ var landmarks: Array = []      # {"kind": "circle"/"well", "center": Vector2i, "
 var stream_cells := {}         # Bachzelle (Vector2i) -> Wasserspiegel (Blockhöhe)
 var bank_cells := {}           # Felder direkt am Bach: genau auf Uferhöhe, nicht weit geglättet
 var bank_keep := {}            # Felder an Bauten aus älteren Spielständen: Ufer dort nicht anheben
+var streams: Array = []         # je Bach {"cells": Feld -> Wasserspiegel, "hi", "lo": Seenummern}
+var live_water: Node3D          # lebendiges Wasser, sobald jemand am Ufer gräbt (live_water.gd)
 var stream_dir := {}           # Bachzelle -> Fließrichtung (Vector2, vom höheren zum tieferen See)
 const RivalScript := preload("res://scripts/rival.gd")
 var rivals: Node3D      # fremde Lager (rival.gd)
@@ -8873,6 +8929,7 @@ func _grow_lakes(noise: FastNoiseLite) -> void:
 ## an Stufen als kleiner Wasserfall hinab. Die Ufer werden flach abgeböscht (begehbar).
 func _carve_streams() -> void:
 	stream_cells = {}
+	streams = []
 	_mouth_cache = {}
 	stream_dir = {}
 	var pairs := []
@@ -8996,6 +9053,7 @@ func _carve_stream(a: Dictionary, b: Dictionary) -> void:
 		stream_cells[c] = plan[c]
 		stream_dir[c] = tang.get(c, dir)
 		_set_h(c, plan[c] - 1)
+	streams.append({"cells": plan, "hi": lakes.find(hi), "lo": lakes.find(lo)})
 	# Ufer: ein Feld daneben genau auf Wasserhöhe, weiter weg höchstens eine Stufe pro Feld
 	for c in plan:
 		var sv: int = plan[c]
@@ -9797,6 +9855,7 @@ func _make_streams() -> void:
 		var sm := ShaderMaterial.new()
 		sm.shader = preload("res://shaders/waterfall.gdshader")
 		fmi.material_override = sm
+		_fall_mat = sm
 		fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		fmi.name = "Wasserfaelle"
 		add_child(fmi)
@@ -9953,6 +10012,9 @@ func _make_water_plants() -> void:
 			mmi.visibility_range_end = 95.0
 			mmi.visibility_range_end_margin = 6.0
 			add_child(mmi)
+			var gi := groups.find(g)
+			if gi < lakes.size() and pair[1] in [g.p, g.b]:
+				lakes[gi]["pads"] = lakes[gi].get("pads", []) + [mmi]
 
 
 ## Leuchtpilze im Wald: kleine Gruppen am Stammfuß, tagsüber blass, nachts glimmen sie bläulich.
