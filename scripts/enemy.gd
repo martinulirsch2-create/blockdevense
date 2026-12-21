@@ -37,6 +37,17 @@ const STATS := {
 	"siege_catapult": {"hp": 300.0, "speed": 2.2, "damage": 15.0, "height": 2.0, "radius": 0.95, "scale": 1.0, "name": "Orc Catapult", "engine": true, "heavy": true, "blood": Color(0.45, 0.32, 0.18)},
 	"witch": {"hp": 80.0, "speed": 2.5, "damage": 9.0, "height": 1.9, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/witch.glb", "name": "Witch", "ranged": true, "range": 15.0, "blood": Color(0.3, 0.05, 0.35)},
 	"skeleton_small": {"hp": 24.0, "speed": 3.6, "damage": 4.0, "height": 1.2, "radius": 0.3, "scale": 0.66, "scene": "res://assets/models/skeleton_small.glb", "name": "Bone Wight", "reach": 1.3, "blood": Color(0.8, 0.77, 0.65)},
+	# Leute der fremden Lager (scripts/rival.gd): rot (r0) und blau (r1), dieselben Figuren wie die eigenen Arbeiter und Krieger
+	"r0_king": {"hp": 450.0, "speed": 0.1, "damage": 0.0, "height": 1.4, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/elder.glb", "name": "Crimson King", "base": "rival_king", "tint": Color(0.75, 0.07, 0.05), "rival": true, "still": true, "crown": 1.29},
+	"r0_worker": {"hp": 50.0, "speed": 3.0, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_lumber.glb", "name": "Crimson Worker", "base": "rival_worker", "tint": Color(0.75, 0.07, 0.05), "rival": true, "hand": "axe"},
+	"r0_miner": {"hp": 50.0, "speed": 3.0, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_stone.glb", "name": "Crimson Miner", "base": "rival_worker", "tint": Color(0.75, 0.07, 0.05), "rival": true, "hand": "pickaxe"},
+	"r0_scout": {"hp": 40.0, "speed": 4.6, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_hunter.glb", "name": "Crimson Scout", "base": "rival_scout", "tint": Color(0.75, 0.07, 0.05), "rival": true},
+	"r0_warrior": {"hp": 95.0, "speed": 3.4, "damage": 10.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_warrior.glb", "name": "Crimson Warrior", "base": "rival_warrior", "tint": Color(0.75, 0.07, 0.05), "rival": true, "hand": "sword"},
+	"r1_king": {"hp": 450.0, "speed": 0.1, "damage": 0.0, "height": 1.4, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/elder.glb", "name": "Azure King", "base": "rival_king", "tint": Color(0.08, 0.2, 0.8), "rival": true, "still": true, "crown": 1.29},
+	"r1_worker": {"hp": 50.0, "speed": 3.0, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_lumber.glb", "name": "Azure Worker", "base": "rival_worker", "tint": Color(0.08, 0.2, 0.8), "rival": true, "hand": "axe"},
+	"r1_miner": {"hp": 50.0, "speed": 3.0, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_stone.glb", "name": "Azure Miner", "base": "rival_worker", "tint": Color(0.08, 0.2, 0.8), "rival": true, "hand": "pickaxe"},
+	"r1_scout": {"hp": 40.0, "speed": 4.6, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_hunter.glb", "name": "Azure Scout", "base": "rival_scout", "tint": Color(0.08, 0.2, 0.8), "rival": true},
+	"r1_warrior": {"hp": 95.0, "speed": 3.4, "damage": 10.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_warrior.glb", "name": "Azure Warrior", "base": "rival_warrior", "tint": Color(0.08, 0.2, 0.8), "rival": true, "hand": "sword"},
 	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.55, "radius": 0.25, "scale": 0.7, "scene": "res://assets/models/rat.glb", "name": "Giant Rat", "reach": 1.3},
 }
 const CAST_RANGE := 12.0       # Kultisten zaubern aus dieser Entfernung
@@ -168,13 +179,18 @@ func setup(k: String, the_player: Node3D) -> void:
 		model.scale = Vector3.ONE * s.scale * s.get("shape", Vector3.ONE)
 		add_child(model)
 		if s.has("tint"):
-			_tint(model, s.tint, s.get("tint_flat", false))
+			if s.get("rival", false):
+				preload("res://scripts/rival.gd").dress(model, s.tint)
+			else:
+				_tint(model, s.tint, s.get("tint_flat", false))
 		var own := _own_anims(model)   # Modell mit eigenen Animationen (Walking, Running, RunFast, Attack, Skill_01, Dead)
-		anim = AnimUtil.setup(model, "" if own else ("archer" if k == "orc_archer" else ("melee_old" if k.begins_with("skeleton") else "melee")))   # sonst neu berechnete Bewegungen
+		anim = null if s.get("still", false) else AnimUtil.setup(model, "" if own else ("archer" if k == "orc_archer" else ("melee_old" if k.begins_with("skeleton") else "melee")))   # sonst neu berechnete Bewegungen
 	if kind == "orc" and not s.get("ladder", false):   # Leiterträger ziehen sie erst, wenn die Leiter steht
 		_give_club(model)
-	if kind == "king":
+	if kind == "king" or s.has("crown"):
 		_give_crown(s)
+	if s.has("hand"):
+		preload("res://scripts/rival.gd").arm(model, s.hand)
 	if kind == "witch" and s.scene.ends_with("/cultist.glb"):
 		_dress_witch(s)   # nur noch Notlösung: witch.glb ist das eigene Hexen-Modell
 	if kind == "skeleton_small" and STATS[kind].scene.ends_with("/skeleton.glb"):
@@ -213,6 +229,8 @@ func setup(k: String, the_player: Node3D) -> void:
 	if s.get("boss", false):
 		add_to_group("bosses")
 	path_t = randf() * 2.0
+	if s.get("rival", false):   # beim Arbeiten schon von Weitem zu sehen
+		SLEEP_DIST = 100.0
 
 func _damage_number(amount: float, pos: Vector3, text := "") -> void:
 	var l := Label3D.new()
@@ -305,6 +323,9 @@ func _give_crown(s: Dictionary) -> void:
 	gold.emission = Color(0.35, 0.25, 0.02)
 	var crown := Node3D.new()
 	crown.position.y = s.height - 0.15
+	if s.has("crown"):   # alter Mann mit Krone
+		crown.position = Vector3(0, s.crown, 0.07)
+		crown.scale = Vector3.ONE * 0.36
 	add_child(crown)
 	var band := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
@@ -830,7 +851,7 @@ func _pick_target_raw() -> Node3D:
 
 
 var _asleep := false
-const SLEEP_DIST := 50.0   # Leistung: unbemerkte Wächter ruhen ab 50 m (vorher 70; sie bemerken einen erst ab höchstens 20 m)
+var SLEEP_DIST := 50.0   # Leistung: unbemerkte Wächter ruhen ab 50 m (vorher 70; sie bemerken einen erst ab höchstens 20 m)
 var sleep_hp := 0.0
 var _tgt: Node3D = null   # zuletzt gewähltes Ziel (nicht ständig wechseln)
 var _tgt_until := 0.0
@@ -895,9 +916,13 @@ func _physics_process(delta: float) -> void:
 	if climb != null:
 		_climb(delta)
 		return
+	if base_kind == "rival_king":   # sitzt am Feuer; wird er angegriffen, eilen ihm alle zu Hilfe
+		if provoked > 0.0:
+			get_parent().rivals.alarm(get_meta("rival", 0), provoker if provoker and is_instance_valid(provoker) else _near_player())
+		return
 	if not is_on_floor():
 		velocity.y -= gravity * delta
-	var target := _pick_target()
+	var target: Node3D = null if base_kind == "rival_scout" else _pick_target()
 	var goal := target.global_position if target else home
 	var regroup := _regroup(delta, target)
 	if regroup != Vector3.INF:   # sammeln oder zurückziehen: kein Ziel, direkt dorthin
@@ -917,6 +942,14 @@ func _physics_process(delta: float) -> void:
 		reach = 0.6
 		if target and ranged:   # vom Posten aus schießen, nicht herunterlaufen
 			reach = 999.0
+	elif target == null and has_meta("rival") and (guard or base_kind == "rival_scout"):   # Leute der fremden Lager gehen ihrer Arbeit nach
+		goal = get_parent().rivals.goal(self, delta)
+		walk_speed = speed * (0.95 if base_kind == "rival_scout" else 0.7)
+		reach = 0.7
+		var rv := _path_goal(delta, null, 1.0, goal)
+		if rv != Vector3.INF:
+			goal = rv
+			reach = 0.3
 	elif guard and target == null:
 		# Herumwandern: zu zufälligen Punkten in/an der Ruine, dort kurz verweilen
 		goal = _wander(delta)
@@ -935,7 +968,7 @@ func _physics_process(delta: float) -> void:
 		_witch_tick(delta)
 	var strike := reach   # echte Reichweite (reach gilt gleich für den nächsten Wegpunkt)
 	var on_crown := crown_until > 0.0 and _crown_fight(target)
-	if not (guard and target == null) and not sentry and not on_crown:
+	if not (target == null and (guard or base_kind == "rival_scout")) and not sentry and not on_crown:
 		var follow := _path_goal(delta, target, reach)
 		if follow != Vector3.INF:   # Wegpunkt um (oder durch) Mauern
 			goal = follow
@@ -1052,6 +1085,8 @@ func _physics_process(delta: float) -> void:
 				velocity.y = minf(velocity.y, 0.0)
 		if c and c.is_in_group("structures"):
 			on_struct = true
+		if c and c.is_in_group("rival_built"):   # am Torpfosten des eigenen Lagers nicht hochhüpfen
+			on_foe = true
 		# Mit Plan nur das Bauwerk auf dem Weg zerschlagen (oder wenn er festhängt)
 		if c and c.is_in_group("structures") and (path_pts.is_empty() or c == wall_goal or stuck_t > 1.5):
 			blocker = c

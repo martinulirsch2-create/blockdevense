@@ -2039,6 +2039,9 @@ func mood_parts() -> Dictionary:
 func mood_target() -> float:
 	if hunger <= 0.0 or thirst <= 0.0:   # verhungert/verdurstet: Zufriedenheit sinkt allmählich bis 0
 		return 0.0
+	var hz = get_parent().get("heating")
+	if hz and hz.freezing():   # Winter ohne Holz und Kohle
+		return 0.0
 	var parts := mood_parts()
 	var m := 0.0
 	for k in MOOD_W:
@@ -2075,6 +2078,10 @@ func mood_extras() -> Dictionary:
 				torches += 1
 		if torches > 0:
 			ex["Cozy light"] = mini(5, torches)
+	if w and w.get("heating"):
+		var warm: int = w.heating.mood()
+		if warm != 0:
+			ex["Heating" if warm > 0 else "No heating"] = warm
 	var mates := get_tree().get_nodes_in_group("workers").size() - 1
 	if mates >= 2:
 		ex["Company"] = 3 if mates < 5 else 5
@@ -2103,7 +2110,7 @@ func mood_text() -> String:
 	for k in MOOD_W:
 		bits.append("%s %d %%" % [k, int(parts[k] * 100.0)])
 	for k in mood_extras():
-		bits.append("%s +%d" % [k, mood_extras()[k]])
+		bits.append("%s %+d" % [k, mood_extras()[k]])
 	return "Happiness %d %%: %s" % [int(mood), ", ".join(PackedStringArray(bits))]
 
 

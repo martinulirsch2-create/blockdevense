@@ -1,0 +1,232 @@
+extends Node
+## Fremde Lager und Heizen. BD_PART = look | grow | war | fall | heat | save (SHOT_DIR für Bilder).
+var main
+var rv
+var log := []
+
+
+func _ready() -> void:
+	Game.reset()
+	Game.notified.connect(func(t): log.append(t))
+	Game.announced.connect(func(t): log.append(t))
+	main = load("res://main.tscn").instantiate()
+	add_child(main)
+	await get_tree().create_timer(1.0).timeout
+	main.trickle_timer = 9999.0
+	main.autosave_t = -1e9
+	main.hour = 10.0
+	Game.has_axe = true
+	rv = main.rivals
+	main.player.set_physics_process(false)
+	print("TEST camps ", rv.camps.map(func(c): return [c.at, roundi(Vector2(c.at).length())]))
+	for n in get_tree().get_nodes_in_group("inhabitants"):
+		n.hp = 1.0e6
+	await call("_part_" + OS.get_environment("BD_PART"))
+	print("TEST DONE")
+	get_tree().quit()
+
+
+func _put(i: int, a: float, b: float, up := 0.3) -> void:
+	main.player.hp = 1.0e6
+	main.player.global_position = rv._roots[i].position + rv._local(i, a, b) + Vector3.UP * up
+
+
+func _shot(n: String, at: Vector3, from: Vector3) -> void:
+	var cam := Camera3D.new()
+	add_child(cam)
+	cam.position = from
+	cam.look_at(at)
+	cam.make_current()
+	await get_tree().create_timer(0.6).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOT_DIR") + "/rv_" + n + ".png")
+	cam.queue_free()
+
+
+## Voll ausgebautes Lager, Bilder und arbeitende Leute.
+func _part_look() -> void:
+	for n in main.find_children("*", "CanvasLayer", true, false):
+		n.visible = false
+	for i in 2:
+		rv.camps[i].merge({"step": rv.PLAN.size(), "men": 8, "army": 4}, true)
+		rv._show(i, true)
+		_put(i, 40, 6)
+		var c: Vector3 = rv._roots[i].position
+		await get_tree().create_timer(9.0).timeout
+		await _shot("over%d" % i, c, c + rv._local(i, 27, 14) + Vector3.UP * 17)
+		await _shot("king%d" % i, c + rv._local(i, -2, 0) + Vector3.UP * 0.9, c + rv._local(i, 1.6, 1.8) + Vector3.UP * 1.9)
+		for what in ["worker", "warrior", "miner"]:
+			for e in rv._folk[i]:
+				if e.get_meta("job") == what:
+					await _shot("%s%d" % [what, i], e.global_position + Vector3.UP, e.global_position + e.global_basis.z * 2.6 + e.global_basis.x * 1.2 + Vector3.UP * 1.6)
+					break
+	for i in 2:
+		print("TEST in der Luft ", rv._folk[i].map(func(e): return snappedf(e.global_position.y - main.ground_y(e.global_position.x, e.global_position.z), 0.1)))
+	print("TEST folk ", rv._folk.map(func(f): return f.size()), " fps=", Engine.get_frames_per_second())
+
+
+## Von selbst wachsen: Bauschritte und Leute je Tag; Baumfällen in der Nähe.
+func _part_grow() -> void:
+	for d in 9:
+		for h in 48:
+			main.hour = fposmod(8.0 + h * 0.5, 24.0)
+			rv._hour = fposmod(main.hour - 0.5, 24.0)
+			for i in 2:
+				rv._economy(i, 0.5)
+		print("TEST day ", d + 1, " ", rv.camps.map(func(c): return {"step": c.step, "men": c.men, "army": c.army, "wood": int(c.wood), "stone": int(c.stone)}))
+	main.hour = 9.0
+	_put(0, 30, 0)
+	var trees: int = get_tree().get_nodes_in_group("harvest_wood").size()
+	Engine.time_scale = 3.0
+	var far := {}
+	for k in 40:
+		await get_tree().create_timer(1.5).timeout
+		main.hour = 9.0
+		for e in rv._folk[0]:
+			if is_instance_valid(e) and e.hp > 0:
+				far[e.name] = maxf(far.get(e.name, 0.0), e.global_position.distance_to(rv._roots[0].position))
+	print("TEST trees felled=", trees - get_tree().get_nodes_in_group("harvest_wood").size(), " far=", far.values().map(func(v): return roundi(v)))
+
+
+## Kundschafter kommt und entkommt, danach greifen Krieger an; ein zweiter Kundschafter wird getötet.
+func _part_war() -> void:
+	main.player.global_position = Vector3(0, main.ground_y(0, 5) + 0.2, 5)
+	main.player.hp = 1.0e6
+	for i in 2:
+		rv.camps[i].merge({"step": rv.PLAN.size(), "men": 4, "army": 5}, true)
+	rv.camps[1].scout_day = 99
+	Engine.time_scale = 5.0
+	var near := 999.0
+	for k in 70:
+		await get_tree().create_timer(2.0).timeout
+		main.hour = 10.0
+		for e in rv._party[0]:
+			if is_instance_valid(e):
+				near = minf(near, Vector2(e.global_position.x, e.global_position.z).length())
+		if rv.camps[0].scout == 2:
+			break
+	print("TEST scout state=", rv.camps[0].scout, " nearest=", snappedf(near, 0.1), " next=", rv.camps[0].next)
+	main.day_count += 1
+	var hp0 := 0.0
+	for n in get_tree().get_nodes_in_group("inhabitants"):
+		hp0 += n.hp
+	near = 999.0
+	for k in 40:
+		await get_tree().create_timer(2.0).timeout
+		main.hour = 10.0
+		for e in rv._party[0]:
+			if is_instance_valid(e):
+				near = minf(near, Vector2(e.global_position.x, e.global_position.z).length())
+	var hp1 := 0.0
+	for n in get_tree().get_nodes_in_group("inhabitants"):
+		hp1 += n.hp
+	print("TEST attack size=", rv._party[0].size(), " army left=", rv.camps[0].army, " waves=", rv.camps[0].waves, " nearest=", snappedf(near, 0.1), " damage=", hp0 - hp1)
+	rv.camps[1].scout_day = 0
+	await get_tree().create_timer(3.0).timeout
+	for e in rv._party[1]:
+		e.take_damage(1.0e6)
+	print("TEST scout killed: state=", rv.camps[1].scout, " again on day ", rv.camps[1].scout_day, " (heute ", main.day_count, ")")
+	print("TEST log ", log)
+
+
+## König angreifen: alle helfen; fällt er, sterben alle (auch die unterwegs) und das Lager bleibt tot.
+func _part_fall() -> void:
+	rv.camps[0].merge({"step": rv.PLAN.size(), "men": 6, "army": 3}, true)
+	rv._show(0, true)
+	rv._party[0].append(rv._march(0, "warrior", 0))
+	_put(0, 5, 0)
+	await get_tree().create_timer(6.0).timeout
+	var folk: Array = rv._folk[0].duplicate()
+	var king = folk.filter(func(e): return e.base_kind == "rival_king")[0]
+	var at: Vector3 = king.global_position
+	king.take_damage(20.0)
+	await get_tree().create_timer(1.0).timeout
+	print("TEST folk=", folk.size(), " helping=", folk.filter(func(e): return is_instance_valid(e) and e.alerted).size(), " king moved=", snappedf(king.global_position.distance_to(at), 0.01), " hp=", king.hp)
+	king.take_damage(1.0e6)
+	await get_tree().create_timer(4.0).timeout
+	print("TEST dead=", rv.camps[0].dead, " alive=", get_tree().get_nodes_in_group("enemies").filter(func(e): return e.hp > 0 and e.get_meta("rival", -1) == 0).size(), " cleared=", rv._lm(0).cleared, " log=", log.slice(-2))
+	await _shot("fallen", rv._roots[0].position, rv._roots[0].position + rv._local(0, 12, 6) + Vector3.UP * 8)
+	var s: Dictionary = main.save_data()
+	print("TEST save dead=", s.rivals[0].dead, " men=", s.rivals[0].men, " places=", main.get_node("Hud")._map_places().size() if main.has_node("Hud") else "-")
+
+
+func _part_heat() -> void:
+	main.pause_menu._unlock_all()
+	main.place_structure("storage", main.plot_cell("storage"), 0)
+	await get_tree().process_frame
+	var st = get_tree().get_nodes_in_group("storages")[0]
+	for k in 4:
+		main.spawn_worker("W%d" % k, {}, true)
+	var h = main.heating
+	for si in 4:
+		main.day_count = 2 + si * 4
+		main.hour = 10.0
+		for id in ["wood", "coal", ""]:
+			for i in st.inv.slots.size():
+				st.inv.slots[i] = {}
+			h.fuel = 0.0
+			h.cold_h = 0.0
+			if id != "":
+				st.inv.add(id, 60)
+			for k in 24:
+				h.burn(4 * h.NEED[si] / 24.0)
+				h.cold_h = 0.0 if h.warm else h.cold_h + 1.0
+			var w0 = get_tree().get_nodes_in_group("workers")[0]
+			w0._extras_t = -99.0
+			print("TEST heat season=", main.season_index(), " ", id if id != "" else "nichts", " used=", 60 - st.inv.count(id) if id != "" else 0, " warm=", h.warm, " freezing=", h.freezing(), " mood=", roundi(w0.mood_target()), " extras=", w0.mood_extras(), " | ", h.text())
+	h.set_mode(1)
+	st.inv.add("wood", 30)
+	h.fuel = 0.0
+	h.burn(3.0)
+	print("TEST coal only: wood left=", st.inv.count("wood"), " warm=", h.warm)
+	h.set_mode(0)
+	h.burn(1.0)
+	var hud = main.find_children("*", "CanvasLayer", true, false).filter(func(n): return n.has_method("toggle_workers"))[0]
+	hud.toggle_workers()
+	await get_tree().create_timer(0.6).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOT_DIR") + "/rv_heat.png")
+
+
+## Speichern und Laden (in den Speicher, keine Datei) sowie ein älterer Stand ohne fremde Lager.
+func _part_save() -> void:
+	rv.camps[0].merge({"step": 9, "men": 5, "army": 2, "scout": 2, "waves": 1}, true)
+	rv._show(0, true)
+	main.heating.mode = 1
+	var d: Dictionary = main.save_data().duplicate(true)
+	var trees0: int = d.trees.size() / 2
+	for old in [false, true]:
+		main.queue_free()
+		await get_tree().create_timer(1.0).timeout
+		var e: Dictionary = d.duplicate(true)
+		if old:
+			e.erase("rivals")
+			e.erase("heat")
+		Game.load_data = e
+		Game.load_pending = true
+		main = load("res://main.tscn").instantiate()
+		add_child(main)
+		await get_tree().create_timer(2.0).timeout
+		rv = main.rivals
+		var trees: Array = get_tree().get_nodes_in_group("harvest_wood").filter(func(t): return not t.is_queued_for_deletion())
+		var inside := trees.filter(func(t): return rv.camps.any(func(c): return Vector2(t.position.x - c.at.x, t.position.z - c.at.y).length() < 17.0)).size()
+		print("TEST load old=", old, " camps=", rv.camps.map(func(c): return [c.at, c.step, c.men, c.army, c.scout, c.waves]), " shown=", rv._shown, " mode=", main.heating.mode, " trees ", trees0, " -> ", trees.size(), " inside=", inside)
+
+
+func _part_a() -> void: pass
+func _part_b() -> void: pass
+func _part_c() -> void: pass
+
+
+## Karte: beide Lager entdeckt, eins davon gefallen.
+func _part_map() -> void:
+	for i in 2:
+		_put(i, 20, 0)
+		await get_tree().create_timer(3.0).timeout
+	rv.fall(1)
+	var hud = main.find_children("*", "CanvasLayer", true, false).filter(func(n): return n.has_method("toggle_map"))[0]
+	print("TEST places ", hud._map_places().filter(func(p): return "rival" in str(p.get("kind", ""))))
+	hud.toggle_map()
+	await get_tree().create_timer(3.0).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOT_DIR") + "/rv_map.png")

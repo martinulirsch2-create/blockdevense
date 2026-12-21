@@ -488,7 +488,7 @@ func _ready() -> void:
 		_house_paths_saved = save.has("house_paths")
 		house_paths = save.get("house_paths", {})
 	_flatten_pitch()
-	_plan_landmarks()
+	_plan_landmarks(save)
 	_carve_streams()
 	for c in dig_log:   # abgegrabene Erde gilt auch an Bächen und Steinkreisen
 		heights[(c.x + HALF) + (c.y + HALF) * SIZE] = dig_log[c]
@@ -524,6 +524,14 @@ func _ready() -> void:
 			_circle_strike(i, false)
 	_make_caves()
 	_make_camps()
+	rivals = RivalScript.new()
+	rivals.name = "Rivals"
+	add_child(rivals)
+	rivals.setup(self)
+	heating = preload("res://scripts/heating.gd").new()
+	heating.name = "Heating"
+	heating.w = self
+	add_child(heating)
 	_make_pitch_pits()
 	for i in mines.size():
 		_make_mine(mines[i], i)
@@ -994,7 +1002,7 @@ func _season_tick() -> void:
 		_season_last = si
 	if si == 2 and y >= 10.0 and _winter_warned != day_count:   # zwei Tage vorher warnen
 		_winter_warned = day_count
-		Game.notify("Winter is coming: get warm clothes!")
+		Game.notify("Winter is coming: get warm clothes and store wood or coal – your workers need heating!")
 
 
 ## Seen, bis zu denen der Schnee gewandert ist, frieren zu: begehbar, keine Fische (im Schneegebiet immer gefroren).
@@ -1410,6 +1418,17 @@ func net_apply(kind: String, a: Array) -> void:
 					_royal_won()
 				else:
 					Game.announce("A resource trader moves into the castle")
+		"rival":   # Host: Zustand eines fremden Lagers [Nummer, Zustand]
+			rivals.apply(a[0], a[1])
+		"heat":   # Host: Heizen [Einstellung, Wärme, warm?, Stunden ohne Wärme]
+			if Net.is_client():
+				heating.mode = a[0]
+				heating.fuel = a[1]
+				heating.warm = a[2]
+				heating.cold_h = a[3]
+		"heatmode":
+			if Net.hosting:
+				heating.mode = a[0]
 		"site_clear":   # Host: Ruine oder Feindlager ist leer gekämpft
 			if a[0] in ["ruins", "camps"] and a[1] < get(a[0]).size():
 				get(a[0])[a[1]].cleared = true
@@ -1586,6 +1605,8 @@ func save_data() -> Dictionary:
 	d.pitch_found = pitch_spots.map(func(ps): return ps.found)
 	d.scholar = has_node("Camp/Scholar")
 	d.yield_days = yield_days
+	d.rivals = rivals.save()
+	d.heat = heating.save()
 	d.wave_foes = get_tree().get_nodes_in_group("wave_foes").filter(func(e): return e.hp > 0 and not e.is_queued_for_deletion()).map(func(e): return [e.kind, e.global_position, e.hp, e.level])
 	d.day_yield = day_yield
 	var gd := []
@@ -1754,6 +1775,18 @@ func _clear_base_nature() -> void:
 			n.queue_free()
 
 
+func _clear_rival_nature() -> void:
+	for lm in landmarks:
+		if lm.kind != "rival":
+			continue
+		for g in ["harvest_wood", "field_rocks", "pickups"]:
+			for n in get_tree().get_nodes_in_group(g):
+				if Vector2(n.position.x - lm.center.x, n.position.z - lm.center.y).length() < lm.r:
+					if g == "harvest_wood":
+						tree_felled(n.position)
+					n.queue_free()
+
+
 ## Nach dem Erzeugen der Welt: Bauwerke, Arbeiter und Spieler wiederherstellen.
 func _load_rest(d: Dictionary) -> void:
 	net_quiet = true
@@ -1808,6 +1841,11 @@ func _load_rest_inner(d: Dictionary) -> void:
 		Game.research_active = d.get("research_active", "")
 		Game.research_left = d.get("research_left", 0.0)
 		Game.research_paid = d.get("research_paid", {})
+	heating.load_state(d.get("heat", {}))
+	if d.has("rivals"):
+		rivals.load_state(d.rivals)
+	else:   # älterer Spielstand: am neuen Platz der fremden Lager Bäume und Felsen räumen
+		_clear_rival_nature.call_deferred()
 	var lml: Array = d.get("landmarks_looted", [])
 	for i in mini(lml.size(), landmarks.size()):
 		landmarks[i].looted = lml[i]
@@ -3421,6 +3459,9 @@ func _nav_obstacles() -> void:
 			for dz in [-1, 0, 1]:
 				if ec + Vector2i(dx, dz) != e.engine.cell:
 					nav_obst[ec + Vector2i(dx, dz)] = true
+	if rivals:   # Häuser und Palisaden der fremden Lager
+		for c in rivals.cells:
+			nav_obst[c] = true
 	for c in [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 0)]:   # Lagerfeuer
 		nav_obst[c] = true
 		nav_people.erase(c)
@@ -5614,7 +5655,7 @@ func _build_splat() -> void:
 	for r in ruins:
 		_stamp(lg, Vector2i(roundi(r.center.x), roundi(r.center.y)), RUIN_FLAT, 0.55)
 	for lm in landmarks:
-		_stamp(lg, lm.center, 4.5, 0.6)
+		_stamp(lg, lm.center, 11.0 if lm.kind == "rival" else 4.5, 0.6)
 	_base_g = lg.duplicate()
 	for c in pad_g:
 		var i: int = (c.x + HALF) + (c.y + HALF) * SIZE
@@ -8629,6 +8670,9 @@ func _flatten_pitch() -> void:
 var landmarks: Array = []      # {"kind": "circle"/"well", "center": Vector2i, "h": int, "looted": bool}
 var stream_cells := {}         # Bachzelle (Vector2i) -> Wasserspiegel (Blockhöhe)
 var stream_dir := {}           # Bachzelle -> Fließrichtung (Vector2, vom höheren zum tieferen See)
+const RivalScript := preload("res://scripts/rival.gd")
+var rivals: Node3D      # fremde Lager (rival.gd)
+var heating: Node       # Heizen mit Holz und Kohle (heating.gd)
 const LandmarkScript := preload("res://scripts/landmark.gd")
 
 
@@ -8684,7 +8728,7 @@ func _wild_free(c: Vector2i, margin: float) -> bool:
 	return true
 
 
-func _plan_landmarks() -> void:
+func _plan_landmarks(save := {}) -> void:
 	var r := RandomNumberGenerator.new()
 	r.seed = world_seed + 1337
 	landmarks = []
@@ -8735,20 +8779,22 @@ func _plan_landmarks() -> void:
 				continue
 			landmarks.append({"kind": kind, "center": c, "h": h_at(c.x, c.y), "looted": false, "r": rad, "face": dr.randi() % 4})
 			break
+	RivalScript.plan(self, save)   # zwei fremde Lager mit eigener KI
 	# ebener Platz mit sanftem Übergang
 	for lm in landmarks:
 		var c: Vector2i = lm.center
 		var h0: int = lm.h
 		var r0: float = lm.get("r", 6.0)
-		var ro := ceili(r0 + 4.0)
+		var bl: float = lm.get("blend", 4.0)
+		var ro := ceili(r0 + bl)
 		for dx in range(-ro, ro + 1):
 			for dz in range(-ro, ro + 1):
 				var rd := Vector2(dx, dz).length()
 				var n := c + Vector2i(dx, dz)
 				if rd < r0:
 					_set_h(n, h0)
-				elif rd < r0 + 4.0:
-					_set_h(n, roundi(lerpf(h0, h_at(n.x, n.y), (rd - r0) / 4.0)))
+				elif rd < r0 + bl:
+					_set_h(n, roundi(lerpf(h0, h_at(n.x, n.y), (rd - r0) / bl)))
 
 
 ## Manche Seen werden größer (bis doppelt), wo Platz ist und das Gelände ringsum flach genug.
@@ -8918,6 +8964,8 @@ func _make_landmarks() -> void:
 	var mat := _block_material()
 	for i in landmarks.size():
 		var lm: Dictionary = landmarks[i]
+		if lm.kind == "rival":
+			continue
 		var c: Vector2i = lm.center
 		var h: int = lm.h
 		var body := StaticBody3D.new()

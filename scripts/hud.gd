@@ -1366,7 +1366,7 @@ func _map_places() -> Array:
 			add.call("pitch", Vector2(ps.center), "Pitch Spring", Color(1, 0.8, 0.55))
 	for lm in world.landmarks:
 		if seen.call(lm.center):
-			add.call(lm.kind, Vector2(lm.center), {"circle": "Stone Circle", "pyramid": "Pyramid", "tomb": "Desert Tomb"}.get(lm.kind, "Old Well"), Color(0.95, 0.9, 0.75), world.place_done(lm))
+			add.call(lm.kind if lm.kind != "rival" else "rival%d" % world.rivals.number(lm.center), Vector2(lm.center), {"circle": "Stone Circle", "pyramid": "Pyramid", "tomb": "Desert Tomb", "rival": world.rivals.title(lm.center)}.get(lm.kind, "Old Well"), Color(0.95, 0.9, 0.75) if lm.kind != "rival" else world.rivals.color(lm.center).lightened(0.55), world.place_done(lm))
 	for r in world.ruins:
 		if seen.call(r.center):
 			add.call("ruin", Vector2(r.center), "Ruin", Color(0.95, 0.9, 0.8), world.place_done(r))
@@ -1400,6 +1400,12 @@ func _sym_place(to: Control, p: Vector2, o: Dictionary) -> void:
 			v.draw_colored_polygon(PackedVector2Array([p + Vector2(0, 6), p + Vector2(0, -6), p + Vector2(8, 6)]), Color(0.28, 0.19, 0.12))
 			v.draw_line(p + Vector2(0, -6), p + Vector2(0, -12), Color(0.2, 0.13, 0.07), 1.0)
 			v.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -12), p + Vector2(6, -10.5), p + Vector2(0, -9)]), Color(0.85, 0.15, 0.1))
+		"rival0", "rival1":   # Palisade mit Krone in der Farbe des Lagers
+			var rc := Color(0.85, 0.12, 0.1) if o.kind == "rival0" else Color(0.2, 0.4, 0.95)
+			_shadow(v, p + Vector2(0, 5), 11, 4)
+			for k in 5:
+				v.draw_rect(Rect2(p + Vector2(-9 + k * 3.7, -1 - (k % 2)), Vector2(3.0, 7)), rc.darkened(0.12 * (k % 2)))
+			v.draw_colored_polygon(PackedVector2Array([p + Vector2(-6, -3), p + Vector2(-7, -11), p + Vector2(-3, -7), p + Vector2(0, -12), p + Vector2(3, -7), p + Vector2(7, -11), p + Vector2(6, -3)]), Color(1.0, 0.8, 0.25))
 		"temple":
 			_sym_cave(v, p, Color(0.75, 0.35, 1.0), false)
 		"dwarf":
@@ -1888,6 +1894,23 @@ func _build_worker_rows() -> void:
 	var workers := get_tree().get_nodes_in_group("workers")
 	if workers.is_empty():
 		_label("You have no workers yet. The slave trader at the camp sells some.", 17, workers_list)
+	var hz: Node = get_parent().heating   # Heizen: Zustand und Einstellung
+	var hr := HBoxContainer.new()
+	hr.add_theme_constant_override("separation", 10)
+	workers_list.add_child(hr)
+	var ht := _label("", 14, hr)
+	ht.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ht.text = hz.text()
+	ht.add_theme_color_override("font_color", Color(1.0, 0.78, 0.45) if hz.warm else Color(0.6, 0.8, 1.0))
+	var hb := Button.new()
+	hb.focus_mode = Control.FOCUS_NONE
+	hb.text = "Heating: " + hz.MODES[hz.mode]
+	hb.tooltip_text = "Click to change what your workers burn.\n1 coal heats as long as 4 wood. They take it from the Material Storage.\nIn winter they freeze and leave without heating."
+	hb.pressed.connect(func():
+		hz.set_mode((hz.mode + 1) % hz.MODES.size())
+		Sfx.ui("ui_click")
+		_build_worker_view())
+	hr.add_child(hb)
 	# nach Beruf sortiert (ohne Arbeit zuletzt), innerhalb nach Name
 	var order := ["wood", "stone", "saw", "mason", "fletch", "coal", "smelt", "farm", "fish", "cook", "ballista", "warrior", ""]
 	workers.sort_custom(func(a, b):
