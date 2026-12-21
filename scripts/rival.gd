@@ -18,6 +18,9 @@ const BUILD := 200.0          # so nah werden die Bauwerke wirklich hingestellt 
 const WAR_AT := 3.2           # ab diesem Bautag gibt es Kundschafter und Angriffe
 const ARMY_AT := 2.6          # ab hier (Schmiede steht) werden Krieger ausgebildet
 const ATTACK_EVERY := 3       # Tage zwischen zwei Angriffen
+const MARCH_MAX := 8          # so viele Krieger kommen höchstens (die Nachtwellen haben viel mehr)
+const MARCH_LAST := 15.0      # danach zieht keiner mehr los
+const MARCH_HOME := 18.0      # dann kehren alle um: nachts gehört das Feld den Wellen
 
 var w: Node                   # Welt
 var camps: Array = []         # je Lager der Zustand (wird gespeichert und an Mitspieler geschickt)
@@ -638,17 +641,23 @@ func _economy(i: int, dh: float) -> void:
 func _war(i: int) -> void:
 	var c: Dictionary = camps[i]
 	_party[i] = _party[i].filter(func(e): return is_instance_valid(e) and e.hp > 0 and not e.is_queued_for_deletion())
-	if w.hour >= 5.0 and w.hour < 6.0:   # übrig gebliebene Krieger ziehen ab
+	if w.hour >= MARCH_HOME or w.hour < 6.0:   # Abend: umkehren, vor der Mitternachtswelle ist jeder weg
 		for e in _party[i]:
-			if not _close(e.global_position, 60.0):
+			if e.base_kind == "rival_warrior" and not e.has_meta("back"):
+				e.set_meta("back", true)
+				if e == _party[i][0]:
+					Game.notify_all("The warriors of the %s are marching home." % NAMES[i])
+			if Vector2(e.global_position.x, e.global_position.z).length() > 100.0 or w.hour < 6.0 or w.hour >= 23.0 \
+					or (w.hour >= 20.0 and not _close(e.global_position, 30.0)):
 				if e.base_kind == "rival_warrior":
-					c.army += 1
+					c.army = mini(c.army + 1, MARCH_MAX)
 				else:
 					c.scout = 0
 				e.queue_free()
+		return
 	if c.age < WAR_AT or _seen(i, 95.0):   # solange ein Spieler am Lager ist, bleibt die Truppe zur Verteidigung da
 		return
-	if w.hour < 9.0 or w.hour > 16.0 or not _party[i].is_empty():
+	if w.hour < 9.0 or w.hour > MARCH_LAST or not _party[i].is_empty() or w.wave_near:   # Reste der Nachtwelle am Lager: warten
 		return
 	if c.scout < 2 and w.day_count >= c.scout_day:
 		c.scout = 1
@@ -664,7 +673,7 @@ func _war(i: int) -> void:
 		Game.letter_all("A spy at our camp", "Keep your voice down when you read this!\n\nI saw a scout of the %s in the %s. He circles our camp and counts our walls.\n\nCatch him before he runs home. If he gets away, an attack will follow." % [NAMES[i], _side(Vector2(camps[i].at))],
 			"The Boy, on lookout", Color(0.5, 0.36, 0.16))
 	elif c.scout == 2 and w.day_count >= c.next and not _busy(i) and c.army >= mini(2 + c.waves, army_cap(i)):
-		var n := mini(c.army, mini(2 + c.waves, 8))
+		var n := mini(c.army, mini(2 + c.waves, MARCH_MAX))
 		for k in n:
 			_party[i].append(_march(i, "warrior", k))
 		c.army -= n
@@ -774,6 +783,9 @@ func goal(e: Node, delta: float) -> Vector3:
 	var i: int = e.get_meta("rival", 0)
 	if e.base_kind == "rival_scout":
 		return _scout(e, i, delta)
+	if e.has_meta("back"):   # Angriff vorbei: heim
+		var h := Vector2(camps[i].at).normalized() * 112.0
+		return Vector3(h.x, w.ground_y(h.x, h.y), h.y)
 	var root: Vector3 = _roots[i].position
 	if not e.has_meta("slot"):
 		e.set_meta("slot", _folk[i].find(e) % 12)

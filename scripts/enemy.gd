@@ -922,7 +922,8 @@ func _physics_process(delta: float) -> void:
 		return
 	if not is_on_floor():
 		velocity.y -= gravity * delta
-	var target: Node3D = null if base_kind == "rival_scout" else _pick_target()
+	var roams := guard or base_kind == "rival_scout" or has_meta("back")   # hat ohne Gegner ein eigenes Ziel ("back": Krieger auf dem Heimweg)
+	var target: Node3D = null if base_kind == "rival_scout" or (has_meta("back") and provoked <= 0.0) else _pick_target()
 	var goal := target.global_position if target else home
 	var regroup := _regroup(delta, target)
 	if regroup != Vector3.INF:   # sammeln oder zurückziehen: kein Ziel, direkt dorthin
@@ -942,7 +943,7 @@ func _physics_process(delta: float) -> void:
 		reach = 0.6
 		if target and ranged:   # vom Posten aus schießen, nicht herunterlaufen
 			reach = 999.0
-	elif target == null and has_meta("rival") and (guard or base_kind == "rival_scout"):   # Leute der fremden Lager gehen ihrer Arbeit nach
+	elif target == null and has_meta("rival") and roams:   # Leute der fremden Lager gehen ihrer Arbeit nach
 		goal = get_parent().rivals.goal(self, delta)
 		walk_speed = speed * (0.95 if base_kind == "rival_scout" else 0.7)
 		reach = 0.7
@@ -968,7 +969,7 @@ func _physics_process(delta: float) -> void:
 		_witch_tick(delta)
 	var strike := reach   # echte Reichweite (reach gilt gleich für den nächsten Wegpunkt)
 	var on_crown := crown_until > 0.0 and _crown_fight(target)
-	if not (target == null and (guard or base_kind == "rival_scout")) and not sentry and not on_crown:
+	if not (target == null and roams) and not sentry and not on_crown:
 		var follow := _path_goal(delta, target, reach)
 		if follow != Vector3.INF:   # Wegpunkt um (oder durch) Mauern
 			goal = follow

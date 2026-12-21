@@ -33,6 +33,7 @@ func _ready() -> void:
 	while Net.remotes.is_empty():
 		await get_tree().create_timer(0.5).timeout
 	await get_tree().create_timer(9.0).timeout
+	Game.letter_all("A spy at our camp", "Test", "The Boy, on lookout", Color(0.5, 0.36, 0.16))
 	rv.camps[0].age = 6.2   # weitergebaut
 	rv._economy(0, 0.05)
 	for k in 22:

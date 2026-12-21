@@ -327,6 +327,43 @@ func _pace(walls: int) -> void:
 		print("TEST tag ", d, " spieler=", snappedf(rv.player_age(), 0.1), " lager=", rv.camps.map(func(c): return snappedf(c.age, 0.1)), " leute=", rv.camps.map(func(c): return c.men), " heer=", rv.camps.map(func(c): return c.army), " angreifer=", came, " nachtwelle=", main._wave_kinds(d).size())
 
 
+## Abends ziehen die Krieger ab: um Mitternacht ist keiner mehr da. Größter Angriff: 8, auch wenn das Heer viel größer wäre.
+func _part_night() -> void:
+	main.player.global_position = Vector3(0, main.ground_y(0, 5) + 0.2, 5)
+	main.player.hp = 1.0e6
+	main.day_count = 40
+	for i in 2:
+		rv.camps[i].merge({"age": 9.0, "men": 4, "army": 30, "waves": 30, "scout": 2, "next": 0}, true)
+	main.hour = 14.5
+	main.wave_near = true
+	rv._war(0)
+	print("TEST bei Wellenresten am Lager: ", rv._party[0].size())
+	main.wave_near = false
+	Engine.time_scale = 4.0
+	var most := 0
+	for k in 26:
+		await get_tree().create_timer(4.0).timeout
+		most = maxi(most, rv._party[0].size() + rv._party[1].size())
+		if k == 6:
+			main.hour = 17.98
+		if k in [5, 7, 9, 11, 13, 15]:
+			print("TEST uhr=", snappedf(main.hour, 0.01), " krieger=", rv._party.map(func(p): return p.size()), " abstand=", (rv._party[0] + rv._party[1]).filter(func(e): return is_instance_valid(e)).map(func(e): return int(Vector2(e.global_position.x, e.global_position.z).length())))
+	main.hour = 22.98
+	await get_tree().create_timer(3.0).timeout
+	main.hour = 23.99
+	await get_tree().create_timer(4.0).timeout
+	print("TEST mitternacht uhr=", snappedf(main.hour, 0.01), " welle=", main.wave_alive, " krieger=", rv._party.map(func(p): return p.size()), " meiste=", most, " heer=", rv.camps.map(func(c): return c.army))
+	for n in rv._party[0].size() + 1:   # nachts und morgens vor 9 darf nichts losgehen
+		for h in [0.5, 3.0, 5.9, 7.0, 15.5, 19.0, 23.5]:
+			main.day_count = 60
+			main.hour = h
+			rv._war(0)
+			rv._war(1)
+			if not (rv._party[0] + rv._party[1]).is_empty():
+				print("TEST FEHLER los um ", h)
+	print("TEST log ", log)
+
+
 func _part_slow() -> void: await _pace(12)
 func _part_real() -> void: await _pace(35)
 func _part_fast() -> void: await _pace(90)

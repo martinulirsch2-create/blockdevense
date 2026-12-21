@@ -35,6 +35,16 @@ func _check() -> void:
 	for k in 14:
 		w.player.hp = 1.0e6
 		await get_tree().create_timer(1.0).timeout
+	var L = w.player.hud.letters
+	print("TEST join briefe=", Game.letters, " symbol=", L.icon.visible)
+	print("TEST join ui=", Game.ui_open)
+	Game.set_ui_open(false)
+	L.open()
+	await get_tree().create_timer(2.0).timeout
+	var was: bool = L.is_open()
+	L.put_away()
+	await get_tree().create_timer(0.8).timeout
+	print("TEST join brief offen=", was, " danach=", L.is_open(), " t=", L.t, " ui=", Game.ui_open, " menue=", w.get_children().filter(func(c): return c is CanvasLayer and c.visible).map(func(c): return c.name))
 	var gate = rv._made[0].values().filter(func(s): return is_instance_valid(s) and s.get("id") == "gate")
 	var gun = rv._made[0].values().filter(func(s): return is_instance_valid(s) and s.is_in_group("foe_guns"))
 	print("TEST join gates=", gate.size(), " guns=", gun.size(), " failed=", rv.failed)
