@@ -112,7 +112,7 @@ func _ready() -> void:
 	print("TEST fps=", Engine.get_frames_per_second())
 	await _look("7_seegrund", Vector2i(L.center), 6.0)
 	# Speichern und Laden: gleiche Bäche, gleiches Wasser
-	var before := {"n": lw.save().cells.size(), "low": lw.lake_full(st.lo), "hi": lw.lake_full(st.hi), "cells": st.cells.duplicate(), "s": best, "lo": st.lo, "hik": st.hi}
+	var before := {"n": (lw.save().zcn / 4), "low": lw.lake_full(st.lo), "hi": lw.lake_full(st.hi), "cells": st.cells.duplicate(), "s": best, "lo": st.lo, "hik": st.hi}
 	var data: Dictionary = bytes_to_var(var_to_bytes(main.save_data()))
 	main.queue_free()
 	await _wait_s(1.0)
@@ -123,7 +123,7 @@ func _ready() -> void:
 	await _wait_s(1.0)
 	main.autosave_t = -1e9
 	lw = main.live_water
-	print("TEST geladen: laeuft=", lw.running, " felder=", lw.save().cells.size(), "/", before.n, " unten=", snappedf(lw.lake_full(before.lo), 0.02), "/", snappedf(before.low, 0.02),
+	print("TEST geladen: laeuft=", lw.running, " felder=", (lw.save().zcn / 4), "/", before.n, " unten=", snappedf(lw.lake_full(before.lo), 0.02), "/", snappedf(before.low, 0.02),
 		" oben=", snappedf(lw.lake_full(before.hik), 0.02), "/", snappedf(before.hi, 0.02), " bach gleich=", main.streams[before.s].cells == before.cells)
 	for n2 in main.find_children("*", "CanvasLayer", true, false):
 		n2.visible = false

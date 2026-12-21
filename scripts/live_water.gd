@@ -24,6 +24,7 @@ const DRY_TIME := 420.0        # so lange (s) braucht ein See ohne Zufluss etwa,
 const SETTLE := 160            # Schritte, bis die Strömung eingelaufen ist (im Hintergrund, bevor man sie sieht)
 const TILE := 32
 const DRAW_EVERY := 2          # nach so vielen Schritten werden Kacheln neu gemalt
+const MAX_ACT := 90000         # höchstens so viele Felder rechnen; darüber breitet sich Wasser nicht auf neues Land aus
 const REACH := 6.0             # so nah am Wasser weckt ein Spatenstich
 
 var w: Node
@@ -62,6 +63,8 @@ var _mud_t := 0.0
 var _mesh: ArrayMesh
 var _net_t := 0.0
 var _net_tiles := {}
+var _sent := {}                    # Host: Kachel -> zuletzt gesendete Bytes (nur spürbare Änderungen gehen raus)
+var net_bytes := 0                 # Host: so viele Wasser-Bytes gesendet (für Tests)
 var _slow := 0
 var ms := 0.0                      # Dauer des letzten Rechengangs (für Tests)
 
@@ -340,7 +343,7 @@ func _process(delta: float) -> void:
 	for key in _shown:   # zwischen zwei Bildern gleitet die Fläche weich weiter
 		var s: Dictionary = _shown[key]
 		if s.k < 1.0:
-			s.k = minf(1.0, s.k + delta / (DT * DRAW_EVERY * (1.6 if not Net.is_client() else 2.6)))
+			s.k = minf(1.0, s.k + delta / (DT * DRAW_EVERY * (1.6 if not Net.is_client() else 5.5)))
 			s.mat.set_shader_parameter("k", s.k)
 	if _task >= 0:
 		if not WorkerThreadPool.is_task_completed(_task):
@@ -364,7 +367,7 @@ func _process(delta: float) -> void:
 	if Net.active and running:
 		_net_t -= delta
 		if _net_t <= 0.0:
-			_net_t = 0.4
+			_net_t = 1.0   # Wasser schwappt ständig: öfter senden kostet nur Leitung, der Gast gleitet weich nach
 			_send_tiles()
 	if asleep:
 		return
@@ -578,8 +581,9 @@ func _step() -> void:
 		if nd > WET * 0.5 and kk != 3:
 			if on[i - 1] == 0 or on[i + 1] == 0 or on[i - s] == 0 or on[i + s] == 0:
 				more.append(i)
-	for i in more:
-		_ring(i)
+	if act.size() < MAX_ACT:   # Obergrenze: der Host-PC soll nicht ins Stocken kommen
+		for i in more:
+			_ring(i)
 	_moved = maxf(_moved, moved)
 
 
@@ -842,7 +846,10 @@ func save() -> Dictionary:
 	var nets := {}
 	for k in live_lakes:
 		nets[k] = live_lakes[k].net
-	return {"lakes": nets, "cells": cells, "deep": deep}
+	var cb := cells.to_byte_array()
+	var db := deep.to_byte_array()
+	return {"lakes": nets, "zc": cb.compress(FileAccess.COMPRESSION_ZSTD), "zcn": cb.size(),
+		"zd": db.compress(FileAccess.COMPRESSION_ZSTD), "zdn": db.size()}   # gepackt: große Fluten machen den Spielstand nicht dick
 
 
 func load_state(s: Dictionary) -> void:
@@ -854,11 +861,13 @@ func load_state(s: Dictionary) -> void:
 			d[i] = 0.0
 	for k in s.lakes:
 		live_lakes[k].net = s.lakes[k]
-	for n in s.cells.size():
-		var i: int = s.cells[n]
+	var cells: PackedInt32Array = s.cells if s.has("cells") else s.zc.decompress(s.zcn, FileAccess.COMPRESSION_ZSTD).to_int32_array()
+	var deep: PackedFloat32Array = s.deep if s.has("deep") else s.zd.decompress(s.zdn, FileAccess.COMPRESSION_ZSTD).to_float32_array()
+	for n in cells.size():
+		var i: int = cells[n]
 		if is_nan(g[i]):
 			g[i] = _ground(i)
-		d[i] = s.deep[n]
+		d[i] = deep[n]
 		_start(i)
 	for i in act.duplicate():
 		_ring(i)
@@ -886,9 +895,36 @@ func _send_tiles() -> void:
 				b.encode_s8(o + 2, clampi(roundi((fx[i]) * 30.0), -127, 127))
 				b.encode_s8(o + 3, clampi(roundi((fz[i]) * 30.0), -127, 127))
 				o += 4
-		out.append([key, b.compress(FileAccess.COMPRESSION_ZSTD)])
+		if not _changed(_sent.get(key, PackedByteArray()), b):
+			continue
+		_sent[key] = b
+		var z := b.compress(FileAccess.COMPRESSION_ZSTD)
+		net_bytes += z.size() + 8
+		out.append([key, z])
 	_net_tiles.clear()
-	w.net_send("water", [live_lakes.keys(), out])
+	if not out.is_empty():
+		w.net_send("water", [live_lakes.keys(), out])
+
+
+## Spürbar anders als zuletzt gesendet? (Tiefe ab 1 cm, Strömung ab einer groben Stufe; kleines Zittern bleibt beim Host)
+static func _changed(old: PackedByteArray, b: PackedByteArray) -> bool:
+	if old.size() != b.size():
+		return true
+	for o in range(0, b.size(), 4):
+		if absi(b.decode_u16(o) - old.decode_u16(o)) >= 2:
+			return true
+		if absi(b.decode_s8(o + 2) - old.decode_s8(o + 2)) >= 4 or absi(b.decode_s8(o + 3) - old.decode_s8(o + 3)) >= 4:
+			return true
+		if (b.decode_u16(o) == 0) != (old.decode_u16(o) == 0):
+			return true
+	return false
+
+
+## Neuer Mitspieler: beim nächsten Mal alle Kacheln neu schicken (Strömung steht nicht im Spielstand).
+func resend_all() -> void:
+	_sent.clear()
+	for key in _drawn:
+		_net_tiles[key] = true
 
 
 func net_tiles(lk: Array, list: Array) -> void:

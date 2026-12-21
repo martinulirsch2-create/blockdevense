@@ -60,7 +60,8 @@ func _calc_version() -> String:
 		for f in files:
 			if f.ends_with(".gd") or f.ends_with(".gdshader") or f.ends_with(".gdshaderinc"):
 				# Zeilenenden vereinheitlichen (Git/Zip können CRLF und LF mischen)
-				parts.append(f + ":" + FileAccess.get_file_as_string(dir + "/" + f).replace("", "").md5_text())
+				parts.append(f + ":" + FileAccess.get_file_as_string(dir + "/" + f).replace("
+", "").md5_text())
 	return "".join(parts).md5_text().left(6)
 
 
@@ -331,6 +332,7 @@ func _send_world(id: int) -> void:
 	if w == null:
 		return
 	var d: Dictionary = w.save_data()
+	w.live_water.resend_all()
 	var bytes := var_to_bytes(d)
 	var packed := bytes.compress(FileAccess.COMPRESSION_ZSTD)
 	receive_world.rpc_id(id, packed, bytes.size())

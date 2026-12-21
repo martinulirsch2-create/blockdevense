@@ -59,4 +59,7 @@ static func mp_state(w) -> String:
 	for c in st.cells:
 		sum += lw.d[lw._idx(c)]
 		wet += 1 if lw.d[lw._idx(c)] > 0.1 else 0
-	return "bach=%.1f nass=%d/%d oben=%.2f unten=%.2f" % [sum, wet, st.cells.size(), lw.lake_full(st.hi), lw.lake_full(st.lo)]
+	var dg := 0
+	for c in w.dig_log:
+		dg += w.h_at(c.x, c.y) * (c.x * 7 + c.y * 13 + 1000)
+	return "bach=%.1f nass=%d/%d oben=%.2f unten=%.2f graben=%d/%d bytes=%d" % [sum, wet, st.cells.size(), lw.lake_full(st.hi), lw.lake_full(st.lo), w.dig_log.size(), dg, lw.net_bytes]

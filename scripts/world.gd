@@ -1328,6 +1328,10 @@ func net_apply(kind: String, a: Array) -> void:
 		"dig":
 			if h_at(a[0], a[1]) != a[2]:
 				_dig_apply(a[0], a[1], a[2])
+			if Net.hosting:   # der Host hat das letzte Wort: graben zwei gleichzeitig, gilt überall seine Höhe
+				net_quiet = false
+				net_send("dig", [a[0], a[1], h_at(a[0], a[1])])
+				net_quiet = true
 		"grass":
 			cut_grass(a[0])
 		"till":
