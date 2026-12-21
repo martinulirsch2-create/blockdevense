@@ -198,6 +198,10 @@ func _show_item() -> void:
 		var b := AnimUtil.item_model("bow", Vector3(0, 0.3, 0), 0.0, 0.0, 0.7)
 		b.rotation.x = PI / 2
 		bow_hand.add_child(b)
+	elif item == "crossbow":
+		var b := AnimUtil.crossbow_model(0.45)
+		b.rotation.x = PI / 2
+		bow_hand.add_child(b)
 
 
 func _swing() -> void:

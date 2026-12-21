@@ -261,11 +261,19 @@ void fragment() {
 			}
 		}
 	} else {
-		// Seitenwand: Mesh-UV wie bei den Blöcken
+		// Seitenwand (Höhle, Gewölbe, Klippe): Mesh-UV wie bei den Blöcken
 		vec2 luv = vec2(UV.x * tiles - mtile, UV.y);
 		vec2 auv = to_atlas(luv, mtile);
-		col = texture(atlas, auv).rgb;
-		px = texture(pbr, auv).rgb;
+		if (abs(mtile - t_dirt) < 0.5) {
+			// Erdwand unter Bauwerken und an Kanten: weich wie der Boden, keine Klötze
+			int ax = abs(n.x) > abs(n.z) ? 0 : 2;
+			vec3 d1 = ax == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+			col = smooth_col(ax, wpos, region(wpos.xz + wpos.y), mtile, false, n, d1, vec3(0.0, 1.0, 0.0), px);
+			col *= 0.8 + 0.35 * fbm(vec2((wpos.x + wpos.z) * 0.5, wpos.y * 2.0) + 5.0);
+		} else {
+			col = texture(atlas, auv).rgb;
+			px = texture(pbr, auv).rgb;
+		}
 		if (abs(mtile - t_cave) < 0.5) {
 			// Höhlenwand: großflächig hellere/dunklere Gesteinsbänder statt gleicher Blöcke
 			float b = fbm(vec2(wpos.x + wpos.z * 0.7, wpos.y * 2.2) * 0.3 + 5.0);

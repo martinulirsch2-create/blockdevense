@@ -48,6 +48,10 @@ const STATS := {
 	"r1_miner": {"hp": 50.0, "speed": 3.0, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_stone.glb", "name": "Azure Miner", "base": "rival_worker", "tint": Color(0.08, 0.2, 0.8), "rival": true, "hand": "pickaxe"},
 	"r1_scout": {"hp": 40.0, "speed": 4.6, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_hunter.glb", "name": "Azure Scout", "base": "rival_scout", "tint": Color(0.08, 0.2, 0.8), "rival": true},
 	"r1_warrior": {"hp": 95.0, "speed": 3.4, "damage": 10.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_warrior.glb", "name": "Azure Warrior", "base": "rival_warrior", "tint": Color(0.08, 0.2, 0.8), "rival": true, "hand": "sword"},
+	"r0_archer": {"hp": 70.0, "speed": 3.2, "damage": 8.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_hunter.glb", "name": "Crimson Archer", "base": "rival_warrior", "tint": Color(0.75, 0.07, 0.05), "rival": true, "ranged": true, "range": 22.0, "shooter": "bow"},
+	"r0_xbow": {"hp": 85.0, "speed": 3.0, "damage": 15.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_warrior.glb", "name": "Crimson Crossbowman", "base": "rival_warrior", "tint": Color(0.75, 0.07, 0.05), "rival": true, "ranged": true, "range": 25.0, "shooter": "crossbow"},
+	"r1_archer": {"hp": 70.0, "speed": 3.2, "damage": 8.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_hunter.glb", "name": "Azure Archer", "base": "rival_warrior", "tint": Color(0.08, 0.2, 0.8), "rival": true, "ranged": true, "range": 22.0, "shooter": "bow"},
+	"r1_xbow": {"hp": 85.0, "speed": 3.0, "damage": 15.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_warrior.glb", "name": "Azure Crossbowman", "base": "rival_warrior", "tint": Color(0.08, 0.2, 0.8), "rival": true, "ranged": true, "range": 25.0, "shooter": "crossbow"},
 	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.55, "radius": 0.25, "scale": 0.7, "scene": "res://assets/models/rat.glb", "name": "Giant Rat", "reach": 1.3},
 }
 const CAST_RANGE := 12.0       # Kultisten zaubern aus dieser Entfernung
@@ -200,6 +204,8 @@ func setup(k: String, the_player: Node3D) -> void:
 		add_child(hold)
 	if s.has("hand"):
 		preload("res://scripts/rival.gd").arm(model, s.hand)
+	if s.has("shooter"):
+		_make_shooter(s.shooter)
 	if kind == "witch" and s.scene.ends_with("/cultist.glb"):
 		_dress_witch(s)   # nur noch Notlösung: witch.glb ist das eigene Hexen-Modell
 	if kind == "skeleton_small" and STATS[kind].scene.ends_with("/skeleton.glb"):
@@ -824,7 +830,7 @@ func _pick_target_raw() -> Node3D:
 		var wall: Node3D = null
 		var wd := 70.0
 		for s in get_tree().get_nodes_in_group("structures"):
-			if s.id in ["gate", "palisade", "stone_wall", "rampart"] and s.hp > 0:
+			if s.id in ["gate", "stone_gate", "palisade", "stone_wall", "rampart"] and s.hp > 0:
 				var d: float = global_position.distance_to(s.global_position) * (0.6 if s.id == "gate" else 1.0) * (0.45 + 0.55 * s.hp / maxf(s.max_hp, 1.0))
 				if d < wd:
 					wd = d
@@ -990,6 +996,8 @@ func _physics_process(delta: float) -> void:
 	var moving := false
 	if dist > 0.05:
 		rotation.y = lerp_angle(rotation.y, atan2(to.x, to.z), 8 * delta)
+	if _pose and target and td < STATS[kind].range + 4.0:
+		_aim_t = maxf(_aim_t, 0.5)   # Schütze legt an
 	if target and (sentry or (ranged and td <= reach and _see)):   # Schützen (auch auf Türmen) drehen sich zum Ziel
 		rotation.y = lerp_angle(rotation.y, atan2(target.global_position.x - global_position.x, target.global_position.z - global_position.z), 8 * delta)
 	var bank := _bank()   # Erdstufe auf seinem Weg: abtragen, bis er hinaufspringen kann
@@ -1040,7 +1048,7 @@ func _physics_process(delta: float) -> void:
 				_drop_ladder(true)
 				attack_cd = 0.8
 			elif ranged:
-				attack_cd = 2.8 if kind == "orc_archer" else 2.2
+				attack_cd = 2.8 if kind == "orc_archer" else ({"bow": 2.6, "crossbow": 3.6}.get(STATS[kind].get("shooter", ""), 2.2))
 				_cast(target)
 			else:
 				attack_cd = 1.2
@@ -1317,6 +1325,12 @@ func _prowl(delta: float) -> Vector3:
 
 ## Kultist: lila Kugel auf das Ziel schießen.
 func _cast(target: Node3D) -> void:
+	if STATS[kind].has("shooter"):
+		act_n += 1
+		act_anim = "shoot"
+		_aim_t = 1.6
+		_shoot_rival(target)
+		return
 	var a := "cast" if anim and anim.has_animation("cast") else "attack"   # Kultist reckt den Stab
 	if strafe != 0.0 and anim and anim.has_animation("shoot_l"):   # Bogenschütze schießt im Seitwärtsgehen
 		a = "shoot_l" if strafe > 0.0 else "shoot_r"
@@ -1393,6 +1407,72 @@ func _king_shoot(delta: float) -> void:
 	Sfx.play("bow", global_position + Vector3.UP, -3.0)
 	get_tree().current_scene.add_child(p)
 	p.setup(from, from + v, v.length(), KING_DAMAGE * Game.rule("rv_dmg"), Color(0.45, 0.3, 0.15), 0.06, false)
+
+
+## Schützen der fremden Lager: Bogen bzw. Armbrust in der linken Hand, Haltung aus work_pose.gd (wie die eigenen Arbeiter).
+var _pose: Node = null
+var _aim_t := 0.0    # so lange (s) hält er die Waffe im Anschlag
+
+
+func _make_shooter(what: String) -> void:
+	var sks := model.find_children("*", "Skeleton3D", true, false)
+	if sks.is_empty() or sks[0].find_bone("wrist.L") < 0:
+		return
+	var sk: Skeleton3D = sks[0]
+	_pose = preload("res://scripts/work_pose.gd").new()
+	sk.add_child(_pose)
+	var att_r := BoneAttachment3D.new()
+	att_r.bone_name = "wrist.R"
+	sk.add_child(att_r)
+	_pose.tool = Node3D.new()
+	att_r.add_child(_pose.tool)
+	var att := BoneAttachment3D.new()
+	att.bone_name = "wrist.L"
+	sk.add_child(att)
+	var hold := Node3D.new()
+	hold.position = Vector3(0, 0.08, 0.02)
+	var held: Node3D = AnimUtil.crossbow_model(0.5) if what == "crossbow" else AnimUtil.bow_model()
+	var turn := Basis.IDENTITY if what == "crossbow" else Basis(Vector3.BACK, PI / 2)   # im Anschlag: Bogen senkrecht
+	held.basis = turn * held.basis
+	hold.basis = preload("res://scripts/rival.gd").hand_fix(sk, model, "wrist.L") * Basis(Vector3.RIGHT, PI / 2) * turn.inverse()
+	att.add_child(hold)
+	_pose.bow = hold
+	hold.add_child(held)
+	set_process(true)
+
+
+func _process(delta: float) -> void:
+	if _pose == null:
+		set_process(false)
+		return
+	_aim_t -= delta
+	_pose.aim = move_toward(_pose.aim, 1.0 if _aim_t > 0.0 else 0.0, delta * 4.0)
+	if STATS[kind].shooter == "crossbow":
+		_pose.draw = 0.75   # rechte Hand am Kolben
+	else:
+		_pose.draw = move_toward(_pose.draw, 1.0 if _aim_t > 0.0 else 0.0, delta * 1.4)
+
+
+func _shoot_rival(target: Node3D) -> void:
+	var xb: bool = STATS[kind].shooter == "crossbow"
+	await get_tree().create_timer(0.3 if xb else 0.6).timeout
+	if hp <= 0 or not is_instance_valid(target) or not is_inside_tree():
+		return
+	var fwd := global_transform.basis.z
+	var from := global_position + Vector3.UP * 1.35 + fwd * 0.6
+	var to := target.global_position + Vector3.UP * 1.1
+	if not _clear_shot(from, to, target):
+		return
+	var miss := 0.2 if xb else 0.45   # die Armbrust trifft genauer
+	to += Vector3(randf_range(-miss, miss), randf_range(-0.2, 0.3), randf_range(-miss, miss))
+	Sfx.play("ballista" if xb else "bow", global_position + Vector3.UP, -6.0)
+	if _pose and not xb:
+		_pose.draw = 0.0
+	var p := Area3D.new()
+	p.set_script(preload("res://scripts/projectile.gd"))
+	p.source = self
+	get_tree().current_scene.add_child(p)
+	p.setup(from, to, 44.0 if xb else 28.0, damage, Color(0.3, 0.3, 0.32) if xb else Color(0.45, 0.3, 0.15), 0.06, false)
 
 
 ## Ork-Bogenschütze: Bogen heben, Sehne ziehen, Pfeil loslassen (passend zur Animation).
@@ -1790,6 +1870,10 @@ func puppet_apply(s: Array) -> void:
 		_update_label()
 	if s[5] != act_n:
 		act_n = s[5]
+		if s[6] == "shoot":
+			_aim_t = 1.6
+			if _pose and STATS[kind].shooter == "bow":
+				get_tree().create_timer(0.6).timeout.connect(func(): if is_instance_valid(self) and _pose: _pose.draw = 0.0)
 		if engine:
 			engine.remote_act(s[6], false)
 		if anim and anim.has_animation(s[6]):

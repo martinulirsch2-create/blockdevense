@@ -16,6 +16,9 @@ const NEAR := 125.0           # so nah an einem Spieler stehen die Leute wirklic
 const FAR := 155.0
 const BUILD := 200.0          # so nah werden die Bauwerke wirklich hingestellt (dann bleiben sie stehen)
 const WAR_AT := 3.2           # ab diesem Bautag gibt es Kundschafter und Angriffe
+const WAR_DAY := 4            # und frühestens an diesem Spieltag (neue Lager beginnen schon auf mittlerem Stand)
+const START_AGE := 3.3        # neue Welt: so weit ist das Lager am ersten Tag (Ring, Tor, erste Steinmauer, zwei Bogentürme)
+const GARRISON := 7           # so viele Krieger hat ein Lager, sobald die Schmiede steht (Normal; Regler "rv_size")
 const ARMY_AT := 2.6          # ab hier (Schmiede steht) werden Krieger ausgebildet
 const ATTACK_EVERY := 3       # Tage zwischen zwei Angriffen (Normal; Regler "rv_often")
 const MARCH_MAX := 24         # (Normal; Regler "rv_size") so viele Krieger kommen höchstens (vorher 8)
@@ -278,6 +281,10 @@ func _make(i: int, k: int) -> void:
 			if g != "span" and not String(g).begins_with("_"):
 				s.remove_from_group(g)
 		s.add_to_group("rival_built")
+		if s.get("inv") != null:   # Lager des Königs: nicht wie ein Spielerlager an alle senden
+			for con in s.inv.changed.get_connections():
+				if con.callable.get_method() == "_store_dirty":
+					s.inv.changed.disconnect(con.callable)
 		if p.id == "gate":
 			s.collision_layer = 1   # hält hier auch den Spieler auf
 		s.set_physics_process(p.id in ["gate", "spikes"])
@@ -286,6 +293,8 @@ func _make(i: int, k: int) -> void:
 	s.set_meta("piece", k)
 	w.far_cull(s, 190.0)
 	_made[i][k] = s
+	if p.id in LOOT:
+		_stock_h.erase(i)
 	if _ready_once[i]:
 		w.upgrade_fx(s.global_position, clampf(sqrt(p.cells.size()), 0.6, 4.0), false)
 
@@ -492,11 +501,9 @@ static func arm(model: Node3D, item: String) -> void:
 	var sks := model.find_children("*", "Skeleton3D", true, false)
 	if sks.is_empty() or sks[0].find_bone("wrist.R") < 0:
 		return
-	if not _boy_ok:
-		var b: Node3D = load("res://assets/models/boy.glb").instantiate()
-		_boy = _rest(b.find_children("*", "Skeleton3D", true, false)[0], b)
-		b.free()
-		_boy_ok = true
+	if item in ["bow", "crossbow"]:
+		return   # Schützen: enemy._make_shooter
+	_boy_hands()
 	var att := BoneAttachment3D.new()
 	att.bone_name = "wrist.R"
 	sks[0].add_child(att)
@@ -510,8 +517,27 @@ static func arm(model: Node3D, item: String) -> void:
 		"sword": hold.add_child(AnimUtil.item_model("sword", Vector3(-0.44, 0.08, 0), 0.76, PI / 2, 0.6))
 
 
-static func _rest(sk: Skeleton3D, root: Node) -> Basis:
-	var t := sk.get_bone_global_rest(sk.find_bone("wrist.R"))
+static var _boy_l := Basis.IDENTITY
+
+
+static func _boy_hands() -> void:
+	if not _boy_ok:
+		var b: Node3D = load("res://assets/models/boy.glb").instantiate()
+		var bs: Skeleton3D = b.find_children("*", "Skeleton3D", true, false)[0]
+		_boy = _rest(bs, b)
+		_boy_l = _rest(bs, b, "wrist.L")
+		b.free()
+		_boy_ok = true
+
+
+## Drehung, mit der ein Gegenstand in dieser Hand liegt wie beim Jungen (wrist.R oder wrist.L).
+static func hand_fix(sk: Skeleton3D, model: Node, bone: String) -> Basis:
+	_boy_hands()
+	return _rest(sk, model, bone).inverse() * (_boy if bone == "wrist.R" else _boy_l)
+
+
+static func _rest(sk: Skeleton3D, root: Node, bone := "wrist.R") -> Basis:
+	var t := sk.get_bone_global_rest(sk.find_bone(bone))
 	var n: Node = sk
 	while n != root and n is Node3D:
 		t = (n as Node3D).transform * t
@@ -543,6 +569,8 @@ func _process(delta: float) -> void:
 	for i in camps.size():
 		if camps[i].dead:
 			continue
+		_begin(i)
+		_stock(i)
 		if Game.has_axe:
 			_economy(i, dh)
 			_war(i)
@@ -564,7 +592,7 @@ func men_cap(i: int) -> int:
 
 
 func army_cap(i: int) -> int:
-	return 0 if camps[i].age < ARMY_AT else band()
+	return 0 if camps[i].age < ARMY_AT else maxi(band(), maxi(3, roundi(GARRISON * Game.rule("rv_size"))))
 
 
 ## So viele Krieger kommen je Angriff: an Tag 5 dreizehn, danach jeden Tag einer mehr, mal Regler.
@@ -618,7 +646,7 @@ func _revenge(i: int) -> void:
 func _send(i: int, n: int, stronger := 0) -> void:
 	var c: Dictionary = camps[i]
 	for k in n:
-		var e := _march(i, "warrior", k)
+		var e := _march(i, role(i, k), k)
 		if stronger > 0:
 			e.set_level(1 + c.waves / 3 + stronger)
 		_party[i].append(e)
@@ -630,7 +658,7 @@ func _send(i: int, n: int, stronger := 0) -> void:
 
 func ready_to_attack(i: int) -> bool:
 	var c: Dictionary = camps[i]
-	return not c.dead and c.scout == 2 and w.day_count >= c.next and c.army >= army_cap(i)
+	return not c.dead and c.scout == 2 and w.day_count >= c.next and c.army >= band()
 
 
 ## Wert eines Bauwerks nach seinen Kosten: zehn Stachelspieße sind so viel wie eine Steinmauer, nicht wie zehn.
@@ -677,11 +705,26 @@ func pace(i: int) -> float:
 	return clampf(0.7 + ahead * 0.8, 0.9 * f if camps[i].age < 3.0 else 0.2, 1.4 * f) * (1.0 if i == 0 else 0.92)
 
 
+## Neues Lager: steht gleich auf mittlerem Stand, mit Arbeitern und Wachen; der Spieler kann es am Anfang nicht einfach überrennen.
+## Spielstand von früher ohne Lager: holt auf.
+func _begin(i: int) -> void:
+	var c: Dictionary = camps[i]
+	if c.age >= 0.0:
+		return
+	if w.day_count <= 1:
+		c.age = START_AGE * clampf(Game.rule("rv_grow"), 0.85, 1.2) - (0.12 if i == 1 else 0.0)
+		c.men = men_cap(i)
+		c.army = army_cap(i)
+		c.wood = 60.0
+		c.stone = 30.0
+	else:
+		c.age = minf(w.day_count - 1.0, maxf(3.0, player_age()))
+	_dirty[i] = true
+	_share(i)
+
+
 func _economy(i: int, dh: float) -> void:
 	var c: Dictionary = camps[i]
-	if c.age < 0.0:   # neu, oder ein Spielstand von früher: das Lager holt auf
-		c.age = 0.0 if w.day_count <= 1 else minf(w.day_count - 1.0, maxf(3.0, player_age()))
-		_dirty[i] = true
 	var rate := 1.0 if i == 0 else 0.75   # das zweite Lager ist langsamer: nicht beide greifen gleichzeitig an
 	if w.hour >= 6.0 and w.hour < 20.0:
 		var miners: int = c.men / 3
@@ -728,7 +771,7 @@ func _war(i: int) -> void:
 		_revenge(i)   # Drohbrief auch nachts
 		return
 	_revenge(i)
-	if Game.rule("rv_often") <= 0.0 or c.age < WAR_AT or _seen(i, 95.0):   # solange ein Spieler am Lager ist, bleibt die Truppe zur Verteidigung da
+	if Game.rule("rv_often") <= 0.0 or c.age < WAR_AT or w.day_count < WAR_DAY or _seen(i, 95.0):   # solange ein Spieler am Lager ist, bleibt die Truppe zur Verteidigung da
 		return
 	if w.hour < 9.0 or w.hour > MARCH_LAST or not _party[i].is_empty() or w.wave_near:   # Reste der Nachtwelle am Lager: warten
 		return
@@ -798,7 +841,7 @@ func _people(i: int) -> void:
 		return
 	if not _seen(i, NEAR) or not _ready_once[i]:
 		return
-	var n := {"king": 0, "worker": 0, "miner": 0, "warrior": 0}
+	var n := {"king": 0, "worker": 0, "miner": 0, "warrior": 0, "archer": 0, "xbow": 0}
 	for e in _folk[i]:
 		n[e.get_meta("job")] += 1
 	if n.king == 0:
@@ -813,8 +856,9 @@ func _people(i: int) -> void:
 		_folk_add(i, "miner")
 	elif n.worker < c.men - miners:
 		_folk_add(i, "worker")
-	if n.warrior < mini(c.army, GUARDS_MAX):
-		_folk_add(i, "warrior")
+	var guards: int = n.warrior + n.archer + n.xbow
+	if guards < mini(c.army, GUARDS_MAX):
+		_folk_add(i, role(i, guards))
 
 
 func _folk_add(i: int, what: String, at := Vector3.INF) -> Node:
@@ -824,13 +868,13 @@ func _folk_add(i: int, what: String, at := Vector3.INF) -> Node:
 	var e = w._spawn_enemy("r%d_%s" % [i % 2, what], at + Vector3.UP * (0.0 if what == "king" else 0.4))
 	e.guard = true
 	e.home = at if what == "king" else _roots[i].position
-	e.aggro_range = 17.0 if what == "warrior" else 0.0   # Arbeiter und König wehren sich erst, wenn man sie angreift
-	e.set_level(1 + (camps[i].waves / 3 if what == "warrior" else 0))
+	e.aggro_range = (17.0 if what == "warrior" else 24.0) if what in SOLDIERS else 0.0   # Arbeiter und König wehren sich erst, wenn man sie angreift
+	e.set_level(1 + (camps[i].waves / 3 if what in SOLDIERS else 0))
 	e.set_meta("rival", i)
 	e.set_meta("job", what)
 	if what == "worker" or what == "miner":
 		e.killed.connect(func(_e): _slain(i))
-	elif what == "warrior":
+	elif what in SOLDIERS:
 		e.killed.connect(func(_e): camps[i].army = maxi(0, camps[i].army - 1))
 	for o in _folk[i]:   # am engen Tor schieben sie sich sonst aufeinander
 		if is_instance_valid(o):
@@ -838,6 +882,16 @@ func _folk_add(i: int, what: String, at := Vector3.INF) -> Node:
 			o.add_collision_exception_with(e)
 	_folk[i].append(e)
 	return e
+
+
+const SOLDIERS := ["warrior", "archer", "xbow"]
+## Reihe der Truppe: von fünf Mann zwei Bogenschützen und einer mit Armbrust (die erst, wenn die Armbrusttürme stehen).
+const ROLES := ["warrior", "archer", "warrior", "xbow", "archer"]
+
+
+func role(i: int, k: int) -> String:
+	var r: String = ROLES[k % ROLES.size()]
+	return "archer" if r == "xbow" and camps[i].age < 4.0 else r
 
 
 ## Der König wird angegriffen: alle eilen ihm zu Hilfe.
@@ -862,6 +916,8 @@ func goal(e: Node, delta: float) -> Vector3:
 		e.set_meta("slot", _folk[i].find(e) % 12)
 	var slot: int = e.get_meta("slot")
 	var ring := Vector3(cos(slot * TAU / 12.0), 0, sin(slot * TAU / 12.0))
+	if e.base_kind == "rival_warrior" and e.get_meta("job") != "warrior":   # Schützen: weiter draußen vor dem Tor, freie Sicht
+		return root + _local(i, R + 5.5, (slot % 6 - 2.5) * 2.2)
 	if e.base_kind == "rival_warrior":   # Wache: links und rechts vor dem Tor und um das Feuer
 		return root + (_local(i, R + 3.0 + slot / 4 * 1.6, 2.0 if slot % 4 == 0 else -2.0) if slot % 2 == 0 else ring * 3.9)
 	var rest := root + ring * 3.5
@@ -904,7 +960,8 @@ func _work_spot(e: Node, i: int, rest: Vector3) -> Vector3:
 	var c: Dictionary = camps[i]
 	var root: Vector3 = _roots[i].position
 	e.set_meta("tree", null)
-	if e == _folk[i].filter(func(o): return is_instance_valid(o) and o.get_meta("job") == "worker").front():
+	var crew: Array = _folk[i].filter(func(o): return is_instance_valid(o) and o.get_meta("job") == "worker")
+	if not crew.is_empty() and e == crew[0]:
 		for p in plans[i]:   # einer baut mit: am nächsten Stück, das gleich fertig wird
 			if p.d > c.age:
 				if p.d < c.age + 0.12 and p.up == 0:
@@ -958,7 +1015,7 @@ func _scout(e: Node, i: int, delta: float) -> Vector3:
 		camps[i].scout = 2
 		camps[i].next = w.day_count + 1
 		Game.notify_all("The scout of the %s got away. Expect an attack." % NAMES[i])
-		var n := maxi(1, army_cap(i))
+		var n := maxi(1, mini(band(), army_cap(i)))
 		Game.letter_all("A great attack" if camps[i].waves >= 2 else "My warriors are coming", "So this is your camp. My scout has told me everything about your walls.\n\nFrom tomorrow on, expect my warriors: %s%s, marching from the %s.\n\nOpen your gate, or we will break it." % ["one man" if n == 1 else "%d men" % n, ", more than ever before" if camps[i].waves >= 2 else "", _side(Vector2(camps[i].at))],
 			"The " + NAMES[i], CLOTH[i % 2])
 		e.set_physics_process(false)
@@ -968,11 +1025,119 @@ func _scout(e: Node, i: int, delta: float) -> Vector3:
 	return Vector3(q.x, w.ground_y(q.x, q.y), q.y)
 
 
+# ---------------------------------------------------------------- Lager plündern
+const LOOT := ["storage", "food_storage", "ammo_depot"]
+const REFILL := 48.0   # Stunden, bis ein geplündertes Lager wieder voll ist (solange der König lebt)
+## Was in den Lagern liegt, je nach Tag: [ab Tag, {Lager: [[Gegenstand, von, bis], …]}]. Später voller und wertvoller.
+const LOOT_DAYS := [
+	[1, {"storage": [["wood", 10, 18], ["stone", 6, 12], ["stick", 6, 10], ["gold", 4, 10]],
+		"food_storage": [["bread", 1, 3], ["cooked_meat", 1, 3], ["wheat", 3, 6]],
+		"ammo_depot": [["arrow", 6, 12]]}],
+	[4, {"storage": [["wood", 18, 30], ["stone", 12, 22], ["plank", 6, 12], ["nail", 6, 12], ["iron", 2, 4], ["gold", 10, 20]],
+		"food_storage": [["bread", 3, 5], ["cooked_meat", 2, 4], ["carrot", 3, 6], ["wheat", 5, 9]],
+		"ammo_depot": [["arrow", 12, 20], ["feather_arrow", 4, 8]]}],
+	[7, {"storage": [["stone_brick", 8, 16], ["plank", 10, 18], ["iron", 4, 8], ["copper_bar", 2, 4], ["nail", 10, 18], ["gold", 20, 40]],
+		"food_storage": [["bread", 4, 7], ["cooked_meat", 4, 6], ["baked_potato", 3, 5], ["wheat", 8, 12]],
+		"ammo_depot": [["arrow", 16, 26], ["feather_arrow", 10, 16], ["stone_ball", 4, 8]]}],
+	[10, {"storage": [["stone_brick", 14, 24], ["iron", 8, 12], ["silver_bar", 1, 3], ["beam", 2, 4], ["copper_bar", 4, 6], ["gold", 40, 80]],
+		"food_storage": [["bread", 6, 9], ["cooked_meat", 5, 8], ["baked_potato", 4, 6], ["mushroom", 3, 6]],
+		"ammo_depot": [["feather_arrow", 16, 24], ["silver_arrow", 2, 5], ["stone_ball", 8, 12]]}],
+]
+
+
+## Wie voll ein Lager gerade ist (0 = eben geplündert, 1 = voll).
+func stock(i: int, k: int) -> float:
+	var c: Dictionary = camps[i]
+	var last: float = c.get("loot", {}).get(str(k), -1.0e9)
+	var now := minf(_now(), c.get("fell", 1.0e9))   # gefallenes Lager füllt sich nicht mehr
+	return clampf((now - last) / REFILL, 0.0, 1.0)
+
+
+## Inhalt eines Lagers: Beutepool des Tages, mal wie voll es ist. Eigener Zufall: bei allen Mitspielern gleich.
+func loot(i: int, k: int) -> Dictionary:
+	var pool: Dictionary = {}
+	for e in LOOT_DAYS:
+		if w.day_count >= e[0]:
+			pool = e[1]
+	var r := RandomNumberGenerator.new()
+	r.seed = hash([w.world_seed, i, k, camps[i].get("loot_n", 0)])
+	var f := stock(i, k)
+	var out := {}
+	for e in pool.get(plans[i][k].id, []):
+		var n := roundi(r.randi_range(e[1], e[2]) * f)
+		if e[0] == "gold":
+			n = roundi(n * Game.rule("gold"))
+		if n > 0:
+			out[e[0]] = n
+	return out
+
+
+func loot_prompt(s: Node) -> String:
+	var i: int = s.get_meta("rival")
+	var f := stock(i, s.get_meta("piece"))
+	var nm: String = Game.BLUEPRINTS[s.id].name.get_slice(" (", 0)
+	return "[E] Plunder %s  (%s)" % [nm, "empty" if f < 0.05 else ("almost empty" if f < 0.35 else ("half full" if f < 0.75 else "full"))]
+
+
+## Spieler plündert ein Lager: Beute springt heraus, die Wachen kommen.
+func plunder(s: Node) -> void:
+	var i: int = s.get_meta("rival")
+	var k: int = s.get_meta("piece")
+	var got := loot(i, k)
+	if got.is_empty():
+		Game.notify("Nothing left – it fills up again over the next days" if not camps[i].dead else "Nothing left")
+		return
+	w.drop_items(s.global_position + Vector3.UP * 1.2, got)
+	Game.announce("Plundered!")
+	Sfx.play("chest", s.global_position + Vector3.UP, -4.0)
+	took(i, k, _now())
+	w.net_send("rloot", [i, k, _now()])
+	if not Net.is_client():
+		_guards(i)
+
+
+func took(i: int, k: int, at: float) -> void:
+	var c: Dictionary = camps[i]
+	if not c.has("loot"):
+		c.loot = {}
+	c.loot[str(k)] = at
+	c.loot_n = c.get("loot_n", 0) + 1
+	_stock(i, true)
+	if not Net.is_client():
+		_guards(i)
+		_share(i)
+
+
+## Stapel in den Lagern zeigen, wie voll sie sind (nur zum Ansehen; geplündert wird über loot()).
+var _stock_h := {}
+
+
+func _stock(i: int, now := false) -> void:
+	if not now and _stock_h.get(i, -1) == int(_now()):
+		return
+	_stock_h[i] = int(_now())
+	for k in _made[i]:
+		var s = _made[i][k]
+		if not is_instance_valid(s) or not plans[i][k].id in LOOT or s.get("inv") == null:
+			continue
+		var inv = s.inv
+		for id in inv.contents():
+			inv.take(id, inv.count(id))
+		var got := loot(i, k)
+		got.erase("gold")
+		if got.is_empty():
+			continue
+		var per: int = roundi(stock(i, k) * 0.85 * inv.size() * inv.stack_max("wood") / got.size())
+		for id in got:
+			inv.add(id, per)
+
+
 # ---------------------------------------------------------------- Ende eines Lagers
 func fall(i: int) -> void:
 	if camps[i].dead:
 		return
 	camps[i].dead = true
+	camps[i].fell = _now()
 	for e in _folk[i] + _party[i]:
 		if is_instance_valid(e) and e.hp > 0 and e.base_kind != "rival_king":
 			e.process_mode = Node.PROCESS_MODE_INHERIT

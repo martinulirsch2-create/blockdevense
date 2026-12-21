@@ -1447,6 +1447,8 @@ func net_apply(kind: String, a: Array) -> void:
 					Game.announce("A resource trader moves into the castle")
 		"rival":   # Host: Zustand eines fremden Lagers [Nummer, Zustand]
 			rivals.apply(a[0], a[1])
+		"rloot":   # jemand hat ein Lager eines fremden Königs geplündert [Lager, Stück, Stunde]
+			rivals.took(a[0], a[1], a[2])
 		"rhit":   # Mitspieler schlägt auf ein Bauwerk eines fremden Lagers ein [Lager, Stück, Schaden]
 			rivals.net_hit(a[0], a[1], a[2])
 		"heat":   # Host: Heizen [Einstellung, Wärme, warm?, Stunden ohne Wärme]
@@ -3466,7 +3468,7 @@ func route(from: Vector3, to: Vector3) -> Vector3:
 ## bis 3 hinab, Mauern nur über Leitern. Bäume, Felsen, Geschütze usw. sind Hindernisse.
 const NAV_BLOCK := -9999
 const WALK_TOP := ["rampart", "stone_wall", "stone_block", "wood_block", "dirt_block", "beam", "bracket"]
-const NAV_PASS := ["wall_step", "railing", "hoarding", "gate", "spikes", "torch", "brazier", "pit_trap", "ladder", "ammo_box", "pitch_bucket"]
+const NAV_PASS := ["wall_step", "railing", "hoarding", "gate", "stone_gate", "spikes", "torch", "brazier", "pit_trap", "ladder", "ammo_box", "pitch_bucket"]
 var nav_cache := {}    # Vector2i -> Standhöhe (oder NAV_BLOCK)
 var nav_obst := {}     # Vector2i -> true (Bäume, Felsen, Leute)
 var nav_pitch := {}    # Vector2i -> true: Pech (Gegner laufen lieber außen herum)
@@ -3919,7 +3921,7 @@ func flee_path(from: Vector3, threat: Vector3) -> Array:
 func _flee_free(c: Vector2i) -> bool:
 	if not _flee_ok.has(c):
 		var n = structures.get(Vector3i(c.x, h_at(c.x, c.y), c.y))
-		var shut: bool = n != null and is_instance_valid(n) and n.id in ["fence", "gate", "spikes"]
+		var shut: bool = n != null and is_instance_valid(n) and n.id in ["fence", "gate", "stone_gate", "spikes"]
 		_flee_ok[c] = not shut and water_level(c.x + 0.5, c.y + 0.5) == -INF
 	return _flee_ok[c]
 
@@ -4895,8 +4897,9 @@ func _smooth_top_normals(arr: Array, x0: int, z0: int) -> Array:
 				py[i + j * P] = NAN
 	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
 	for vi in vs.size():
-		if ns[vi].y < 0.3:
+		if ns[vi].y < 0.3 or uv[vi].y == 0.5:   # 0.5: Böschung aus _spade_top, hat ihre eigenen Normalen
 			continue
 		var v := vs[vi]
 		var px := roundi(v.x)
@@ -5201,22 +5204,22 @@ func _calc_corners(x: int, z: int) -> PackedFloat32Array:
 			# an der Felswand steigt der Boden an: runder Übergang (Mulde) statt Kante zwischen Boden und Wand
 			out[k] = sum / cnt + (CAVE_COVE if inside < 4 and h < mm.h0 - 1 else 0.0)
 		return out
-	if not SMOOTH_TERRAIN or _hard_cell(x, z) or _pinned_cell(x, z, h):
-		return out
+	if not SMOOTH_TERRAIN or _hard_cell(x, z) or _pinned_cell(x, z, h) or dug.has(Vector2i(x, z)):
+		return out   # Gegrabenes und Aufgeschüttetes liegt genau auf seiner Höhe; die Böschungen macht _spade_top
 	for k in 4:
 		var c: Vector2i = _CORNERS[k]
 		var sum := 0.0
 		var cnt := 0
 		var pin := -9999
 		var pins_ok := true
-		var spade := false   # gegraben: nicht weit glätten, sonst hebt das Umland den Grabenboden an und verdeckt das Wasser
+		var spade := 0   # gegrabene Nachbarn zählen nicht mit: die Wiese daneben bleibt, wie sie ist
 		for dz in [c.y - 1, c.y]:
 			for dx in [c.x - 1, c.x]:
 				var hn := h_at(x + dx, z + dz)
 				var lim := SMOOTH_STEP
-				if not dug.is_empty() and (dug.has(Vector2i(x, z)) or dug.has(Vector2i(x + dx, z + dz))):
-					lim = 1
-					spade = true
+				if not dug.is_empty() and _spade(x + dx, z + dz):
+					spade += 1
+					continue
 				if absi(hn - h) > lim or _hard_cell(x + dx, z + dz):
 					continue
 				sum += hn
@@ -5229,7 +5232,7 @@ func _calc_corners(x: int, z: int) -> PackedFloat32Array:
 			out[k] = float(pin)
 		else:
 			# am Bach nicht weit glätten: sonst füllt der Ring aus Ufer und Umland das schmale Bett auf und das Wasser schwebt
-			out[k] = _wide_corner(x + c.x, z + c.y, sum / cnt) + _jit(x + c.x, z + c.y) if cnt == 4 and pin == -9999 and not spade and not _stream_corner(x + c.x, z + c.y) else sum / cnt
+			out[k] = _wide_corner(x + c.x, z + c.y, sum / cnt) + _jit(x + c.x, z + c.y) if cnt + spade == 4 and pin == -9999 and not _stream_corner(x + c.x, z + c.y) else sum / cnt
 	return out
 
 
@@ -5538,6 +5541,8 @@ func _chunk_soft(st: SurfaceTool, x: int, z: int, h: int) -> bool:
 	var i := (x + HALF) + (z + HALF) * SIZE
 	if _hard_cache[i] != 1:
 		return false
+	if not dug.is_empty() and dug.has(Vector2i(x, z)):
+		return false
 	var i4 := i * 4
 	var w := SIZE * 4
 	var a := _corner_cache[i4]
@@ -5550,8 +5555,6 @@ func _chunk_soft(st: SurfaceTool, x: int, z: int, h: int) -> bool:
 	if not (c <= _corner_cache[i4 + w + 1] + 0.01 and d <= _corner_cache[i4 + w] + 0.01 and a <= _corner_cache[i4 - w + 3] + 0.01 and b <= _corner_cache[i4 - w + 2] + 0.01):
 		return false
 	var th := h + SMOOTH_STEP
-	if not dug.is_empty() and dug.has(Vector2i(x, z)):
-		th = h + 1
 	if heights[i - 1] > th or heights[i + 1] > th or heights[i - SIZE] > th or heights[i + SIZE] > th \
 			or heights[i - SIZE - 1] > th or heights[i - SIZE + 1] > th or heights[i + SIZE - 1] > th or heights[i + SIZE + 1] > th:
 		return false   # Wand daneben: mit Eckschatten
@@ -5603,6 +5606,10 @@ func _chunk_rows(st: SurfaceTool, x0: int, _z0: int, za: int, zb: int) -> void:
 			var tn := (tc - ta).cross(tb - td).normalized()
 			if tn.y < 0.0:
 				tn = -tn
+			var spade := not dug.is_empty() and _spade(x, z)
+			if spade:
+				_spade_top(st, x, z, h)
+				continue
 			_quad(st, ta, tb, tc, td, tn, Color.WHITE.darkened(0.25 if cave else 0.0), top_tex, _top_ao(x, z, h))   # keine Helligkeit je Zelle: sonst sieht man das Raster
 			if mm.is_empty():   # Nachbarzellen einer Höhle zählen für die Wandfarbe mit
 				for nb in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
@@ -5620,6 +5627,8 @@ func _chunk_rows(st: SurfaceTool, x0: int, _z0: int, za: int, zb: int) -> void:
 				var nx := x + nb.x
 				var nz := z + nb.y
 				var nin := nx >= -HALF and nx < HALF and nz >= -HALF and nz < HALF
+				if nin and not dug.is_empty() and _spade(nx, nz):
+					continue   # die Böschung liegt im gegrabenen Feld
 				var nci := ((nx + HALF) + (nz + HALF) * SIZE) * 4
 				if nin and not is_nan(_corner_cache[nci]) and h_at(nx, nz) >= h:
 					# Nachbar gleich hoch oder höher: Wand nur, falls eine eigene Ecke über seiner liegt
@@ -5673,6 +5682,89 @@ func _chunk_rows(st: SurfaceTool, x0: int, _z0: int, za: int, zb: int) -> void:
 						_quad(st, Vector3(e0.x, lo0, e0.y), Vector3(e0.x, hi0, e0.y), Vector3(e1.x, hi1, e1.y), Vector3(e1.x, lo1, e1.y), nrm[k],
 							Color.WHITE.darkened(gk[k]), _wall_tex(dgc, x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
 					y += 1
+
+
+## Gegrabenes oder aufgeschüttetes Feld ohne Höhle, Gewölbe oder Bauwerk darauf: bekommt weiche Böschungen.
+func _spade(x: int, z: int) -> bool:
+	return dug.has(Vector2i(x, z)) and not _hard_cell(x, z) and not _pinned_cell(x, z, h_at(x, z))
+
+
+## Höhe eines Eckpunkts zwischen gegrabenen und anderen Feldern: Höhe der anderen, sonst der Mittelwert.
+func _spade_corner(px: int, pz: int) -> float:
+	var sum := 0.0
+	var top := -INF
+	for k in 4:
+		var q: Vector2i = Vector2i(px, pz) - _CORNERS[k]
+		if _spade(q.x, q.y):
+			sum += h_at(q.x, q.y)
+		else:
+			top = maxf(top, cell_corners(q.x, q.y)[k])
+	return top if top > -INF else sum * 0.25
+
+
+const BANK := 0.17   # so breit ist die Böschung am Rand des Feldes
+
+
+## Oberseite eines gegrabenen Feldes: innen genau auf seiner Höhe, am Rand eine Böschung zum Nachbarn (gleich hoch: eben).
+func _spade_top(st: SurfaceTool, x: int, z: int, h: int) -> void:
+	var v: Array[float] = []
+	for k in 4:
+		v.append(_spade_corner(x + _CORNERS[k].x, z + _CORNERS[k].y))
+	var t := [0.0, BANK, 1.0 - BANK, 1.0]
+	var ns := PackedVector3Array()   # weiche Normalen: Mittel der angrenzenden Flächen, am Rand auch der Wiese daneben
+	ns.resize(16)
+	var y := PackedFloat32Array()   # 4 x 4 Punkte
+	y.resize(16)
+	y.fill(h)
+	y[0] = v[0]
+	y[3] = v[1]
+	y[15] = v[2]
+	y[12] = v[3]
+	# [Nachbar, Ecken von/bis, Punkte dazwischen, Ecken des Nachbarn an dieser Kante]
+	for e in [[Vector2i(0, -1), 0, 1, [1, 2], [3, 2]], [Vector2i(1, 0), 1, 2, [7, 11], [0, 3]], [Vector2i(0, 1), 3, 2, [13, 14], [0, 1]], [Vector2i(-1, 0), 0, 3, [4, 8], [1, 2]]]:
+		var n: Vector2i = Vector2i(x, z) + e[0]
+		var v0: float = v[e[1]]
+		var v1: float = v[e[2]]
+		if _spade(n.x, n.y):
+			for k in 2:
+				y[e[3][k]] = (h + h_at(n.x, n.y)) * 0.5
+			continue
+		for k in 2:
+			y[e[3][k]] = lerpf(v0, v1, t[k + 1])
+			ns[e[3][k]] = Vector3.UP * 0.5
+			ns[[0, 3, 15, 12][e[1 + k]]] = Vector3.UP * 0.5
+		var nc := cell_corners(n.x, n.y)   # Nachbar liegt tiefer als die gemeinsame Ecke (Klippe, Sockel): senkrechte Wand bis zu ihm hinunter
+		var b0: float = minf(nc[e[4][0]], v0)
+		var b1: float = minf(nc[e[4][1]], v1)
+		if v0 - b0 > 0.01 or v1 - b1 > 0.01:
+			var p0 := Vector3(x + _CORNERS[e[1]].x, 0, z + _CORNERS[e[1]].y)
+			var p1 := Vector3(x + _CORNERS[e[2]].x, 0, z + _CORNERS[e[2]].y)
+			_quad(st, p0 + Vector3.UP * b0, p0 + Vector3.UP * v0, p1 + Vector3.UP * v1, p1 + Vector3.UP * b1, Vector3(e[0].x, 0, e[0].y),
+				Color.WHITE.darkened(0.15), Tex.DIRT, PackedFloat32Array([1.0, 1.0, 1.0, 1.0]))
+	var pt := PackedVector3Array()
+	for j in 4:
+		for i in 4:
+			pt.append(Vector3(x + t[i], y[i + j * 4], z + t[j]))
+	for j in 3:
+		for i in 3:
+			var a := i + j * 4
+			var n := (pt[a + 5] - pt[a]).cross(pt[a + 1] - pt[a + 4]).normalized()
+			if n.y < 0.0:
+				n = -n
+			for q in [a, a + 1, a + 4, a + 5]:
+				ns[q] += n
+	const U := (Tex.GRASS_TOP + 0.5) / TILES
+	st.set_uv(Vector2(U, 0.5))
+	for j in 3:
+		for i in 3:
+			var a := i + j * 4
+			var flip := (i + j) % 2 == 1   # Eckstücke: Kante von der hohen Ecke zum Boden
+			for q in ([a, a + 1, a + 4, a + 1, a + 5, a + 4] if flip else [a, a + 1, a + 5, a, a + 5, a + 4]):
+				var deep := clampf((maxf(maxf(v[0], v[1]), maxf(v[2], v[3])) - pt[q].y) * 0.14, 0.0, 0.32)   # unten in der Grube dunkler
+				st.set_normal(ns[q].normalized())
+				st.set_color(Color.WHITE.darkened(deep))
+				st.set_uv(Vector2(U, 0.5))
+				st.add_vertex(pt[q])
 
 
 func _install_chunk(holder: Node3D, x0: int, z0: int, mesh: ArrayMesh, collide := true) -> MeshInstance3D:
@@ -6155,11 +6247,11 @@ func _wear_tick(delta: float) -> void:
 
 
 ## Bauvorschau: Raster um den Bauplatz einblenden (jedes Bild neu aufrufen, sonst geht es aus).
-func set_build_grid(id: String, cell: Vector3i, ok: bool) -> void:
+func set_build_grid(id: String, cell: Vector3i, ok: bool, rot := 0) -> void:
 	var m := _terrain_material()
 	var lo := Vector2(cell.x, cell.z)
 	var hi := lo + Vector2.ONE
-	for c in _cells_for(id, cell):
+	for c in _cells_for(id, cell, rot):
 		lo = Vector2(minf(lo.x, c.x), minf(lo.y, c.z))
 		hi = Vector2(maxf(hi.x, c.x + 1), maxf(hi.y, c.z + 1))
 	m.set_shader_parameter("grid_on", 1.0)
@@ -6167,6 +6259,18 @@ func set_build_grid(id: String, cell: Vector3i, ok: bool) -> void:
 	m.set_shader_parameter("grid_radius", 7.0 + (hi - lo).length())
 	m.set_shader_parameter("grid_fp", Vector4(lo.x, lo.y, hi.x, hi.y))
 	m.set_shader_parameter("grid_falloff", float(FLAT_FALLOFF) if flattens(id) else 0.0)
+	m.set_shader_parameter("grid_ok", 1.0 if ok else 0.0)
+	_grid_frame = Time.get_ticks_msec()
+
+
+## Schaufel und Erde: zeigt das Feld, das der nächste Klick verändert.
+func mark_cell(c: Vector2i, ok: bool) -> void:
+	var m := _terrain_material()
+	m.set_shader_parameter("grid_on", 1.0)
+	m.set_shader_parameter("grid_center", Vector2(c) + Vector2(0.5, 0.5))
+	m.set_shader_parameter("grid_radius", 0.01)   # nur das Feld, kein Raster ringsum
+	m.set_shader_parameter("grid_fp", Vector4(c.x, c.y, c.x + 1, c.y + 1))
+	m.set_shader_parameter("grid_falloff", 0.0)
 	m.set_shader_parameter("grid_ok", 1.0 if ok else 0.0)
 	_grid_frame = Time.get_ticks_msec()
 
@@ -12101,9 +12205,15 @@ func _make_player() -> void:
 
 
 # ---------------------------------------------------------------- Bauen
-func _cells_for(id: String, cell: Vector3i) -> Array[Vector3i]:
+func _cells_for(id: String, cell: Vector3i, rot := 0) -> Array[Vector3i]:
 	var cells: Array[Vector3i] = [cell]
-	if id in ["palisade", "stone_wall", "gate"]:
+	if id == "stone_gate":   # Mitte zuerst, dann links/rechts (rot gerade: entlang x, ungerade: entlang z); 3 Felder hoch
+		var side := Vector3i(0, 0, 1) if posmod(rot, 2) == 1 else Vector3i(1, 0, 0)
+		cells = [cell, cell - side, cell + side]
+		for y in [1, 2]:
+			for c in [cell, cell - side, cell + side]:
+				cells.append(c + Vector3i.UP * y)
+	elif id in ["palisade", "stone_wall", "gate"]:
 		cells.append(cell + Vector3i.UP)
 	elif id in ["crossbow_tower", "archer_tower", "watchtower"]:
 		cells.append(cell + Vector3i.UP)
@@ -12269,7 +12379,7 @@ func _add_foundation(s: Node3D, id: String, cell: Vector3i) -> void:
 
 
 # ---------------------------------------------------------------- Leitern
-const CLIMBABLE := ["rampart", "stone_wall", "palisade", "stone_block", "wood_block", "dirt_block", "crossbow_tower", "archer_tower", "gate", "beam"]
+const CLIMBABLE := ["stone_gate", "rampart", "stone_wall", "palisade", "stone_block", "wood_block", "dirt_block", "crossbow_tower", "archer_tower", "gate", "beam"]
 
 
 ## Leiter an dieser Zelle: Richtung zur Mauer daneben (dir) und Höhe der Mauer (h).
@@ -12391,7 +12501,7 @@ func in_safe_zone(cell: Vector3i) -> bool:
 	return cell.x >= -SAFE_ZONE and cell.x < SAFE_ZONE and cell.z >= -SAFE_ZONE and cell.z < SAFE_ZONE
 
 
-const WALLS := ["palisade", "stone_wall", "rampart", "gate"]
+const WALLS := ["palisade", "stone_wall", "rampart", "gate", "stone_gate"]
 
 
 ## Brücke: schnappt quer über den nächsten Bach. Leeres Ergebnis = hier kein Bach.
@@ -12562,12 +12672,12 @@ func _beam_path(a: Vector3i, b: Vector3i) -> Array[Vector3i]:
 ## Balken von a nach b prüfen: {"why": "" oder Grund, "cell": erste freie Zelle, "rot": Lage als Zahl, "n": Felder}.
 ## "rot" packt Anfang und Ende (relativ zu cell) und die Mauerkrone zusammen: so laufen Balken über dasselbe
 ## Netz-Ereignis und denselben Spielstand wie alle anderen Bauwerke.
-func beam_plan(a: Vector3i, b: Vector3i, player_pos: Vector3) -> Dictionary:
+func beam_plan(a: Vector3i, b: Vector3i, player_pos: Vector3, post := false) -> Dictionary:
 	var out := {"why": "", "cell": a, "rot": 0, "n": 0}
-	if not beam_anchor(a) or not beam_anchor(b) or a.y != b.y:
+	if not beam_anchor(a) or not (post or beam_anchor(b)) or a.y != b.y:
 		out.why = "A beam needs a support at the same height on both ends"
 		return out
-	if absf(top_lift(a) - top_lift(b)) > 0.35:
+	if not post and absf(top_lift(a) - top_lift(b)) > 0.35:
 		out.why = "One end is %d cm higher than the other" % roundi(absf(top_lift(a) - top_lift(b)) * 100.0)
 		return out
 	if maxi(absi(b.x - a.x), absi(b.z - a.z)) > BEAM_MAX:
@@ -12594,6 +12704,48 @@ func beam_plan(a: Vector3i, b: Vector3i, player_pos: Vector3) -> Dictionary:
 		return out
 	var f: Vector3i = out.cell
 	out.rot = (a.x - f.x + 16) | (a.z - f.z + 16) << 5 | (b.x - f.x + 16) << 10 | (b.z - f.z + 16) << 15 | clampi(roundi((maxf(top_lift(a), top_lift(b)) + 2.0) * 40.0), 2, 255) << 20
+	return out
+
+
+## Balken ins Leere: liegt der Anfang auf einer Stein-/Wehrmauer und zeigt das Ende auf kein Auflager, wächst dort
+## eine Säule aus derselben Mauer bis genau unter das Balkenende. Passt die Höhe nicht (ungerade), gräbt sie das
+## Gelände eine Stufe ab ("dig"). {} wenn es keine Säule gibt, sonst {"id", "cells" (unterste zuerst), "dig", "why"}.
+func beam_post(a: Vector3i, b: Vector3i, player_pos: Vector3) -> Dictionary:
+	var s = structures.get(a)
+	if s == null or not is_instance_valid(s) or not s.id in FOLLOW or beam_anchor(b) or a.y != b.y:
+		return {}
+	var g := h_at(b.x, b.z)
+	var top := a.y - 1   # die oberste Mauer belegt top und top + 1 (= Höhe des Balkenendes)
+	if top < g - 1:
+		return {}
+	var dig := posmod(top - g, 2) == 1
+	var bottom := g - 1 if dig else g
+	var out := {"id": s.id, "cells": [], "dig": dig, "why": ""}
+	var n := (top - bottom) / 2 + 1
+	if n > STACK_MAX:
+		out.why = "Too high for a wall under the beam end"
+		return out
+	var pc := Vector3i(floori(player_pos.x), floori(player_pos.y + 0.1), floori(player_pos.z))
+	for k in n:
+		var c := Vector3i(b.x, bottom + 2 * k, b.z)
+		out.cells.append(c)
+		for cc in [c, c + Vector3i.UP]:
+			if (structures.has(cc) and cc.y >= g) or (cc.y >= g and _no_build(cc)) or cc == pc or cc == pc + Vector3i.UP:
+				out.why = "Something is in the way of the wall"
+	if farmland.has(Vector2i(b.x, b.z)) or till_marks.has(Vector2i(b.x, b.z)):
+		out.why = "There is a bed in the way"
+	elif water_level(b.x + 0.5, b.z + 0.5) > -INF:
+		out.why = "No wall in the water"
+	elif dig and (g <= 1 or terrain_locked(b.x, b.z) != ""):
+		out.why = "The ground under the beam end can't be dug"
+	return out
+
+
+## Kosten der Mauersäule am Balkenende.
+func post_cost(post: Dictionary) -> Dictionary:
+	var out := {}
+	for k in Game.BLUEPRINTS[post.id].cost:
+		out[k] = Game.BLUEPRINTS[post.id].cost[k] * post.cells.size()
 	return out
 
 
@@ -12631,7 +12783,7 @@ func beam_visual(length: float, yaw := 0.0) -> Node3D:
 
 
 ## loose: auch ohne Halt erlauben (der Bau stürzt dann gleich ein, siehe support_lost).
-func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false) -> bool:
+func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false, rot := 0) -> bool:
 	if id == "bridge":
 		return not bridge_span(cell).is_empty() and not structures.has(cell)
 	if id in PLOTS:   # Lager und Werkstätten: nur auf ihrem festen Platz, nur einmal
@@ -12646,7 +12798,7 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false) 
 	var flat := flattens(id)
 	if flat and not footprint_ok(id, cell):
 		return false   # große Gebäude nur auf (fast) ebenem Grund
-	for c in _cells_for(id, cell):   # jede Kachel der Grundfläche, nicht nur die unter dem Fadenkreuz
+	for c in _cells_for(id, cell, rot):   # jede Kachel der Grundfläche, nicht nur die unter dem Fadenkreuz
 		if _no_build(c):
 			return false
 		if not loose and not flat and id != "bracket" and c.y == cell.y and not carried(c):
@@ -13091,6 +13243,8 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			# Steinmauer: 1 x 1 Feld, 2,3 m hoch (passt zur Leiter), oben flach; Steine aus dem Modell stone_wall.glb
 			root.add_child(WallMesh.instance())
 			root.add_child(WallMesh.cap_instance())
+		"stone_gate":
+			_stone_gate_parts(root, col)
 		"gate" when ResourceLoader.exists("res://assets/models/gate_door.glb"):
 			# Holztor (Modell Tür.glb): Rahmen fest, Türblatt "Door" schwingt für Freunde auf (Angel links)
 			_model_parts(root, "res://assets/models/gate_door.glb")
@@ -13997,6 +14151,58 @@ func _brazier_parts(root: Node3D, ghost: bool) -> void:
 	root.add_child(fl)
 
 
+## Großes Steintor: 3 Felder breit, 3 hoch. Zwei Pfeiler und ein Sturz aus Mauerwerk, darüber Zinnen;
+## zwei Holzflügel (Door, Door2) schwingen für Freunde nach außen auf (structure.gd _update_door).
+const SG_W := 3.0
+const SG_OPEN := 2.3   # lichte Weite
+const SG_H := 2.6      # lichte Höhe
+const SG_TOP := 3.3    # Krone (eine Lage höher als die Mauern)
+
+
+func _stone_gate_parts(root: Node3D, col: Color) -> void:
+	var post := (SG_W - SG_OPEN) / 2.0
+	for part in [[-(SG_W - post) / 2.0, 0.0, post, SG_TOP], [(SG_W - post) / 2.0, 0.0, post, SG_TOP], [0.0, SG_H, SG_OPEN, SG_TOP - SG_H]]:
+		var n := Node3D.new()
+		n.add_child(WallMesh.instance())
+		n.add_child(WallMesh.cap_instance())
+		n.position = Vector3(part[0], part[1], 0)
+		n.scale = Vector3(part[2], part[3] / WALL_TOP, 1.0)
+		root.add_child(n)
+	for x in [-1.0, 0.0, 1.0]:
+		var m := WallMesh.merlon_instance()
+		m.position = Vector3(x, SG_TOP, 0)
+		root.add_child(m)
+	var wood := Color(0.5, 0.34, 0.17)
+	var iron := Color(0.22, 0.22, 0.24)
+	var half := SG_OPEN / 2.0
+	for k in 2:
+		var door := Node3D.new()
+		door.name = "Door" if k == 0 else "Door2"
+		var sx := 1.0 if k == 0 else -1.0   # Flügel reicht von der Angel zur Mitte
+		door.position = Vector3(-sx * half, 0, 0)
+		for i in 5:
+			door.add_child(_part_box(Vector3(half / 5.0 - 0.01, SG_H - 0.06, 0.12), wood.darkened(0.08 * (i % 2)), Vector3(sx * (i + 0.5) * half / 5.0, (SG_H - 0.06) / 2.0, 0)))
+		for y in [0.45, 1.3, 2.15]:
+			door.add_child(_part_box(Vector3(half - 0.06, 0.1, 0.15), iron, Vector3(sx * half / 2.0, y, 0)))   # Eisenbänder
+		door.add_child(_part_box(Vector3(0.08, 0.08, 0.2), iron, Vector3(sx * (half - 0.15), 1.2, 0)))   # Ring
+		root.add_child(door)
+
+
+## Hitbox für Pfeiler und Sturz: hält auch Spieler und Arbeiter auf, die Durchfahrt nicht.
+func _stone_gate_frame() -> StaticBody3D:
+	var b := StaticBody3D.new()
+	b.name = "Frame"
+	var post := (SG_W - SG_OPEN) / 2.0
+	for part in [[-(SG_W - post) / 2.0, SG_TOP / 2.0, post, SG_TOP], [(SG_W - post) / 2.0, SG_TOP / 2.0, post, SG_TOP], [0.0, (SG_TOP + SG_H) / 2.0, SG_OPEN, SG_TOP - SG_H]]:
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(part[2], part[3], 0.9)
+		cs.shape = box
+		cs.position = Vector3(part[0], part[1], 0)
+		b.add_child(cs)
+	return b
+
+
 func _part_box(size: Vector3, col: Color, pos: Vector3) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
@@ -14120,6 +14326,10 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		"gate":
 			box.size = Vector3(1, 2.1, 0.4)
 			s.collision_layer = 8   # nur Gegner prallen ab, Spieler und Arbeiter gehen durch
+		"stone_gate":
+			box.size = Vector3(SG_W, SG_TOP, 0.9)
+			s.collision_layer = 8   # Durchgang: nur Gegner prallen ab
+			s.add_child(_stone_gate_frame())   # Pfeiler und Sturz halten jeden auf
 		"ballista", "catapult", "cannon":
 			box.size = Vector3(1.0, 1.1, 1.0)
 		"crossbow_tower", "archer_tower":
@@ -14383,7 +14593,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			s.rotation.y = atan2(d.x, d.z)
 	if id in PLOTS and not foreign:
 		plot_markers[id].visible = false
-	s.cells = _cells_for(id, cell)
+	s.cells = _cells_for(id, cell, rot)
 	if hb.has("cells"):
 		s.cells.assign(hb.cells.filter(func(c): return c == cell or not structures.has(c)))
 	if id == "beam":   # alle freien Zellen der Strecke; cell ist immer die erste
@@ -15291,14 +15501,14 @@ func bracket_visual() -> Node3D:
 
 # ---------------------------------------------------------------- Last
 ## Gewichte in kN, grob wie in echt.
-const WEIGHT := {"wood_block": 4.0, "stone_block": 12.0, "dirt_block": 10.0, "stone_wall": 24.0, "rampart": 28.0, "palisade": 7.0, "gate": 6.0,
+const WEIGHT := {"wood_block": 4.0, "stone_block": 12.0, "dirt_block": 10.0, "stone_wall": 24.0, "rampart": 28.0, "palisade": 7.0, "gate": 6.0, "stone_gate": 60.0,
 	"beam": 0.4, "platform": 0.2, "rope_bridge": 0.2, "railing": 0.3, "hoarding": 3.5, "stairs": 2.0, "stone_pile": 4.0, "bracket": 0.5, "wall_step": 6.0, "ladder": 0.5, "torch": 0.2, "ballista": 5.0, "wall_crossbow": 5.0, "catapult": 9.0, "cannon": 12.0,
 	"crossbow_tower": 14.0, "archer_tower": 12.0, "watchtower": 15.0, "ammo_box": 3.0, "pitch_nose": 4.0, "pitch_bucket": 1.5, "brazier": 0.6}
 const PERSON := 0.8          # ein Mensch (80 kg): spürbar nur, wenn es schon knapp ist
 const BEAM_M := 40.0         # Biegemoment, das ein Balkenpaar aushält (kNm)
 const BRACKET_M := 14.0      # dasselbe am Dreieckträger (Kragarm)
 ## Was eine Säule tragen kann, bevor das unterste Teil zerdrückt wird
-const PRESS := {"wood_block": 110.0, "dirt_block": 60.0, "stone_block": 300.0, "stone_wall": 320.0, "rampart": 420.0, "palisade": 45.0, "gate": 45.0}
+const PRESS := {"wood_block": 110.0, "dirt_block": 60.0, "stone_block": 300.0, "stone_wall": 320.0, "rampart": 420.0, "palisade": 45.0, "gate": 45.0, "stone_gate": 900.0}
 
 
 func weight_of(id: String, fields := 1) -> float:
@@ -15436,7 +15646,7 @@ func load_at(id: String, cell: Vector3i, rot := 0) -> float:
 	elif id == "bracket":
 		at = [cell + PAL_DIRS[posmod(rot, 4)]]
 	else:
-		for c in _cells_for(id, cell):
+		for c in _cells_for(id, cell, rot):
 			if c.y == cell.y:
 				at.append(c + Vector3i.DOWN)
 	var roots := []

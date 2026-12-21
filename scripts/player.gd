@@ -155,6 +155,18 @@ func _make_axe() -> void:
 	cam.add_child(bow)
 	bow.add_child(AnimUtil.item_model("bow", Vector3(0, 0.3, 0), 1.05, -PI / 2, 0.8, Color.WHITE, false))
 	_add_arm(bow, Vector3.ZERO, Vector3(0.62, -0.75, 0.05))
+	# Armbrust: Schaft nach vorn, rechts vor der Kamera (Bauplan aus dem Talentbaum)
+	xbow = Node3D.new()
+	xbow.position = XBOW_POS
+	xbow.visible = false
+	cam.add_child(xbow)
+	var xm: Node3D = AnimUtil.crossbow_model(0.42)
+	xm.rotation.y = PI   # Modell: vorn +Z, Kamera schaut nach -Z
+	xbow.add_child(xm)
+	xbow_bolt = preload("res://scripts/projectile.gd").arrow_model(0.45)
+	xbow_bolt.position = Vector3(-0.02, 0.05, -0.2)
+	xbow.add_child(xbow_bolt)
+	_add_arm(xbow, Vector3.ZERO, Vector3(0.62, -0.75, 0.05))
 	# AK-47: rechts an der Hüfte, Mündung nach vorn (Modell: Mündung bei -X)
 	ak = Node3D.new()
 	ak.position = AK_POS
@@ -473,7 +485,8 @@ func _on_hotbar_changed() -> void:
 		tools[id].visible = item == id and Game.count(id) > 0
 	bow.visible = item == "bow" and Game.count("bow") > 0
 	ak.visible = item == "ak47" and Game.count("ak47") > 0
-	var holding := bow.visible or ak.visible
+	xbow.visible = item == "crossbow" and Game.count("crossbow") > 0
+	var holding := bow.visible or ak.visible or xbow.visible
 	for id in tools:
 		holding = holding or tools[id].visible
 	hand.visible = not holding and (manning == null or on_bow_tower())
@@ -707,6 +720,9 @@ func _attack() -> void:
 		if Game.count("ak47") > 0:
 			_fire_ak()
 		return
+	if item == "crossbow":
+		_fire_xbow()
+		return
 	if item == "cobble":
 		_throw_stone()
 		return
@@ -875,6 +891,28 @@ func _try_till() -> bool:
 	return true
 
 
+## Punkt in dem Feld, das Schaufel (dig) oder Erdklumpen gerade treffen. An einer Böschung gräbt man in sie hinein und legt Erde davor.
+func _soil_point(dig: bool) -> Vector3:
+	var n := ray.get_collision_normal()
+	if absf(n.y) > 0.6:
+		return ray.get_collision_point() - n * 0.1
+	var flat := Vector3(n.x, 0, n.z).normalized()
+	return ray.get_collision_point() + flat * (-0.4 if dig else 0.4)
+
+
+## Das Feld vor der Schaufel oder dem Erdklumpen grün zeigen (rot: dort geht es nicht).
+func _mark_soil() -> void:
+	var item := Game.selected_item()
+	if not item in ["shovel", "dirt"] or Game.count(item) <= 0 or ghost_id != "" or Game.ui_open or manning or _hit_distance() > REACH + 1.0:
+		return
+	var n: Node = ray.get_collider()
+	if n == null or not (n.get_parent() is MeshInstance3D and n.get_parent().get_parent() and n.get_parent().get_parent().name == "Terrain"):
+		return
+	var p := _soil_point(item == "shovel")
+	var c := Vector2i(floori(p.x), floori(p.z))
+	world.mark_cell(c, world.terrain_locked(c.x, c.y) == "")
+
+
 ## Schaufel: angeschauten Erdblock abgraben (gibt 1 Erde).
 func _try_dig() -> bool:
 	if _hit_distance() > REACH + 1.0:
@@ -882,7 +920,7 @@ func _try_dig() -> bool:
 	var n: Node = ray.get_collider()
 	if n == null or not (n.get_parent() is MeshInstance3D and n.get_parent().get_parent() and n.get_parent().get_parent().name == "Terrain"):
 		return false
-	var p := ray.get_collision_point() - ray.get_collision_normal() * 0.1
+	var p := _soil_point(true)
 	attack_cd = 0.45 * 1.25 / (1.0 + Game.ts("dig_speed"))
 	var tw := create_tween()
 	tw.tween_property(tools["shovel"], "rotation:x", -1.0, 0.1)
@@ -912,7 +950,7 @@ func _try_raise() -> bool:
 	var n: Node = ray.get_collider()
 	if n == null or not (n.get_parent() is MeshInstance3D and n.get_parent().get_parent() and n.get_parent().get_parent().name == "Terrain"):
 		return false
-	var p := ray.get_collision_point() - ray.get_collision_normal() * 0.1
+	var p := _soil_point(false)
 	attack_cd = 0.4
 	var why: String = world.raise_ground(floori(p.x), floori(p.z))
 	if why != "":
@@ -994,6 +1032,73 @@ func _update_bow(delta: float) -> void:
 		sway = sway.lerp(Vector2.ZERO, minf(1.0, delta * 8.0))
 	cam.rotation.x += sway.x
 	rotation.y += sway.y
+
+
+## Armbrust: lädt von selbst (Pfeil auflegen und spannen dauert), ein Klick schießt. Trifft hart und fliegt fast gerade.
+const XBOW_POS := Vector3(0.2, -0.2, -0.42)
+const XBOW_LOAD := 2.2         # Sekunden zum Spannen
+const XBOW_DAMAGE := 32.0      # voll gespannter Bogen: 13
+var xbow: Node3D
+var xbow_bolt: Node3D
+var xbow_loaded := false
+var xbow_load := 0.0
+var xbow_kick := 0.0
+
+
+func _has_arrows() -> bool:
+	return Game.count("arrow") + Game.count("feather_arrow") + Game.count("silver_arrow") > 0
+
+
+func _update_xbow(delta: float) -> void:
+	xbow_kick = maxf(0.0, xbow_kick - delta * 5.0)
+	if not xbow.visible:
+		return
+	xbow.position = XBOW_POS + Vector3(0, xbow_kick * 0.03, xbow_kick * 0.08)
+	xbow.rotation.x = xbow_kick * 0.12
+	xbow_bolt.visible = xbow_loaded
+	if xbow_loaded or not _has_arrows() or Game.ui_open:
+		return
+	var before := xbow_load
+	xbow_load += delta * (1.0 + Game.ts("bow_acc"))
+	if before < XBOW_LOAD * 0.5 and xbow_load >= XBOW_LOAD * 0.5:
+		Sfx.play("crank", global_position + Vector3.UP, -10.0, 0.06, 0.0)
+	if xbow_load >= XBOW_LOAD:
+		xbow_loaded = true
+		Sfx.play("swing", global_position + Vector3.UP, -16.0, 0.05, 0.0)
+
+
+func _fire_xbow() -> void:
+	if Game.count("crossbow") <= 0 or attack_cd > 0:
+		return
+	if not xbow_loaded:
+		Game.notify("No arrows" if not _has_arrows() else "Loading the crossbow …")
+		attack_cd = 0.3
+		return
+	var shaft := _arrow_shaft()
+	if Game.count(shaft) <= 0:
+		return
+	xbow_loaded = false
+	xbow_load = 0.0
+	xbow_kick = 1.0
+	attack_cd = 0.25
+	var fletched := shaft in ["feather_arrow", "silver_arrow"]
+	Game.remove_items({shaft: 1})
+	Game.use_tool("crossbow")
+	Sfx.play("ballista", global_position + Vector3.UP, -6.0, 0.06, 0.0)
+	var fwd := -cam.global_transform.basis.z
+	var from := cam.global_position + fwd * 0.6
+	var p := Area3D.new()
+	p.set_script(preload("res://scripts/projectile.gd"))
+	p.hit_enemies = true
+	get_tree().current_scene.add_child(p)
+	var dmg := XBOW_DAMAGE * (1.0 + Game.ring_bonus("bow")) * Game.cls("bow") * (FEATHER_DMG if fletched else 1.0)
+	p.setup(from, from + fwd * 50.0, 58.0, dmg, Color(0.6, 0.45, 0.25), 0.06, false)
+	p.fall = 2.5
+	if shaft == "silver_arrow":
+		p.silver = true
+		p.color = Color(0.85, 0.92, 1.0)
+	p.xp_skill = "archery"
+	cam.rotation.x += 0.02   # Rückstoß
 
 
 const AK_POS := Vector3(0.2, -0.22, -0.48)
@@ -1366,17 +1471,41 @@ func _place_beam() -> void:
 		Game.notify("Now click the other end%s (right click: cancel)" % (" at the same height" if ghost_id == "beam" else ""))
 		return
 	var id := ghost_id
-	var plan: Dictionary = world.span_plan(id, line_start, beam_end, global_position)
+	var post: Dictionary = world.beam_post(line_start, beam_end, global_position) if id == "beam" else {}
+	if not post.is_empty() and post.why != "":
+		Game.notify(post.why)
+		return
+	var plan: Dictionary = world.beam_plan(line_start, beam_end, global_position, true) if not post.is_empty() else world.span_plan(id, line_start, beam_end, global_position)
 	if plan.why != "":
 		Game.notify(plan.why)
 		return
-	if world.load_at(id, plan.cell, plan.rot) > 1.0:
+	if post.is_empty() and world.load_at(id, plan.cell, plan.rot) > 1.0:
 		Game.notify("The supports can't carry that")
 		return
 	var cost: Dictionary = world.span_cost(id, plan.n)
+	if not post.is_empty():
+		cost = cost.duplicate()
+		var pcost: Dictionary = world.post_cost(post)
+		for k in pcost:
+			cost[k] = cost.get(k, 0) + pcost[k]
 	if not Game.has_items(cost):
 		Game.notify("Missing: " + Game.cost_text(cost))
 		return
+	if not post.is_empty():   # erst die Mauersäule (ggf. eine Stufe Gelände weg), dann liegt der Balken darauf
+		if post.dig:
+			var why: String = world.dig(beam_end.x, beam_end.z)
+			if why != "":
+				Game.notify(why)
+				return
+		for c in post.cells:
+			world.place_structure(post.id, c, 0)
+			world.build_fx(post.id, c)
+		plan = world.beam_plan(line_start, beam_end, global_position)
+		if plan.why != "":   # Mauer steht doch anders als gedacht: Mauer bleibt, Balken nicht
+			Game.remove_items(world.post_cost(post))
+			Game.notify(plan.why)
+			_cancel_line()
+			return
 	var at: Vector3 = world.beam_info(plan.cell, plan.rot).pos if id == "beam" else world.high.rope_info(plan.cell, plan.rot).pos
 	world.place_structure(id, plan.cell, plan.rot)
 	world.upgrade_fx(at, 1.0, false)
@@ -1452,8 +1581,19 @@ func _update_beam() -> void:
 				end += d
 				break
 	beam_end = end
+	var post: Dictionary = world.beam_post(line_start, end, global_position) if not rope else {}
 	var plan: Dictionary = world.span_plan(ghost_id, line_start, end, global_position)
-	var key := [line_start, end]
+	if not post.is_empty():
+		plan = world.beam_plan(line_start, end, global_position, true)
+		if post.why != "":
+			plan.why = post.why
+	var cost: Dictionary = world.span_cost(ghost_id, plan.n)
+	if not post.is_empty():
+		cost = cost.duplicate()
+		var pcost: Dictionary = world.post_cost(post)
+		for k in pcost:
+			cost[k] = cost.get(k, 0) + pcost[k]
+	var key := [line_start, end, world.build_rev]
 	if line_ghosts.is_empty() or key != beam_key:
 		beam_key = key
 		for g in line_ghosts:
@@ -1473,7 +1613,15 @@ func _update_beam() -> void:
 			g.rotation.z = atan2(d.y, Vector2(d.x, d.z).length())
 		line_ghosts.append(g)
 		var tag := Label3D.new()   # Länge und Kosten, bzw. warum es nicht geht
-		tag.text = "%d m  ·  %s" % [plan.n, Game.cost_text(world.span_cost(ghost_id, plan.n))] if plan.why == "" else plan.why
+		tag.text = "%d m  ·  %s" % [plan.n, Game.cost_text(cost)] if plan.why == "" else plan.why
+		if plan.why == "" and not post.is_empty():
+			tag.text += "\n+ %s at the end" % Game.BLUEPRINTS[post.id].name
+		for c in post.get("cells", []):   # Vorschau der Mauersäule am Ende
+			var wg: Node3D = world.make_visual(post.id, true)
+			world.ghost_mats(wg)
+			world.add_child(wg)
+			wg.position = Vector3(c) + Vector3(0.5, 0, 0.5)
+			line_ghosts.append(wg)
 		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		tag.no_depth_test = true
 		tag.fixed_size = true
@@ -1484,8 +1632,10 @@ func _update_beam() -> void:
 		world.add_child(tag)
 		tag.position = Vector3(end) + Vector3(0.5, 2.2, 0.5)
 		line_ghosts.append(tag)
-	var strain: float = _load_for(ghost_id, plan.cell, plan.rot) if plan.why == "" else 0.0
-	world.tint_ghost(line_ghosts[0], plan.why == "" and strain <= 1.0 and Game.has_items(world.span_cost(ghost_id, plan.n)), false, strain)
+	var strain: float = _load_for(ghost_id, plan.cell, plan.rot) if plan.why == "" and post.is_empty() else 0.0
+	for g in line_ghosts:
+		if g is Node3D and not g is Label3D:
+			world.tint_ghost(g, plan.why == "" and strain <= 1.0 and Game.has_items(cost), false, strain)
 
 
 func _cancel_line() -> void:
@@ -1904,15 +2054,15 @@ func _update_ghost() -> void:
 		else:
 			ghost.scale = Vector3.ONE
 	ghost.visible = true
-	ghost_ok = world.can_place(ghost_id, ghost_cell, global_position)
-	ghost_loose = not ghost_ok and world.can_place(ghost_id, ghost_cell, global_position, true)
+	ghost_ok = world.can_place(ghost_id, ghost_cell, global_position, false, build_rot)
+	ghost_loose = not ghost_ok and world.can_place(ghost_id, ghost_cell, global_position, true, build_rot)
 	var strain := 0.0
 	if ghost_ok:
-		strain = _load_for(ghost_id, ghost_cell, snap_rot if ghost_id == "bracket" else 0)
+		strain = _load_for(ghost_id, ghost_cell, snap_rot if ghost_id == "bracket" else (build_rot if ghost_id == "stone_gate" else 0))
 		if strain > 1.0:   # zu schwer für das, was darunter ist
 			ghost_ok = false
 			ghost_loose = true
-	world.set_build_grid(ghost_id, ghost_cell, ghost_ok)
+	world.set_build_grid(ghost_id, ghost_cell, ghost_ok, build_rot)
 	var affordable := Game.has_items(Game.BLUEPRINTS[ghost_id].cost)
 	world.tint_ghost(ghost, ghost_ok and affordable, ghost_loose and affordable, strain)
 	if line_active:
@@ -2225,6 +2375,8 @@ var cooldown_max := 0.0   # für den Abklingkreis ums Fadenkreuz
 func cooldown_frac() -> float:
 	if manning and is_instance_valid(manning) and manning.has_method("reload_frac") and not on_bow_tower():
 		return manning.reload_frac()
+	if Game.selected_item() == "crossbow" and xbow.visible:
+		return 0.0 if xbow_loaded else 1.0 - clampf(xbow_load / XBOW_LOAD, 0.0, 1.0)
 	if not (Game.selected_item() == "bow" or Game.SPELLS.has(Game.selected_item())) or cooldown_max <= 0.0 or attack_cd <= 0.0:
 		return 0.0
 	return clampf(attack_cd / cooldown_max, 0.0, 1.0)
@@ -2252,6 +2404,7 @@ func _physics_process(delta: float) -> void:
 	# kein Spieler-Mana mehr: Stäbe laden sich im Opferaltar auf
 	_update_bow(delta)
 	_update_ak(delta)
+	_update_xbow(delta)
 	_hold_mine()
 	_demolish_hold(delta)
 	_repair_row(delta)
@@ -2330,6 +2483,7 @@ func _physics_process(delta: float) -> void:
 		Game.set_player_hp(hp)
 	_update_fishing(delta)
 	_update_ghost()
+	_mark_soil()
 	if hud:
 		var t = _target()
 		var pr: String = t.get_prompt() if t else ""

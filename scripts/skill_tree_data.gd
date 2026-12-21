@@ -12,6 +12,7 @@ const STATS := {
 	"craft_free": ["chance to craft for free", "pct", "plank"], "hp_regen": ["natural health regeneration", "pct", "@heart"],
 	"rod_bp": ["blueprint Fine Fishing Rod (bites faster, lasts longer)", "flag", "fishing_rod"],
 	"ghost_hit": ["arrows hit ghosts (30 % damage)", "flag", "silver_arrow"],
+	"xbow_bp": ["blueprint Crossbow (loads slowly, hits hard and flies straight; uses arrows)", "flag", "crossbow"],
 	"dodge": ["chance to dodge projectiles", "pct", "fur_boots"],
 	"mine_speed": ["mining speed", "pct", "pickaxe"], "mine_yield": ["mining yield", "pct", "iron_ore"],
 	"craft_dur": ["less tool wear", "pct", "nail"],
@@ -123,6 +124,7 @@ static func _research_icon(id: String, r: Dictionary) -> String:
 const SIDE := {
 	"xp_0": [1, [["xp_kill", 0.03], ["xp_kill", 0.03], ["xp_kill", 0.03], ["xp_kill", 0.1, "War Glory"]]],
 	"fish_0": [1, [["fish_speed", 0.03], ["fish_dur", 0.04], ["rod_bp", 1.0, "Fine Fishing Rod"]]],
+	"bow_1": [2, [["bow_acc", 0.03], ["headshot", 0.04], ["xbow_bp", 1.0, "Crossbow"]]],
 	"bow_2": [1, [["headshot", 0.04], ["headshot", 0.04], ["ghost_hit", 1.0, "Spirit Arrows"]]],
 	"move_0": [1, [["carry", 0.1], ["carry", 0.1], ["carry", 0.3, "Pack Mule"]]],
 }

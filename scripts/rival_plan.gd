@@ -157,7 +157,8 @@ func _defence() -> void:
 		_add("stone_pile", 13, s * 6, 5.45 + e, 0, 2)
 		_add("brazier", 13, s * 8, 5.4 + e, 0, 2)
 		_add("pitch_nose", R, s * 2, 6.4 + e, _face(1, 0), 2)
-		_add("wall_crossbow", 0, s * R, 6.5 + e, _face(0, -s), 2)
+		_add("wall_crossbow", 4, s * R, 4.05 + e, _face(0, -s), 2)
+		_add("wall_crossbow", 0, s * R, 5.0 + e, _face(0, -s), 2)
 		_add("wall_crossbow", -7, s * R, 7.5 + e, _face(0, -s), 2)
 	_add("rope_bridge", R, -4, 5.12, 0, 5, {"to": _c(R, 4)})
 	_add("stairs", 12, 7, 4.5, front)
@@ -214,7 +215,7 @@ func _inside() -> void:
 			out.append({"id": "house", "c": old.c, "up": 0, "rot": old.rot, "d": e[3], "cells": old.cells})
 		n += 1
 	for e in [["food_storage", 2, -8, 3.3], ["ammo_depot", 6, -4, 4.4], ["well", 4, 4, 1.5], ["workbench", 1, 6, 0.45], ["oven", 3, -5, 2.42], ["forge", 0, 6, 2.5],
-			["anvil", -1, 6, 3.1], ["watchtower", 10, 3, 3.45], ["archer_tower", 10, -3, 4.55], ["crossbow_tower", 1, 12, 5.5], ["crossbow_tower", 1, -12, 5.6],
+			["anvil", -1, 6, 3.1], ["archer_tower", 10, 3, 3.15], ["archer_tower", 10, -3, 3.2], ["crossbow_tower", 1, 12, 4.2], ["crossbow_tower", 1, -12, 4.3], ["archer_tower", 7, 9, 5.1], ["archer_tower", 7, -9, 5.15],
 			["research_table", -5, 1, 5.25], ["altar", -5, -1, 6.55], ["catapult", 7, 3, 6.25], ["catapult", 7, -3, 7.3], ["archer_tower", -11, 0, 7.4],
 			["torch", 4, -3, 0.5], ["torch", 4, 3, 1.55], ["torch", -5, 3, 2.55], ["torch", 9, 2, 3.05], ["torch", -9, 0, 3.5], ["brazier", 11, 2, 4.0], ["brazier", 11, -2, 4.02]]:
 		_put(e[0], e[1], e[2], e[3])

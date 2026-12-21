@@ -23,7 +23,7 @@ const ICON_COLORS := {
 	"stick": Color(0.6, 0.42, 0.22), "pebble": Color(0.62, 0.62, 0.6), "wood": Color(0.5, 0.31, 0.14),
 	"coal": Color(0.16, 0.15, 0.15), "beam": Color(0.66, 0.48, 0.28), "stone_tip": Color(0.6, 0.6, 0.62), "cobble": Color(0.52, 0.5, 0.48),
 	"stone": Color(0.47, 0.47, 0.5), "iron": Color(0.78, 0.8, 0.85), "axe": Color(0.55, 0.38, 0.2),
-	"pickaxe": Color(0.5, 0.5, 0.52), "bow": Color(0.5, 0.33, 0.15), "sword": Color(0.62, 0.46, 0.26), "wood_block": Color(0.55, 0.38, 0.2), "stone_block": Color(0.5, 0.5, 0.52), "palisade": Color(0.5, 0.34, 0.17), "spikes": Color(0.55, 0.4, 0.22), "workbench": Color(0.55, 0.37, 0.19), "arrow": Color(0.6, 0.45, 0.25),
+	"pickaxe": Color(0.5, 0.5, 0.52), "bow": Color(0.5, 0.33, 0.15), "crossbow": Color(0.48, 0.32, 0.16), "sword": Color(0.62, 0.46, 0.26), "wood_block": Color(0.55, 0.38, 0.2), "stone_block": Color(0.5, 0.5, 0.52), "palisade": Color(0.5, 0.34, 0.17), "spikes": Color(0.55, 0.4, 0.22), "workbench": Color(0.55, 0.37, 0.19), "arrow": Color(0.6, 0.45, 0.25),
 	"dirt_block": Color(0.45, 0.32, 0.2), "stone_wall": Color(0.52, 0.52, 0.54), "rampart": Color(0.56, 0.56, 0.58), "ladder": Color(0.55, 0.38, 0.2),
 }
 const HURT_SHADER := """
@@ -3646,7 +3646,7 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 ## Einfache gezeichnete Symbole für die Rohstoffe.
 ## Werkzeuge, Waffen und Bauwerke mit eigenem Modell: gerenderte Bilder der Modelle
 ## (tests/make_icons.tscn rendert sie nach assets/icons).
-const MODEL_ICONS := ["farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
+const MODEL_ICONS := ["stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
 	"hut", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
 	"palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
 	"stone_block", "plank", "stone_brick", "bread", "baked_potato", "food_storage", "ammo_box", "gate", "stone", "iron", "copper_bar", "iron_ore", "copper_ore", "torch", "mushroom", "wood", "silver_ore", "silver_bar", "silver_sword", "silver_arrow", "spikes", "wand_arcane", "wand_fire", "wand_frost", "altar", "hide", "pitch", "magic_table", "charcoal_kiln", "foundry", "coal", "cobble", "stone_tip", "anvil"]
@@ -4001,6 +4001,12 @@ func _draw_icon(c: Control, id: String) -> void:
 			c.draw_line(Vector2(10, 38), Vector2(40, 8), col, 6)
 			c.draw_line(Vector2(8, 30), Vector2(18, 40), Color(0.42, 0.28, 0.14), 4)
 			c.draw_line(Vector2(5, 43), Vector2(12, 36), Color(0.3, 0.2, 0.1), 4)
+		"crossbow":   # Schaft schräg, Bogen quer, Sehne
+			c.draw_line(Vector2(8, 42), Vector2(38, 10), Color(0.48, 0.32, 0.16), 6)
+			c.draw_line(Vector2(14, 14), Vector2(40, 34), Color(0.4, 0.4, 0.43), 4)
+			c.draw_line(Vector2(14, 14), Vector2(24, 26), Color(0.9, 0.88, 0.8), 1.5)
+			c.draw_line(Vector2(40, 34), Vector2(24, 26), Color(0.9, 0.88, 0.8), 1.5)
+			c.draw_rect(Rect2(8, 36, 8, 8), Color(0.3, 0.2, 0.1))
 		"bow":
 			c.draw_arc(Vector2(14, 24), 22, -PI / 2.4, PI / 2.4, 16, col, 5)
 			c.draw_line(Vector2(14 + 22 * cos(PI / 2.4), 24 - 22 * sin(PI / 2.4)), Vector2(14 + 22 * cos(PI / 2.4), 24 + 22 * sin(PI / 2.4)), Color(0.9, 0.88, 0.8), 1.5)

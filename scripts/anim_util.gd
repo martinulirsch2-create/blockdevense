@@ -70,6 +70,23 @@ static func item_model(name: String, grip: Vector3, tilt: float, yaw: float, siz
 	return m
 
 
+## Bogen für eine Hand der Figuren (wie beim Bogenturm-Arbeiter: senkrecht, vorn +Z).
+static func bow_model() -> Node3D:
+	return item_model("bow", Vector3(0, 0.3, 0), 0.0, 0.0, 0.7)
+
+
+## Handarmbrust aus dem Bogenteil der Turmarmbrust (crossbow.glb), Schaft nach vorn (+Z), Griff im Ursprung.
+static func crossbow_model(size: float) -> Node3D:
+	var holder := Node3D.new()
+	var scene: Node3D = load("res://assets/models/crossbow.glb").instantiate()
+	var bow: Node3D = scene.find_child("Bow", true, false)
+	bow.get_parent().remove_child(bow)
+	scene.free()
+	bow.transform = Transform3D(Basis(Vector3.UP, PI).scaled(Vector3.ONE * size), Vector3(0, -0.06, 0.12) * size / 0.5)
+	holder.add_child(bow)
+	return holder
+
+
 ## Stab so gedreht, dass die lange Achse +Y ist (Spitze oben), Mitte im Ursprung, Länge 1.
 static func wand_model(n: int) -> Node3D:
 	var holder := Node3D.new()

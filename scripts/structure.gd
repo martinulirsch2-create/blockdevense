@@ -16,6 +16,7 @@ var cells: Array[Vector3i] = []
 var spike_area: Area3D
 var spike_inside := {}   # Gegner, die gerade in den Spitzpfählen stecken
 var door: Node3D   # Torflügel (nur beim Tor)
+var door2: Node3D  # zweiter Flügel (Steintor)
 var door_open := 0.0
 var inv = null        # Lager: Inventar mit Plätzen (inv.gd)
 var level := 1        # Werkstofflager: Ausbaustufe 1-3
@@ -27,6 +28,7 @@ const ARROW_KIND_NAMES := {"auto": "Automatic (feather arrows when you have feat
 func _ready() -> void:
 	add_to_group("structures")
 	door = get_node_or_null("Door")
+	door2 = get_node_or_null("Door2")
 
 
 func _physics_process(delta: float) -> void:
@@ -87,10 +89,12 @@ func _update_door(delta: float) -> void:
 	var foreign := has_meta("rival")   # Tor eines fremden Lagers: nur für dessen Leute, sonst zu
 	for g in ["enemies"] if foreign else ["player", "workers", "inhabitants"]:
 		for n in get_tree().get_nodes_in_group(g):
-			if n is Node3D and (not foreign or n.has_meta("rival")) and n.global_position.distance_to(global_position) < 2.2:
+			if n is Node3D and (not foreign or n.has_meta("rival")) and n.global_position.distance_to(global_position) < (3.0 if door2 else 2.2):
 				want = 1.0
 	door_open = move_toward(door_open, want, delta * 3.0)
 	door.rotation.y = -door_open * 1.7
+	if door2:   # Steintor: zweiter Flügel schwingt spiegelbildlich
+		door2.rotation.y = door_open * 1.7
 	if foreign:
 		collision_layer = 2 if door_open > 0.35 else 1
 
@@ -127,8 +131,10 @@ func _fill_bucket_wanted() -> bool:
 
 
 func get_prompt() -> String:
+	if has_meta("rival") and id in ["storage", "food_storage", "ammo_depot"]:
+		return get_parent().rivals.loot_prompt(self)
 	if has_meta("rival"):
-		return "%s  ♥ %d/%d" % [Game.BLUEPRINTS[id].name.get_slice(" (", 0), ceili(hp), int(max_hp)] if hp < max_hp or id == "gate" else ""
+		return "%s  ♥ %d/%d" % [Game.BLUEPRINTS[id].name.get_slice(" (", 0), ceili(hp), int(max_hp)] if hp < max_hp or id in ["gate", "stone_gate"] else ""
 	if id == "personal_chest":
 		return "[E] Open your personal chest  (%d %% full)" % int(Game.chest_inv().fill() * 100.0)
 	if inv != null:
@@ -304,6 +310,8 @@ func _use_stones() -> void:
 
 func interact(p: Node) -> void:
 	if has_meta("rival"):
+		if id in ["storage", "food_storage", "ammo_depot"]:
+			get_parent().rivals.plunder(self)
 		return
 	if inv != null or id == "personal_chest":
 		if p.get("hud"):

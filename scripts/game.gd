@@ -38,6 +38,7 @@ const ITEM_NAMES := {
 	"wood_axe": "Wooden Axe",
 	"wood_pickaxe": "Wooden Pickaxe",
 	"bow": "Bow",
+	"crossbow": "Crossbow",
 	"ak47": "AK-47",
 	"sword": "Wooden Sword",
 	"arrow": "Pebble Arrows",
@@ -237,7 +238,7 @@ static func gear_slot(id: String) -> String:
 
 static func is_gear(id: String) -> bool:
 	return gear_slot(id) != ""
-const TOOLS := ["hand_axe", "wood_axe", "wood_pickaxe", "axe", "pickaxe", "bow", "sword", "iron_axe", "iron_pickaxe", "iron_sword", "silver_sword", "hoe", "shovel", "fishing_rod", "fine_rod", "bucket", "water_bucket", "pitch_bucket_full", "wand_arcane", "wand_fire", "wand_frost"]
+const TOOLS := ["hand_axe", "wood_axe", "wood_pickaxe", "axe", "pickaxe", "bow", "crossbow", "sword", "iron_axe", "iron_pickaxe", "iron_sword", "silver_sword", "hoe", "shovel", "fishing_rod", "fine_rod", "bucket", "water_bucket", "pitch_bucket_full", "wand_arcane", "wand_fire", "wand_frost"]
 
 ## Alle Baupläne. Sichtbar im Baumenü erst, wenn freigeschaltet.
 const BLUEPRINTS := {
@@ -259,6 +260,7 @@ const BLUEPRINTS := {
 	"stone_wall": {"name": "Stone Wall", "cat": "Walls & Gates", "cost": {"stone": 12}, "hp": 650.0, "color": Color(0.52, 0.52, 0.54)},
 	"rampart": {"name": "Rampart", "cat": "Walls & Gates", "cost": {"stone": 6, "stone_brick": 10}, "hp": 1400.0, "color": Color(0.56, 0.56, 0.58)},
 	"ladder": {"name": "Ladder", "cat": "Walls & Gates", "cost": {"wood": 4, "stick": 8}, "hp": 60.0, "color": Color(0.55, 0.38, 0.2)},
+	"stone_gate": {"name": "Stone Gate", "cat": "Walls & Gates", "cost": {"stone": 30, "stone_brick": 10, "plank": 10, "iron": 4, "nail": 8}, "hp": 1500.0, "color": Color(0.52, 0.52, 0.54)},   # großes Tor, 3 Felder breit
 	"gate": {"name": "Wooden Gate", "cat": "Walls & Gates", "cost": {"wood": 4, "plank": 8, "iron": 2, "nail": 4}, "hp": 260.0, "color": Color(0.5, 0.34, 0.17)},
 	"pit_trap": {"name": "Pit Trap", "cat": "Traps & Pitch", "cost": {"wood": 4, "stick": 6}, "hp": 90.0, "color": Color(0.32, 0.22, 0.12)},
 	"hut": {"name": "Hut", "cat": "Settlement", "cost": {"wood": 36, "stone": 12, "nail": 8}, "hp": 400.0, "color": Color(0.55, 0.38, 0.2)},
@@ -289,6 +291,7 @@ const BLUEPRINTS := {
 	"hoe": {"name": "Hoe", "cat": "Tool", "cost": {"wood": 4, "stick": 4, "stone": 2}, "item": "hoe", "bench": true},
 	"sword": {"name": "Wooden Sword", "cat": "Weapons", "cost": {"wood": 6, "stick": 2}, "item": "sword"},
 	"bow": {"name": "Bow", "cat": "Weapons", "cost": {"wood": 6, "stick": 6}, "item": "bow", "bench": true},
+	"crossbow": {"name": "Crossbow", "cat": "Weapons", "cost": {"plank": 4, "stick": 4, "iron": 2, "hide": 1}, "item": "crossbow", "bench": true},   # Talentbaum (Bogenschießen)
 	"ak47": {"name": "AK-47", "cat": "Weapons", "cost": {"stick": 1}, "item": "ak47", "hidden": true},   # ausgeblendet (SHOW_AK47)
 	"iron_axe": {"name": "Iron Axe", "cat": "Tool", "cost": {"iron": 6, "stick": 4}, "item": "iron_axe", "anvil": true},
 	"iron_pickaxe": {"name": "Iron Pickaxe", "cat": "Tool", "cost": {"iron": 6, "stick": 4}, "item": "iron_pickaxe", "anvil": true},
@@ -368,7 +371,7 @@ var opened_chests: Array = []   # Truhen, die DIESER Spieler schon geplündert h
 var waves_done := 0   # abgewehrte Wellen (schaltet spätere Aufträge frei)
 var has_axe := false
 ## Haltbarkeit: so viele Einsätze hält ein Werkzeug / eine Waffe, dann zerbricht es (das nächste gleiche ist neu).
-const DURABILITY := {"hand_axe": 60, "wood_axe": 45, "wood_pickaxe": 45, "axe": 160, "pickaxe": 160, "shovel": 160, "hoe": 130, "sword": 140, "bow": 120, "fishing_rod": 60, "fine_rod": 160,
+const DURABILITY := {"hand_axe": 60, "wood_axe": 45, "wood_pickaxe": 45, "axe": 160, "pickaxe": 160, "shovel": 160, "hoe": 130, "sword": 140, "bow": 120, "crossbow": 180, "fishing_rod": 60, "fine_rod": 160,
 	"iron_axe": 520, "iron_pickaxe": 520, "iron_sword": 460, "silver_sword": 380,
 	"wand_arcane": 150, "wand_fire": 220, "wand_frost": 300}   # Stäbe: so viel Mana fasst der Stab, leer = am Opferaltar auffüllen
 ## Stäbe nutzen sich daneben auch ab: nach so vielen Zaubern zerbrechen sie.
@@ -1244,6 +1247,8 @@ func learn_node(id: String) -> bool:
 	var n: Dictionary = tree_data()[id]
 	if n.stat == "rod_bp":   # Talentbaum: Bauplan der feinen Angel
 		unlock_blueprint("fine_rod")
+	if n.stat == "xbow_bp":   # Talentbaum: Bauplan der Armbrust
+		unlock_blueprint("crossbow")
 	if n.get("unlock", false):   # nur Opferaltar und Forschungstisch werden im Talentbaum freigeschaltet
 		unlock_blueprint(n.station, false)
 	if n.get("magic", false) and n.kind != "hub":
@@ -1681,7 +1686,7 @@ const WEIGHT := {
 	"copper_helmet": 2.0, "copper_armor": 6.0, "copper_legs": 4.0, "copper_boots": 2.0, "iron_helmet": 2.5, "chief_helmet": 3.0,
 	"iron_legs": 5.0, "iron_boots": 2.5, "armor": 8.0, "fur_vest": 2.5, "fur_boots": 1.0, "fur_helmet": 0.8, "fur_legs": 1.5,
 	"axe": 2.0, "pickaxe": 2.5, "hand_axe": 1.0, "wood_axe": 1.5, "wood_pickaxe": 1.5, "shovel": 2.0, "hoe": 1.5,
-	"iron_axe": 2.5, "iron_pickaxe": 3.0, "bow": 1.0, "ak47": 4.0, "sword": 2.0, "iron_sword": 2.5, "silver_sword": 2.5,
+	"iron_axe": 2.5, "iron_pickaxe": 3.0, "bow": 1.0, "crossbow": 2.0, "ak47": 4.0, "sword": 2.0, "iron_sword": 2.5, "silver_sword": 2.5,
 	"fishing_rod": 0.8, "fine_rod": 0.8, "wand_arcane": 1.0, "wand_fire": 1.0, "wand_frost": 1.0,
 	"arrow": 0.05, "feather_arrow": 0.05, "silver_arrow": 0.06,
 	"wheat": 0.2, "potato": 0.3, "carrot": 0.2, "mushroom": 0.1, "mushroom_soup": 0.5, "bread": 0.4, "baked_potato": 0.3,
@@ -2340,7 +2345,7 @@ const BLUEPRINT_EXTRAS := {
 	"copper_bar": ["iron_bar"],
 	"forge": ["iron_bar", "copper_bar", "anvil"],   # Barren schmilzt man nur in der Schmiede, geschmiedet wird am Amboss
 	"iron_bar": ["forge"],                 # wer Barren schmelzen darf, kann auch die Schmiede bauen (ohne Eisen)
-	"stone_block": ["stone_wall", "rampart", "ladder"],
+	"stone_block": ["stone_wall", "rampart", "ladder", "stone_gate"],
 	"ballista": ["arrows", "feather_arrows", "ammo_depot", "ammo_box", "wall_crossbow"],
 	"crossbow_tower": ["arrows", "feather_arrows", "ammo_depot", "ammo_box", "wall_crossbow"],
 	"archer_tower": ["arrows", "feather_arrows", "ammo_depot", "ammo_box"],

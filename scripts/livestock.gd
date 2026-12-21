@@ -170,7 +170,7 @@ func survey() -> void:
 func _blocked(w: Node, c: Vector2i) -> int:
 	var n = w.structures.get(Vector3i(c.x, w.h_at(c.x, c.y), c.y))
 	if n != null and is_instance_valid(n) and not n.is_queued_for_deletion() and not n.id in OPEN:
-		return 1 if n.id in ["fence", "gate"] else 2
+		return 1 if n.id in ["fence", "gate", "stone_gate"] else 2
 	return 2 if w.water_level(c.x + 0.5, c.y + 0.5) > -INF else 0
 
 
