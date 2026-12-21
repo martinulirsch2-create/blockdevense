@@ -18,6 +18,8 @@ var wait := 0.0
 var flee_t := 0.0
 var wall_t := 0.0   # wie lange es schon gegen ein Hindernis läuft
 var flee_from := Vector3.ZERO
+var flee_way: Array = []      # Wegpunkte der Flucht (world.flee_path)
+var flee_plan := 0.0          # Sekunden bis zum nächsten Planen
 var calm_t := 0.0             # nach der Flucht: so lange nur weiter weg wandern (nicht gleich zurück zum Spieler)
 var calm_dir := Vector3.ZERO  # Fluchtrichtung
 var body: Node3D
@@ -83,15 +85,17 @@ func _physics_process(delta: float) -> void:
 	if not is_on_floor():
 		velocity.y -= gravity * delta
 	var k: Dictionary = KINDS[kind]
-	var player := get_tree().get_first_node_in_group("player") as Node3D
+	var player := _nearest_player()
 	if player and player.global_position.distance_to(global_position) < k.shy:
+		if flee_t <= 0.0:
+			flee_plan = 0.0   # frisch erschreckt: gleich einen Weg suchen
 		flee_t = 3.0
 		flee_from = player.global_position
 	flee_t -= delta
 	var dir := Vector3.ZERO
 	var spd: float = k.walk
 	if flee_t > 0.0:
-		dir = global_position - flee_from
+		dir = _flee_dir(delta)
 		spd = k.run
 		calm_dir = Vector3(dir.x, 0, dir.z).normalized()
 		if flee_t <= delta * 1.5:   # Flucht endet: noch ein Stück weiter weg trotten, dann in Ruhe grasen
@@ -126,7 +130,8 @@ func _physics_process(delta: float) -> void:
 			wall_t = 0.0
 			var turn := randf_range(1.4, 2.4) * (1.0 if randf() < 0.5 else -1.0)
 			if flee_t > 0.0:
-				flee_from = global_position - dir.rotated(Vector3.UP, turn * 0.6) * 3.0
+				flee_way = [global_position + dir.rotated(Vector3.UP, turn * 0.6) * 1.5]   # kurz zur Seite, dann neu planen
+				flee_plan = 0.4
 			else:
 				goal = global_position + dir.rotated(Vector3.UP, turn) * randf_range(3.0, 6.0)
 	else:
@@ -152,6 +157,31 @@ func _physics_process(delta: float) -> void:
 	_animate()
 	if global_position.y < -30:
 		queue_free()
+
+
+## Laufrichtung der Flucht: den geplanten Weg entlang; ohne Weg geradewegs weg vom Verfolger.
+func _flee_dir(delta: float) -> Vector3:
+	flee_plan -= delta
+	var w := get_parent()
+	if flee_plan <= 0.0 and w.has_method("flee_path") and w.flee_frame != Engine.get_physics_frames():
+		flee_plan = randf_range(0.7, 1.0)   # versetzt: nicht alle Tiere im selben Bild
+		flee_way = w.flee_path(global_position, flee_from)
+	while not flee_way.is_empty() and Vector2(flee_way[0].x - global_position.x, flee_way[0].z - global_position.z).length() < 0.45:
+		flee_way.pop_front()
+	if flee_way.is_empty():
+		return global_position - flee_from
+	return flee_way[0] - global_position
+
+
+func _nearest_player() -> Node3D:
+	var best: Node3D = null
+	var bd := INF
+	for p in get_tree().get_nodes_in_group("player"):
+		var d: float = p.global_position.distance_squared_to(global_position)
+		if d < bd:
+			bd = d
+			best = p
+	return best
 
 
 ## Liegt in Richtung dir (etwa 1,2 m voraus) Wasser?
@@ -191,7 +221,8 @@ func take_damage(amount: float, _from := Vector3.INF, hold := false) -> void:   
 		return
 	hp -= amount
 	flee_t = 4.0
-	var player := get_tree().get_first_node_in_group("player") as Node3D
+	flee_plan = 0.0
+	var player := _nearest_player()
 	if _from != Vector3.INF:
 		flee_from = _from   # flieht vor dem Schützen
 	elif player:

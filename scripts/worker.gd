@@ -27,8 +27,9 @@ const PROD := {"saw": "sawmill", "mason": "stonemason", "fletch": "arrow_worksho
 ## Produktionsarten je Gebäude (Tabelle "Wirtschaftsgebäude"): [Schlüssel, Name, Zutaten, Ergebnis]; ein Zyklus dauert bei Handwerk 5 eine Minute.
 ## Die gewählte Art steht als Meta "akind" am Gebäude (Name aus der Zeit, als nur die Pfeilmanufaktur umschaltbar war).
 const RECIPES := {
-	"sawmill": [["plank", "Planks", {"wood": 3}, {"plank": 1}], ["stick", "Sticks", {"wood": 1}, {"stick": 3}], ["beam", "Beams", {"wood": 5}, {"beam": 1}]],
-	"stonemason": [["stone_brick", "Stone Block", {"stone": 3}, {"stone_brick": 1}], ["stone_tip", "Stone Tips", {"stone": 1}, {"stone_tip": 3}], ["cobble", "Cobblestone", {"stone": 2}, {"cobble": 4}]],
+	# Sägewerk und Steinmetz holen gut doppelt so viel heraus wie die Handarbeit (Stöcke und Kiesel: 1 -> 7 statt 1 -> 3)
+	"sawmill": [["plank", "Planks", {"wood": 4}, {"plank": 3}], ["stick", "Sticks", {"wood": 1}, {"stick": 7}], ["beam", "Beams", {"wood": 2}, {"beam": 1}]],
+	"stonemason": [["stone_brick", "Stone Block", {"stone": 4}, {"stone_brick": 3}], ["stone_tip", "Stone Tips", {"stone": 1}, {"stone_tip": 7}], ["cobble", "Cobblestone", {"stone": 1}, {"cobble": 5}], ["pebble", "Pebbles", {"stone": 1}, {"pebble": 7}]],
 	"arrow_workshop": [["arrow", "Pebble Arrow", {"pebble": 3, "stick": 3}, {"arrow": 6}], ["feather_arrow", "Feather Arrow", {"stick": 3, "stone_tip": 3, "feather": 3}, {"feather_arrow": 6}],
 		["silver_arrow", "Silver Arrow", {"stick": 3, "silver_bar": 3, "feather": 3}, {"silver_arrow": 6}]],
 	"charcoal_kiln": [["coal", "Coal", {"wood": 2}, {"coal": 1}]],
@@ -153,6 +154,7 @@ var recent_food: Array = []   # die letzten Mahlzeiten (Abwechslung macht froh)
 var _extras := {}
 var _extras_t := 0.0
 var drink_check := 0.0
+var _at_home := false   # hat gerade abgeliefert: jetzt essen und trinken
 var mood := 70.0         # Zufriedenheit 0..100 (Behausung, Essen, Wasser, Wetter)
 var _mood_t := 0.0
 var home: Node = null    # Hütte mit Schlafplatz
@@ -161,6 +163,9 @@ var sleeping := 0        # 0 wach, 1 schläft in der Hütte, 2 schläft draußen
 var _sleep_walk := 0.0
 var _wake_t := 0.0
 var unhappy_t := 0.0     # so lange schon sehr unzufrieden (ab LEAVE_AFTER geht er)
+const FETCHERS := ["wood", "stone", "hunt", "fish", "farm"]   # schaffen Rohstoffe heim: essen und trinken nur nach dem Abliefern
+const HOME_FED_AT := 60.0   # ... dafür schon früher: der nächste Gang nach Hause kann dauern
+const STARVING := 5.0       # Notfall: dann lassen sie doch alles liegen
 const FED_AT := 30.0        # ab hier holen Arbeiter sich Essen/Trinken
 const UNHAPPY_AT := 20.0    # erst darunter drücken Hunger/Durst die Zufriedenheit
 const LEAVE_MOOD := 25.0
@@ -191,8 +196,20 @@ func _train(stat: String, amount := 1.0) -> void:
 
 
 ## Hungrig? Essen holen: aus dem Lebensmittellager (das Nahrhafteste zuerst), sonst aus dem Vorrat am Feuer.
+## Darf er sich jetzt um sich kümmern? Holzfäller, Minenarbeiter usw. nur, wenn sie gerade Rohstoffe heimgebracht haben
+## (_at_home) oder nichts zu tun ist – nicht mitten im Wald umkehren.
+func _need_at() -> float:
+	if not job in FETCHERS or _no_work():
+		return FED_AT
+	return HOME_FED_AT if _at_home else STARVING
+
+
+func _no_work() -> bool:
+	return target == null and carry.is_empty()
+
+
 func _want_food() -> bool:
-	if hunger >= FED_AT or not errand.is_empty() or clock < eat_check:
+	if hunger >= _need_at() or not errand.is_empty() or clock < eat_check:
 		return false
 	eat_check = clock + 5.0
 	var foods: Array = Game.EDIBLE.keys()
@@ -231,6 +248,7 @@ func _eat_errand(delta: float) -> void:
 			recent_food.pop_front()
 		hunger = minf(100.0, hunger + Game.NUTRITION.get(id, 10.0) * 1.3)
 		hp = minf(MAX_HP, hp + Game.EDIBLE.get(id, 5.0))
+		eat_check = 0.0   # noch nicht satt: gleich weiteressen
 		_update_label()
 	errand = {}
 
@@ -820,6 +838,8 @@ func _physics_process(delta: float) -> void:
 		_want_food()
 	if errand.is_empty() and not delivering:
 		_want_water()
+	if errand.is_empty() and not delivering:
+		_at_home = false   # satt und getrunken (oder nichts da): zurück an die Arbeit
 	if errand.get("kind") == "eat":
 		_eat_errand(delta)
 	elif errand.get("kind") == "drink":
@@ -1083,6 +1103,9 @@ func _deliver() -> void:
 			Game.alert_all("%s full! %s is waiting – empty the storage or upgrade it (E at the storage)." % [Game.BLUEPRINTS[store.id].name.get_slice(" (", 0) if store else "Storage", worker_name])
 		return
 	delivering = false
+	_at_home = true   # gerade heimgekommen: jetzt ist Zeit für Essen und Trinken
+	eat_check = 0.0
+	drink_check = 0.0
 	_refresh_bundle()
 
 
@@ -2294,7 +2317,7 @@ func _sleep_time(ignore_threat := false) -> bool:
 	var h: float = w.hour
 	if job in DEFENDER_JOBS:
 		return h >= 9.5 and h < 16.5 and not w.wave_near   # 30 min Puffer: vor Einbruch der Nacht schon wach, morgens noch eine halbe Stunde länger
-	return h >= 19.5 or h < 7.0   # 30 min vor der Nacht (20 Uhr) ins Bett, erst 30 min nach Tagesanbruch auf (vorher 20 / 6:30)
+	return h >= 19.5 or h < 6.5   # Arbeitstag 6:30 bis 19:30
 
 
 func _bed_spot() -> Vector3:
@@ -2391,7 +2414,7 @@ func _wake() -> void:
 
 ## Durstig? Zum Brunnen oder Wasserfass, sonst an den See.
 func _want_water() -> bool:
-	if thirst >= FED_AT or not errand.is_empty() or clock < drink_check:
+	if thirst >= _need_at() or not errand.is_empty() or clock < drink_check:
 		return false
 	drink_check = clock + 5.0
 	var best: Node = null

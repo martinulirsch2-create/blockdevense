@@ -74,7 +74,7 @@ func _bless(p: Node, w: Node, top: Vector3) -> void:
 		Game.add_money(g)
 		text = "Old offering coins lie between the stones (+%d gold)." % g
 	elif r < 0.5:
-		p.hp = 100.0
+		p.hp = Game.hp_max()
 		Game.set_player_hp(p.hp)
 		Game.player_stamina = Game.STAMINA_MAX
 		Game.hunger = 100.0
@@ -83,15 +83,26 @@ func _bless(p: Node, w: Node, top: Vector3) -> void:
 	elif r < 0.88:
 		var gifts := [{"iron": 6}, {"silver_ore": 4}, {"pitch": 4}, {"feather_arrow": 15}, {"copper_bar": 4}]
 		var gift: Dictionary = gifts.pick_random()
-		w.drop_items(top, gift)
+		_give(p, w, gift)
 		text = "The altar opens: %d %s." % [gift.values()[0], Game.item_name(gift.keys()[0])]
 	else:
 		var ring: String = RINGS.pick_random()
-		w.drop_items(top, {ring: 1})
+		_give(p, w, {ring: 1})
 		text = "A ring lies on the altar: %s!" % Game.item_name(ring)
 	Game.say("The runes glow blue. " + text)
 	preload("res://scripts/fx.gd").burst(w, top, Color(0.5, 0.75, 1.0), 40, 3.0, 0.07)
 	Sfx.ui("levelup", -6.0)
+
+
+## Gabe gleich in den Rucksack; was nicht hineinpasst, liegt vor den Füßen. (Vorher sprang sie über den Altar
+## und konnte in den Steinen liegen bleiben.)
+func _give(p: Node, w: Node, items: Dictionary) -> void:
+	for id in items:
+		if Game.has_room(id):
+			Game.add_item(id, items[id])
+			Game.notify("+%d %s" % [items[id], Game.item_name(id)])
+		else:
+			w.drop_items(p.global_position + Vector3.UP, {id: items[id]})
 
 
 ## Fluch: der Kreis nimmt statt zu geben.

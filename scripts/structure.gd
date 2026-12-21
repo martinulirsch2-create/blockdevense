@@ -506,8 +506,8 @@ func altar_take(i: int) -> void:
 
 
 ## Ganzen Stapel opfern (Altar-Menü): Elemente, dazu ein wenig Altar-Mana.
-func altar_sacrifice(id: String) -> Dictionary:
-	var got := Game.sacrifice(id, Game.count(id))
+func altar_sacrifice(id: String, n := -1) -> Dictionary:
+	var got := Game.sacrifice(id, Game.count(id) if n < 0 else mini(n, Game.count(id)))
 	if got.is_empty():
 		return got
 	var sum := 0

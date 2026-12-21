@@ -558,6 +558,10 @@ func rope_cost(fields: int) -> Dictionary:
 
 ## Brücke von a nach b prüfen, gleiche Form wie world.beam_plan. Die Enden dürfen verschieden hoch liegen.
 func rope_plan(a: Vector3i, b: Vector3i, player_pos: Vector3) -> Dictionary:
+	var ea := tower_edge(a, Vector3(b) + Vector3(0.5, 0, 0.5))   # am Rundturm: oben an der Kante einrasten, die zum anderen Ende zeigt
+	var eb := tower_edge(b, Vector3(a) + Vector3(0.5, 0, 0.5))
+	a = ea[0]
+	b = eb[0]
 	var out := {"why": "", "cell": a, "rot": 0, "n": 0}
 	var d := b - a
 	var n := maxi(absi(d.x), absi(d.z))
@@ -599,8 +603,76 @@ func rope_plan(a: Vector3i, b: Vector3i, player_pos: Vector3) -> Dictionary:
 	var f: Vector3i = path[0][0]
 	out.cell = f
 	out.n = path.size()
-	out.rot = rot | (a.x - f.x + 32) << 20 | (a.z - f.z + 32) << 26 | (b.x - f.x + 32) << 32 | (b.z - f.z + 32) << 38 | (a.y - f.y + 16) << 44
+	out.rot = rot | (a.x - f.x + 32) << 20 | (a.z - f.z + 32) << 26 | (b.x - f.x + 32) << 32 | (b.z - f.z + 32) << 38 | (a.y - f.y + 16) << 44 | int(ea[1]) << 49 | int(eb[1]) << 52
+	if ea[1] or eb[1]:
+		var ri := rope_info(f, out.rot)
+		for e in [[ea[1], a, ri.rim_a], [eb[1], b, ri.rim_b]]:
+			if e[0] and absf(_tower_angle(w._struct_at(e[1]), e[2])) < 0.5:
+				out.why = "The tower's ladder is on this side"
 	return out
+
+
+## Trifft c einen Rundturm: [Feld oben an der Kante zu "to" hin, Richtung 1..4], sonst [c, 0].
+func tower_edge(c: Vector3i, to: Vector3) -> Array:
+	var t: Node = w._struct_at(c)
+	if t == null or t.id != "round_tower":
+		return [c, 0]
+	var m: Vector3i = t.cells[0] + Vector3i(1, TOWER_H - 1, 1)
+	var d := to - (Vector3(m) + Vector3(0.5, 0, 0.5))
+	var best := 0
+	for i in 4:
+		if Vector3(w.PAL_DIRS[i]).dot(d) > Vector3(w.PAL_DIRS[best]).dot(d) + 0.001:
+			best = i
+	return [m + w.PAL_DIRS[best], best + 1]
+
+
+## Vom Feld an der Turmkante in Richtung u: so weit ist es bis zum Rand der runden Mauer.
+func _rim(code: int, u: Vector2) -> float:
+	var d: Vector3i = w.PAL_DIRS[code - 1]
+	var c := Vector2(d.x, d.z).dot(u)
+	return -c + sqrt(c * c - 1.0 + TOWER_R * TOWER_R)
+
+
+## Winkel eines Punkts um den Turm, 0 = Leiter.
+func _tower_angle(t: Node3D, at: Vector3) -> float:
+	var q := (at - t.position).rotated(Vector3.UP, -t.rotation.y)
+	return atan2(q.x, q.z)
+
+
+## Wo Hängebrücken ankommen, ist die Brüstung offen: Zinnen und ihre Hitboxen weg. without: wird gerade abgerissen.
+func tower_update(t: Node3D, without: Node = null) -> void:
+	var open := 0
+	for b in w.get_tree().get_nodes_in_group("span"):
+		if b.id != "rope_bridge" or b == without or b.is_queued_for_deletion() or b.hp <= 0:
+			continue
+		var rot: int = b.get_meta("hb")
+		if rot >> 49 == 0:
+			continue
+		var ri := rope_info(b.cells[0], rot)
+		for e in [[rot >> 49 & 7, ri.a, ri.rim_a], [rot >> 52 & 7, ri.b, ri.rim_b]]:
+			if e[0] and w._struct_at(e[1]) == t:
+				for s in range(1, TOWER_SEG):
+					if absf(angle_difference(s * TAU / TOWER_SEG, _tower_angle(t, e[2]))) < 0.5:
+						open |= 1 << s
+	if int(t.get_meta("open", 0)) == open:
+		return
+	t.set_meta("open", open)
+	var mi: MeshInstance3D = t.find_child("Stone", true, false)
+	if mi:
+		mi.mesh = _tower_mesh_for(open)
+	for cs in t.get_children():
+		if cs is CollisionShape3D and cs.shape is BoxShape3D:
+			var s := posmod(roundi(atan2(cs.position.x, cs.position.z) / TAU * TOWER_SEG), TOWER_SEG)
+			cs.set_deferred("disabled", open >> s & 1 == 1)
+
+
+## Nach Bau oder Abriss einer Hängebrücke: die Türme an ihren Enden.
+func rope_towers(b: Node, gone := false) -> void:
+	var ri := rope_info(b.cells[0], b.get_meta("hb"))
+	for c in [ri.a, ri.b]:
+		var t: Node = w._struct_at(c)
+		if t and t.id == "round_tower":
+			tower_update(t, b if gone else null)
 
 
 ## Zellen der Brücke mit der Höhe der Lauffläche: [[Zelle, y], ...]
@@ -636,11 +708,18 @@ func rope_info(cell: Vector3i, rot: int) -> Dictionary:
 	var yb := b.y + 1 + lb
 	var pos := Vector3(a.x + 0.5, ya, a.z + 0.5)
 	var pts := []   # Lauffläche entlang x ab der Mitte von a
-	var t0 := 0.42 / n
+	var u2 := Vector2(d.x, d.z) / maxf(l, 0.01)
+	var rim := [0.42 * l / n, 0.42 * l / n]
+	var tower := [rot >> 49 & 7, rot >> 52 & 7]
+	for k in 2:   # am Rundturm: die Pfosten stehen auf der Mauer, die Bretter beginnen bündig an ihrer Oberkante
+		if tower[k]:
+			rim[k] = _rim(tower[k], u2 if k == 0 else -u2)
+	var x0: float = rim[0] - (0.2 if tower[0] else 0.0)
+	var x1: float = l - rim[1] + (0.2 if tower[1] else 0.0)
 	var seg := maxi(4, n * 2)
 	for i in seg + 1:
-		var t := lerpf(t0, 1.0 - t0, i / float(seg))
-		pts.append(Vector3(t * l, _rope_y(t, n, l, ya, yb) - ya, 0))
+		var x := lerpf(x0, x1, i / float(seg))
+		pts.append(Vector3(x, _rope_y(x / l, n, l, ya, yb) - ya, 0))
 	var shapes := []
 	for i in range(0, seg, 2):
 		var p: Vector3 = pts[i]
@@ -654,7 +733,8 @@ func rope_info(cell: Vector3i, rot: int) -> Dictionary:
 	for e in _rope_path(a, b, la, lb):
 		if e[0] != cell:
 			cells.append(e[0])
-	return {"a": a, "b": b, "pos": pos, "yaw": atan2(-float(d.z), float(d.x)), "shapes": shapes, "cells": cells, "pts": pts, "len": l}
+	return {"a": a, "b": b, "pos": pos, "yaw": atan2(-float(d.z), float(d.x)), "shapes": shapes, "cells": cells, "pts": pts, "len": l,
+		"rim_a": pos + Vector3(u2.x, 0, u2.y) * float(rim[0]), "rim_b": Vector3(b.x + 0.5, yb, b.z + 0.5) - Vector3(u2.x, 0, u2.y) * float(rim[1])}
 
 
 func _rope_visual(pts: Array) -> Node3D:
@@ -688,7 +768,7 @@ func _dip(i: int, n: int) -> float:
 
 
 # ---------------------------------------------------------------- Rundturm
-static var _tower_mesh: ArrayMesh
+static var _tower_meshes := {}   # offene Stücke der Brüstung (Bits) -> Mesh
 
 
 ## Turm aus dem Stein der Steinmauer: deren Stücke sind rund um den Zylinder gebogen, drei Lagen mit Gesims,
@@ -696,7 +776,20 @@ static var _tower_mesh: ArrayMesh
 func _tower_stone() -> MeshInstance3D:
 	var wall: Node3D = w.wall_model()
 	var src: MeshInstance3D = wall.find_children("*", "MeshInstance3D", true, false)[0]
-	if _tower_mesh == null:
+	var mi := MeshInstance3D.new()
+	mi.name = "Stone"
+	mi.mesh = _tower_mesh_for(0)
+	mi.material_override = src.material_override.duplicate()
+	mi.set_meta("base", Color.WHITE)
+	wall.free()
+	return mi
+
+
+func _tower_mesh_for(open: int) -> ArrayMesh:
+	open |= 1   # Stück 0: über der Leiter immer offen
+	if not _tower_meshes.has(open):
+		var wall: Node3D = w.wall_model()
+		var src: MeshInstance3D = wall.find_children("*", "MeshInstance3D", true, false)[0]
 		var tr := Transform3D.IDENTITY
 		var up: Node = src
 		while up != wall:
@@ -710,19 +803,15 @@ func _tower_stone() -> MeshInstance3D:
 		var st := _begin()
 		for s in TOWER_SEG:
 			for r in 3:
-				_bend(st, v, nm, uv, idx, tr, s, Vector2(0.0, 1.0), r * 2.0, 1.0, 2.0 if r == 2 and s == 0 else 9.0)
-			if s != 0:   # Zinnen: je Stück eine, dazwischen Scharten
+				_bend(st, v, nm, uv, idx, tr, s, Vector2(0.0, 1.0), r * 2.0, 1.0, 2.0 if r == 2 and open >> s & 1 else 9.0)
+			if not open >> s & 1:   # Zinnen: je Stück eine, dazwischen Scharten
 				_bend(st, v, nm, uv, idx, tr, s, Vector2(0.24, 0.76), 6.2, 0.4, 9.0)
 		st.generate_tangents()
-		_tower_mesh = st.commit()
-		_tower_mesh.surface_set_material(0, src.mesh.surface_get_material(0))
-	var mi := MeshInstance3D.new()
-	mi.name = "Stone"
-	mi.mesh = _tower_mesh
-	mi.material_override = src.material_override.duplicate()
-	mi.set_meta("base", Color.WHITE)
-	wall.free()
-	return mi
+		var am: ArrayMesh = st.commit()
+		am.surface_set_material(0, src.mesh.surface_get_material(0))
+		_tower_meshes[open] = am
+		wall.free()
+	return _tower_meshes[open]
 
 
 func _bend(st: SurfaceTool, v: PackedVector3Array, nm: PackedVector3Array, uv: PackedVector2Array, idx: PackedInt32Array, tr: Transform3D, s: int, part: Vector2, y0: float, ky: float, ymax: float) -> void:

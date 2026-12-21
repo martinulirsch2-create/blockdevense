@@ -21,6 +21,14 @@ func resize(size: int) -> void:
 	changed.emit()
 
 
+## Wie resize, macht aber auch kleiner: dabei verschwinden nur leere Plätze, nie Gegenstände.
+func fit(size: int) -> void:
+	for i in range(slots.size() - 1, -1, -1):
+		if slots.size() > size and slots[i].is_empty():
+			slots.remove_at(i)
+	resize(size)
+
+
 func size() -> int:
 	return slots.size()
 

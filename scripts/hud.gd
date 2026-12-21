@@ -198,6 +198,7 @@ func _ready() -> void:
 	Game.quest_changed.connect(_refresh)
 	Game.status_changed.connect(_refresh)
 	Game.hotbar_changed.connect(_refresh)
+	Game.hotbar_changed.connect(_menus_changed)
 	Game.message.connect(_on_message)
 	Game.notified.connect(_on_notify)
 	Game.announced.connect(_on_announce)
@@ -1692,7 +1693,7 @@ func _draw_map() -> void:
 		var op := _world_to_map(o.at)
 		_sym_place(v, op, o)
 		_map_label(v, op, Vector2(12, 5), o.name + (" ✔" if o.done else ""), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.72, 0.72, 0.72) if o.done else o.col)
-	var car = world.get_node_or_null("Caravan")
+	var car = null   # world.get_node_or_null("Caravan") – Wunsch: die Karawane steht nicht auf der Karte
 	if car:
 		var cpm := _world_to_map(Vector2(car.global_position.x, car.global_position.z))
 		_sym_wagon(v, cpm)
@@ -1862,6 +1863,7 @@ func _open_workers(w: Node) -> void:
 	worker_sel = w
 	_build_worker_view()
 	workers_panel.show()
+	_over_hotbar(workers_panel, 900, 640)
 	Game.set_ui_open(true)
 
 
@@ -2109,8 +2111,29 @@ func _build_worker_detail(w: Node) -> void:
 				w.set_area({})
 				_build_worker_view())
 			ph.add_child(ps)
-	# Ausrüstung und Tasche
+	# Ausrüstung und Tasche: anklicken oder aus Rucksack und Hotbar hineinziehen
+	var give := func(d: Dictionary, n: int):
+		var id: String = d.id
+		if not is_instance_valid(w) or not w.is_alive() or n <= 0:
+			return
+		if Game.is_gear(id):
+			if not w.can_equip(id):
+				Game.notify("%s does not suit the job %s." % [Game.item_name(id), w.JOB_NAMES[w.job]])
+			else:
+				if d.has("slot"):
+					Piles.take(d.slot, 1)
+				w.equip(id)
+		else:
+			n = mini(n, 64)
+			if d.has("slot"):
+				Piles.take(d.slot, n)
+			if w.bag_put(id, n) == n:
+				Game.notify("The bag is full.")
+		_menus_changed()
+	var can_give := func(_p, d): return d is Dictionary and d.has("id") and _drag_amount(d) > 0
+	var do_give := func(_p, d): give.call(d, _drag_amount(d))
 	var eh := HBoxContainer.new()
+	eh.set_drag_forwarding(Callable(), can_give, do_give)
 	eh.add_theme_constant_override("separation", 30)
 	workers_list.add_child(eh)
 	var gv := VBoxContainer.new()
@@ -2124,9 +2147,11 @@ func _build_worker_detail(w: Node) -> void:
 	for slot in w.gear_slots():
 		var it: String = w.gear[slot]
 		var sl: String = slot
-		gg.add_child(_slot(it, 1 if it != "" else 0, Game.GEAR_NAMES[slot], func(_b):
+		var gt := _slot(it, 1 if it != "" else 0, Game.GEAR_NAMES[slot], func(_b):
 			w.unequip(sl)
-			_build_worker_view()))
+			_build_worker_view())
+		gt.set_drag_forwarding(Callable(), can_give, do_give)
+		gg.add_child(gt)
 	var bv := VBoxContainer.new()
 	eh.add_child(bv)
 	_label("Bag (seeds, saplings, ammo …)", 16, bv)
@@ -2138,35 +2163,87 @@ func _build_worker_detail(w: Node) -> void:
 	for i in w.bag.size():
 		var s: Dictionary = w.bag.slots[i]
 		var idx: int = i
-		bg.add_child(_slot(s.get("id", ""), s.get("n", 0), "", func(btn):
+		var bt := _slot(s.get("id", ""), s.get("n", 0), "", func(btn):
 			var cur: Dictionary = w.bag.slots[idx]
 			if cur.is_empty():
 				return
 			var n: int = 1 if btn == MOUSE_BUTTON_RIGHT else cur.n
 			w.bag_take(cur.id, n)
-			_build_worker_view()))
+			_build_worker_view())
+		bt.set_drag_forwarding(Callable(), can_give, do_give)
+		bg.add_child(bt)
 	_label("Carrying (brings it to the storage)", 16, bv)
 	var carry_l := _label("", 14, bv)
 	carry_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	carry_l.custom_minimum_size.x = 220
 	# Vorrat des Spielers
-	_label("Your supplies", 16, workers_list)
-	workers_list.add_child(_player_grid(func(id, btn):
-		if Game.is_gear(id):
-			if not w.can_equip(id):
-				Game.notify("%s does not suit the job %s." % [Game.item_name(id), w.JOB_NAMES[w.job]])
-			else:
-				w.equip(id)
-		else:
-			var n: int = 1 if btn == MOUSE_BUTTON_RIGHT else mini(Game.count(id), 64)
-			var left: int = w.bag_put(id, n)
-			if left == n:
-				Game.notify("The bag is full.")
-		_build_worker_view()))
+	_label("Your backpack – things from the hotbar below: drag them onto the equipment or the bag", 16, workers_list)
+	workers_list.add_child(_player_grid(give))
 	worker_rows[w] = {"activity": act, "hp": hp_l, "food": food_l, "carry": carry_l}
 
 
-## Gitter mit allem, was der Spieler hat; on_click(id, Maustaste).
+# ------------------------------------------------------------ Hotbar bei offenem Lager, Arbeiter- und Altarfenster
+var _menus_due := false
+
+
+## Hotbar geändert, während so ein Fenster offen ist: "Your supplies" neu aufbauen (höchstens einmal je Bild).
+func _menus_changed() -> void:
+	if not _menus_due:
+		_menus_due = true
+		_menus_rebuild.call_deferred()
+
+
+func _menus_rebuild() -> void:
+	_menus_due = false
+	if store_panel and store_panel.visible:
+		_build_store()
+	elif workers_panel and workers_panel.visible and worker_sel != null:
+		_build_worker_view()
+	elif altar_panel and altar_panel.visible:
+		_refresh_altar()
+
+
+## Fenster so hinsetzen (und notfalls verkleinern), dass die Hotbar darunter frei bleibt: aus ihr zieht man Sachen hinein.
+func _over_hotbar(p: Control, w: float, want: float) -> void:
+	hotbar_box.move_to_front()
+	for pass_i in 2:   # sofort und noch einmal, wenn alles angeordnet ist
+		var vh := get_viewport().get_visible_rect().size.y
+		var room := vh - 122.0
+		var h := maxf(p.get_combined_minimum_size().y, minf(want, room))
+		var mid := 6.0 + room / 2.0 - vh / 2.0   # Mitte des freien Platzes, von der Bildschirmmitte aus
+		p.offset_left = -w / 2
+		p.offset_right = w / 2
+		p.offset_top = mid - h / 2
+		p.offset_bottom = mid + h / 2
+		p.pivot_offset = Vector2(w, h) / 2.0
+		p.scale = Vector2.ONE * minf(1.0, room / h)
+		if pass_i == 0:
+			await get_tree().process_frame
+			if not is_instance_valid(p) or not p.visible:
+				return
+
+
+## Wie viel zieht man da? Stapel aus dem Rucksack (slot) oder aus der Hotbar (from); Baupläne: nichts.
+func _drag_amount(d: Dictionary) -> int:
+	if d.has("slot"):
+		return Piles.amount(d.slot) if Game.inv_order[d.slot] == d.id else 0
+	return Piles.main_amount(d.id) if d.has("from") else 0
+
+
+## n Stück dieses Stapels verlassen den Rucksack.
+func _pack_take(d: Dictionary, n: int) -> void:
+	if n <= 0:
+		return
+	var all: bool = n >= _drag_amount(d)
+	if d.has("slot"):
+		Piles.take(d.slot, n)
+	Game.remove_items({d.id: n})
+	if d.has("from") and all and Game.hotbar[d.from] == d.id:
+		Game.clear_hotbar_slot(d.from)
+
+
+## Gitter mit allem, was der Spieler im Rucksack hat (ohne die Hotbar, die steht ja darunter);
+## on_click(Stapel wie beim Ziehen, Anzahl). Aus der Hotbar hierher gezogen = zurück in den Rucksack.
 func _player_grid(on_click: Callable) -> Control:
 	var sc := ScrollContainer.new()
 	sc.custom_minimum_size = Vector2(0, 220)
@@ -2177,20 +2254,38 @@ func _player_grid(on_click: Callable) -> Control:
 	g.columns = 10
 	g.add_theme_constant_override("h_separation", 6)
 	g.add_theme_constant_override("v_separation", 6)
-	var ids := []
-	for id in Game.inventory:
-		if Game.inventory[id] > 0:
-			ids.append(id)
-	if ids.is_empty():
+	Piles.sync()
+	var can := func(_p, d): return d is Dictionary and d.has("id")
+	var drop := func(_p, d):
+		if d.has("from"):
+			Game.clear_hotbar_slot(d.from)
+		elif d.has("store"):
+			_store_take(d.store, -1)
+	sc.set_drag_forwarding(Callable(), can, drop)
+	for i in Game.inv_order.size():
+		var id: String = Game.inv_order[i]
+		var n := Piles.amount(i)
+		if id == "" or n <= 0:
+			continue
+		var d := {"id": id, "inv": true, "slot": i}
+		var t := _slot(id, n, "", func(btn): on_click.call(d, 1 if btn == MOUSE_BUTTON_RIGHT else n), true)
+		t.set_drag_forwarding(_slot_drag.bind(t, d), can, drop)
+		g.add_child(t)
+	if g.get_child_count() == 0:
 		_label("(empty)", 14, g)
-	for id in ids:
-		var iid: String = id
-		g.add_child(_slot(id, Game.count(id), "", func(btn): on_click.call(iid, btn)))
 	return sc
 
 
+func _slot_drag(_p: Vector2, t: Control, d: Dictionary) -> Variant:
+	var out = _drag_data(t, d.id, -1)
+	if out:
+		out.merge(d, true)
+	return out
+
+
 ## Ein Platz wie in einer Minecraft-Truhe: Symbol, Anzahl, Beschriftung; on_click(Maustaste).
-func _slot(id: String, n: int, caption: String, on_click: Callable) -> Panel:
+## drag: man kann ihn auch ziehen, der Linksklick zählt dann erst beim Loslassen.
+func _slot(id: String, n: int, caption: String, on_click: Callable, drag := false) -> Panel:
 	var t := Panel.new()
 	t.custom_minimum_size = Vector2(66, 66)
 	var filled := id != ""
@@ -2219,7 +2314,12 @@ func _slot(id: String, n: int, caption: String, on_click: Callable) -> Panel:
 			_place(nl, Control.PRESET_BOTTOM_RIGHT, -44, -22, -4, -2)
 			nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	t.gui_input.connect(func(ev):
-		if ev is InputEventMouseButton and ev.pressed and ev.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		if not (ev is InputEventMouseButton and ev.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]):
+			return
+		if drag and ev.button_index == MOUSE_BUTTON_LEFT:
+			if not ev.pressed and Rect2(Vector2.ZERO, t.size).has_point(ev.position):
+				on_click.call(ev.button_index)
+		elif ev.pressed:
 			on_click.call(ev.button_index))
 	return t
 
@@ -2461,7 +2561,50 @@ func open_store(s: Node) -> void:
 		store_panel.add_child(store_box)
 	_build_store()
 	store_panel.show()
+	_over_hotbar(store_panel, 780, 600)
 	Game.set_ui_open(true)
+
+
+## Aus dem Rucksack oder der Hotbar ins offene Lager; n < 0: der ganze Stapel.
+func _store_put(d: Dictionary, n := -1) -> void:
+	var s := store_sel
+	if s == null or not is_instance_valid(s):
+		return
+	var box = _store_inv(s)
+	var have := _drag_amount(d)
+	n = have if n < 0 else mini(n, have)
+	if n <= 0:
+		return
+	if not box.accepts(d.id):
+		Game.notify("That does not belong in here.")
+		return
+	var left: int = box.add(d.id, n)
+	_pack_take(d, n - left)
+	if left > 0:
+		Game.notify("Storage full")
+	_store_sync(s)
+	_menus_changed()
+
+
+## Platz idx des offenen Lagers in den Rucksack; n < 0: alles.
+func _store_take(idx: int, n := -1) -> void:
+	var s := store_sel
+	if s == null or not is_instance_valid(s):
+		return
+	var box = _store_inv(s)
+	if idx >= box.size() or box.slots[idx].is_empty():
+		return
+	var cur: Dictionary = box.slots[idx]
+	var id: String = cur.id
+	if n < 0 or n >= cur.n:
+		n = cur.n
+		box.take_slot(idx)
+	else:
+		cur.n -= n
+		box.changed.emit()
+	Game.add_item(id, n)
+	_store_sync(s)
+	_menus_changed()
 
 
 ## Inhalt des geöffneten Lagers: die eigene Truhe zeigt jedem Spieler seine Sachen.
@@ -2598,6 +2741,9 @@ func _build_store() -> void:
 			_store_wants(s)
 			_label("E / Esc: close", 13, store_box).modulate.a = 0.6
 			return
+	var can_put := func(_p, d): return d is Dictionary and d.has("id") and not d.has("store") and _drag_amount(d) > 0
+	var do_put := func(_p, d): _store_put(d)
+	store_panel.set_drag_forwarding(Callable(), can_put, do_put)
 	var g := GridContainer.new()
 	g.columns = 9
 	g.add_theme_constant_override("h_separation", 6)
@@ -2607,7 +2753,7 @@ func _build_store() -> void:
 	var rows := ceili(box.size() / 9.0)
 	if rows > 3:   # große Lager: mit dem Mausrad scrollen, die Stelle bleibt beim Umräumen erhalten
 		var sc := ScrollContainer.new()
-		sc.custom_minimum_size = Vector2(0, 250)
+		sc.custom_minimum_size = Vector2(0, 212)
 		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		cc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		sc.add_child(cc)
@@ -2619,20 +2765,10 @@ func _build_store() -> void:
 	for i in box.size():
 		var sl: Dictionary = box.slots[i]
 		var idx: int = i
-		g.add_child(_slot(sl.get("id", ""), sl.get("n", 0), "", func(btn):
-			var cur: Dictionary = box.slots[idx]
-			if cur.is_empty():
-				return
-			var id: String = cur.id
-			var n: int = 1 if btn == MOUSE_BUTTON_RIGHT else cur.n
-			if n >= cur.n:
-				box.take_slot(idx)
-			else:
-				cur.n -= n
-				box.changed.emit()
-			Game.add_item(id, n)
-			_store_sync(s)
-			_build_store()))
+		var sid: String = sl.get("id", "")
+		var tl := _slot(sid, sl.get("n", 0), "", func(btn): _store_take(idx, 1 if btn == MOUSE_BUTTON_RIGHT else -1), true)
+		tl.set_drag_forwarding(_slot_drag.bind(tl, {"id": sid, "store": idx}), can_put, do_put)
+		g.add_child(tl)
 	if store_edit:
 		_store_filter(g, box)
 		store_edit.text_changed.connect(func(tx):
@@ -2703,21 +2839,13 @@ func _build_store() -> void:
 	if s.id == "personal_chest":
 		_label("Only you can see and use what is in here.", 14, bh).modulate.a = 0.7
 	store_box.add_child(HSeparator.new())
-	_label("Your supplies", 16, store_box)
-	var mine := _player_grid(func(id, btn):
-		if not box.accepts(id):
-			Game.notify("That does not belong in here.")
-			return
-		var n: int = 1 if btn == MOUSE_BUTTON_RIGHT else (Game.count(id) if Input.is_key_pressed(KEY_SHIFT) else mini(Game.count(id), Inv.stack_max(id)))
-		var left: int = box.add(id, n)
-		Game.remove_items({id: n - left})
-		if left > 0:
-			Game.notify("Storage full")
-		_store_sync(s)
-		_build_store())
-	mine.custom_minimum_size.y = 150
+	_label("Your backpack – drag things from the hotbar below into the storage, too", 16, store_box)
+	var mine := _player_grid(func(d, n): _store_put(d, n if Input.is_key_pressed(KEY_SHIFT) else mini(n, Inv.stack_max(d.id))))
+	mine.custom_minimum_size.y = 138
 	store_box.add_child(mine)
-	_label("Click: move whole stack · Right click: 1 piece · Shift+click: store all · E / Esc: close", 13, store_box).modulate.a = 0.6
+	_label("Click or drag: move a stack · Right click: 1 piece · Shift+click: the whole pile · E / Esc: close", 13, store_box).modulate.a = 0.6
+	if store_panel.visible:
+		_over_hotbar(store_panel, 780, 600)
 
 
 ## Mehrspieler: Lagerinhalt an die Mitspieler (Lager gehören allen).
@@ -3476,6 +3604,11 @@ func _drag_data(src: Control, id: String, from: int) -> Variant:
 
 
 func _drop_on_slot(idx: int, d: Dictionary) -> void:
+	if d.has("store"):   # aus dem offenen Lager gleich in die Hotbar
+		_store_take(d.store, -1)
+		if Game.count(d.id) > 0:
+			Game.set_hotbar_slot(idx, d.id)
+		return
 	if d.has("from"):
 		Game.swap_hotbar(d.from, idx)
 	else:
@@ -4659,7 +4792,7 @@ func _draw_minimap() -> void:
 		var mp: Vector2 = to_mini.call(_mine_flat(m))
 		if m.discovered and inside.call(mp):
 			_sym_cave(v, mp, Color(0.85, 0.85, 0.95), false)
-	var car = world.get_node_or_null("Caravan")
+	var car = null   # world.get_node_or_null("Caravan") – Wunsch: die Karawane steht nicht auf der Karte
 	if car:
 		var cm: Vector2 = to_mini.call(Vector2(car.global_position.x, car.global_position.z))
 		if inside.call(cm):
@@ -5733,6 +5866,7 @@ func open_altar(alt: Node) -> void:
 	_refresh_altar()
 	move_child(altar_panel, -1)
 	altar_panel.show()
+	_over_hotbar(altar_panel, 860, 680)
 	Game.set_ui_open(true)
 
 
@@ -5748,7 +5882,7 @@ func _drop_field(text: String, size: Vector2, ok: Callable, act: Callable) -> Pa
 	t.custom_minimum_size = size
 	t.add_theme_stylebox_override("panel", _style(Color(0.12, 0.09, 0.14, 0.9), Color(0.55, 0.4, 0.75)))
 	t.set_drag_forwarding(Callable(), func(_p, d): return d is Dictionary and d.has("id") and ok.call(d.id), func(_p, d):
-		act.call(d.id)
+		act.call(d)
 		_refresh_altar())
 	var l := _label(text, 14, t)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -5785,7 +5919,7 @@ func _refresh_altar() -> void:
 	altar_slot_l = []
 	var ws: Array = a.altar_wands()
 	for i in maxi(a.ALTAR_SLOTS, ws.size()):   # ältere Stände mit mehr Stäben: die übrigen lassen sich noch herausnehmen
-		var f := _drop_field("empty slot" if i >= ws.size() else "", Vector2(130, 110), func(id): return id in Game.WANDS and a.altar_wands().size() < a.ALTAR_SLOTS, func(id): a.altar_put(id))
+		var f := _drop_field("empty slot" if i >= ws.size() else "", Vector2(130, 110), func(id): return id in Game.WANDS and a.altar_wands().size() < a.ALTAR_SLOTS, func(d): a.altar_put(d.id))
 		row.add_child(f)
 		if i < ws.size():
 			var wid: String = ws[i][0]
@@ -5810,7 +5944,13 @@ func _refresh_altar() -> void:
 	var mid := HBoxContainer.new()
 	mid.alignment = BoxContainer.ALIGNMENT_CENTER
 	altar_box.add_child(mid)
-	mid.add_child(_drop_field("drop to sacrifice", Vector2(220, 80), func(id): return id not in Game.WANDS and Game.count(id) > 0 and id != "gold", func(id): a.altar_sacrifice(id)))
+	mid.add_child(_drop_field("drop to sacrifice", Vector2(220, 80), func(id): return id not in Game.WANDS and Game.count(id) > 0 and id != "gold", func(d):
+		var n := _drag_amount(d)
+		if n <= 0:
+			return
+		if d.has("slot"):
+			Piles.take(d.slot, n)
+		a.altar_sacrifice(d.id, n)))
 	_label("Elements: %s" % Game.elements_text(Game.elements, false), 16, altar_box)
 	# dein Inventar zum Herausziehen
 	var g := GridContainer.new()
@@ -5820,9 +5960,13 @@ func _refresh_altar() -> void:
 	var gc := CenterContainer.new()
 	gc.add_child(g)
 	altar_box.add_child(gc)
-	for id in Game.inventory:
-		if Game.inventory[id] > 0 and id != "gold":
-			g.add_child(_tile(id, Game.inventory[id], true))
+	Piles.sync()
+	for i in Game.inv_order.size():   # nur der Rucksack: die Hotbar steht darunter, auch aus ihr kann man ziehen
+		var id: String = Game.inv_order[i]
+		if id != "" and id != "gold" and Piles.amount(i) > 0:
+			var tl := _tile(id, Piles.amount(i), true)
+			tl.set_drag_forwarding(_inv_drag.bind(tl, id, i), Callable(), Callable())
+			g.add_child(tl)
 	if ALTAR_RESEARCH and Game.magic_unlocked():
 		_title("Magic research", 22, altar_box)
 		for id in Game.MAGIC_RESEARCH:
@@ -5831,7 +5975,7 @@ func _refresh_altar() -> void:
 				continue
 			var rr := HBoxContainer.new()
 			altar_box.add_child(rr)
-			var done: bool = Game.magic_research.has(id)
+			var done: bool = Game.magic_known(id)
 			var l := _label("%s%s" % [r.name, "" if done else "  ·  " + Game.magic_research_cost_text(id)], 15, rr)
 			l.tooltip_text = r.desc
 			l.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -6006,7 +6150,7 @@ func _book_targets() -> Array:
 ## Zustand eines Knotens: "done" (gelernt/voll), "open" (jetzt möglich), "locked".
 func _book_state(id: String) -> String:
 	if id in Game.MAGIC_RESEARCH:
-		if Game.magic_research.has(id):
+		if Game.magic_known(id):
 			return "done"
 		return "locked" if Game.magic_research_lock(id).begins_with("needs") else "open"
 	if book_mode != "research":
@@ -6150,10 +6294,10 @@ func _magic_research_item(id: String) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	book_info.add_child(row)
-	var nm := _label(r.name + ("  –  researched" if Game.magic_research.has(id) else ""), 18, row)
+	var nm := _label(r.name + ("  –  researched" if Game.magic_known(id) else ""), 18, row)
 	nm.add_theme_color_override("font_color", Color(1, 0.85, 0.5))
 	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	if not Game.magic_research.has(id):
+	if not Game.magic_known(id):
 		var lock := Game.magic_research_lock(id)
 		if lock.begins_with("needs"):
 			_label("🔒 " + lock, 15, row).add_theme_color_override("font_color", Color(1, 0.6, 0.45))
@@ -6330,7 +6474,7 @@ func _book_name(id: String) -> String:
 
 func _book_rank(id: String) -> String:
 	if id in Game.MAGIC_RESEARCH:
-		return "done" if Game.magic_research.has(id) else "Research"
+		return "done" if Game.magic_known(id) else "Research"
 	if book_mode != "research":
 		var lock := Game.talent_lock(id)
 		return "from Lv. %d" % Game.talent_lv(id) if lock.begins_with("from") else "%d/%d" % [Game.talents.get(id, 0), Game.TALENT_MAX]
@@ -6353,7 +6497,7 @@ func _draw_book_nodes() -> void:
 			book_nodes.draw_circle(_book_pos(BOOK_SLOTS[0][sl]), BOOK_R * 1.18, Color(0.9, 0.81, 0.63, 0.97))
 		for rid in BOOK_MAGIC_RESEARCH:
 			var c := _book_pos(BOOK_SLOTS[0][BOOK_MAGIC_RESEARCH[rid]])
-			var done := Game.magic_research.has(rid)
+			var done := Game.magic_known(rid)
 			book_nodes.draw_circle(c, BOOK_R * 1.18, Color(0.9, 0.81, 0.63, 0.97))
 			book_nodes.draw_circle(c, BOOK_R * 0.98, Color(0.32, 0.2, 0.1, 0.95))
 			book_nodes.draw_circle(c, BOOK_R * 0.86, Color(0.82, 0.7, 0.5) if done else Color(0.62, 0.55, 0.45))

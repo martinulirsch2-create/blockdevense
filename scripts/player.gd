@@ -1409,6 +1409,7 @@ func _beam_aim(reach: float) -> Dictionary:
 	elif hit.normal.y > 0.5:
 		c = Vector3i(floori(p.x), world.h_at(floori(p.x), floori(p.z)) - 1, floori(p.z))
 	if ghost_id == "rope_bridge":   # Hängebrücken liegen immer oben auf, auch wenn man auf die Mauerseite zielt
+		c = world.high.tower_edge(c, p)[0]   # Rundturm: an der Kante, auf die man zeigt
 		while world.structures.has(c) and world.structures.has(c + Vector3i.UP) and world.beam_anchor(c + Vector3i.UP):
 			c.y += 1
 	return {"cell": c, "dist": from.distance_to(p)}
@@ -1425,6 +1426,12 @@ func _update_beam() -> void:
 		ghost_cell = aim.cell
 		ghost.position = Vector3(ghost_cell) + Vector3(0.5, 1.0 + world.top_lift(ghost_cell), 0.5)
 		ghost.rotation.y = build_rot * PI / 2
+		var tw: Node = world._struct_at(ghost_cell) if rope else null
+		if tw != null and tw.id == "round_tower":   # Pfosten auf den Rand, quer zur Brücke
+			var out: Vector3 = Vector3(ghost_cell) + Vector3(0.5, 0, 0.5) - tw.position
+			out.y = 0.0
+			ghost.position += out.normalized() * 0.4
+			ghost.rotation.y = atan2(-out.z, out.x)
 		ghost_ok = world.beam_anchor(ghost_cell)
 		world.tint_ghost(ghost, ghost_ok)
 		return
@@ -1913,24 +1920,51 @@ func _update_ghost() -> void:
 
 
 ## from: Position des Angreifers (für den Rückstoß), INF = keiner.
-## Essen aus der Hand: heilt sofort.
+## Essen aus der Hand: macht sofort satt, die Heilung steigt langsam an (_food_tick).
 func _eat(item: String) -> void:
 	if attack_cd > 0:
 		return
-	if hp >= Game.hp_max() and Game.hunger >= 98.0:
+	if hp + food_heal >= Game.hp_max() and Game.hunger >= 98.0:
 		attack_cd = 0.4
 		Game.notify("You are full")
 		return
 	attack_cd = 0.6
 	var heal: float = Game.EDIBLE[item] * (1.0 + Game.ts("food_hp"))
 	var food: float = Game.NUTRITION.get(item, 5.0) * (1.0 + Game.ts("food_eff"))
-	hp = minf(Game.hp_max(), hp + heal)
+	food_heal = minf(Game.hp_max(), food_heal + heal)
 	Game.hunger = minf(100.0, Game.hunger + food)
-	Game.set_player_hp(hp)
 	Game.remove_items({item: 1})
 	Sfx.play("eat", global_position, -4.0)
 	if item == "mushroom":   # rohe Pilze sind giftig: erst mit Wasser zur Suppe kochen
 		_mushroom_poison()
+
+
+const FOOD_HEAL_RATE := 2.5   # Leben je Sekunde aus dem Essen
+var food_heal := 0.0          # Heilung, die noch aussteht
+
+
+func _food_tick(delta: float) -> void:
+	if food_heal <= 0.0:
+		return
+	if hp <= 0.0 or downed > 0.0 or hp >= Game.hp_max():
+		food_heal = 0.0
+		return
+	var h := minf(food_heal, FOOD_HEAL_RATE * delta)
+	food_heal -= h
+	hp = minf(Game.hp_max(), hp + h)
+	Game.set_player_hp(hp)
+
+
+## Spinnengift: 4 Sekunden lang 2 Schaden pro Sekunde (ohne Rückstoß).
+func poison() -> void:
+	Game.notify("You are poisoned!")
+	set_meta("poison_until", Time.get_ticks_msec() / 1000.0 + 4.0)   # Effektanzeige
+	for i in 4:
+		await get_tree().create_timer(1.0).timeout
+		if not is_instance_valid(self) or hp <= 0.0 or downed > 0.0:
+			return
+		take_damage(2.0 * maxf(0.1, 1.0 - Game.ts("elem_prot")))
+		preload("res://scripts/fx.gd").burst(self, global_position + Vector3.UP * 1.2, Color(0.4, 0.8, 0.1), 6, 1.5, 0.05)
 
 
 ## Rohe Pilze: 6 Sekunden lang 2 Schaden pro Sekunde.
@@ -2289,6 +2323,7 @@ func _physics_process(delta: float) -> void:
 		global_position = SPAWN
 		velocity = Vector3.ZERO
 	_hunger_thirst(delta, sprinting)
+	_food_tick(delta)
 	if hp < Game.hp_max() and Game.hunger > 30.0 and Game.thirst > 30.0:
 		# 1 Leben pro Minute (nur satt und getrunken), am Lagerfeuer 5 pro Minute
 		hp = minf(Game.hp_max(), hp + delta / 60.0 * heal_per_min())

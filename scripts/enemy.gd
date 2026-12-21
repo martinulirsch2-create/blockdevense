@@ -171,7 +171,7 @@ func setup(k: String, the_player: Node3D) -> void:
 			_tint(model, s.tint, s.get("tint_flat", false))
 		var own := _own_anims(model)   # Modell mit eigenen Animationen (Walking, Running, RunFast, Attack, Skill_01, Dead)
 		anim = AnimUtil.setup(model, "" if own else ("archer" if k == "orc_archer" else ("melee_old" if k.begins_with("skeleton") else "melee")))   # sonst neu berechnete Bewegungen
-	if kind == "orc" and not (anim and anim.has_animation("rage")):
+	if kind == "orc" and not s.get("ladder", false):   # Leiterträger ziehen sie erst, wenn die Leiter steht
 		_give_club(model)
 	if kind == "king":
 		_give_crown(s)
@@ -1412,16 +1412,16 @@ func _tint(root: Node, c: Color, flat := false) -> void:
 
 ## Spinnengift: 4 Sekunden lang 2 Schaden pro Sekunde (ohne Rückstoß).
 func _poison(target: Node) -> void:
-	if target.is_in_group("player"):
-		Game.notify("You are poisoned!")
-		target.set_meta("poison_until", Time.get_ticks_msec() / 1000.0 + 4.0)   # Effektanzeige
+	if target.has_method("poison"):   # Spieler: rechnet das Gift selbst (Mitspieler auf seinem Rechner)
+		target.poison()
+		return
 	for i in 4:
 		await get_tree().create_timer(1.0).timeout
 		if not is_instance_valid(target):
 			return
 		if target.has_method("is_alive") and not target.is_alive():
 			return
-		target.take_damage(2.0 * (maxf(0.1, 1.0 - Game.ts("elem_prot")) if target.is_in_group("player") else 1.0))
+		target.take_damage(2.0)
 		FxLib.burst(target, target.global_position + Vector3.UP * 1.2, Color(0.4, 0.8, 0.1), 6, 1.5, 0.05)
 
 
@@ -1731,14 +1731,52 @@ const CLUB_XF := Vector3(-PI / 2, 0, 0)   # Drehung der Keule im Handknochen
 
 func _give_club(m: Node3D) -> void:
 	var skels := m.find_children("*", "Skeleton3D", true, false)
-	if skels.is_empty() or skels[0].find_bone("hand.R") < 0:
+	if skels.is_empty() or m.find_child("Club", true, false) != null:
+		return
+	if skels[0].find_bone("hand.R") < 0:
+		_club_fist(m, skels[0])
 		return
 	var ba := BoneAttachment3D.new()
 	ba.bone_name = "hand.R"
 	skels[0].add_child(ba)
 	var club: Node3D = load("res://assets/models/items/club.glb").instantiate()
+	club.name = "Club"
 	club.rotation = CLUB_XF
 	ba.add_child(club)
+
+
+## Der neue Ork hat ein anderes Rig (mixamorig): die Keule liegt quer in der Faust, vom kleinen Finger zum Zeigefinger.
+func _club_fist(m: Node3D, sk: Skeleton3D) -> void:
+	var b := {}
+	for n in ["RightHand", "RightHandIndex1", "RightHandPinky1", "RightHandMiddle1", "RightHandMiddle3"]:
+		for i in sk.get_bone_count():
+			if sk.get_bone_name(i).trim_prefix("mixamorig").trim_prefix(":").trim_prefix("_") == n:
+				b[n] = i
+		if not b.has(n):
+			return
+	var hand := sk.get_bone_global_rest(b.RightHand)
+	var at := func(n: String) -> Vector3: return hand.affine_inverse() * sk.get_bone_global_rest(b[n]).origin
+	var up: Vector3 = (at.call("RightHandIndex1") - at.call("RightHandPinky1")).normalized()
+	var fingers: Vector3 = at.call("RightHandMiddle1")
+	var fwd := (fingers - up * fingers.dot(up)).normalized()
+	var ba := BoneAttachment3D.new()
+	ba.bone_name = sk.get_bone_name(b.RightHand)
+	sk.add_child(ba)
+	var k := 1.0   # Maßstab des Skeletts herausrechnen: die Keule ist in Metern modelliert
+	var n3: Node = sk
+	while n3 != m and n3 is Node3D:
+		k *= (n3 as Node3D).scale.x
+		n3 = n3.get_parent()
+	k *= hand.basis.get_scale().x
+	var club: Node3D = load("res://assets/models/items/club.glb").instantiate()
+	club.name = "Club"
+	var bas := Basis(up.cross(fwd), up, fwd).orthonormalized()
+	club.transform = Transform3D(bas.scaled(Vector3.ONE * CLUB_SCALE / k), fingers * 0.8 + up.cross(fwd) * CLUB_PALM / k - up * 0.12 * CLUB_SCALE / k)
+	ba.add_child(club)
+
+
+const CLUB_SCALE := 1.1
+const CLUB_PALM := 0.05   # Meter von der Handmitte in die Handfläche
 
 
 ## Zwei Orks hintereinander, der Stamm mit Eisenkappe rechts unter ihren Armen.

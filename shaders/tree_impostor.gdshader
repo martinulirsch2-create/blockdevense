@@ -6,7 +6,6 @@ uniform float near_d = 60.0;
 uniform float light = 1.0;
 varying float fade;
 global uniform float winter;
-global uniform float autumn;
 #include "res://shaders/season.gdshaderinc"
 varying float scov;
 
@@ -27,6 +26,6 @@ void fragment() {
 	if (c.a < 0.5 || fade < 0.5) {
 		discard;
 	}
-	vec3 cc = mix(c.rgb, c.rgb * vec3(1.4, 0.9, 0.45), autumn * 0.45);
+	vec3 cc = c.rgb;   // Herbstlaub steckt schon im Bild (world.gd _imp_season nimmt es neu auf)
 	ALBEDO = mix(cc, vec3(0.9, 0.93, 0.98) * max(max(c.r, c.g), c.b) * 1.4, max(COLOR.a, scov) * 0.5) * light;   // Schneegebiet/Winter: weißlich
 }

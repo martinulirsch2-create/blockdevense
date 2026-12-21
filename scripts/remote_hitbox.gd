@@ -38,5 +38,10 @@ func chill() -> void:   # Kälte des Schattengeists: wirkt beim Mitspieler selbs
 		Net.chill.rpc_id(peer_id)
 
 
+func poison() -> void:   # Spinnengift: wirkt beim Mitspieler selbst
+	if Net.hosting and peer_id != 0:
+		Net.poison.rpc_id(peer_id)
+
+
 func is_alive() -> bool:
 	return true

@@ -311,7 +311,7 @@ const BLUEPRINTS := {
 	"cannon": {"name": "Cannon", "cat": "Siege Weapons", "cost": {"plank": 8, "iron": 20, "stone_brick": 4}, "hp": 300.0, "color": Color(0.42, 0.28, 0.14)},
 	"bread": {"name": "Bread", "cat": "Food", "cost": {"wheat": 6}, "item": "bread", "oven": true},
 	"baked_potato": {"name": "Baked Potatoes", "cat": "Food", "cost": {"potato": 4, "wood": 2}, "item": "baked_potato", "amount": 2, "oven": true},
-	"sticks": {"name": "Sticks", "cat": "Material", "cost": {"wood": 1}, "item": "stick", "amount": 4, "bench": true},
+	"sticks": {"name": "Sticks", "cat": "Material", "cost": {"wood": 1}, "item": "stick", "amount": 3, "bench": true},
 	"nails": {"name": "Nails", "cat": "Material", "cost": {"iron": 1}, "item": "nail", "amount": 4, "bench": true},
 	"pebbles": {"name": "Pebbles", "cat": "Material", "cost": {"stone": 1}, "item": "pebble", "amount": 3, "bench": true},
 	"arrows": {"name": "Pebble Arrows", "cat": "Ammunition", "cost": {"stick": 5, "pebble": 5}, "item": "arrow", "amount": 5},
@@ -443,6 +443,10 @@ const RESEARCH := {
 	"arrow_workshop": {"name": "Arrow Workshop", "desc": "A fletcher makes arrows.", "cost": {"wood": 40, "stick": 30, "pebble": 20, "gold": 50}, "time": 60.0, "blueprint": ["arrow_workshop"]},
 	"altar": {"name": "Sacrificial Cult", "desc": "Sacrifice items for elements.", "cost": {"stone": 40, "bread": 5, "gold": 60}, "time": 60.0, "blueprint": ["altar"]},
 	"stonemason": {"name": "Stonemason", "desc": "Turns stone into blocks.", "cost": {"stone": 60, "wood": 30, "iron": 4, "gold": 80}, "time": 90.0, "blueprint": ["stonemason"]},
+	# Zauberstäbe
+	"staff_hazel": {"name": "Hazel Staff", "desc": "Staff grade 1: mana shots and simple spells.", "cost": {"stick": 20, "silver_ore": 2, "gold": 80}, "time": 0.0, "blueprint": ["wand_arcane"]},
+	"staff_copper": {"name": "Copper Staff", "desc": "Staff grade 2: hits harder, needed for the Fireball.", "cost": {"copper_bar": 6, "pitch": 6, "gold": 150}, "time": 0.0, "blueprint": ["wand_fire"]},
+	"staff_opal": {"name": "Opal Staff", "desc": "Staff grade 3: needed for Lightning Shot and Frost Shard.", "cost": {"silver_bar": 4, "feather": 15, "gold": 220}, "time": 0.0, "blueprint": ["wand_frost"]},
 	# Werkstatt-Verbesserungen (Forschungstisch): schneller arbeiten, zählt, wenn jemand im Team sie hat
 	"saw_fast1": {"name": "Sharp Saw Blades", "desc": "Sawmill and kiln 15 % faster.", "cost": {"wood": 40, "iron": 4, "gold": 40}, "time": 0.0},
 	"saw_fast2": {"name": "Water Wheel", "desc": "Another 15 % faster.", "cost": {"plank": 20, "iron": 8, "gold": 90}, "time": 0.0},
@@ -462,6 +466,7 @@ const WORKSHOP_TREE := [
 	{"hub": "copper", "icon": "foundry", "branches": [["smelt_fast1", "smelt_fast2"], ["iron_tools", "tools", "whetstone"], ["iron_weapons", "iron_armor", "warcraft"]]},
 	{"hub": "farming", "icon": "farmhouse", "branches": [["medicine", "scouting"]]},
 	{"hub": "beams", "icon": "beam", "branches": [["railings", "stairways"], ["brackets", "hoardings", "stone_piles"], ["rope_bridges"], ["wall_steps", "round_tower"]]},   # Bauen in der Höhe
+	{"hub": "staff_hazel", "icon": "wand_arcane", "branches": [["staff_copper", "staff_opal"]]},
 ]
 ## Gebäude -> Verbesserungen, die es schneller machen (je +15 %)
 const WORKSHOP_SPEED := {"sawmill": ["saw_fast1", "saw_fast2"], "charcoal_kiln": ["saw_fast1", "saw_fast2"], "stonemason": ["mason_fast1", "mason_fast2"],
@@ -523,7 +528,7 @@ const RESEARCH_TREE := {
 	"Camp & Living": ["farming", "medicine", "scouting"],
 	"Production Buildings": ["sawmill", "stonemason"],
 	"Ammunition": ["arrow_workshop"],
-	"Cult": ["altar"],
+	"Cult": ["altar", "staff_hazel", "staff_copper", "staff_opal"],
 }
 
 
@@ -887,12 +892,17 @@ const MAGIC_RESEARCH_BP := {"wand_fire": "wand_fire", "wand_frost": "wand_frost"
 var magic_research := {}   # id -> true
 
 
+## Am Altar erforscht – oder den Stab schon am Forschungstisch gelernt?
+func magic_known(id: String) -> bool:
+	return magic_research.has(id) or MAGIC_RESEARCH_BP.get(id, "") in blueprints
+
+
 ## Warum diese Magie-Forschung (noch) nicht geht; "" = geht.
 func magic_research_lock(id: String) -> String:
-	if magic_research.has(id):
+	if magic_known(id):
 		return "already researched"
 	for r in MAGIC_RESEARCH[id].req:
-		if not magic_research.has(r):
+		if not magic_known(r):
 			return "needs first: " + MAGIC_RESEARCH[r].name
 	if Net.world() and not Net.world().has_structure("altar"):
 		return "needs a built sacrificial altar"
@@ -1017,6 +1027,7 @@ const RESEARCH_REQ := {
 	"farming": {"lv": 2, "req": []}, "medicine": {"lv": 4, "req": ["farming"]}, "scouting": {"lv": 5, "req": ["medicine"]},
 	"sawmill": {"lv": 3, "req": []}, "stonemason": {"lv": 5, "req": ["sawmill"]}, "fortification": {"lv": 6, "req": ["stonemason"]}, "masonry": {"lv": 8, "req": ["fortification"]},
 	"altar": {"lv": 4, "req": []},
+	"staff_hazel": {"lv": 4, "req": []}, "staff_copper": {"lv": 8, "req": ["staff_hazel"]}, "staff_opal": {"lv": 12, "req": ["staff_copper"]},
 	"beams": {"lv": 4, "req": ["sawmill"]}, "railings": {"lv": 4, "req": ["beams"]}, "stairways": {"lv": 5, "req": ["beams"]}, "stone_piles": {"lv": 8, "req": ["hoardings"]}, "brackets": {"lv": 6, "req": ["beams"]}, "wall_steps": {"lv": 6, "req": ["stonemason"]},
 	"hoardings": {"lv": 8, "req": ["brackets"]}, "rope_bridges": {"lv": 9, "req": ["hoardings"]}, "round_tower": {"lv": 14, "req": ["masonry", "wall_steps"]},
 	"hardened_wood": {"lv": 3, "req": []}, "sharp_bolts": {"lv": 6, "req": ["hardened_wood"]},
@@ -1247,8 +1258,7 @@ func check_intro(quiet := false) -> void:
 	if xp_unlocked or not intro_done():
 		return
 	xp_unlocked = true
-	if player_class == "gelehrter" and not quiet:   # quiet = Spielstand laden (hatte sie schon)
-		talent_points += 2   # Gelehrter: seine 2 Start-Talentpunkte erst nach der Einleitung
+	scholar_start()
 	if not quiet:
 		announce("Introduction complete!\nFrom now on you gain experience – the green flask shows how far it is to the next level.")
 		Sfx.ui("levelup", -2.0)
@@ -1273,13 +1283,25 @@ func cls(key: String) -> float:
 	return 1.0
 
 
+var scholar_paid := false   # Gelehrter: hat seine 2 Start-Talentpunkte schon
+
+
+## Gelehrter: 2 Start-Talentpunkte, sobald er Erfahrung sammelt – egal ob er selbst, ein Mitspieler oder
+## der Host die Einleitung geschafft hat. Nur einmal.
+func scholar_start() -> void:
+	if player_class == "gelehrter" and xp_unlocked and not scholar_paid:
+		scholar_paid = true
+		talent_points += 2
+		notify("Scholar: +2 talent points (talent tree: K)")
+		quest_changed.emit()
+
+
 func choose_class(id: String) -> void:
 	player_class = id
 	var c: Dictionary = CLASSES[id]
 	for item in c.start:
 		add_item(item, c.start[item])
-	if id == "gelehrter" and xp_unlocked:   # sonst erst nach der Einleitung (check_intro)
-		talent_points += 2
+	scholar_start()   # sonst erst nach der Einleitung (check_intro)
 	if id == "magier":
 		unlock_blueprint("wand_arcane", false)
 	notify("You are %s." % c.name)
@@ -1540,6 +1562,7 @@ func reset() -> void:
 	spell_pick = "primitive"
 	magic_research = {}
 	player_class = ""
+	scholar_paid = false
 	xp_unlocked = false
 	wave_text = ""
 	ui_open = false
@@ -1832,7 +1855,7 @@ func save_state() -> Dictionary:
 		"hotbar": Array(hotbar), "selected": selected, "quests": quests.duplicate(true), "hunger": hunger, "thirst": thirst,
 		"skill_xp": skill_xp.duplicate(), "skill_lv": skill_lv.duplicate(), "waves_done": waves_done,
 		"level": level, "xp": xp, "talent_points": talent_points, "talents": talents.duplicate(), "tree": tree.keys(), "spell_pick": spell_pick, "magic_research": magic_research.keys(), "player_class": player_class, "research_points": research_points, "elements": elements.duplicate(), "sacrificed": sacrificed.keys(),
-		"xp_unlocked": xp_unlocked, "quest_ver": QUEST_VER,
+		"xp_unlocked": xp_unlocked, "scholar_paid": scholar_paid, "quest_ver": QUEST_VER,
 		"research": research.duplicate(), "research_active": research_active, "research_left": research_left, "research_paid": research_paid.duplicate(true),
 		"player_gear": player_gear.duplicate(), "axe_item": true, "wear": wear.duplicate(), "chests": opened_chests.duplicate(),
 		"achievements": achievements.duplicate(), "inv_order": inv_order.duplicate(), "inv_n": inv_n.duplicate(), "cheat_carry": cheat_carry, "wand_wear": wand_wear.duplicate(), "npc_progress": npc_progress.duplicate(true), "chest_slots": chest_inv().slots.duplicate(true)}
@@ -1965,6 +1988,15 @@ func load_state(d: Dictionary) -> void:
 	for t in d.get("tree", []):
 		tree[t] = true
 	_tstat.clear()
+	if d.has("scholar_paid"):
+		scholar_paid = d.scholar_paid
+	else:   # älterer Spielstand: 2 Punkte über die Stufe hinaus = hatte er schon
+		var have := talent_points
+		for t in tree:
+			if tree_data().has(t):
+				have += _node_points(tree_data()[t])
+		scholar_paid = have >= level + 1
+	scholar_start()
 	if USE_TREE and not talents.is_empty():   # alter Spielstand: Talentränge werden freie Punkte, Magieränge Gold und Elemente zurück
 		for sid in talents:
 			var r := int(talents[sid])

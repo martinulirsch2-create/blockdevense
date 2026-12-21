@@ -461,6 +461,14 @@ func chill() -> void:
 		w.player.chill()
 
 
+## Eine Spinne hat diesen Mitspieler beim Host vergiftet: Meldung und Schaden nur bei ihm.
+@rpc("authority", "reliable")
+func poison() -> void:
+	var w := _world()
+	if w and w.player:
+		w.player.poison()
+
+
 # ---------------------------------------------------------------- Gemeinsames Gold, Gegenstände
 ## Gold gehört allen: jede Änderung geht an die anderen (der Host leitet weiter).
 func share_gold(amount: int) -> void:

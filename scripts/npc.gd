@@ -81,7 +81,7 @@ func share_intro_unlock() -> bool:
 	while w and not w.has_method("net_send"):
 		w = w.get_parent()
 	if w:
-		w.net_send("xpon", [])
+		w.net_send("xpon", [Net.my_name])
 	return w != null
 
 
