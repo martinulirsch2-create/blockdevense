@@ -350,7 +350,7 @@ func _pace(walls: int) -> void:
 		print("TEST tag ", d, " spieler=", snappedf(rv.player_age(), 0.1), " lager=", rv.camps.map(func(c): return snappedf(c.age, 0.1)), " leute=", rv.camps.map(func(c): return c.men), " heer=", rv.camps.map(func(c): return c.army), " angreifer=", came, " nachtwelle=", main._wave_kinds(d).size())
 
 
-## Abends ziehen die Krieger ab: um Mitternacht ist keiner mehr da. Größter Angriff: 8, auch wenn das Heer viel größer wäre.
+## Abends ziehen die Krieger ab: um Mitternacht ist keiner mehr da. Größter Angriff: 24, auch wenn das Heer viel größer wäre.
 func _part_night() -> void:
 	main.player.global_position = Vector3(0, main.ground_y(0, 5) + 0.2, 5)
 	main.player.hp = 1.0e6
@@ -554,3 +554,41 @@ func _part_map() -> void:
 	await get_tree().create_timer(3.0).timeout
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOT_DIR") + "/rv_map.png")
+
+
+## Zwei Arbeiter erschlagen: Drohbrief kurz darauf, dann die Rachewelle; früh am Tag am selben, abends erst am nächsten Tag.
+func _part_anger() -> void:
+	main.day_count = 5
+	for late in [false, true]:
+		main.hour = 10.0 if not late else 16.0
+		Game.letters.clear()
+		_put(0, 5, 0)
+		await _age(0, 5.0, {"men": 4, "army": 13, "waves": 1, "next": 99, "scout": 2})
+		rv.camps[1].next = 99
+		await get_tree().create_timer(6.0).timeout
+		var men: Array = rv._folk[0].filter(func(e): return is_instance_valid(e) and e.get_meta("job") == "worker")
+		for e in men.slice(0, 2):
+			e.take_damage(1.0e6)
+		print("TEST wachen=", rv._folk[0].filter(func(e): return is_instance_valid(e) and e.get_meta("job") == "warrior").size(), " erschlagen=", rv.camps[0].slain, " brief in h=", snappedf(rv.camps[0].grudge - rv._now(), 0.01), " briefe=", Game.letters.size())
+		main.player.global_position = Vector3(0, main.ground_y(0, 5) + 0.2, 5)
+		main.hour += 0.7
+		await get_tree().create_timer(1.2).timeout
+		print("TEST brief: ", Game.letters.map(func(l): return [l.from, l.title, l.text]))
+		for k in 60:
+			if not rv._party[0].is_empty():
+				break
+			main.hour += 0.5
+			if main.hour >= 24.0:
+				main.hour -= 24.0
+				main.day_count += 1
+			main.wave_near = false
+			rv._war(0)
+		print("TEST rache tag=", main.day_count, " uhr=", snappedf(main.hour, 0.1), " krieger=", rv._party[0].size(), " stufe=", rv._party[0][0].level if rv._party[0].size() else 0)
+		if not late:
+			await get_tree().create_timer(3.0).timeout
+			var e0 = rv._party[0][10]
+			await _shot("rache", e0.global_position, e0.global_position * Vector3(0.88, 1, 0.88) + Vector3.UP * 6)
+		for e in rv._party[0]:
+			e.queue_free()
+		rv._party[0] = []
+		await get_tree().process_frame

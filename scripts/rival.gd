@@ -18,7 +18,10 @@ const BUILD := 200.0          # so nah werden die Bauwerke wirklich hingestellt 
 const WAR_AT := 3.2           # ab diesem Bautag gibt es Kundschafter und Angriffe
 const ARMY_AT := 2.6          # ab hier (Schmiede steht) werden Krieger ausgebildet
 const ATTACK_EVERY := 3       # Tage zwischen zwei Angriffen (Normal; Regler "rv_often")
-const MARCH_MAX := 8          # (Normal; Regler "rv_size") so viele Krieger kommen höchstens (die Nachtwellen haben viel mehr)
+const MARCH_MAX := 24         # (Normal; Regler "rv_size") so viele Krieger kommen höchstens (vorher 8)
+const GUARDS_MAX := 10        # so viele Krieger stehen höchstens zugleich im Lager; Gefallene rücken aus dem Heer nach
+const LETTER_AFTER := 0.6     # Stunden vom Mord an einem Arbeiter bis zum Drohbrief (0,6 = 45 s)
+const REVENGE_AFTER := 2.0    # Stunden vom Brief bis zur Rachewelle (frühestens, nur tagsüber)
 const MARCH_LAST := 15.0      # danach zieht keiner mehr los
 const MARCH_HOME := 18.0      # dann kehren alle um: nachts gehört das Feld den Wellen
 
@@ -93,7 +96,8 @@ func setup(world: Node) -> void:
 	for lm in w.landmarks:
 		if lm.kind == "rival":
 			camps.append({"at": lm.center, "age": -1.0, "gone": [], "wood": 20.0, "stone": 5.0, "men": 1, "army": 0, "grow": 0.0, "drill": 0.0,
-				"scout": 0, "scout_day": 0, "next": 0, "waves": 0, "king": -1.0, "dead": false})
+				"scout": 0, "scout_day": 0, "next": 0, "waves": 0, "king": -1.0, "dead": false,
+				"slain": 0, "grudge": -1.0, "revenge": -1.0})
 	for i in camps.size():
 		plans.append(Plan.make(w, camps[i].at, _fwd(i)))
 		_made.append({})
@@ -560,17 +564,73 @@ func men_cap(i: int) -> int:
 
 
 func army_cap(i: int) -> int:
-	return 0 if camps[i].age < ARMY_AT else maxi(1, roundi(clampi(2 + int(camps[i].age - 3.0), 2, 8) * Game.rule("rv_size")))
+	return 0 if camps[i].age < ARMY_AT else band()
 
 
-## So viele Krieger will das Lager beim nächsten Angriff schicken: anfangs 2, mit jedem Angriff einer mehr, mal Regler.
-func band(i: int) -> int:
-	return maxi(1, roundi(mini(2 + camps[i].waves, MARCH_MAX) * Game.rule("rv_size")))
+## So viele Krieger kommen je Angriff: an Tag 5 dreizehn, danach jeden Tag einer mehr, mal Regler.
+func band() -> int:
+	var d: int = w.day_count
+	return maxi(1, roundi((minf(8.0 + d, MARCH_MAX) if d >= 5 else d * 2.6) * Game.rule("rv_size")))
+
+
+## Stunden seit Spielbeginn (für Fristen über Mitternacht hinweg).
+func _now() -> float:
+	return w.day_count * 24.0 + w.hour
+
+
+## Ein Arbeiter wurde erschlagen: kurz darauf kommt ein Drohbrief, dann die Rachewelle.
+func _slain(i: int) -> void:
+	var c: Dictionary = camps[i]
+	c.men = maxi(0, c.men - 1)
+	if c.dead or Game.rule("rv_often") <= 0.0:   # Angriffe ganz abgeschaltet: auch keine Rache
+		return
+	c.slain += 1
+	if c.grudge < 0.0 and c.revenge < 0.0:
+		c.grudge = _now() + LETTER_AFTER
+
+
+func revenge_size(i: int) -> int:
+	return maxi(1, roundi((band() * 1.5) + mini(camps[i].slain, 6) * Game.rule("rv_size")))
+
+
+func _revenge(i: int) -> void:
+	var c: Dictionary = camps[i]
+	if c.grudge >= 0.0 and _now() >= c.grudge:
+		c.grudge = -1.0
+		c.revenge = _now() + REVENGE_AFTER
+		var today: bool = w.hour < MARCH_LAST - REVENGE_AFTER
+		if not today:
+			c.revenge = maxf(c.revenge, (w.day_count + 1) * 24.0 + 9.0)
+		Game.letter_all("This will have consequences", "You have spilled the blood of my people. %s\n\nThey carried axes and baskets, not swords. For this you will pay.\n\nI am calling every man who can hold a weapon. %s they march on your camp from the %s. Count your arrows." % [
+				"A man who only did his work is dead." if c.slain == 1 else "%d of my workers are dead." % c.slain, "Today" if today else "Tomorrow", _side(Vector2(c.at))],
+			"The " + NAMES[i], CLOTH[i % 2])
+	elif c.revenge >= 0.0 and _now() >= c.revenge and w.hour >= 9.0 and w.hour <= MARCH_LAST and not w.wave_near \
+			and not _party[i].any(func(e): return e.base_kind == "rival_warrior"):
+		var n := revenge_size(i)
+		c.revenge = -1.0
+		c.slain = 0
+		_send(i, n, 1)
+		Game.announce_all("The %s takes revenge!" % NAMES[i])
+		Game.notify_all("%d warriors are coming from the %s." % [n, _side(Vector2(c.at))])
+
+
+## Truppe losschicken; fehlen Leute im Heer (Rache), kommen Verbündete dazu.
+func _send(i: int, n: int, stronger := 0) -> void:
+	var c: Dictionary = camps[i]
+	for k in n:
+		var e := _march(i, "warrior", k)
+		if stronger > 0:
+			e.set_level(1 + c.waves / 3 + stronger)
+		_party[i].append(e)
+	c.army = maxi(0, c.army - n)
+	c.waves += 1
+	c.last = w.day_count
+	c.next = w.day_count + maxi(1, roundi(ATTACK_EVERY / Game.rule("rv_often")))
 
 
 func ready_to_attack(i: int) -> bool:
 	var c: Dictionary = camps[i]
-	return not c.dead and c.scout == 2 and w.day_count >= c.next and c.army >= mini(band(i), army_cap(i))
+	return not c.dead and c.scout == 2 and w.day_count >= c.next and c.army >= army_cap(i)
 
 
 ## Wert eines Bauwerks nach seinen Kosten: zehn Stachelspieße sind so viel wie eine Steinmauer, nicht wie zehn.
@@ -640,11 +700,11 @@ func _economy(i: int, dh: float) -> void:
 		if c.grow >= 5.0:
 			c.grow = 0.0
 			c.men += 1
-	if c.army < army_cap(i) and c.wood >= 15.0 and _party[i].is_empty():
-		c.drill += dh * rate * maxf(1.0, Game.rule("rv_size"))
-		if c.drill >= 7.0:
+	if c.army < army_cap(i) and c.wood >= 4.0 and _party[i].is_empty():
+		c.drill += dh * rate * army_cap(i) / 24.0   # in einem Tag ist das ganze Heer wieder da
+		if c.drill >= 1.0:
 			c.drill = 0.0
-			c.wood -= 15.0
+			c.wood -= 4.0
 			c.army += 1
 
 
@@ -661,11 +721,13 @@ func _war(i: int) -> void:
 			if Vector2(e.global_position.x, e.global_position.z).length() > 100.0 or w.hour < 6.0 or w.hour >= 23.0 \
 					or (w.hour >= 20.0 and not _close(e.global_position, 30.0)):
 				if e.base_kind == "rival_warrior":
-					c.army += 1
+					c.army = mini(c.army + 1, maxi(c.army, army_cap(i)))   # Verbündete der Rachewelle bleiben nicht
 				else:
 					c.scout = 0
 				e.queue_free()
+		_revenge(i)   # Drohbrief auch nachts
 		return
+	_revenge(i)
 	if Game.rule("rv_often") <= 0.0 or c.age < WAR_AT or _seen(i, 95.0):   # solange ein Spieler am Lager ist, bleibt die Truppe zur Verteidigung da
 		return
 	if w.hour < 9.0 or w.hour > MARCH_LAST or not _party[i].is_empty() or w.wave_near:   # Reste der Nachtwelle am Lager: warten
@@ -684,13 +746,8 @@ func _war(i: int) -> void:
 		Game.letter_all("A spy at our camp", "Keep your voice down when you read this!\n\nI saw a scout of the %s in the %s. He circles our camp and counts our walls.\n\nCatch him before he runs home. If he gets away, an attack will follow." % [NAMES[i], _side(Vector2(camps[i].at))],
 			"The Boy, on lookout", Color(0.5, 0.36, 0.16))
 	elif ready_to_attack(i) and not _busy(i):
-		var n := mini(c.army, band(i))
-		for k in n:
-			_party[i].append(_march(i, "warrior", k))
-		c.army -= n
-		c.waves += 1
-		c.last = w.day_count
-		c.next = w.day_count + maxi(1, roundi(ATTACK_EVERY / Game.rule("rv_often")))
+		var n := mini(c.army, band())
+		_send(i, n)
 		Game.announce_all("Warriors of the %s attack!" % NAMES[i])
 		Game.notify_all("%s coming from the %s." % ["A warrior is" if n == 1 else "%d warriors are" % n, _side(Vector2(c.at))])
 
@@ -712,7 +769,7 @@ func _side(d: Vector2) -> String:
 ## Einen Mann auf den Weg schicken: er taucht wie die Wellen gut 100 m vor dem Lager auf, aus Richtung seiner Heimat.
 func _march(i: int, what: String, k: int) -> Node:
 	var d := Vector2(camps[i].at).normalized()
-	var p := d * 104.0 + d.orthogonal() * (k - 1.5) * 1.6
+	var p := d * (104.0 + k / 8 * 1.8) + d.orthogonal() * (k % 8 - 3.5) * 1.6   # Reihen zu acht
 	var e = w._spawn_enemy("r%d_%s" % [i % 2, what], Vector3(p.x, w.ground_y(p.x, p.y) + 0.5, p.y))
 	e.set_level(1 + camps[i].waves / 3)
 	e.set_meta("rival", i)
@@ -756,7 +813,7 @@ func _people(i: int) -> void:
 		_folk_add(i, "miner")
 	elif n.worker < c.men - miners:
 		_folk_add(i, "worker")
-	if n.warrior < c.army:
+	if n.warrior < mini(c.army, GUARDS_MAX):
 		_folk_add(i, "warrior")
 
 
@@ -772,7 +829,7 @@ func _folk_add(i: int, what: String, at := Vector3.INF) -> Node:
 	e.set_meta("rival", i)
 	e.set_meta("job", what)
 	if what == "worker" or what == "miner":
-		e.killed.connect(func(_e): camps[i].men = maxi(0, camps[i].men - 1))
+		e.killed.connect(func(_e): _slain(i))
 	elif what == "warrior":
 		e.killed.connect(func(_e): camps[i].army = maxi(0, camps[i].army - 1))
 	for o in _folk[i]:   # am engen Tor schieben sie sich sonst aufeinander
@@ -901,8 +958,8 @@ func _scout(e: Node, i: int, delta: float) -> Vector3:
 		camps[i].scout = 2
 		camps[i].next = w.day_count + 1
 		Game.notify_all("The scout of the %s got away. Expect an attack." % NAMES[i])
-		var n := maxi(1, mini(band(i), army_cap(i)))
-		Game.letter_all("A great attack" if n >= 4 else "My warriors are coming", "So this is your camp. My scout has told me everything about your walls.\n\nFrom tomorrow on, expect my warriors: %s%s, marching from the %s.\n\nOpen your gate, or we will break it." % ["one man" if n == 1 else "%d men" % n, ", more than ever before" if n >= 4 else "", _side(Vector2(camps[i].at))],
+		var n := maxi(1, army_cap(i))
+		Game.letter_all("A great attack" if camps[i].waves >= 2 else "My warriors are coming", "So this is your camp. My scout has told me everything about your walls.\n\nFrom tomorrow on, expect my warriors: %s%s, marching from the %s.\n\nOpen your gate, or we will break it." % ["one man" if n == 1 else "%d men" % n, ", more than ever before" if camps[i].waves >= 2 else "", _side(Vector2(camps[i].at))],
 			"The " + NAMES[i], CLOTH[i % 2])
 		e.set_physics_process(false)
 		e.queue_free()
