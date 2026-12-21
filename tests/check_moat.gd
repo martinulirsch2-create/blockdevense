@@ -97,5 +97,14 @@ func _ready() -> void:
 	await _look("3_graben_see", Vector2i(to * (far - 12.0)), 18.0)
 	await _look("4_von_oben", Vector2i.ZERO, 34.0)
 	_sheet()
+	var still := 0
+	var under := 0
+	for i in lw.act:
+		var c: Vector2i = lw._cell(i)
+		if lw.d[i] > 0.1 and lw.kind[i] == 0 and not main.dug.has(c):
+			under += 1
+			main._grass_load(c)
+			still += 1 if main.grass_at.has(c) else 0
+	print("TEST weggeschwemmt=", main.washed.size(), " wiese unter wasser=", under, " davon noch mit gras=", still, " symbol armbrust=", preload("res://scripts/hud.gd").model_icon("crossbow") != null)
 	print("TEST DONE")
 	get_tree().quit()

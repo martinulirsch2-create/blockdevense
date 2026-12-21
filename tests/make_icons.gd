@@ -89,6 +89,17 @@ func _ready() -> void:
 		vp.get_texture().get_image().save_png("res://assets/icons/%s.png" % id)
 		print("ICON ", id)
 		holder.free()
+	if only == "" or "crossbow" in only.split(","):   # Armbrust: das echte Modell aus crossbow.glb (wie in der Hand)
+		var m: Node3D = preload("res://scripts/anim_util.gd").crossbow_model(1.0)
+		var holder := Node3D.new()
+		holder.add_child(m)
+		vp.add_child(holder)
+		_frame(holder, m, cam, float(OS.get_environment("XROT")) if OS.get_environment("XROT") != "" else 0.0)
+		for i in 4:
+			await RenderingServer.frame_post_draw
+		vp.get_texture().get_image().save_png("res://assets/icons/crossbow.png")
+		print("ICON crossbow")
+		holder.free()
 	var W: Node3D = load("res://scripts/world.gd").new()
 	for id in VISUALS:
 		if only != "" and id not in only.split(","):

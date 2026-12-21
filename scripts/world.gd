@@ -487,6 +487,7 @@ func _ready() -> void:
 			undug[c] = heights[(c.x + HALF) + (c.y + HALF) * SIZE]
 			heights[(c.x + HALF) + (c.y + HALF) * SIZE] = dig_log[c]
 		dug = save.get("dug", {})
+		washed = save.get("washed", {})
 		wear = save.get("wear", {})
 		_house_paths_saved = save.has("house_paths")
 		house_paths = save.get("house_paths", {})
@@ -1334,6 +1335,8 @@ func net_apply(kind: String, a: Array) -> void:
 				net_quiet = true
 		"grass":
 			cut_grass(a[0])
+		"wash":   # Host: Wasser hat hier das Gras weggeschwemmt [Felder]
+			wash_grass(a[0])
 		"till":
 			till(a[0])
 		"crop":
@@ -1623,7 +1626,7 @@ func save_data() -> Dictionary:
 	if game_over or player == null:
 		return {}
 	var d := {"version": 1, "rules": Game.rules.duplicate(), "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "wave_paid": wave_paid, "weather": weather,
-		"dig_log": dig_log, "dug": dug, "wear": wear, "house_paths": house_paths, "fog": fog, "game": Game.save_state(),
+		"dig_log": dig_log, "dug": dug, "washed": washed, "wear": wear, "house_paths": house_paths, "fog": fog, "game": Game.save_state(),
 		"player": {"pos": player.global_position, "rot": player.rotation.y, "hp": player.hp},
 		"merchant": has_node("Haendler"), "castles_won": castles_won, "trade_sold": trade_sold, "kills": kill_count, "camp_level": camp_level,
 		"research": Game.research, "research_active": Game.research_active, "research_left": Game.research_left, "landmarks_looted": landmarks.map(func(l): return l.looted), "circle_days": landmarks.map(func(l): return l.get("claim_day", -1)), "research_paid": Game.research_paid,
@@ -1907,6 +1910,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 	weather = d.get("weather", "clear")
 	weather_k = 0.0 if weather == "clear" else 1.0
 	for c in dug:
+		_remove_grass(c)
+	for c in washed:
 		_remove_grass(c)
 	var f: PackedByteArray = d.get("fog", PackedByteArray())
 	if f.size() == SIZE * SIZE * 2:   # nicht mit fog.size() vergleichen: die Nebelkarte entsteht erst beim ersten Aufdecken
@@ -5966,6 +5971,8 @@ func _build_splat() -> void:
 			soil_img.set_pixel(c.x + HALF, c.y + HALF, Color(g, 0, 0, g))
 	for c in dug:
 		_soil_dug(c)
+	for c in washed:
+		_soil_dug(c)
 	# Lagerfeuer: rundherum festgetretene Erde statt Gras (zum Rand hin ausgefranst)
 	for dz in range(-5, 5):
 		for dx in range(-5, 5):
@@ -7925,7 +7932,7 @@ func _near_water(x: int, z: int, d: int, only_sea := false) -> bool:   # only_se
 ## Setzling pflanzen; wächst nach einer Weile zu einem Baum heran.
 ## Grasboden: keine Höhle, nicht abgegraben, kein Pechboden, nicht im Wasser.
 func is_grass(x: int, z: int) -> bool:
-	if not mine_at(x, z).is_empty() or dug.has(Vector2i(x, z)) or pitch_soil(x, z) > 0 or stream_cells.has(Vector2i(x, z)):
+	if not mine_at(x, z).is_empty() or dug.has(Vector2i(x, z)) or washed.has(Vector2i(x, z)) or pitch_soil(x, z) > 0 or stream_cells.has(Vector2i(x, z)):
 		return false
 	if quarry_edge(x, z) <= 1.0:
 		return false
@@ -8542,6 +8549,7 @@ func _grass_entry(c: Vector2i, mmi: MultiMeshInstance3D, i: int) -> void:
 
 var grass_at := {}   # Zelle -> [[MultiMesh-Knoten, Index], ...]: Grasbüschel und Blumen darauf
 var dug := {}        # Zellen, deren Grasschicht schon abgegraben ist
+var washed := {}     # Zellen, auf denen Wasser das Gras weggeschwemmt hat (Erde, Höhe bleibt)
 var last_dig_grass := false   # letzter Spatenstich nahm Gras mit
 
 
@@ -8619,6 +8627,25 @@ func _remove_grass(c: Vector2i) -> bool:
 		_hide_tuft(g[0], g[1])
 	grass_at.erase(c)
 	return true
+
+
+## Wasser über der Wiese: Gras und Blumen schwemmt es weg, zurück bleibt Erde (Höhe bleibt, kein Spatenstich).
+## Im Mehrspieler entscheidet der Host und schickt die Felder ("wash"): bei allen dieselben Stellen.
+func wash_grass(cells: Array) -> void:
+	if Net.is_client() and not net_quiet:
+		return
+	var new := []
+	for c: Vector2i in cells:
+		if washed.has(c) or dug.has(c):
+			continue
+		washed[c] = true
+		_remove_grass(c)
+		_soil_dug(c)
+		new.append(c)
+	if not new.is_empty():
+		if soil_tex != null:
+			soil_tex.update(soil_img)
+		net_send("wash", [new])
 
 
 var grass_mats: Array = []   # Wind-Shader der Wiesen (Stärke folgt dem Wetter)

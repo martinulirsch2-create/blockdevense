@@ -16,6 +16,7 @@ const BED_MAX := 0.31          # höchster Durchfluss je Meter im alten Bachbett
 const SILL := 0.3              # Steinschwelle vor jeder Stufe im Bachbett: davor staut sich das Wasser wie gewohnt
 const VMAX := 3.5
 const WET := 0.02              # darunter gilt ein Feld als trocken
+const WASH := 0.05             # so tief muss Wasser über einer Wiese stehen/fließen, damit es das Gras wegschwemmt
 const DEEP := 0.12             # ab hier ist es Wasser fürs Spiel (Schwimmen, Eimer, Felder)
 const SEEP := 0.0025           # so viel versickert in gegrabenen Gräben je Sekunde
 const SEEP_LAND := 0.02        # auf Wiese und Wald: übergelaufenes Wasser steht nicht lange
@@ -818,18 +819,23 @@ func _dry_ground(delta: float) -> void:
 	if _mud_keys.is_empty():
 		return
 	var key: Vector2i = _mud_keys.pop_back()
+	var wash: Array[Vector2i] = []   # Wiese unter Wasser: das Gras schwemmt weg
 	for z in range(key.y * TILE, key.y * TILE + TILE):
 		for x in range(key.x * TILE, key.x * TILE + TILE):
 			var i: int = x + z * S
 			var v := wet_age[i]
 			if v == 0 and d[i] <= WET:
 				continue
+			if d[i] > WASH and kind[i] == 0:   # nur Land (kein Bachbett, kein Seegrund)
+				wash.append(Vector2i(x - H, z - H))
 			var to := 255 if d[i] > WET else maxi(0, v - _mud_fade)
 			var bed := 255 if kind[i] == 1 and not w.dug.has(Vector2i(x - H, z - H)) else 0   # Bachbett bleibt Kies, Gegrabenes Erde
 			if to != v or _mud.get_pixel(x, z).g8 != bed or _mud.get_pixel(x, z).r8 != to:
 				wet_age[i] = to
 				_mud.set_pixel(x, z, Color8(to, bed, 0))
 				_mud_new = true
+	if not wash.is_empty():
+		w.wash_grass(wash)
 
 
 # ---------------------------------------------------------------- Speichern und Mehrspieler
