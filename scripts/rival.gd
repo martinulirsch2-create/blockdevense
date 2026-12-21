@@ -274,8 +274,6 @@ func _make(i: int, k: int) -> void:
 		if p.id == "gate":
 			s.collision_layer = 1   # hält hier auch den Spieler auf
 		s.set_physics_process(p.id in ["gate", "spikes"])
-		if s.spike_area:
-			s.spike_area.collision_mask = 1
 	building = false
 	s.set_meta("rival", i)
 	s.set_meta("piece", k)
@@ -562,20 +560,53 @@ func army_cap(i: int) -> int:
 	return 0 if camps[i].age < ARMY_AT else clampi(2 + int(camps[i].age - 3.0), 2, 8)
 
 
-func _own_builds() -> int:
-	return get_tree().get_nodes_in_group("structures").filter(func(s): return not s.id in ["path", "fence", "torch"]).size()
+## Wert eines Bauwerks nach seinen Kosten: zehn Stachelspieße sind so viel wie eine Steinmauer, nicht wie zehn.
+const WORTH := {"wood": 1.0, "stick": 0.3, "pebble": 0.2, "stone": 1.3, "stone_brick": 3.0, "beam": 4.0, "nail": 0.5, "iron": 5.0}
+static var _worth := {}
 
 
-## Tempo im Vergleich zum Spieler: baut er schnell, zieht das Lager mit; ohne ihn geht es nach Tagen.
+static func worth(id: String) -> float:
+	if not _worth.has(id):
+		var cost: Dictionary = Game.BLUEPRINTS.get(id, {}).get("cost", {})
+		var s := 0.0
+		for k in cost:
+			s += cost[k] * WORTH.get(k, 2.0)
+		_worth[id] = s
+	return _worth[id]
+
+
+## Wie weit wäre der Spieler im Bauplan? Bautag, an dem das Lager gleich viel Wert verbaut hat.
+var _ladder := []   # Wert des Lagers an Bautag 0, 1, 2 …
+
+
+func player_age() -> float:
+	if _ladder.is_empty():
+		for d in 10:
+			var v := 0.0
+			for p in plans[0]:
+				if p.d <= d and p.until > d:
+					v += worth(p.id)
+			_ladder.append(v)
+	var own := 0.0
+	for s in get_tree().get_nodes_in_group("structures"):
+		own += worth(s.id)
+	for d in range(1, _ladder.size()):
+		if own < _ladder[d]:
+			return d - 1.0 + clampf((own - _ladder[d - 1]) / maxf(1.0, _ladder[d] - _ladder[d - 1]), 0.0, 1.0)
+	return _ladder.size() - 1.0
+
+
+## Bautage je Spieltag. Die ersten drei Tage (Palisaden, Ring, erste Steinmauer) nach Plan, danach im Tempo des Spielers:
+## liegt er vorn, zieht das Lager nach, liegt er zurück, geht es nur langsam weiter.
 func pace(i: int) -> float:
-	var usual: float = 12.0 + 30.0 * camps[i].age
-	return clampf((_own_builds() + 12.0) / usual, 0.95, 1.6) * (1.0 if i == 0 else 0.92)
+	var ahead: float = player_age() - camps[i].age
+	return clampf(0.7 + ahead * 0.8, 0.9 if camps[i].age < 3.0 else 0.2, 1.4) * (1.0 if i == 0 else 0.92)
 
 
 func _economy(i: int, dh: float) -> void:
 	var c: Dictionary = camps[i]
 	if c.age < 0.0:   # neu, oder ein Spielstand von früher: das Lager holt auf
-		c.age = 0.0 if w.day_count <= 1 else minf(w.day_count - 1.0, 1.0 + _own_builds() / 25.0)
+		c.age = 0.0 if w.day_count <= 1 else minf(w.day_count - 1.0, maxf(3.0, player_age()))
 		_dirty[i] = true
 	var rate := 1.0 if i == 0 else 0.75   # das zweite Lager ist langsamer: nicht beide greifen gleichzeitig an
 	if w.hour >= 6.0 and w.hour < 20.0:
@@ -630,7 +661,9 @@ func _war(i: int) -> void:
 		_party[i].append(s)
 		Game.announce_all("A scout of the %s is spying on your camp!" % NAMES[i])
 		Game.notify_all("Stop him before he gets away – then the attack comes later.")
-	elif c.scout == 2 and w.day_count >= c.next and c.army >= mini(2 + c.waves, army_cap(i)):
+		Game.letter_all("A spy at our camp", "Keep your voice down when you read this!\n\nI saw a scout of the %s in the %s. He circles our camp and counts our walls.\n\nCatch him before he runs home. If he gets away, an attack will follow." % [NAMES[i], _side(Vector2(camps[i].at))],
+			"The Boy, on lookout", Color(0.5, 0.36, 0.16))
+	elif c.scout == 2 and w.day_count >= c.next and not _busy(i) and c.army >= mini(2 + c.waves, army_cap(i)):
 		var n := mini(c.army, mini(2 + c.waves, 8))
 		for k in n:
 			_party[i].append(_march(i, "warrior", k))
@@ -639,6 +672,14 @@ func _war(i: int) -> void:
 		c.next = w.day_count + ATTACK_EVERY
 		Game.announce_all("Warriors of the %s attack!" % NAMES[i])
 		Game.notify_all("%d warriors are coming from the %s." % [n, _side(Vector2(c.at))])
+
+
+## Hat das andere Lager gerade Leute unterwegs oder heute schon angegriffen? Nie beide am selben Tag.
+func _busy(i: int) -> bool:
+	for k in camps.size():
+		if k != i and not camps[k].dead and (_party[k].any(func(e): return is_instance_valid(e) and e.base_kind == "rival_warrior") or camps[k].next == w.day_count + ATTACK_EVERY):
+			return true
+	return false
 
 
 func _side(d: Vector2) -> String:
@@ -834,6 +875,9 @@ func _scout(e: Node, i: int, delta: float) -> Vector3:
 		camps[i].scout = 2
 		camps[i].next = w.day_count + 1
 		Game.notify_all("The scout of the %s got away. Expect an attack." % NAMES[i])
+		var n := clampi(2 + camps[i].waves, 2, army_cap(i))
+		Game.letter_all("A great attack" if n >= 4 else "My warriors are coming", "So this is your camp. My scout has told me everything about your walls.\n\nFrom tomorrow on, expect my warriors: %d men%s, marching from the %s.\n\nOpen your gate, or we will break it." % [n, ", more than ever before" if n >= 4 else "", _side(Vector2(camps[i].at))],
+			"The " + NAMES[i], CLOTH[i % 2])
 		e.set_physics_process(false)
 		e.queue_free()
 		q = me

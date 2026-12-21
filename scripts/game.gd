@@ -1566,6 +1566,7 @@ func reset() -> void:
 	xp_unlocked = false
 	wave_text = ""
 	ui_open = false
+	letters = []
 
 
 func _add_action(action: String, key: Key) -> void:
@@ -2392,6 +2393,23 @@ func alert_all(text: String) -> void:
 func notify_all(text: String) -> void:
 	notify(text)
 	Net.world_event("report", [text])
+
+
+## Brief für diesen Spieler (letters.gd): from = Absender, seal = Farbe des Siegels.
+signal letter_came
+var letters: Array = []   # ungelesene Briefe
+
+
+func letter(title: String, text: String, from: String, seal := Color(0.6, 0.12, 0.1)) -> void:
+	letters.append({"title": title, "text": text, "from": from, "seal": seal})
+	while letters.size() > 5:   # nur die neuesten
+		letters.pop_front()
+	letter_came.emit()
+
+
+func letter_all(title: String, text: String, from: String, seal := Color(0.6, 0.12, 0.1)) -> void:
+	letter(title, text, from, seal)
+	Net.world_event("letter", [title, text, from, seal])
 
 
 func announce_all(text: String) -> void:

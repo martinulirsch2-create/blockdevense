@@ -44,13 +44,12 @@ func _physics_process(delta: float) -> void:
 		_update_brazier(delta)
 	if spike_area == null:
 		return
+	if id == "spikes":
+		_stab_player()
+	if has_meta("rival"):   # Spieße eines fremden Lagers stechen nicht die eigenen Leute
+		return
 	var now := {}
 	for b in spike_area.get_overlapping_bodies():
-		if has_meta("rival"):   # Spieße eines fremden Lagers: stechen den Spieler, nicht die eigenen Leute
-			if b.is_in_group("player") and get_parent().t > get_meta("stab", 0.0):
-				set_meta("stab", get_parent().t + 0.8)
-				b.take_damage(6.0, global_position)
-			continue
 		if b.is_in_group("enemies") and b.hp > 0:
 			if id == "pit_trap":
 				b.slowed = 0.4   # Fallgrube: kaum vorwärts, etwas Schaden
@@ -69,6 +68,17 @@ func _physics_process(delta: float) -> void:
 					if hp <= 0:
 						return
 	spike_inside = now
+
+
+## Spitzpfähle stechen auch den Spieler, eigene wie fremde (Arbeiter und Bewohner nicht).
+func _stab_player() -> void:
+	var w := get_parent()
+	if w.t < get_meta("stab", 0.0) or not is_instance_valid(w.player) or w.player.hp <= 0:
+		return
+	var d: Vector3 = w.player.global_position - global_position
+	if absf(d.x) < 0.8 and absf(d.z) < 0.8 and d.y > -1.0 and d.y < 0.9:
+		set_meta("stab", w.t + 0.8)
+		w.player.take_damage(6.0, global_position)
 
 
 ## Tor schwingt auf, wenn Spieler, Arbeiter oder Bewohner davorstehen.

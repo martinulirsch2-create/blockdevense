@@ -13,7 +13,9 @@ func _ready() -> void:
 	c.checker = true
 	get_tree().root.add_child.call_deferred(c)
 	Net.my_name = "Gast"
-	Net.join("127.0.0.1")
+	Net.status.connect(func(t): print("TEST status ", t))
+	var cf := OS.get_environment("BD_CODE_FILE")
+	Net.join(FileAccess.get_file_as_string(cf) if cf != "" else "127.0.0.1")
 
 
 func _check() -> void:
@@ -25,6 +27,7 @@ func _check() -> void:
 		if c and c.has_method("save_data") and c.player:
 			w = c
 	var rv = w.rivals
+	print("TEST join weg=", Net._join_try, " peer=", w.multiplayer.multiplayer_peer.get_peer(1).get_remote_address() != "127.0.0.1")
 	print("TEST join at=", rv.camps[0].at, " age=", snappedf(rv.camps[0].age, 0.01))
 	w.player.set_physics_process(false)
 	w.player.global_position = rv._roots[0].position + rv._local(0, 5, 0) + Vector3.UP * 0.3

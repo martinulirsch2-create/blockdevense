@@ -664,6 +664,10 @@ func tower_update(t: Node3D, without: Node = null) -> void:
 		if cs is CollisionShape3D and cs.shape is BoxShape3D:
 			var s := posmod(roundi(atan2(cs.position.x, cs.position.z) / TAU * TOWER_SEG), TOWER_SEG)
 			cs.set_deferred("disabled", open >> s & 1 == 1)
+			# Hitboxen neben der Lücke ein Stück zur Seite: gerade ankommende Brücken öffnen nur ein Zwölftel, da bliebe man hängen
+			var off := 0.13 * ((open >> posmod(s - 1, TOWER_SEG) & 1) - (open >> posmod(s + 1, TOWER_SEG) & 1))
+			var bs := Basis(Vector3.UP, s * TAU / TOWER_SEG + off)
+			cs.set_deferred("transform", Transform3D(bs, bs * Vector3(0, 0, TOWER_R - 0.16) + Vector3(0, cs.position.y, 0)))
 
 
 ## Nach Bau oder Abriss einer Hängebrücke: die Türme an ihren Enden.

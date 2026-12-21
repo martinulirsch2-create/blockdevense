@@ -489,6 +489,14 @@ func _ready() -> void:
 		house_paths = save.get("house_paths", {})
 	_flatten_pitch()
 	_plan_landmarks(save)
+	if save.has("bank_keep"):
+		bank_keep = save.bank_keep
+	else:   # Spielstand von früher: an Bauten und Äckern am Bach bleibt der Boden, wie er war
+		for e in save.get("structures", []):
+			_keep_bank(Vector2i(e.cell.x, e.cell.z))
+		for e in save.get("farmland", []):
+			if e is Dictionary:
+				_keep_bank(e.cell)
 	_carve_streams()
 	for c in dig_log:   # abgegrabene Erde gilt auch an Bächen und Steinkreisen
 		heights[(c.x + HALF) + (c.y + HALF) * SIZE] = dig_log[c]
@@ -1213,6 +1221,8 @@ func net_struct(cell: Vector3i) -> Node:
 func net_apply(kind: String, a: Array) -> void:
 	net_quiet = true
 	match kind:
+		"letter":
+			Game.letter(a[0], a[1], a[2], a[3])
 		"report":
 			Game.notify(a[0])
 		"cheat":   # ein Spieler hat "Alles bekommen" gedrückt: alle bekommen die Sachen
@@ -1659,6 +1669,8 @@ func save_data() -> Dictionary:
 			e.wands = s.altar_wands().duplicate(true)
 		sts.append(e)
 	d.structures = sts
+	d.letters = Game.letters.duplicate(true)
+	d.bank_keep = bank_keep
 	d.bracket_decks = true
 	d.decks = true   # Balken tragen ihren Boden als eigene Bauten (siehe load)
 	var crops := []
@@ -1844,6 +1856,10 @@ func _load_rest_inner(d: Dictionary) -> void:
 		Game.research_left = d.get("research_left", 0.0)
 		Game.research_paid = d.get("research_paid", {})
 	heating.load_state(d.get("heat", {}))
+	if not Net.is_client():
+		Game.letters = d.get("letters", [])
+		if not Game.letters.is_empty():
+			Game.letter_came.emit()
 	if d.has("rivals"):
 		rivals.load_state(d.rivals)
 	else:   # älterer Spielstand: am neuen Platz der fremden Lager Bäume und Felsen räumen
@@ -2203,6 +2219,7 @@ func _plan_pitch() -> void:
 const CaravanScript := preload("res://scripts/caravan.gd")
 const CARAVAN_CAMP_GAP := 50.0   # so weit bleiben die Wege vom Lager weg
 var _caravan_t := 0.0
+var _boss_told := -1      # Tag, an dem der Brief zur Boss-Nacht kam
 var _caravan_told := -1   # Tag, an dem die Karawane schon gemeldet wurde
 const CARAVAN_TELL_H := 8.0
 var _cplan := {}
@@ -2779,6 +2796,14 @@ func _caravan_tick(delta: float) -> void:
 		_caravan_told = day_count
 		Game.announce("A caravan has been sighted!")
 		Game.notify("The %s approaches %s – at noon it rests %s." % [cur.title, CaravanScript.KINDS[plan.kind].from, dir_text(plan.rest)])
+		Game.letter("A caravan is coming", "Greetings, friend!\n\nWe come %s with a wagon full of goods. From %d to %d o'clock we rest %s.\n\nBring something to trade – we buy as well as we sell." % [
+			CaravanScript.KINDS[plan.kind].from, int(CaravanScript.T_ARRIVE), int(CaravanScript.T_LEAVE), dir_text(plan.rest)],
+			"The master of the %s" % cur.title, Color(0.2, 0.42, 0.24))
+	if hour >= CARAVAN_TELL_H and hour < 20.0 and _boss_told != day_count and not Net.is_client() and boss_wave(wave + 1):
+		_boss_told = day_count
+		var knight: bool = (wave + 1) % 10 == 0
+		Game.letter_all("Tonight we come", "Little builder,\n\nyour fires can be seen from far away. At midnight I lead my whole army against your walls – more than you have ever seen.\n\nSharpen your stakes. It will not help you.",
+			"The Dark Knight" if knight else "The Orc Chieftain", Color(0.14, 0.13, 0.17) if knight else Color(0.27, 0.36, 0.14))
 
 
 ## Steht man auf einem zugefrorenen See?
@@ -4899,6 +4924,9 @@ func _build_corner_cache() -> void:
 	for c in stream_cells:
 		if c.x >= -HALF and c.x < HALF and c.y >= -HALF and c.y < HALF:
 			wet[(c.x + HALF) + (c.y + HALF) * SIZE] = 1
+	for c in bank_cells:
+		if c.x >= -HALF and c.x < HALF and c.y >= -HALF and c.y < HALF:
+			wet[(c.x + HALF) + (c.y + HALF) * SIZE] = 1
 	# Eckpunkte (SIZE+1)^2: Mittelwert oder NAN (Sonderfall)
 	var S1 := SIZE + 1
 	var pt := PackedFloat32Array()
@@ -5067,7 +5095,7 @@ func _stream_corner(px: int, pz: int) -> bool:
 	if stream_cells.is_empty():
 		return false
 	for q in [Vector2i(px - 1, pz - 1), Vector2i(px, pz - 1), Vector2i(px - 1, pz), Vector2i(px, pz)]:
-		if stream_cells.has(q):
+		if stream_cells.has(q) or bank_cells.has(q):
 			return true
 	return false
 
@@ -8673,6 +8701,8 @@ func _flatten_pitch() -> void:
 ## Eigener Zufall (aus dem Seed), damit der übrige Weltaufbau gleich bleibt.
 var landmarks: Array = []      # {"kind": "circle"/"well", "center": Vector2i, "h": int, "looted": bool}
 var stream_cells := {}         # Bachzelle (Vector2i) -> Wasserspiegel (Blockhöhe)
+var bank_cells := {}           # Felder direkt am Bach: genau auf Uferhöhe, nicht weit geglättet
+var bank_keep := {}            # Felder an Bauten aus älteren Spielständen: Ufer dort nicht anheben
 var stream_dir := {}           # Bachzelle -> Fließrichtung (Vector2, vom höheren zum tieferen See)
 const RivalScript := preload("res://scripts/rival.gd")
 var rivals: Node3D      # fremde Lager (rival.gd)
@@ -8863,6 +8893,41 @@ func _carve_streams() -> void:
 				pairs.append(pr)
 	for pr in pairs:
 		_carve_stream(lakes[pr.x], lakes[pr.y])
+	_level_banks()
+
+
+## Ufer auch in der Breite auf gleicher Höhe: zwei Felder neben dem Bach mindestens so hoch wie die Uferstufe, danach
+## höchstens eine Stufe je Feld hinab. Sonst fiele das Land gleich hinter dem Ufer ab und das Wasser schaute dort wieder heraus.
+func _level_banks() -> void:
+	bank_cells = {}
+	var near := {}   # Feld -> [Abstand² zum nächsten Bachfeld, dessen Uferhöhe]
+	for c in stream_cells:
+		for dx in range(-4, 5):
+			for dz in range(-4, 5):
+				var n: Vector2i = c + Vector2i(dx, dz)
+				if stream_cells.has(n):
+					continue
+				var d := dx * dx + dz * dz
+				var o = near.get(n)
+				if o == null or d < o[0] or (d == o[0] and stream_cells[c] > o[1]):
+					near[n] = [d, stream_cells[c]]
+	for n in near:
+		var d: float = sqrt(near[n][0])
+		if d < 1.5:
+			bank_cells[n] = true
+		var want: int = near[n][1] - maxi(0, ceili(d - 2.9))
+		if h_at(n.x, n.y) >= want or bank_keep.has(n) or _in_lake(n, 0.0) or not _wild_free(n, 0.0):
+			continue
+		var l := _lake_zone_at(n.x + 0.5, n.y + 0.5, 3.0)
+		if not l.is_empty() and l.h < want:   # kein Wall am tieferen See
+			continue
+		_set_h(n, want)
+
+
+func _keep_bank(c: Vector2i) -> void:
+	for dx in [-2, -1, 0, 1, 2]:
+		for dz in [-2, -1, 0, 1, 2]:
+			bank_keep[c + Vector2i(dx, dz)] = true
 
 
 func _in_lake(c: Vector2i, grow := 0.0) -> bool:

@@ -20,6 +20,15 @@ func _ready() -> void:
 	var rv = main.rivals
 	rv.camps[0].merge({"age": 5.6, "men": 4, "army": 2}, true)
 	rv._dirty[0] = true
+	if OS.get_environment("BD_CODE_FILE") != "":   # über die Vermittlung im Internet statt über 127.0.0.1
+		for k in 40:
+			if Net.code != "":
+				break
+			await get_tree().create_timer(0.5).timeout
+		var f := FileAccess.open(OS.get_environment("BD_CODE_FILE"), FileAccess.WRITE)
+		f.store_string(Net.code)
+		f.close()
+		print("TEST host code da=", Net.code != "")
 	print("TEST host ready")
 	while Net.remotes.is_empty():
 		await get_tree().create_timer(0.5).timeout

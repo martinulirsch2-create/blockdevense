@@ -293,6 +293,124 @@ func _part_guns() -> void:
 	print("TEST spikes hurt=", 100000.0 - main.player.hp)
 
 
+## Tempo: ein Spieler baut je Tag eine feste Menge; Bautag und Angreifer der Lager je Spieltag.
+func _pace(walls: int) -> void:
+	for c in rv.camps:
+		c.age = 0.0
+	main.player.global_position = Vector3(0, main.ground_y(0, 5) + 0.2, 5)
+	var n := 0
+	for d in range(1, 13):
+		var came := [0, 0]
+		main.day_count = d
+		for h in 48:
+			var hr := 6.0 + h * 0.5
+			main.hour = fposmod(hr, 24.0)
+			if hr >= 24.0:
+				main.day_count = d + 1
+			while n < (d - 1 + h / 48.0) * walls:   # Mauern nur als Zähler, weit weg vom Lager
+				var c := Vector2i(-60 + n % 40, 60 + n / 40)
+				main.net_quiet = true
+				main.place_structure("stone_wall", Vector3i(c.x, main.h_at(c.x, c.y), c.y), 0, 0, "test")
+				n += 1
+			for i in 2:
+				rv._economy(i, 0.5)
+				rv._war(i)
+				if rv.camps[i].scout == 1:
+					rv.camps[i].scout = 2
+					rv.camps[i].next = main.day_count + 1
+				for e in rv._party[i]:
+					if e.base_kind == "rival_warrior":
+						came[i] += 1
+					e.queue_free()
+				rv._party[i] = []
+		await get_tree().process_frame
+		print("TEST tag ", d, " spieler=", snappedf(rv.player_age(), 0.1), " lager=", rv.camps.map(func(c): return snappedf(c.age, 0.1)), " leute=", rv.camps.map(func(c): return c.men), " heer=", rv.camps.map(func(c): return c.army), " angreifer=", came, " nachtwelle=", main._wave_kinds(d).size())
+
+
+func _part_slow() -> void: await _pace(12)
+func _part_real() -> void: await _pace(35)
+func _part_fast() -> void: await _pace(90)
+
+
+## Eigene Stacheln: stechen den Spieler, nicht die Arbeiter.
+func _part_stab() -> void:
+	var c := Vector2i(6, 14)
+	main.place_structure("spikes", Vector3i(c.x, main.h_at(c.x, c.y), c.y), 0)
+	var s = main.structures[Vector3i(c.x, main.h_at(c.x, c.y), c.y)]
+	var hp0: float = s.hp
+	main.player.hp = 100.0
+	main.player.global_position = s.global_position + Vector3(0, 0.1, 3)
+	await get_tree().create_timer(1.5).timeout
+	print("TEST stab daneben hp=", main.player.hp)
+	main.player.global_position = s.global_position + Vector3(0.1, 0.1, 0)
+	await get_tree().create_timer(0.5).timeout
+	print("TEST stab drin hp=", main.player.hp, " weg=", snappedf(main.player.global_position.distance_to(s.global_position), 0.1))
+	for k in 6:
+		main.player.global_position = s.global_position + Vector3(0.1, 0.1, 0)
+		await get_tree().create_timer(0.5).timeout
+	print("TEST stab 3 s drin hp=", main.player.hp, " stachel hp=", s.hp, "/", hp0)
+	main.player.global_position = s.global_position + Vector3(0, 0.1, 4)
+	var foe = main._spawn_enemy("orc", s.global_position + Vector3(0, 0.2, -9))
+	for e in [main.spawn_worker("Holz", {}, true), foe]:
+		var before = e.get("hp")
+		for k in 4:
+			e.global_position = s.global_position
+			await get_tree().create_timer(0.4).timeout
+		print("TEST stab ", e.name, " hp ", before, " -> ", e.get("hp"))
+
+
+## Von from Richtung to laufen (Vorwärtstaste), gibt den höchsten Stand über dem Startpunkt und das Ende zurück.
+func _climb(from: Vector3, to: Vector3, n := 200) -> Array:
+	var p = main.player
+	p.set_physics_process(true)
+	p.velocity = Vector3.ZERO
+	p.global_position = from
+	p.look_at(Vector3(to.x, from.y, to.z))
+	Input.action_press("move_forward")
+	var best := INF
+	for k in n:
+		p.hp = 1.0e6
+		await get_tree().physics_frame
+		var q: Vector3 = p.global_position
+		best = minf(best, Vector2(q.x - to.x, q.z - to.z).length())
+		if best < 0.35 and p.is_on_floor():
+			break
+	Input.action_release("move_forward")
+	return [snappedf(p.global_position.y - from.y, 0.1), snappedf(best, 0.1), p.is_on_floor()]
+
+
+## Leitern, Treppen, Rundtürme und Hängebrücken im fremden Lager begehen.
+func _part_climb() -> void:
+	_put(0, 5, 0)
+	await _age(0, 8.9, {"men": 1, "army": 0})
+	for e in rv._folk[0]:
+		if is_instance_valid(e):
+			e.set_physics_process(false)
+	var made: Array = rv._made[0].values().filter(func(s): return is_instance_valid(s))
+	for g in made:
+		if g.is_in_group("foe_guns"):
+			g.process_mode = Node.PROCESS_MODE_DISABLED
+	for s in made:
+		var id = s.get("id")
+		if id == "ladder" or id == "round_tower":
+			var z := 1.3 if id == "ladder" else 2.9
+			print("TEST climb ", id, " ", await _climb(s.to_global(Vector3(0, 0.3, z)), s.to_global(Vector3(0, 0, -1.0 if id == "ladder" else 0.0)), 260))
+		elif id == "stairs":
+			var out := []
+			for d in [Vector3(3, 0, 0), Vector3(-3, 0, 0), Vector3(0, 0, 3), Vector3(0, 0, -3)]:
+				out.append(await _climb(s.to_global(d + Vector3(0, 0.3, 0)), s.to_global(-d), 130))
+			print("TEST climb stairs je Richtung ", out)
+		elif id == "rope_bridge":
+			var k: int = s.get_meta("piece")
+			var pc: Dictionary = rv.plans[0][k]
+			var a := Vector3(pc.c.x + 0.5, 0, pc.c.y + 0.5)
+			var b := Vector3(pc.to.x + 0.5, 0, pc.to.y + 0.5)
+			a.y = main.h_at(pc.c.x, pc.c.y) + 7.0
+			print("TEST climb rope_bridge len=", snappedf(Vector2(a.x - b.x, a.z - b.z).length(), 0.1), " ", await _climb(a, b, 260), " wall=", range(main.player.get_slide_collision_count()).map(func(q): var o = main.player.get_slide_collision(q).get_collider(); return [o.get("id"), o.get("kind"), (o.global_position - main.player.global_position).snappedf(0.1)]))
+			print("TEST climb rueckweg ", await _climb(Vector3(b.x, a.y, b.z), a, 260))
+	await _shot("climb", main.player.global_position, rv._roots[0].position) if has_method("_shot") else null
+
+
 func _part_a() -> void:
 	_put(0, 40, 0)
 	await _age(0, 7.9, {"men": 9, "army": 4})

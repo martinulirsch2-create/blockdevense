@@ -180,6 +180,9 @@ func _ready() -> void:
 	bad_feed.alignment = BoxContainer.ALIGNMENT_END
 	bad_feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bad_feed)
+	letters = preload("res://scripts/letters.gd").new()
+	letters.icon_at = Vector2(parch.position.x + 4, parch.position.y + parch.size.y + 10)
+	add_child(letters)
 	_make_news(parch)
 
 	feed = VBoxContainer.new()
@@ -4492,6 +4495,7 @@ func _is_bad(text: String) -> bool:
 
 ## Nachrichten-Protokoll: Zeitungssymbol am Pergament, beim Drüberfahren klappt die Liste darunter auf.
 var news_log: Array = []
+var letters: Control   # Briefe (letters.gd)
 var news_icon: Control
 var news_panel: PanelContainer
 var news_label: Label
