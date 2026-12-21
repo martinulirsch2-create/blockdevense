@@ -674,8 +674,12 @@ func _paint(key: Vector2i) -> PackedFloat32Array:
 					for j in [i - 1, i + 1, i - S, i + S, i - S - 1, i - S + 1, i + S - 1, i + S + 1]:
 						if hh[j] < sum - 0.9 and dd[j] <= WET or dd[j] > WET and gg[j] + dd[j] < sum - 1.2:
 							edge = true
+					var ci := i * 4
+					var cc: PackedFloat32Array = w._corner_cache
+					if minf(minf(cc[ci], cc[ci + 1]), minf(cc[ci + 2], cc[ci + 3])) < sum - 0.7:
+						edge = true   # Ufer fällt hier steil ab
 					if edge:
-						sum = gi - 0.8   # Rand über einer Felswand: hier ragte sonst eine Wasserplatte ins Freie
+						sum = gi - 3.0   # Rand über einer Felswand: hier ragte sonst eine Wasserplatte ins Freie
 					out[o] = sum if gi >= sum - 0.06 else gi - 0.06   # Ufer: Fläche läuft in den Hang; tiefer gelegen: Wasserkante dünn auslaufen lassen
 			o += 4
 	return out

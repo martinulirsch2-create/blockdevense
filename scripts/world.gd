@@ -5008,11 +5008,14 @@ func _corner_pt_row(pz: int, pin: PackedByteArray, rough: PackedByteArray, wet: 
 			var lo := mini(mini(a, b), mini(c, d))
 			var hi := maxi(maxi(a, b), maxi(c, d))
 			var lim := SMOOTH_STEP
-			if hi - lo == SMOOTH_STEP and not dug.is_empty():
+			if not dug.is_empty() or not cliff_pts.is_empty():
 				var gx := px - 1 - HALF
 				var gz := pz - 1 - HALF
+				if cliff_pts.has(Vector2i(gx + 1, gz + 1)):
+					row[px] = NAN   # Wasserfall: je Feld in _calc_corners
+					continue
 				if dug.has(Vector2i(gx, gz)) or dug.has(Vector2i(gx + 1, gz)) or dug.has(Vector2i(gx, gz + 1)) or dug.has(Vector2i(gx + 1, gz + 1)):
-					lim = 1
+					lim = -1   # Sonderfall: _calc_corners
 			if SMOOTH_TERRAIN and hi - lo <= lim and _hard_cache[i00] == 1 and _hard_cache[i10] == 1 and _hard_cache[i01] == 1 and _hard_cache[i11] == 1 					and pin[i00] == 0 and pin[i10] == 0 and pin[i01] == 0 and pin[i11] == 0 and wet[i00] + wet[i10] + wet[i01] + wet[i11] == 0:
 				# wie _wide_corner, aber mit den vorbereiteten Karten
 				var inner := (a + b + c + d) * 0.25
@@ -5117,12 +5120,19 @@ func _calc_corners(x: int, z: int) -> PackedFloat32Array:
 		var cnt := 0
 		var pin := -9999
 		var pins_ok := true
+		var spade := false   # gegraben: nicht weit glätten, sonst hebt das Umland den Grabenboden an und verdeckt das Wasser
+		if cliff_pts.has(Vector2i(x + c.x, z + c.y)):
+			var cl := _cliff_corner(x + c.x, z + c.y, x, z)
+			if not is_nan(cl):
+				out[k] = cl
+				continue
 		for dz in [c.y - 1, c.y]:
 			for dx in [c.x - 1, c.x]:
 				var hn := h_at(x + dx, z + dz)
 				var lim := SMOOTH_STEP
 				if not dug.is_empty() and (dug.has(Vector2i(x, z)) or dug.has(Vector2i(x + dx, z + dz))):
 					lim = 1
+					spade = true
 				if absi(hn - h) > lim or _hard_cell(x + dx, z + dz):
 					continue
 				sum += hn
@@ -5135,8 +5145,51 @@ func _calc_corners(x: int, z: int) -> PackedFloat32Array:
 			out[k] = float(pin)
 		else:
 			# am Bach nicht weit glätten: sonst füllt der Ring aus Ufer und Umland das schmale Bett auf und das Wasser schwebt
-			out[k] = _wide_corner(x + c.x, z + c.y, sum / cnt) + _jit(x + c.x, z + c.y) if cnt == 4 and pin == -9999 and not _stream_corner(x + c.x, z + c.y) else sum / cnt
+			out[k] = _wide_corner(x + c.x, z + c.y, sum / cnt) + _jit(x + c.x, z + c.y) if cnt == 4 and pin == -9999 and not spade and not _stream_corner(x + c.x, z + c.y) else sum / cnt
 	return out
+
+
+## Eckpunkte rund um die Bergfälle (mountain_streams.gd). Dort haben alle Felder an einer Ecke dieselbe Höhe, egal wie steil:
+## Aus der Felswand wird ein geschlossener steiler Hang statt einzelner Zacken. Nur unter dem Wasser selbst bleibt die Kante.
+var cliff_pts := {}
+
+func _cliff_corner(px: int, pz: int, x: int, z: int) -> float:
+	if dug.has(Vector2i(x, z)):
+		return NAN
+	var sum := 0.0
+	var cnt := 0
+	var top := -999
+	var low := 999
+	for q in [Vector2i(px - 1, pz - 1), Vector2i(px, pz - 1), Vector2i(px - 1, pz), Vector2i(px, pz)]:
+		var h := h_at(q.x, q.y)
+		if dug.has(q):
+			continue   # nur das gegrabene Feld bekommt eine Kante, der Hang daneben bleibt glatt
+		if _hard_cell(q.x, q.y) or _pinned_cell(q.x, q.y, h):
+			return NAN
+		sum += h
+		cnt += 1
+		var s: int = stream_cells.get(q, -999)
+		if s != -999:
+			top = maxi(top, s)
+			low = mini(low, s)
+	var own: int = stream_cells.get(Vector2i(x, z), -999)
+	if top - low < 3 or top == -999:
+		if top == -999:
+			return sum / cnt + _jit(px, pz) * 2.0
+		return sum / cnt
+	# Fallkante: Ufer reicht als Schulter bis zur Oberkante, das Bachbett oben und unten bleibt für sich
+	if own == -999:
+		return top
+	sum = 0.0
+	var n := 0
+	var shore := false
+	for q in [Vector2i(px - 1, pz - 1), Vector2i(px, pz - 1), Vector2i(px - 1, pz), Vector2i(px, pz)]:
+		if not stream_cells.has(q):
+			shore = true
+		elif absi(stream_cells[q] - own) < 3 and not dug.has(q):
+			sum += h_at(q.x, q.y)
+			n += 1
+	return float(own) if shore and own == top else sum / n
 
 
 func _stream_corner(px: int, pz: int) -> bool:
@@ -5566,13 +5619,11 @@ func _chunk_rows(st: SurfaceTool, x0: int, _z0: int, za: int, zb: int) -> void:
 					continue
 				var y := floori(minf(b0, b1))
 				while y < maxf(t0, t1):
-					var lo0 := maxf(b0, y)
-					var lo1 := maxf(b1, y)
-					var hi0 := minf(t0, y + 1)
-					var hi1 := minf(t1, y + 1)
+					var lo0 := clampf(y, b0, t0)   # beide Enden in ihrer Wandhöhe halten: sonst ragen schräge Wände als Zacken heraus
+					var lo1 := clampf(y, b1, t1)
+					var hi0 := clampf(y + 1, b0, t0)
+					var hi1 := clampf(y + 1, b1, t1)
 					if hi0 > lo0 + 0.001 or hi1 > lo1 + 0.001:
-						hi0 = maxf(hi0, lo0)
-						hi1 = maxf(hi1, lo1)
 						var lo_k := 0.7 if y == floori(minf(b0, b1)) else 1.0
 						_quad(st, Vector3(e0.x, lo0, e0.y), Vector3(e0.x, hi0, e0.y), Vector3(e1.x, hi1, e1.y), Vector3(e1.x, lo1, e1.y), nrm[k],
 							Color.WHITE.darkened(gk[k]), _wall_tex(dgc, x, y, z, h, mm), PackedFloat32Array([lo_k, 1.0, 1.0, lo_k]))
@@ -8963,6 +9014,8 @@ func _carve_streams() -> void:
 	if mount_streams:
 		MountainStreams.carve(self)
 	_level_banks()
+	cliff_pts = {}
+	MountainStreams.cliffs(self)
 
 
 ## Ufer auch in der Breite auf gleicher Höhe: zwei Felder neben dem Bach mindestens so hoch wie die Uferstufe, danach

@@ -284,14 +284,24 @@ static func _build(w: Node, e: Dictionary) -> bool:
 	return true
 
 
-## Vorhang aus Wasser je Fall (gewölbt, mit Gischt). Eigene Knoten: im lebendigen Wasser verschwindet er, wenn oben nichts mehr kommt.
+## Rund um die Fälle: Eckpunkte, an denen das Gelände als geschlossener Hang gezeichnet wird (world.gd: _cliff_corner).
+static func cliffs(w: Node) -> void:
+	for st in w.streams:
+		for f in st.get("falls", []):
+			var c := Vector2i(f.at.floor())
+			for z in range(-9, 10):
+				for x in range(-9, 10):
+					if x * x + z * z <= 81:
+						w.cliff_pts[c + Vector2i(x, z)] = true
+
+
+## Je Fall ein durchgehender, gewölbter Vorhang, der über die Kante rollt, dazu Gischt und Schaum im Becken. Eigene Knoten:
+## im lebendigen Wasser verschwindet er, wenn oben nichts mehr kommt.
 static func build_falls(w: Node, mat: Material) -> void:
 	for st in w.streams:
 		for f in st.get("falls", []):
-			var edges := []
-			var push := {}   # Eckpunkt -> Summe der Fallrichtungen: an Ecken schließt sich der Vorhang rund
-			var foot := Vector3.ZERO
-			var cnt := 0
+			var nexts := {}   # Kante als Kette: Anfangspunkt -> Endpunkt, das Wasser fällt immer nach derselben Seite
+			var ends := {}
 			f.lip = []
 			for c in st.cells:
 				if st.cells[c] != f.top or Vector2(c).distance_to(f.at) > 6.0:
@@ -299,22 +309,38 @@ static func build_falls(w: Node, mat: Material) -> void:
 				for nb in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 					if st.cells.get(c + nb, 999) != f.low:
 						continue
-					var a := Vector3(c.x + (1 if nb.x > 0 else 0), 0, c.y + (1 if nb.y > 0 else 0))
-					var b := a + Vector3(absi(nb.y), 0, absi(nb.x))
-					edges.append([a, b])
-					for q in [a, b]:
-						push[q] = push.get(q, Vector3.ZERO) + Vector3(nb.x, 0, nb.y)
-					foot += (a + b) * 0.5 + Vector3(nb.x, 0, nb.y) * 0.6
-					cnt += 1
+					var a := Vector2(c) + Vector2(0.5, 0.5) + Vector2(nb) * 0.5 + Vector2(-nb.y, nb.x) * -0.5
+					var b := a + Vector2(-nb.y, nb.x)
+					nexts[a] = b
+					ends[b] = true
 					if not c in f.lip:
 						f.lip.append(c)
-			if cnt == 0:
+			if nexts.is_empty():
 				continue
+			f.cell = f.lip[0]
 			var tool := SurfaceTool.new()
 			tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-			for e in edges:
-				_curtain(tool, e[0], e[1], push[e[0]].normalized(), push[e[1]].normalized(), f.top - w.WATER_DROP, f.low - w.WATER_DROP - 0.1)
-			f.cell = f.lip[0]
+			var foot := Vector2.ZERO
+			var cnt := 0
+			var y1: float = f.top - w.WATER_DROP
+			var y0: float = f.low - w.WATER_DROP - 0.1
+			for a in nexts.keys():
+				if ends.has(a) or not nexts.has(a):
+					continue   # nur an den Anfängen der Ketten beginnen
+				var line := PackedVector2Array([a])
+				var q: Vector2 = a
+				while nexts.has(q):
+					var to: Vector2 = nexts[q]
+					nexts.erase(q)
+					for k in range(1, 5):
+						line.append(q.lerp(to, k * 0.25))
+					q = to
+				for v in line:
+					foot += v
+				cnt += line.size()
+				_curtain(tool, line, y1, y0)
+			if cnt == 0:
+				continue
 			var mi := MeshInstance3D.new()
 			tool.generate_normals()
 			mi.mesh = tool.commit()
@@ -322,42 +348,92 @@ static func build_falls(w: Node, mat: Material) -> void:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			mi.name = "Bergfall"
 			w.add_child(mi)
-			foot = foot / cnt
-			foot.y = f.low - w.WATER_DROP + 0.05
-			for k in 2:   # unten dichte Gischt, darüber feiner Nebel
-				var p: CPUParticles3D = w._spray(foot)
-				p.amount = 70 if k == 0 else 12
-				p.emission_box_extents = Vector3(1.4, 0.1, 1.4) if k == 0 else Vector3(1.8, 0.8, 1.8)
-				if k == 1:
-					p.lifetime = 3.0
-					p.gravity = Vector3(0, 0.05, 0)
-					p.scale_amount_min = 3.0
-					p.scale_amount_max = 6.0
-					p.color = Color(1, 1, 1, 0.22)
-				else:
-					p.initial_velocity_max = 2.2
-					p.scale_amount_min = 0.12
-					p.scale_amount_max = 0.45
-					p.gravity.y = -3.5
+			var dir: Vector2 = w.stream_dir[f.cell]
+			var p0: Vector2 = foot / cnt + dir * 0.9
+			var at := Vector3(p0.x, y0 + 0.13, p0.y)
+			mi.add_child(_foam(at))
+			for k in 2:   # unten Gischt, darüber feiner Nebel
+				var p: CPUParticles3D = w._spray(at)
+				var m := (p.mesh as QuadMesh).material as StandardMaterial3D
+				m.vertex_color_use_as_albedo = true
+				m.proximity_fade_enabled = true
+				m.proximity_fade_distance = 0.6
+				m.albedo_color = Color(0.94, 0.97, 1.0, 1.0)
 				p.visibility_range_end = 110.0
+				if k == 0:
+					p.amount = 60
+					p.lifetime = 0.8
+					p.emission_box_extents = Vector3(1.3, 0.05, 1.3)
+					p.initial_velocity_max = 2.4
+					p.gravity.y = -5.0
+					p.scale_amount_min = 0.15
+					p.scale_amount_max = 0.5
+					p.color = Color(1, 1, 1, 0.4)
+				else:
+					p.amount = 16
+					p.lifetime = 3.2
+					p.emission_box_extents = Vector3(1.6, 0.4, 1.6)
+					p.gravity = Vector3(0, 0.06, 0)
+					p.scale_amount_min = 4.0
+					p.scale_amount_max = 8.0
+					p.color = Color(1, 1, 1, 0.1)
 				mi.add_child(p)
 			f.node = mi
 			_rocks(w, st, f)
 
 
-static func _curtain(tool: SurfaceTool, a: Vector3, b: Vector3, outa: Vector3, outb: Vector3, y1: float, y0: float) -> void:
-	const N := 7
-	for i in N:
-		var p := []
-		for t in [float(i) / N, float(i + 1) / N]:
-			var off := 0.04 + 0.62 * sqrt(t)
-			var y := Vector3(0, lerpf(y1, y0, t * t * 0.4 + t * 0.6), 0)
-			p.append([a + outa * off + y, Vector2((a.x + a.z), (y1 - y0) * t), Vector2(t, 0)])
-			p.append([b + outb * off + y, Vector2((b.x + b.z), (y1 - y0) * t), Vector2(t, 0)])
-		for q in [0, 1, 3, 0, 3, 2]:
-			tool.set_uv(p[q][1])
-			tool.set_uv2(p[q][2])
-			tool.add_vertex(p[q][0])
+## Vorhang entlang der Kante. Reihen 0..2 rollen vom Becken über die Kante, dann fällt er im Bogen und wird dabei zur glatten Kurve.
+static func _curtain(tool: SurfaceTool, line: PackedVector2Array, y1: float, y0: float) -> void:
+	var n := line.size()
+	var soft := line.duplicate()
+	for r in 14:
+		var o := soft.duplicate()
+		for i in range(1, n - 1):
+			o[i] = (soft[i - 1] + soft[i] * 2.0 + soft[i + 1]) * 0.25
+		soft = o
+	var out := PackedVector2Array()
+	for i in n:
+		var t := (soft[mini(i + 1, n - 1)] - soft[maxi(i - 1, 0)]).normalized()
+		out.append(Vector2(t.y, -t.x))
+	const ROWS := 14
+	var grid := []
+	for r in ROWS + 1:
+		var row := []
+		var t := maxf(0.0, (r - 2.0) / (ROWS - 2.0))
+		for i in n:
+			var p := line[i].lerp(soft[i], smoothstep(0.0, 0.3, t))
+			var y := lerpf(y1 + 0.03, y0, t * 0.45 + t * t * 0.55)
+			var off := 0.1 + 0.8 * sqrt(t)
+			if r < 2:
+				off = -0.55 + r * 0.35
+				y = y1 + 0.035
+			p += out[i] * off
+			var side := minf(i, n - 1 - i) * 0.25   # Abstand zum Rand des Vorhangs
+			row.append([Vector3(p.x, y, p.y), Vector2(i * 0.25, maxf(0.0, y1 - y)), Vector2(t if r > 0 else -0.2, side)])
+		grid.append(row)
+	for r in ROWS:
+		for i in n - 1:
+			for q in [[r, i], [r, i + 1], [r + 1, i + 1], [r, i], [r + 1, i + 1], [r + 1, i]]:
+				var e: Array = grid[q[0]][q[1]]
+				tool.set_smooth_group(0)
+				tool.set_uv(e[1])
+				tool.set_uv2(e[2])
+				tool.add_vertex(e[0])
+
+
+## Schaum, der vom Fuß des Falls in Ringen davontreibt.
+static func _foam(at: Vector3) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(6.5, 6.5)
+	mi.mesh = pm
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://shaders/fallfoam.gdshader")
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 110.0
+	mi.position = at
+	return mi
 
 
 ## Felsbrocken an den Flanken, oben an der Kante und am Becken.
@@ -371,17 +447,16 @@ static func _rocks(w: Node, st: Dictionary, f: Dictionary) -> void:
 	var side := Vector2(-dir.y, dir.x)
 	var xf := []
 	for sg in [-1.0, 1.0]:
-		# [quer, längs, Höhe 0 = Becken .. 1 = Kante, Größe]
-		for r in [[2.5, 0.4, 1.0, 1.5], [3.3, -0.8, 1.0, 1.1], [2.7, 0.3, 0.5, 1.9], [2.9, 1.7, 0.0, 1.7], [3.4, 3.3, 0.0, 1.0], [2.6, 4.6, 0.0, 0.7]]:
+		# [quer, längs, Größe]
+		for r in [[2.6, -0.7, 1.3], [3.6, 0.2, 1.0], [2.5, 0.5, 2.0], [3.2, 1.3, 1.5], [2.6, 2.2, 1.7], [3.3, 3.4, 1.0], [2.5, 4.7, 0.7]]:
 			var p: Vector2 = f.at + side * r[0] * sg + dir * r[1]
 			var c := Vector2i(p.floor())
-			if st.cells.has(c) and r[2] > 0.0:
+			var hv: float = w._hash01(c.x, int(r[2] * 10.0), c.y)
+			if st.cells.has(c) and (r[1] < 1.0 or hv < 0.5):
 				continue
-			var hv: float = w._hash01(c.x, int(r[3] * 10.0), c.y)
-			var size: float = r[3] * (0.8 + hv * 0.5)
-			var y: float = minf(w.h_at(c.x, c.y), lerpf(f.low, f.top, r[2]) + 0.3)
+			var size: float = r[2] * (0.8 + hv * 0.5)
 			var bs := Basis.from_euler(Vector3(hv * 0.7 - 0.35, hv * 37.0, hv * 0.5 - 0.25)).scaled(Vector3.ONE * size * unit)
-			xf.append(Transform3D(bs, Vector3(p.x, y - size * 0.05, p.y) - bs * ab.get_center()))
+			xf.append(Transform3D(bs, Vector3(p.x, w.ground_y(p.x, p.y) + size * 0.08, p.y) - bs * ab.get_center()))
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = mesh
