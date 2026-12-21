@@ -53,10 +53,11 @@ func _age(i: int, a: float, more := {}) -> void:
 	print("TEST age ", a, " camp ", i, " pieces=", rv._made[i].size(), " in ms=", Time.get_ticks_msec() - t0, " failed=", rv.failed, " frames=", frames, " slowest process ms=", roundi(worst), " slow pieces=", rv.slow)
 
 
-func _shot(n: String, at: Vector3, from: Vector3) -> void:
+func _shot(n: String, at: Vector3, from: Vector3, fov := 75.0) -> void:
 	var cam := Camera3D.new()
 	add_child(cam)
 	cam.position = from
+	cam.fov = fov
 	cam.look_at(at)
 	cam.make_current()
 	await get_tree().create_timer(0.6).timeout
@@ -93,6 +94,25 @@ func _part_look() -> void:
 	for i in 2:
 		print("TEST in der Luft ", rv._folk[i].map(func(e): return snappedf(e.global_position.y - main.ground_y(e.global_position.x, e.global_position.z), 0.1)))
 	print("TEST folk ", rv._folk.map(func(f): return f.size()), " fps=", Engine.get_frames_per_second())
+
+
+## Das rote Lager an zehn Tagen, immer aus demselben Blickwinkel. BD_STATES = Datei mit [[Bautag, Leute, Heer], …] aus _pace.
+func _part_ten() -> void:
+	for n in main.find_children("*", "CanvasLayer", true, false):
+		n.visible = false
+	var states: Array = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("BD_STATES")))
+	var o: Vector3 = rv._roots[0].position
+	_put(0, 40, 6)
+	for d in states.size():
+		await _age(0, states[d][0], {"men": int(states[d][1]), "army": int(states[d][2])})
+		main.hour = 10.0
+		for k in 20:   # warten, bis alle Leute da sind
+			if rv._folk[0].size() >= 1 + int(states[d][1]) + int(states[d][2]):
+				break
+			await get_tree().create_timer(0.3).timeout
+		print("TEST tag ", d + 1, " figuren=", rv._folk[0].size())
+
+		await _shot("ten_%s_%d" % [OS.get_environment("BD_DIFF"), d + 1], o + rv._local(0, 1, 0), o + rv._local(0, 25, 15) + Vector3.UP * 20, 46.0)
 
 
 ## Von selbst wachsen: Bauschritte und Leute je Tag; Baumfällen in der Nähe.
@@ -295,6 +315,9 @@ func _part_guns() -> void:
 
 ## Tempo: ein Spieler baut je Tag eine feste Menge; Bautag und Angreifer der Lager je Spieltag.
 func _pace(walls: int) -> void:
+	for d in Game.DIFFICULTIES:   # BD_DIFF = Easy / Normal / Hard / Nightmare
+		if d[0] == OS.get_environment("BD_DIFF"):
+			Game.rules.merge(d[1], true)
 	for c in rv.camps:
 		c.age = 0.0
 	main.player.global_position = Vector3(0, main.ground_y(0, 5) + 0.2, 5)

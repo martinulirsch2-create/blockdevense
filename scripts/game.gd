@@ -763,32 +763,64 @@ func research_cost_text(cost: Dictionary) -> String:
 ## Jede Regel: Anzeigename, Erklärung und wählbare Stufen [Name, Faktor]. Gespeichert mit der Welt,
 ## Mitspieler bekommen sie vom Host mit der Welt.
 const RULE_DEFS := [
-	{"key": "tempo", "name": "Game Speed", "desc": "How fast days and nights pass",
+	{"key": "tempo", "tab": "game", "name": "Game Speed", "desc": "How fast days and nights pass",
 		"opts": [["Leisurely", 0.6], ["Normal", 1.0], ["Brisk", 1.4], ["Rapid", 2.0]]},
-	{"key": "count", "name": "Enemy Count", "desc": "How many enemies each wave brings",
+	{"key": "count", "tab": "foes", "name": "Enemy Count", "desc": "How many enemies each wave brings",
 		"opts": [["Few", 0.6], ["Fewer", 0.8], ["Normal", 1.0], ["More", 1.25], ["Hordes", 1.6], ["Hosts", 2.0]]},
-	{"key": "hp", "name": "Enemy Health", "desc": "How much the enemies can take",
+	{"key": "hp", "tab": "foes", "name": "Enemy Health", "desc": "How much the enemies can take",
 		"opts": [["Fragile", 0.6], ["Soft", 0.8], ["Normal", 1.0], ["Tough", 1.3], ["Armored", 1.6], ["Unyielding", 2.0]]},
-	{"key": "dmg", "name": "Enemy Damage", "desc": "How hard the enemies hit",
+	{"key": "dmg", "tab": "foes", "name": "Enemy Damage", "desc": "How hard the enemies hit",
 		"opts": [["Gentle", 0.5], ["Mild", 0.75], ["Normal", 1.0], ["Hard", 1.3], ["Brutal", 1.6], ["Deadly", 2.0]]},
-	{"key": "roam", "name": "Stragglers", "desc": "Enemies that appear at night between the waves",
+	{"key": "roam", "tab": "foes", "name": "Stragglers", "desc": "Enemies that appear at night between the waves",
 		"opts": [["None", 0.0], ["Few", 0.5], ["Normal", 1.0], ["Many", 1.6]]},
-	{"key": "gold", "name": "Rewards", "desc": "Gold for kills, waves and raids",
+	{"key": "gold", "tab": "game", "name": "Rewards", "desc": "Gold for kills, waves and raids",
 		"opts": [["Meager", 0.6], ["Scarce", 0.8], ["Normal", 1.0], ["Rich", 1.3], ["Lavish", 1.7]]},
-	{"key": "grow", "name": "Plant Growth", "desc": "How fast crops and saplings ripen",
+	{"key": "grow", "tab": "life", "name": "Plant Growth", "desc": "How fast crops and saplings ripen",
 		"opts": [["Very slow", 0.5], ["Normal", 1.0], ["Faster", 2.0], ["Fast", 4.0]]},
-	{"key": "death", "name": "On Death", "desc": "What happens to your inventory when you die (equipped armor and rings stay)",
+	{"key": "death", "tab": "game", "name": "On Death", "desc": "What happens to your inventory when you die (equipped armor and rings stay)",
 		"opts": [["Keep inventory", 0.0], ["Drop inventory", 1.0], ["Lose inventory", 2.0]]},
-	{"key": "map", "name": "Map", "desc": "Hidden: the world is revealed as you explore. Revealed: the whole map including camps and castles is visible from the start",
+	{"key": "map", "tab": "game", "name": "Map", "desc": "Hidden: the world is revealed as you explore. Revealed: the whole map including camps and castles is visible from the start",
 		"opts": [["Hidden", 1.0], ["Revealed", 0.0]]},
+	{"key": "speed", "tab": "foes", "name": "Enemy Speed", "desc": "How fast the enemies move",
+		"opts": [["Slow", 0.8], ["Normal", 1.0], ["Fast", 1.15], ["Rushing", 1.3]]},
+	{"key": "boss", "tab": "foes", "name": "Boss Strength", "desc": "Health and damage of chieftains and other bosses, on top of the values above",
+		"opts": [["Weak", 0.6], ["Weaker", 0.8], ["Normal", 1.0], ["Strong", 1.3], ["Mighty", 1.6]]},
+	{"key": "rv_often", "tab": "rivals", "name": "Aggression: how often", "desc": "Days between two attacks of the same king. They never attack during a night wave",
+		"opts": [["Never", 0.0], ["Rarely (5 days)", 0.6], ["Normal (3 days)", 1.0], ["Often (2 days)", 1.5], ["Constantly (daily)", 3.0]]},
+	{"key": "rv_size", "tab": "rivals", "name": "Aggression: how many", "desc": "Warriors per attack. The first attacks are small, then they grow up to the maximum",
+		"opts": [["Few (max. 4)", 0.5], ["Normal (max. 8)", 1.0], ["Many (max. 12)", 1.5], ["Army (max. 16)", 2.0]]},
+	{"key": "rv_grow", "tab": "rivals", "name": "Building Speed", "desc": "How fast the rival villages grow compared with your own camp",
+		"opts": [["Slow", 0.6], ["Slower", 0.8], ["Like you", 1.0], ["Faster", 1.25], ["Fast", 1.5]]},
+	{"key": "rv_hp", "tab": "rivals", "name": "Warrior Health", "desc": "How much the people of the rival kings can take",
+		"opts": [["Fragile", 0.6], ["Soft", 0.8], ["Normal", 1.0], ["Tough", 1.3], ["Armored", 1.6]]},
+	{"key": "rv_dmg", "tab": "rivals", "name": "Warrior Damage", "desc": "How hard the warriors of the rival kings hit",
+		"opts": [["Gentle", 0.5], ["Mild", 0.75], ["Normal", 1.0], ["Hard", 1.3], ["Brutal", 1.6]]},
+	{"key": "xp", "tab": "game", "name": "Experience", "desc": "How fast you gain levels",
+		"opts": [["Slow", 0.6], ["Normal", 1.0], ["Faster", 1.5], ["Fast", 2.5]]},
+	{"key": "hunger", "tab": "life", "name": "Hunger and Thirst", "desc": "How fast you get hungry and thirsty",
+		"opts": [["Slow", 0.5], ["Slower", 0.75], ["Normal", 1.0], ["Faster", 1.25], ["Fast", 1.6]]},
+	{"key": "cold", "tab": "life", "name": "Cold and Heat", "desc": "Damage from freezing and overheating",
+		"opts": [["Off", 0.0], ["Mild", 0.5], ["Normal", 1.0], ["Harsh", 1.5]]},
 ]
-## Schwierigkeitsstufen setzen mehrere Regeln auf einmal (Spieltempo und Pflanzen bleiben, wie sie sind).
+## Reiter im Fenster der Spielregeln (rules_panel.gd): [Kennung, Name].
+const RULE_TABS := [["foes", "Enemies"], ["rivals", "AI Rivals"], ["game", "Game"], ["life", "Survival"]]
+## Schwierigkeitsstufen setzen mehrere Regeln auf einmal (Spieltempo, Pflanzen, Erfahrung und "Beim Tod" bleiben, wie sie sind).
 const DIFFICULTIES := [
-	["Easy", {"count": 0.8, "hp": 0.8, "dmg": 0.75, "roam": 0.5, "gold": 1.3, "map": 0.0}],   # leicht: Karte aufgedeckt
-	["Normal", {"count": 1.0, "hp": 1.0, "dmg": 1.0, "roam": 1.0, "gold": 1.0, "map": 1.0}],
-	["Hard", {"count": 1.25, "hp": 1.3, "dmg": 1.3, "roam": 1.6, "gold": 0.8, "map": 1.0}],
-	["Nightmare", {"count": 1.6, "hp": 1.6, "dmg": 1.6, "roam": 1.6, "gold": 0.6, "map": 1.0}],
+	["Easy", {"count": 0.8, "hp": 0.8, "dmg": 0.75, "roam": 0.5, "gold": 1.3, "map": 0.0, "speed": 1.0, "boss": 1.0,   # leicht: Karte aufgedeckt
+		"rv_often": 0.6, "rv_size": 0.5, "rv_grow": 0.8, "rv_hp": 0.8, "rv_dmg": 0.75, "hunger": 0.75, "cold": 0.5}],
+	["Normal", {"count": 1.0, "hp": 1.0, "dmg": 1.0, "roam": 1.0, "gold": 1.0, "map": 1.0, "speed": 1.0, "boss": 1.0,
+		"rv_often": 1.0, "rv_size": 1.0, "rv_grow": 1.0, "rv_hp": 1.0, "rv_dmg": 1.0, "hunger": 1.0, "cold": 1.0}],
+	["Hard", {"count": 1.25, "hp": 1.3, "dmg": 1.3, "roam": 1.6, "gold": 0.8, "map": 1.0, "speed": 1.0, "boss": 1.0,
+		"rv_often": 1.5, "rv_size": 1.5, "rv_grow": 1.25, "rv_hp": 1.3, "rv_dmg": 1.3, "hunger": 1.25, "cold": 1.5}],
+	["Nightmare", {"count": 1.6, "hp": 1.6, "dmg": 1.6, "roam": 1.6, "gold": 0.6, "map": 1.0, "speed": 1.0, "boss": 1.0,
+		"rv_often": 3.0, "rv_size": 2.0, "rv_grow": 1.5, "rv_hp": 1.6, "rv_dmg": 1.6, "hunger": 1.6, "cold": 1.5}],
 ]
+const DIFFICULTIES_HIDDEN := ["Nightmare"]   # nicht zur Wahl (alte Welten damit laufen weiter)
+const DIFFICULTY_TEXT := {
+	"Easy": "Easy – weaker enemies, small and rare attacks, the whole map is visible",
+	"Normal": "Normal – the intended challenge: hard work, but it can be won",
+	"Hard": "Hard – more and tougher enemies, the rival kings attack often and with many warriors",
+}
 var rules := default_rules()
 
 
@@ -802,6 +834,17 @@ static func default_rules() -> Dictionary:
 ## Faktor einer Regel (1.0 = Normal).
 func rule(key: String) -> float:
 	return float(rules.get(key, 1.0))
+
+
+## Regeln aus einem Spielstand. Ältere Stände kennen die neuen Regler nicht: die kommen dann von ihrer Schwierigkeitsstufe.
+func rules_from_save(saved: Dictionary) -> Dictionary:
+	var r := default_rules()
+	r.merge(saved, true)
+	if not saved.is_empty() and not saved.has("rv_size"):
+		for d in DIFFICULTIES:
+			if ["count", "hp", "dmg", "roam", "gold", "map"].all(func(k): return is_equal_approx(float(r[k]), d[1][k])):
+				r.merge(d[1], true)
+	return r
 
 
 ## Name der Schwierigkeit, wenn die Regeln genau einer Stufe entsprechen, sonst "Eigene".
@@ -1124,7 +1167,7 @@ const NPC_RENAME := {"Junge": "Boy", "Alter Mann": "Old Man", "Gelehrter": "Scho
 
 ## Easy mode: the whole talent tree is visible (otherwise only the next steps).
 func easy_mode() -> bool:
-	return difficulty_name() == DIFFICULTIES[0][0]
+	return ["count", "hp", "dmg"].all(func(k): return rule(k) <= DIFFICULTIES[0][1][k] + 0.001)   # auch wenn andere Regler verstellt sind
 
 
 ## Maximum health (talent tree: a few percent more).
@@ -1454,7 +1497,7 @@ func add_xp(id: String, amount := 1.0) -> void:
 	if not LEARN_BY_DOING:
 		if not xp_unlocked:
 			return   # vor dem Ende der Einleitung gibt es keine Erfahrung
-		var gain := amount * XP_RATE * cls("xp") * (1.0 + ts("xp_all") + (ts("xp_craft") if id in ["crafting", "cooking"] else 0.0))
+		var gain := amount * XP_RATE * rule("xp") * cls("xp") * (1.0 + ts("xp_all") + (ts("xp_craft") if id in ["crafting", "cooking"] else 0.0))
 		group_xp_pool += gain   # Mehrspieler: Mitspieler in der Nähe bekommen einen Anteil (world.gd)
 		_gain_xp(gain)
 		return

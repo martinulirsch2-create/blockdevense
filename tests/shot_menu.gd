@@ -15,15 +15,15 @@ func _ready() -> void:
 	menu._open_setup(false)
 	await get_tree().create_timer(0.3).timeout
 	var normal_pressed := false
-	for b in menu.diff_buttons:
+	for b in menu.rules_panel.diff_buttons:
 		if b.button_pressed:
 			normal_pressed = b.text == "Normal"
-	menu._pick_difficulty(Game.DIFFICULTIES[3][1])   # Albtraum
-	menu._step_rule("tempo", 1)
-	menu._step_rule("grow", -1)
+	menu.rules_panel.pick(Game.DIFFICULTIES[2][1])   # schwer
+	menu.rules_panel.sliders.tempo.value += 1
+	menu.rules_panel.sliders.grow.value -= 1
 	await get_tree().create_timer(0.3).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/menu_setup.png")
-	print("TEST setup normal_first=", normal_pressed, " rules=", menu.setup_rules, " name=", Game.difficulty_name(menu.setup_rules), " tempo_text=", menu.setup_rows.tempo.text)
+	print("TEST setup normal_first=", normal_pressed, " rules=", menu.setup_rules, " name=", Game.difficulty_name(menu.setup_rules), " tempo_text=", menu.rules_panel.values.tempo.text)
 	Game.rules = menu.setup_rules.duplicate()
 	menu.queue_free()
 	var main: Node3D = load("res://main.tscn").instantiate()

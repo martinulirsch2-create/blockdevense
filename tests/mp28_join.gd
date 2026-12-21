@@ -27,6 +27,7 @@ func _check() -> void:
 		if c and c.has_method("save_data") and c.player:
 			w = c
 	var rv = w.rivals
+	print("TEST join regeln am anfang=", Game.difficulty_name(), " rv_size=", Game.rule("rv_size"))
 	print("TEST join weg=", Net._join_try, " peer=", w.multiplayer.multiplayer_peer.get_peer(1).get_remote_address() != "127.0.0.1")
 	print("TEST join at=", rv.camps[0].at, " age=", snappedf(rv.camps[0].age, 0.01))
 	w.player.set_physics_process(false)
@@ -35,6 +36,10 @@ func _check() -> void:
 	for k in 14:
 		w.player.hp = 1.0e6
 		await get_tree().create_timer(1.0).timeout
+	w.pause_menu._open_rules()
+	var R = w.pause_menu.rules_box.find_child("Rules", true, false)
+	print("TEST join regeln=", Game.difficulty_name(), " rv_size=", Game.rule("rv_size"), " gesperrt=", R.sliders.values().all(func(s): return not s.editable) and R.diff_buttons.all(func(b): return b.disabled), " text=", R.diff_label.text)
+	w.pause_menu._close_rules()
 	var L = w.player.hud.letters
 	print("TEST join briefe=", Game.letters, " symbol=", L.icon.visible)
 	print("TEST join ui=", Game.ui_open)

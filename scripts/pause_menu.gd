@@ -57,6 +57,7 @@ func _ready() -> void:
 	row.add_child(UI.button("Save game", _show_slots.bind(true)))
 	row.add_child(UI.button("Load game", _show_slots.bind(false)))
 	col.add_child(row)
+	col.add_child(UI.button("Game settings", _open_rules))
 	slots_box = VBoxContainer.new()
 	slots_box.add_theme_constant_override("separation", 6)
 	col.add_child(slots_box)
@@ -107,6 +108,7 @@ func _ready() -> void:
 			w.net_send("rules", [Game.rules.duplicate()]))
 	death_button = death_b
 	_death_text(death_b)
+	death_b.visible = false   # steht jetzt unter "Game settings", Reiter "Game"
 	col.add_child(death_b)
 	var cheat := UI.button("Unlock everything + 10000 gold + 100 of everything + unlimited carrying", _unlock_all)
 	cheat.add_theme_font_size_override("font_size", 18)
@@ -127,6 +129,46 @@ func _ready() -> void:
 		b.custom_minimum_size = Vector2(110, 34)
 		grid.add_child(b)
 	root.visible = false
+
+
+var rules_box: Control   # Fenster "Game settings"
+
+
+## Schwierigkeit und Spielregeln im laufenden Spiel (im Mehrspieler ändert nur der Host, gilt sofort für alle).
+func _open_rules() -> void:
+	_close_rules()
+	rules_box = ColorRect.new()
+	rules_box.color = Color(0, 0, 0, 0.6)
+	rules_box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(rules_box)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rules_box.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UI.frame(Color(0.17, 0.12, 0.08), 0.98, 22))
+	center.add_child(panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	panel.add_child(v)
+	v.add_child(UI.title("Game settings", 46))
+	var rp = preload("res://scripts/rules_panel.gd").new()
+	rp.name = "Rules"
+	v.add_child(rp)
+	rp.setup(Game.rules, Net.active and not Net.hosting)
+	rp.changed.connect(func():
+		var w = get_parent()   # die Welt
+		if w and w.has_method("net_send"):
+			w.net_send("rules", [Game.rules.duplicate()]))
+	v.add_child(UI.label("Changes take effect at once. Enemies already on the map keep their strength.", 15, Color(0.9, 0.85, 0.75, 0.75)))
+	var back := UI.button("Back", _close_rules)
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	v.add_child(back)
+
+
+func _close_rules() -> void:
+	if is_instance_valid(rules_box):
+		rules_box.queue_free()
+	rules_box = null
 
 
 ## Speicherplätze unter den Knöpfen zeigen (nochmal drücken klappt sie wieder zu).
@@ -215,6 +257,7 @@ func _fill_mp_box() -> void:
 
 func close() -> void:
 	root.visible = false
+	_close_rules()
 	slots_mode = 0
 	extras.visible = true
 	for c in slots_box.get_children():
@@ -229,7 +272,10 @@ func close() -> void:
 func _unhandled_input(e: InputEvent) -> void:
 	if root.visible and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_ESCAPE:
 		get_viewport().set_input_as_handled()
-		close()
+		if is_instance_valid(rules_box):
+			_close_rules()
+		else:
+			close()
 
 
 func _leave() -> void:

@@ -2414,8 +2414,8 @@ func _hunger_thirst(delta: float, sprinting: bool) -> void:
 	var sand: float = world.season_amount(global_position.x, global_position.z, world.BIOME_DESERT)   # samt Jahreszeit-Grenzen
 	var snow: float = world.season_amount(global_position.x, global_position.z, world.BIOME_SNOW)
 	snow *= 1.0 - Game.ring_bonus("cold")
-	Game.hunger = maxf(0.0, Game.hunger - HUNGER_RATE * k * (1.0 + snow * 0.6) * (1.0 - Game.ring_bonus("hunger")) * Game.cls("needs") * delta)
-	Game.thirst = maxf(0.0, Game.thirst - THIRST_RATE * k * (1.0 + sand * 0.8) * (1.0 - Game.ring_bonus("thirst")) * Game.cls("needs") * delta)
+	Game.hunger = maxf(0.0, Game.hunger - HUNGER_RATE * k * (1.0 + snow * 0.6) * (1.0 - Game.ring_bonus("hunger")) * Game.cls("needs") * Game.rule("hunger") * delta)
+	Game.thirst = maxf(0.0, Game.thirst - THIRST_RATE * k * (1.0 + sand * 0.8) * (1.0 - Game.ring_bonus("thirst")) * Game.cls("needs") * Game.rule("hunger") * delta)
 	_body_temp(delta)
 	if Game.hunger <= 0.0 or Game.thirst <= 0.0:
 		starve_t += delta
@@ -2484,12 +2484,14 @@ func _body_temp(delta: float) -> void:
 		_freeze_t += delta
 		if _freeze_t >= 3.0:
 			_freeze_t = 0.0
-			take_damage(2.0)
+			if Game.rule("cold") > 0.0:
+				take_damage(2.0 * Game.rule("cold"))
 	elif Game.body_temp < FREEZE_TEMP:
 		_freeze_t += delta
 		if _freeze_t >= 3.0:
 			_freeze_t = 0.0
-			take_damage(2.0)
+			if Game.rule("cold") > 0.0:
+				take_damage(2.0 * Game.rule("cold"))
 	else:
 		_freeze_t = 0.0
 

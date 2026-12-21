@@ -162,9 +162,11 @@ func setup(k: String, the_player: Node3D) -> void:
 	base_kind = STATS[k].get("base", k)
 	player = the_player
 	var s: Dictionary = STATS[k]
-	hp = s.hp * Game.rule("hp")   # Spielregeln: Gegnerleben und -schaden
-	speed = s.speed * SLOW * randf_range(0.9, 1.1)
-	damage = s.damage * Game.rule("dmg")
+	var rv: bool = s.get("rival", false)   # Leute der fremden Könige haben eigene Regler
+	var bs := Game.rule("boss") if s.get("boss", false) else 1.0
+	hp = s.hp * Game.rule("rv_hp" if rv else "hp") * bs   # Spielregeln: Gegnerleben und -schaden
+	speed = s.speed * SLOW * randf_range(0.9, 1.1) * (1.0 if rv else Game.rule("speed"))
+	damage = s.damage * Game.rule("rv_dmg" if rv else "dmg") * bs
 	if base_kind == "wolf" and randf() < 0.4:   # Wolfsrudel kündigt sich an
 		Sfx.get_tree().create_timer(randf_range(0.5, 4.0)).timeout.connect(func(): if is_instance_valid(self) and hp > 0: Sfx.play("howl", global_position + Vector3.UP, 0.0, 0.1, 2.0))
 	if s.get("ram", false):

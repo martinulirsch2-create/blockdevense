@@ -6,6 +6,7 @@ func _ready() -> void:
 	Game.reset()
 	Net.my_name = "Host"
 	print("TEST host ok=", Net.host())
+	Game.rules.merge(Game.DIFFICULTIES[0][1], true)   # leicht
 	var main = load("res://main.tscn").instantiate()
 	add_child(main)
 	await get_tree().process_frame
@@ -34,6 +35,11 @@ func _ready() -> void:
 		await get_tree().create_timer(0.5).timeout
 	await get_tree().create_timer(9.0).timeout
 	Game.letter_all("A spy at our camp", "Test", "The Boy, on lookout", Color(0.5, 0.36, 0.16))
+	main.pause_menu.open()   # im laufenden Spiel auf schwer
+	main.pause_menu._open_rules()
+	main.pause_menu.rules_box.find_child("Rules", true, false).pick(Game.DIFFICULTIES[2][1])
+	main.pause_menu.close()
+	print("TEST host regeln=", Game.difficulty_name())
 	rv.camps[0].age = 6.2   # weitergebaut
 	rv._economy(0, 0.05)
 	for k in 22:

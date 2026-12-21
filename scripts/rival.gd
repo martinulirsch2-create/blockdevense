@@ -17,8 +17,8 @@ const FAR := 155.0
 const BUILD := 200.0          # so nah werden die Bauwerke wirklich hingestellt (dann bleiben sie stehen)
 const WAR_AT := 3.2           # ab diesem Bautag gibt es Kundschafter und Angriffe
 const ARMY_AT := 2.6          # ab hier (Schmiede steht) werden Krieger ausgebildet
-const ATTACK_EVERY := 3       # Tage zwischen zwei Angriffen
-const MARCH_MAX := 8          # so viele Krieger kommen höchstens (die Nachtwellen haben viel mehr)
+const ATTACK_EVERY := 3       # Tage zwischen zwei Angriffen (Normal; Regler "rv_often")
+const MARCH_MAX := 8          # (Normal; Regler "rv_size") so viele Krieger kommen höchstens (die Nachtwellen haben viel mehr)
 const MARCH_LAST := 15.0      # danach zieht keiner mehr los
 const MARCH_HOME := 18.0      # dann kehren alle um: nachts gehört das Feld den Wellen
 
@@ -560,7 +560,17 @@ func men_cap(i: int) -> int:
 
 
 func army_cap(i: int) -> int:
-	return 0 if camps[i].age < ARMY_AT else clampi(2 + int(camps[i].age - 3.0), 2, 8)
+	return 0 if camps[i].age < ARMY_AT else maxi(1, roundi(clampi(2 + int(camps[i].age - 3.0), 2, 8) * Game.rule("rv_size")))
+
+
+## So viele Krieger will das Lager beim nächsten Angriff schicken: anfangs 2, mit jedem Angriff einer mehr, mal Regler.
+func band(i: int) -> int:
+	return maxi(1, roundi(mini(2 + camps[i].waves, MARCH_MAX) * Game.rule("rv_size")))
+
+
+func ready_to_attack(i: int) -> bool:
+	var c: Dictionary = camps[i]
+	return not c.dead and c.scout == 2 and w.day_count >= c.next and c.army >= mini(band(i), army_cap(i))
 
 
 ## Wert eines Bauwerks nach seinen Kosten: zehn Stachelspieße sind so viel wie eine Steinmauer, nicht wie zehn.
@@ -602,8 +612,9 @@ func player_age() -> float:
 ## Bautage je Spieltag. Die ersten drei Tage (Palisaden, Ring, erste Steinmauer) nach Plan, danach im Tempo des Spielers:
 ## liegt er vorn, zieht das Lager nach, liegt er zurück, geht es nur langsam weiter.
 func pace(i: int) -> float:
-	var ahead: float = player_age() - camps[i].age
-	return clampf(0.7 + ahead * 0.8, 0.9 if camps[i].age < 3.0 else 0.2, 1.4) * (1.0 if i == 0 else 0.92)
+	var f := Game.rule("rv_grow")   # Regler: so weit wie der Spieler, mal f
+	var ahead: float = player_age() * f - camps[i].age
+	return clampf(0.7 + ahead * 0.8, 0.9 * f if camps[i].age < 3.0 else 0.2, 1.4 * f) * (1.0 if i == 0 else 0.92)
 
 
 func _economy(i: int, dh: float) -> void:
@@ -630,7 +641,7 @@ func _economy(i: int, dh: float) -> void:
 			c.grow = 0.0
 			c.men += 1
 	if c.army < army_cap(i) and c.wood >= 15.0 and _party[i].is_empty():
-		c.drill += dh * rate
+		c.drill += dh * rate * maxf(1.0, Game.rule("rv_size"))
 		if c.drill >= 7.0:
 			c.drill = 0.0
 			c.wood -= 15.0
@@ -650,12 +661,12 @@ func _war(i: int) -> void:
 			if Vector2(e.global_position.x, e.global_position.z).length() > 100.0 or w.hour < 6.0 or w.hour >= 23.0 \
 					or (w.hour >= 20.0 and not _close(e.global_position, 30.0)):
 				if e.base_kind == "rival_warrior":
-					c.army = mini(c.army + 1, MARCH_MAX)
+					c.army += 1
 				else:
 					c.scout = 0
 				e.queue_free()
 		return
-	if c.age < WAR_AT or _seen(i, 95.0):   # solange ein Spieler am Lager ist, bleibt die Truppe zur Verteidigung da
+	if Game.rule("rv_often") <= 0.0 or c.age < WAR_AT or _seen(i, 95.0):   # solange ein Spieler am Lager ist, bleibt die Truppe zur Verteidigung da
 		return
 	if w.hour < 9.0 or w.hour > MARCH_LAST or not _party[i].is_empty() or w.wave_near:   # Reste der Nachtwelle am Lager: warten
 		return
@@ -672,21 +683,24 @@ func _war(i: int) -> void:
 		Game.notify_all("Stop him before he gets away – then the attack comes later.")
 		Game.letter_all("A spy at our camp", "Keep your voice down when you read this!\n\nI saw a scout of the %s in the %s. He circles our camp and counts our walls.\n\nCatch him before he runs home. If he gets away, an attack will follow." % [NAMES[i], _side(Vector2(camps[i].at))],
 			"The Boy, on lookout", Color(0.5, 0.36, 0.16))
-	elif c.scout == 2 and w.day_count >= c.next and not _busy(i) and c.army >= mini(2 + c.waves, army_cap(i)):
-		var n := mini(c.army, mini(2 + c.waves, MARCH_MAX))
+	elif ready_to_attack(i) and not _busy(i):
+		var n := mini(c.army, band(i))
 		for k in n:
 			_party[i].append(_march(i, "warrior", k))
 		c.army -= n
 		c.waves += 1
-		c.next = w.day_count + ATTACK_EVERY
+		c.last = w.day_count
+		c.next = w.day_count + maxi(1, roundi(ATTACK_EVERY / Game.rule("rv_often")))
 		Game.announce_all("Warriors of the %s attack!" % NAMES[i])
-		Game.notify_all("%d warriors are coming from the %s." % [n, _side(Vector2(c.at))])
+		Game.notify_all("%s coming from the %s." % ["A warrior is" if n == 1 else "%d warriors are" % n, _side(Vector2(c.at))])
 
 
 ## Hat das andere Lager gerade Leute unterwegs oder heute schon angegriffen? Nie beide am selben Tag.
 func _busy(i: int) -> bool:
 	for k in camps.size():
-		if k != i and not camps[k].dead and (_party[k].any(func(e): return is_instance_valid(e) and e.base_kind == "rival_warrior") or camps[k].next == w.day_count + ATTACK_EVERY):
+		if k != i and not camps[k].dead and (_party[k].any(func(e): return is_instance_valid(e) and e.base_kind == "rival_warrior") or camps[k].get("last", -1) == w.day_count):
+			return true
+		if k != i and ready_to_attack(k) and camps[k].next < camps[i].next and not _seen(k, 95.0):   # der andere wartet schon länger
 			return true
 	return false
 
@@ -887,8 +901,8 @@ func _scout(e: Node, i: int, delta: float) -> Vector3:
 		camps[i].scout = 2
 		camps[i].next = w.day_count + 1
 		Game.notify_all("The scout of the %s got away. Expect an attack." % NAMES[i])
-		var n := clampi(2 + camps[i].waves, 2, army_cap(i))
-		Game.letter_all("A great attack" if n >= 4 else "My warriors are coming", "So this is your camp. My scout has told me everything about your walls.\n\nFrom tomorrow on, expect my warriors: %d men%s, marching from the %s.\n\nOpen your gate, or we will break it." % [n, ", more than ever before" if n >= 4 else "", _side(Vector2(camps[i].at))],
+		var n := maxi(1, mini(band(i), army_cap(i)))
+		Game.letter_all("A great attack" if n >= 4 else "My warriors are coming", "So this is your camp. My scout has told me everything about your walls.\n\nFrom tomorrow on, expect my warriors: %s%s, marching from the %s.\n\nOpen your gate, or we will break it." % ["one man" if n == 1 else "%d men" % n, ", more than ever before" if n >= 4 else "", _side(Vector2(camps[i].at))],
 			"The " + NAMES[i], CLOTH[i % 2])
 		e.set_physics_process(false)
 		e.queue_free()

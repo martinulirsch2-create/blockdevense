@@ -1877,8 +1877,7 @@ func _load_rest_inner(d: Dictionary) -> void:
 			for e in get_tree().get_nodes_in_group("circle_foes"):
 				if e.get_meta("circle", -1) == i:
 					e.queue_free()
-	Game.rules = Game.default_rules()
-	Game.rules.merge(d.get("rules", {}), true)   # Spielregeln der Welt (Mitspieler bekommen die des Hosts)
+	Game.rules = Game.rules_from_save(d.get("rules", {}))   # Spielregeln der Welt (Mitspieler bekommen die des Hosts)
 	wave = d.get("wave", 0)
 	wave_paid = d.get("wave_paid", wave)   # ältere Stände: als bezahlt ansehen
 	Game.waves_done = maxi(Game.waves_done, wave)

@@ -17,8 +17,7 @@ var ip_edit: LineEdit
 var setup_panel: Control          # "Neues Spiel": Schwierigkeit und Spielregeln
 var setup_rules := {}
 var setup_host := false
-var setup_rows := {}              # Regel -> Label mit dem Wert
-var diff_buttons: Array = []
+var rules_panel: VBoxContainer    # rules_panel.gd
 var bg_img: TextureRect
 var board: Control                # Knöpfe in Bildpixeln über dem Hintergrundbild
 var side: PanelContainer          # Kasten: Mehrspieler / Spielstände
@@ -270,48 +269,9 @@ func _open_setup(host: bool) -> void:
 	v.add_theme_constant_override("separation", 10)
 	panel.add_child(v)
 	v.add_child(UI.title("New game" if not host else "Host new world", 54))
-	# Schwierigkeit: setzt mehrere Regeln auf einmal
-	var drow := HBoxContainer.new()
-	drow.alignment = BoxContainer.ALIGNMENT_CENTER
-	drow.add_theme_constant_override("separation", 10)
-	v.add_child(drow)
-	diff_buttons.clear()
-	for d in Game.DIFFICULTIES:
-		var b := UI.button(d[0], _pick_difficulty.bind(d[1]))
-		b.custom_minimum_size = Vector2(150, 46)
-		b.add_theme_font_size_override("font_size", 21)
-		b.toggle_mode = true
-		b.set_meta("diff", d[0])
-		drow.add_child(b)
-		diff_buttons.append(b)
-	v.add_child(HSeparator.new())
-	# einzelne Regeln: ◀ Wert ▶
-	var grid := GridContainer.new()
-	grid.columns = 4
-	grid.add_theme_constant_override("h_separation", 12)
-	grid.add_theme_constant_override("v_separation", 6)
-	var rules_scroll := ScrollContainer.new()   # viele Regeln: nach unten scrollen (Mausrad)
-	rules_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	rules_scroll.add_child(grid)
-	v.add_child(rules_scroll)
-	setup_rows.clear()
-	for d in Game.RULE_DEFS:
-		var name_l := UI.label(d.name, 21)
-		name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		name_l.custom_minimum_size.x = 210
-		name_l.tooltip_text = d.desc
-		name_l.mouse_filter = Control.MOUSE_FILTER_PASS
-		grid.add_child(name_l)
-		grid.add_child(_arrow("◀", _step_rule.bind(d.key, -1)))
-		var val := UI.label("", 21, Color(1, 0.85, 0.45))
-		val.custom_minimum_size.x = 170
-		grid.add_child(val)
-		setup_rows[d.key] = val
-		grid.add_child(_arrow("▶", _step_rule.bind(d.key, 1)))
-	var gs := grid.get_combined_minimum_size()
-	rules_scroll.custom_minimum_size = Vector2(gs.x + 14, minf(gs.y, get_viewport_rect().size.y - 330.0))
-	var hint_l := UI.label("Hover over a rule for an explanation. Mouse wheel: more rules.", 15, Color(0.9, 0.85, 0.75, 0.75))
-	v.add_child(hint_l)
+	rules_panel = preload("res://scripts/rules_panel.gd").new()   # Schwierigkeit und Reiter mit Reglern
+	v.add_child(rules_panel)
+	rules_panel.setup(setup_rules)
 	var brow := HBoxContainer.new()
 	brow.alignment = BoxContainer.ALIGNMENT_CENTER
 	brow.add_theme_constant_override("separation", 16)
@@ -320,45 +280,6 @@ func _open_setup(host: bool) -> void:
 	back.custom_minimum_size.x = 200
 	brow.add_child(back)
 	brow.add_child(UI.button("Start game", _begin_game))
-	_refresh_setup()
-
-
-func _arrow(t: String, cb: Callable) -> Button:
-	var b := UI.button(t, cb)
-	b.custom_minimum_size = Vector2(48, 40)
-	b.add_theme_font_size_override("font_size", 18)
-	return b
-
-
-func _pick_difficulty(vals: Dictionary) -> void:
-	for k in vals:
-		setup_rules[k] = vals[k]
-	_refresh_setup()
-
-
-## Eine Regel eine Stufe weiter (dir = -1 / +1).
-func _step_rule(key: String, dir: int) -> void:
-	for d in Game.RULE_DEFS:
-		if d.key != key:
-			continue
-		var i := 0
-		for j in d.opts.size():
-			if is_equal_approx(d.opts[j][1], setup_rules[key]):
-				i = j
-		setup_rules[key] = d.opts[clampi(i + dir, 0, d.opts.size() - 1)][1]
-	_refresh_setup()
-
-
-func _refresh_setup() -> void:
-	for d in Game.RULE_DEFS:
-		var txt := "%d %%" % roundi(setup_rules[d.key] * 100)
-		for o in d.opts:
-			if is_equal_approx(o[1], setup_rules[d.key]):
-				txt = o[0]
-		setup_rows[d.key].text = txt
-	var dn := Game.difficulty_name(setup_rules)
-	for b in diff_buttons:
-		b.set_pressed_no_signal(b.get_meta("diff") == dn)
 
 
 func _close_setup() -> void:
