@@ -15,6 +15,22 @@ func _ready() -> void:
 	var span: Dictionary = main.bridge_span(cell)
 	print("TEST span=", span, " can=", main.can_place("bridge", cell, Vector3(999, 0, 999)))
 	main.place_structure("bridge", cell, 0)
+	var worst := 0.0   # Luft unter den Enden, über alle Bachzellen in der Nähe
+	var flat := 0.0
+	var tested := 0
+	for c in main.stream_cells:
+		if tested >= 400:
+			break
+		var sp: Dictionary = main.bridge_span(Vector3i(c.x, main.h_at(c.x, c.y), c.y))
+		if sp.is_empty():
+			continue
+		tested += 1
+		var ax := Basis(Vector3.UP, sp.rot) * Basis(Vector3.BACK, sp.tilt) * Vector3.RIGHT
+		for e in [-1.0, 1.0]:
+			var w: Vector3 = sp.pos + ax * e * (sp.len * 0.5 - 0.5)
+			worst = maxf(worst, w.y - main.ground_y(w.x, w.z))
+			flat = maxf(flat, sp.pos.y - main.ground_y(w.x, w.z))
+	print("TEST enden_luft=%.2f frueher=%.2f spannen=%d %s" % [worst, flat, tested, "OK" if worst < 0.1 else "FEHLER"])
 	await get_tree().physics_frame
 	var p = main.player
 	p.global_position = span.pos + Vector3(0, 3.0, 0)

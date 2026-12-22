@@ -2054,7 +2054,7 @@ func _update_ghost() -> void:
 		var span: Dictionary = world.bridge_span(ghost_cell)
 		if not span.is_empty():
 			ghost.position = span.pos
-			ghost.rotation.y = span.rot
+			ghost.rotation = Vector3(0, span.rot, span.tilt)
 			ghost.scale = Vector3(span.len / 5.0, span.len / 5.0, span.len / 5.0)
 		else:
 			ghost.scale = Vector3.ONE

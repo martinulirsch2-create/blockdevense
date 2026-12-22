@@ -2450,8 +2450,21 @@ func _plan_bridges() -> void:
 						var a2 := a - dir * 1.2
 						var b2 := q + dir * 1.2
 						var y := maxf(top, maxf(ground_y(a2.x, a2.y), ground_y(b2.x, b2.y))) + 0.25
-						road_bridges.append({"a": a2, "b": b2, "y": y})
+						# Jedes Ende liegt auf seinem eigenen Ufer; nur wenn das Deck sonst ins Wasser taucht, kommt alles höher
+						var ya := _bank_y(a2 - dir * BRIDGE_OVER, dir)
+						var yb := _bank_y(b2 + dir * BRIDGE_OVER, dir)
+						var up := maxf(0.0, top + 0.15 - 0.133 * BRIDGE_W - minf(ya, yb))
+						road_bridges.append({"a": a2, "b": b2, "y": y, "ya": ya + up, "yb": yb + up})
 					t += 0.5
+
+
+## Bodenhöhe unter einem Brückenende, über die ganze Breite: die tiefste Stelle, damit nirgends Luft bleibt.
+func _bank_y(p: Vector2, dir: Vector2) -> float:
+	var s := Vector2(-dir.y, dir.x)
+	var y := INF
+	for k in [-1.4, -0.7, 0.0, 0.7, 1.4]:
+		y = minf(y, ground_y(p.x + s.x * k, p.y + s.y * k))
+	return y
 
 
 ## Deckhöhe einer Brücke an (x, z) oder -INF (für Karawane und Spieler).
@@ -2471,7 +2484,7 @@ func bridge_y(x: float, z: float) -> float:
 			var ab: Vector2 = br.b + d * BRIDGE_OVER - a
 			var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
 			if p.distance_to(a + ab * t) < 1.6:
-				return br.y - 0.25 + 0.133 * BRIDGE_W * clampf(minf(t, 1.0 - t) / 0.18, 0.0, 1.0)
+				return lerpf(br.ya, br.yb, t) + 0.133 * BRIDGE_W * clampf(minf(t, 1.0 - t) / 0.18, 0.0, 1.0)
 		return -INF
 	for br in road_bridges:
 		var ab: Vector2 = br.b - br.a
@@ -2495,8 +2508,10 @@ func _make_bridges() -> void:
 		node.rotation.y = atan2(b.x - a.x, b.y - a.y)
 		add_child(node)
 		if ResourceLoader.exists(BRIDGE_MODEL):
-			node.position.y = br.y - 0.25   # Rampenenden auf dem Ufer
-			var sc := Vector3(BRIDGE_W, BRIDGE_W, (ln + 2.0 * BRIDGE_OVER) / 1.9)
+			var full := ln + 2.0 * BRIDGE_OVER
+			node.position.y = (br.ya + br.yb) * 0.5   # Rampenenden auf dem Ufer, geneigt, wenn die Ufer verschieden hoch sind
+			node.rotation.x = -atan2(br.yb - br.ya, full)
+			var sc := Vector3(BRIDGE_W, BRIDGE_W, Vector2(full, br.yb - br.ya).length() / 1.9)
 			var inst: Node3D = load(BRIDGE_MODEL).instantiate()
 			inst.scale = sc
 			node.add_child(inst)
@@ -12790,7 +12805,8 @@ const WALLS := ["palisade", "stone_wall", "rampart", "gate", "stone_gate"]
 
 ## Brücke: schnappt quer über den nächsten Bach. Leeres Ergebnis = hier kein Bach.
 ## Gibt Mitte (auf Uferhöhe), Drehung und Länge zurück – gleich bei allen Spielern (nur aus der Zelle).
-func bridge_span(cell: Vector3i) -> Dictionary:
+## Beide Enden müssen auf trockenem Boden liegen (nicht im See an der Mündung); wet = auch nasse Enden, für alte Spielstände.
+func bridge_span(cell: Vector3i, wet := false) -> Dictionary:
 	var sc := Vector2i(-99999, 0)
 	for rr in 3:   # nächste Bachzelle (bis 2 Felder weit)
 		for dz in range(-rr, rr + 1):
@@ -12808,18 +12824,28 @@ func bridge_span(cell: Vector3i) -> Dictionary:
 		while b < 8 and stream_cells.has(sc + ax * (b + 1)):
 			b += 1
 		var w := a + b + 1   # Bachbreite quer zu dieser Achse
+		if not wet:
+			var c: Vector2 = Vector2(sc) + Vector2(0.5, 0.5)
+			var dry := true
+			for e in [c - Vector2(ax) * (a + 1.5), c + Vector2(ax) * (b + 1.5)]:
+				if water_level(e.x, e.y) > ground_y(e.x, e.y) + 0.05:
+					dry = false
+			if not dry:
+				continue
 		if best.is_empty() or w < best.w:
 			best = {"w": w, "ax": ax, "a": a, "b": b}
-	if best.w > 7:
-		return {}   # zu breit
+	if best.is_empty() or best.w > 7:
+		return {}   # kein trockenes Ufer oder zu breit
 	var ax: Vector2i = best.ax
 	var mid: Vector2 = Vector2(sc) + Vector2(0.5, 0.5) + Vector2(ax) * (best.b - best.a) * 0.5
 	var length: float = best.w + 3.0   # je 1,5 m Auflage auf beiden Ufern
 	var e1: Vector2 = mid - Vector2(ax) * (length * 0.5 - 0.5)
 	var e2: Vector2 = mid + Vector2(ax) * (length * 0.5 - 0.5)
-	# Höhe aus beiden Ufern gemittelt: am steilen Ufer liegt ein Ende etwas im Hang, das andere bekommt Pfosten
-	var y := (ground_y(e1.x, e1.y) + ground_y(e2.x, e2.y)) * 0.5
-	return {"pos": Vector3(mid.x, y - 0.1, mid.y), "rot": 0.0 if ax.x != 0 else PI / 2, "len": length}
+	# Jedes Ende liegt auf seinem Ufer: Mitte gemittelt, dazu die Neigung (e2 liegt bei Drehung 0 auf +X, sonst auf -X)
+	var y1 := ground_y(e1.x, e1.y)
+	var y2 := ground_y(e2.x, e2.y)
+	var tilt := atan2(y2 - y1, length - 1.0) * (1.0 if ax.x != 0 else -1.0)
+	return {"pos": Vector3(mid.x, (y1 + y2) * 0.5 - 0.1, mid.y), "rot": 0.0 if ax.x != 0 else PI / 2, "tilt": tilt, "len": length}
 
 
 var _bridge_mesh: Mesh
@@ -12867,13 +12893,13 @@ func bridge_visual(len: float, body: StaticBody3D = null) -> Node3D:
 
 ## Hängt ein Brückenende über dem Boden, tragen es zwei Pfosten bis hinunter.
 func _bridge_posts(s: Node3D, span: Dictionary) -> void:
-	var b := Basis(Vector3.UP, span.rot)
+	var b := Basis(Vector3.UP, span.rot) * Basis(Vector3.BACK, span.tilt)
 	var half: float = span.len * 0.5 - 0.35
 	var wid: float = 0.6 * span.len / 1.9 * 0.42
 	for ex in [-half, half]:
 		for ez in [-wid, wid]:
 			var w: Vector3 = span.pos + b * Vector3(ex, 0, ez)
-			var drop: float = span.pos.y + 0.35 - ground_y(w.x, w.z)
+			var drop: float = w.y + 0.35 - ground_y(w.x, w.z)
 			if drop > 0.25:
 				var post := _part_box(Vector3(0.16, drop + 0.3, 0.16), Color(0.36, 0.25, 0.15), Vector3(ex, 0.35 - (drop + 0.3) * 0.5, ez))
 				post.name = "Post"
@@ -14582,9 +14608,12 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	vis.free()
 	if id == "bridge":   # quer über den Bach, Modell und Kollision passend lang
 		var span := bridge_span(cell)
+		if span.is_empty():
+			span = bridge_span(cell, true)
 		if not span.is_empty():
 			s.position = span.pos
 			s.set_meta("bridge_rot", span.rot)
+			s.set_meta("bridge_tilt", span.tilt)
 			s.add_child(bridge_visual(span.len, s))
 			_bridge_posts(s, span)
 	var cs := CollisionShape3D.new()
@@ -14738,6 +14767,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		s.rotation.y = PLOTS[id].get("rot", 0) * PI / 2
 	if s.has_meta("bridge_rot"):
 		s.rotation.y = s.get_meta("bridge_rot")
+		s.rotation.z = s.get_meta("bridge_tilt")
 	elif id in ["palisade", "gate"] and rot < 0:
 		# ohne Vorgabe: Palisade/Tor quer zur Blickrichtung des Spielers stellen
 		# (mit Vorgabe nie: sonst dreht jeder Spieler die Stücke anders, je nachdem wo er steht)

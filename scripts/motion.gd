@@ -20,7 +20,12 @@ const ROLES := {
 	"thigh.R": ["thigh.R", "upperleg01.R", "thigh_R"], "shin.R": ["shin.R", "lowerleg01.R", "shin_R"], "foot.R": ["foot.R"],
 	"fl_up.L": ["fl_up.L"], "fl_low.L": ["fl_low.L"], "fl_up.R": ["fl_up.R"], "fl_low.R": ["fl_low.R"],
 	"hl_up.L": ["hl_up.L"], "hl_low.L": ["hl_low.L"], "hl_up.R": ["hl_up.R"], "hl_low.R": ["hl_low.R"],
+	"hand.R": ["hand.R"], "fl_paw.L": ["fl_paw.L"], "fl_paw.R": ["fl_paw.R"], "hl_paw.L": ["hl_paw.L"], "hl_paw.R": ["hl_paw.R"],
 }
+## Arme, die im Modell schon etwas halten (Stab, Keule, Schild): behalten ihre Haltung und wippen nur leicht mit.
+const HOLD := {"dwarf": ["L"], "cultist": ["L", "R"], "orc_chief": ["L"], "skeleton": ["L"], "troll": ["R"]}
+## Diese Figuren passen schon genau so, wie sie sind: keine Bodenkorrektur
+const AS_IS := ["worker_lumber", "worker_stone", "orc"]
 
 
 ## Baut die neuen Animationen für das Modell (einmal pro Bibliothek) und gibt "humanoid",
@@ -79,7 +84,50 @@ static func _rig(ap: AnimationPlayer, sk: Skeleton3D) -> Dictionary:
 	if r.b.has("hips"):
 		hip_y = sk.get_bone_global_rest(r.b.hips).origin.y
 	r["leg"] = maxf(hip_y - lo, 0.2)
+	var key: String = ap.get_node(ap.root_node).scene_file_path.get_file().get_basename()
+	r["hold"] = HOLD.get(key, [])
+	r["soles"] = [] if key in AS_IS else _soles(r)
 	return r
+
+
+## Punkte unter den Füßen (Ferse und Zehen bzw. Huf) in der Ruhehaltung: [Knochen, Punkt]
+static func _soles(r: Dictionary) -> Array:
+	var out := []
+	for sd in ["L", "R"]:
+		for leg in [["foot.", "shin."], ["fl_paw.", "fl_low."], ["hl_paw.", "hl_low."]]:
+			for part in leg:
+				if not r.b.has(part + sd):
+					continue
+				var i: int = r.b[part + sd]
+				var at: Vector3 = r.sk.get_bone_global_rest(i).origin
+				if part == "foot.":
+					out.append([i, Vector3(at.x, 0, at.z - 0.05 * r.leg)])
+					out.append([i, Vector3(at.x, 0, at.z + 0.15 * r.leg)])
+				else:
+					var d := _dir(r, part + sd)
+					out.append([i, at + d * (at.y / -d.y) if d.y < -0.3 else Vector3(at.x, 0, at.z)])
+				break
+	return out
+
+
+## Wie weit die Hüfte nach oben muss, damit der tiefste Fuß genau auf dem Boden steht.
+static func _ground(r: Dictionary, tot: Dictionary) -> float:
+	var low := INF
+	for s in r.soles:
+		var i: int = s[0]
+		var p: Vector3 = s[1]
+		while i >= 0:   # die Kette hinauf: jeder Knochen dreht den Punkt um sein eigenes Gelenk
+			if tot.has(i):
+				var at: Vector3 = r.sk.get_bone_global_rest(i).origin
+				var par: int = r.sk.get_bone_parent(i)
+				while par >= 0 and not tot.has(par):
+					par = r.sk.get_bone_parent(par)
+				p = at + (tot.get(par, Basis()) as Basis).inverse() * (tot[i] as Basis) * (p - at)
+				i = par
+			else:
+				i = r.sk.get_bone_parent(i)
+		low = minf(low, p.y)
+	return -low if low < INF else 0.0
 
 
 static func _g(r: Dictionary, role: String) -> Basis:
@@ -170,11 +218,19 @@ static func _solve(r: Dictionary, p: Dictionary) -> Dictionary:
 			var d_up := _dir(r, "upper." + sd)
 			var hang := _arc(d_up, Vector3(0.12 * sx, -1, 0.0))
 			var up := chest * _rx(-am[0]) * _rz(sx * am[1]) * hang
+			if sd in r.hold and (not p.has("strike." + sd) or r.hold.size() == 2):
+				up = chest * _rx(-clampf((am[0] - 4.0) * 0.25, -10.0, 35.0))
+				tot[r.b["upper." + sd]] = up
+				if r.b.has("fore." + sd):
+					tot[r.b["fore." + sd]] = up
+				continue
 			tot[r.b["upper." + sd]] = up
 			if r.b.has("fore." + sd):
 				var straight := _arc(_dir(r, "fore." + sd), d_up)
 				var axis := (hang.inverse() * Vector3.RIGHT).normalized()
 				tot[r.b["fore." + sd]] = up * Basis(axis, deg_to_rad(-am[2])) * straight
+				if sd in r.hold and p.has("strike." + sd) and r.b.has("hand." + sd):   # Keule steht quer in der Faust: Handgelenk schlägt mit durch
+					tot[r.b["hand." + sd]] = _rx(p["strike." + sd]) * tot[r.b["fore." + sd]]
 	for leg in ["fl_up.L", "fl_up.R", "hl_up.L", "hl_up.R"]:
 		if r.b.has(leg) and p.has(leg):
 			var q: Array = p[leg]
@@ -188,6 +244,10 @@ static func _solve(r: Dictionary, p: Dictionary) -> Dictionary:
 				var straight := _arc(_dir(r, low), d_up)
 				var axis := (hang.inverse() * Vector3.RIGHT).normalized()
 				tot[r.b[low]] = up * Basis(axis, deg_to_rad(q[2] if q.size() > 2 else 0.0)) * straight
+				var paw: String = leg.replace("_up", "_paw")
+				if r.b.has(paw):   # Pfote: am Boden flach, in der Luft hängt sie nach hinten
+					tot[r.b[paw]] = _rx(q[3] if q.size() > 3 else 0.0)
+	p["_up"] = _ground(r, tot) / r.leg
 	var out := {}
 	for role in r.b:
 		var i: int = r.b[role]
@@ -207,6 +267,13 @@ static func _bake(lib: AnimationLibrary, r: Dictionary, name: String, length: fl
 	a.length = length
 	a.loop_mode = Animation.LOOP_LINEAR if looped else Animation.LOOP_NONE
 	var n := maxi(2, int(round(length * FPS)))
+	var fly := name == "run"   # beim Rennen sind beide Füße kurz in der Luft: Höhe fest, nur nie im Boden
+	var rise := -INF
+	if fly:
+		for k in n:
+			var p: Dictionary = f.call(float(k) / n)
+			_solve(r, p)
+			rise = maxf(rise, p._up - p.get("hip_pos", Vector3.ZERO).y)
 	var tracks := {}
 	var pos_t := -1
 	for k in n + 1:
@@ -223,7 +290,10 @@ static func _bake(lib: AnimationLibrary, r: Dictionary, name: String, length: fl
 			if pos_t < 0:
 				pos_t = a.add_track(Animation.TYPE_POSITION_3D)
 				a.track_set_path(pos_t, NodePath("%s:%s" % [r.path, r.sk.get_bone_name(r.b.hips)]))
-			var off: Vector3 = p.get("hip_pos", Vector3.ZERO) * r.leg
+			var off: Vector3 = p.get("hip_pos", Vector3.ZERO)
+			if not r.soles.is_empty():
+				off.y = off.y + rise if fly else p._up
+			off *= r.leg
 			var hi: int = r.b.hips
 			var par: int = r.sk.get_bone_parent(hi)
 			if par >= 0:
@@ -301,6 +371,12 @@ static func _humanoid(lib: AnimationLibrary, r: Dictionary, kind: String) -> voi
 			return p
 	_bake(lib, r, "walk", 1.05, gait.call(26.0, 24.0, 5.0, 0.035, 0.6, 50.0, Vector2(0, 1)), true)
 	_bake(lib, r, "run", 0.68, gait.call(40.0, 45.0, 14.0, 0.06, 0.42, 85.0, Vector2(0, 1)), true)
+	if not r.hold.is_empty() and lib.has_animation("cast"):   # zaubern: Stab heben, kurz halten, senken
+		_bake(lib, r, "cast", lib.get_animation("cast").length, func(t: float) -> Dictionary:
+			var k := smoothstep(0.0, 0.35, t) * (1.0 - smoothstep(0.7, 1.0, t))
+			return {"hip_pos": Vector3.ZERO, "chest": [2.0 - 8.0 * k, -6.0 * k, 0], "head": [-6.0 * k, 0, 0],
+				"leg.L": [2 + 6 * k, 3, 6 + 6 * k, 0], "leg.R": [-2 - 4 * k, -2, 4 + 4 * k, 0],
+				"arm.L": [4 + 140 * k, 10, 14], "arm.R": [4 + 60 * k, 12 + 8 * k, 14 + 20 * k]}, false)
 	if kind == "archer":
 		# Seitwärtsgehen (Blick zum Ziel): links = +X, rechts = -X
 		_bake(lib, r, "strafe_l", 0.9, gait.call(22.0, 0.0, 6.0, 0.03, 0.6, 40.0, Vector2(1, 0)), true)
@@ -359,7 +435,8 @@ static func _swing_pose(t: float, old := false) -> Dictionary:
 		for j in a[k].size():
 			o.append(lerpf(a[k][j], b[k][j], w))
 		return o
-	return {"hips": m.call("hips"), "hip_pos": m.call("hp"), "chest": m.call("chest"), "head": m.call("head"),
+	return {"strike.R": 60.0 * smoothstep(0.38, 0.47, t) * (1.0 - smoothstep(0.6, 1.0, t)),
+		"hips": m.call("hips"), "hip_pos": m.call("hp"), "chest": m.call("chest"), "head": m.call("head"),
 		"leg.L": m.call("lL"), "leg.R": m.call("lR"), "arm.L": m.call("aL"), "arm.R": m.call("aR")}
 
 
@@ -385,7 +462,7 @@ static func _quad(lib: AnimationLibrary, r: Dictionary) -> void:
 			for i in 4:
 				var g := _leg(t + ph[i], amp, stance, lift)
 				var front: bool = legs[i].begins_with("fl")
-				p[legs[i]] = [g[0], 0.0, g[1] * (1.0 if front else -0.5)]
+				p[legs[i]] = [g[0], 0.0, g[1] * (1.0 if front else -0.5), 45.0 * g[3] * (1.0 if front else 0.8)]
 			var s := sin(t * TAU)
 			p["hips"] = [0, 4.0 * s, 2.5 * s]
 			p["hip_pos"] = Vector3(0, -bob * (0.5 + 0.5 * cos(t * TAU * 2.0)), 0)
