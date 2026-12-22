@@ -8,6 +8,9 @@ var player: CharacterBody3D
 var body: MeshInstance3D   # sichtbarer Körper ohne Kopf
 var _sk: Skeleton3D
 var _neck := -1
+var _neck_y := 1.4   # Halshöhe im Stehen
+var _dip := 0.0
+var _back := 0.0   # mit dem Eimer steht der Körper weiter hinten, sonst verdeckt ihn der eigene Kragen
 
 
 func setup_shadow(p: CharacterBody3D) -> void:
@@ -87,4 +90,11 @@ func _process(delta: float) -> void:
 	speed = lerpf(speed, flat, minf(1.0, delta * 8.0))
 	_walk_anim()
 	var n := _sk.get_bone_global_pose(_neck).origin * EYE_SIZE   # Hals bleibt hinter der Kamera, auch vorgebeugt beim Rennen
-	model.position = Vector3.ZERO if down else Vector3(-n.x, 0, -NECK_BACK - n.z)
+	var dn := move_toward(_dip, 1.0 if player.busy != "" else 0.0, delta * 5.0)   # bückt er sich, sinkt die Kamera mit dem Hals
+	if dn > 0.0 or _dip > 0.0:
+		player.cam.position.y = 1.6 + minf(0.0, n.y - _neck_y) * smoothstep(0.0, 1.0, dn)
+	else:
+		_neck_y = n.y
+	_dip = dn
+	_back = move_toward(_back, 0.2 if player.busy in ["dip", "pour"] else 0.0, delta)
+	model.position = Vector3.ZERO if down else Vector3(-n.x, 0, -NECK_BACK - n.z - _back)

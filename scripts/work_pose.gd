@@ -142,13 +142,19 @@ const ACTS := {
 	"eat": {"feet": [0.14, -0.12], "wide": 0.05, "keys": [
 		[0.0, {"hip": Vector3(0, -0.02, 0), "hips": [0, 0, 0], "chest": [0, 0, 0], "head": [-8, 0, 0], "rh": Vector3(-0.05, 0.16, 0.36), "lh": Vector3(0.36, -0.72, 0.25), "tool": [60, 40, 0]}],
 		[0.5, {"hip": Vector3(0, -0.02, 0), "hips": [0, 0, 0], "chest": [4, 0, 0], "head": [8, 0, 0], "rh": Vector3(-0.24, -0.4, 0.45), "lh": Vector3(0.36, -0.72, 0.25), "tool": [40, 10, 0]}]]},
+	# Trinken: tief hinunterbeugen, mit beiden Händen Wasser schöpfen, zum Mund führen
+	"drink": {"feet": [0.2, -0.16], "wide": 0.08, "keys": [
+		[0.0, {"hip": Vector3(0, -0.42, -0.1), "hips": [28, 0, 0], "chest": [34, 0, 0], "head": [-16, 0, 0], "rh": Vector3(-0.07, -0.9, 0.62), "lh": Vector3(0.07, -0.9, 0.62), "tool": [30, 10, 0]}],
+		[0.15, {"hip": Vector3(0, -0.43, -0.1), "hips": [28, 0, 0], "chest": [35, 0, 0], "head": [-16, 0, 0], "rh": Vector3(-0.05, -0.9, 0.68), "lh": Vector3(0.05, -0.9, 0.68), "tool": [30, 20, 0]}],
+		[0.45, {"hip": Vector3(0, -0.36, -0.08), "hips": [20, 0, 0], "chest": [20, 0, 0], "head": [8, 0, 0], "rh": Vector3(-0.07, 0.08, 0.42), "lh": Vector3(0.07, 0.08, 0.42), "tool": [30, 45, 0]}],
+		[0.7, {"hip": Vector3(0, -0.34, -0.08), "hips": [18, 0, 0], "chest": [14, 0, 0], "head": [-16, 0, 0], "rh": Vector3(-0.07, 0.14, 0.38), "lh": Vector3(0.07, 0.14, 0.38), "tool": [30, 60, 0]}]]},
 	# Eimer eintauchen und hochheben
 	"dip": {"feet": [0.14, -0.12], "wide": 0.05, "keys": [
 		[0.0, {"hip": Vector3(0, -0.34, -0.06), "hips": [24, 0, 0], "chest": [30, 6, 0], "head": [-18, 0, 0], "rh": Vector3(-0.14, -0.72, 0.66), "lh": Vector3(0.3, -0.6, 0.4), "tool": [-90, 0, 180]}],
 		[0.5, {"hip": Vector3(0, -0.05, 0), "hips": [2, 0, 0], "chest": [4, 0, 0], "head": [6, 0, 0], "rh": Vector3(-0.3, -0.6, 0.4), "lh": Vector3(0.36, -0.72, 0.25), "tool": [-90, 0, 180]}]]},
 	# Eimer anheben und nach vorn auskippen, die linke Hand hilft am Boden
 	"pour": {"feet": [0.14, -0.12], "wide": 0.05, "keys": [
-		[0.0, {"hip": Vector3(0, -0.06, 0.04), "hips": [4, 0, 0], "chest": [12, 0, 0], "head": [6, 0, 0], "rh": Vector3(-0.12, -0.12, 0.72), "lh": Vector3(0.1, -0.44, 0.6), "tool": [-90, 0, 180]}],
+		[0.0, {"hip": Vector3(0, -0.06, 0.04), "hips": [4, 0, 0], "chest": [12, 0, 0], "head": [6, 0, 0], "rh": Vector3(-0.12, -0.42, 0.72), "lh": Vector3(0.1, -0.5, 0.45), "tool": [-90, 0, 180]}],
 		[0.5, {"hip": Vector3(0, -0.05, 0), "hips": [2, 0, 0], "chest": [4, 0, 0], "head": [6, 0, 0], "rh": Vector3(-0.3, -0.6, 0.4), "lh": Vector3(0.36, -0.72, 0.25), "tool": [-90, 0, 180]}]]},
 	# Blocken: Klinge schräg vor dem Körper
 	"guard": {"feet": [0.14, -0.12], "wide": 0.05, "keys": [

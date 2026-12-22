@@ -102,6 +102,19 @@ func _ready() -> void:
 		vp.get_texture().get_image().save_png("res://assets/icons/crossbow.png")
 		print("ICON crossbow")
 		holder.free()
+	for b in [["bucket", ""], ["water_bucket", "water"], ["pitch_bucket_full", "pitch"]]:
+		if only != "" and b[0] not in only.split(","):
+			continue
+		var m: Node3D = preload("res://scripts/anim_util.gd").bucket(b[1])
+		var holder := Node3D.new()
+		holder.add_child(m)
+		vp.add_child(holder)
+		_frame_iso(holder, m, cam)
+		for i in 4:
+			await RenderingServer.frame_post_draw
+		vp.get_texture().get_image().save_png("res://assets/icons/%s.png" % b[0])
+		print("ICON ", b[0])
+		holder.free()
 	var W: Node3D = load("res://scripts/world.gd").new()
 	for id in VISUALS:
 		if only != "" and id not in only.split(","):

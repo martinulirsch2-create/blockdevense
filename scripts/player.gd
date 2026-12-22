@@ -8,6 +8,7 @@ var swing_n := 0   # zählt Schläge und andere Handgriffe (Mehrspieler: Mitspie
 var act := ""      # letzter Handgriff ("" = je nach Werkzeug), Namen siehe remote_player.gd SWINGS
 var act_len := 0.45
 var _overloaded := false   # zu schwer beladen (Meldung nur beim Wechsel)
+const Fx := preload("res://scripts/fx.gd")
 const SPEED := 4.0          # Gehen (etwas langsamer als früher: 5)
 const SPRINT := 6.8        # Sprinten (früher 8,5)
 const JUMP := 8.0
@@ -145,8 +146,8 @@ func _make_axe() -> void:
 	tools["wand_arcane"] = _wand_model(1)   # deine Modelle: 1 Holz mit Federn, 2 violetter Kristall, 3 Gold mit weißem Kristall
 	tools["wand_frost"] = _wand_model(2)
 	tools["wand_fire"] = _wand_model(3)
-	for b in [["bucket", Color(0.22, 0.14, 0.07)], ["water_bucket", Color(0.25, 0.5, 0.85)], ["pitch_bucket_full", Color(0.05, 0.045, 0.04)]]:
-		tools[b[0]] = _bucket_model(b[1], b[0] != "bucket")
+	for b in [["bucket", ""], ["water_bucket", "water"], ["pitch_bucket_full", "pitch"]]:
+		tools[b[0]] = _bucket_model(b[1])
 	# Bogen: gebogener Holzstab mit Sehne, links vor der Kamera
 	bow = Node3D.new()
 	bow.position = BOW_REST
@@ -209,6 +210,8 @@ func _add_grip(n: Node3D, side: String, at := Vector3.ZERO, b := FRONT) -> void:
 
 ## Griffe des gerade gezeigten Werkzeugs: [rechts, links] (null = Arm hängt frei).
 func view_grips() -> Array:
+	if busy == "drink":
+		return [null, null]
 	var n: Node3D = null
 	for t in tools.values() + [bow, xbow, ak]:
 		if t.visible:
@@ -218,7 +221,7 @@ func view_grips() -> Array:
 	var right: Node3D = n.get_node_or_null("GripR")
 	if n == bow and nocked and nocked.visible:
 		right = nocked.get_node("GripR")
-	return [right, n.get_node_or_null("GripL")]
+	return [right, n.get_node_or_null("Swing/GripPour" if busy == "pour" else "GripL")]
 
 
 ## Halter vor der Kamera: +Y = Stiel, Griff im Ursprung. kind: Modell aus Blender (HELD), look: Material des Kopfes.
@@ -337,79 +340,21 @@ func _rod_model() -> Node3D:
 	return n
 
 
-## Holzeimer hängt am Henkel in der Faust (pendelt beim Laufen). fill: Farbe des Inhalts (leer: dunkler Boden).
-func _bucket_model(fill: Color, full: bool) -> Node3D:
+const BUCKET_POS := Vector3(0.36, -0.13, -0.5)   # rechts vor dem Körper
+
+
+## Holzeimer hängt am Henkel in der Faust (pendelt beim Laufen).
+func _bucket_model(fill: String) -> Node3D:
 	var n := Node3D.new()
-	n.position = Vector3(0.36, -0.13, -0.5)   # rechts vor dem Körper
+	n.position = BUCKET_POS
 	n.visible = false
 	view.add_child(n)
-	_add_grip(n, "GripR", Vector3(0, -0.06, 0), Basis(Vector3(0, -1, 0), Vector3.LEFT, Vector3(0, 0, -1)))   # Finger um den Henkel
+	_add_grip(n, "GripR", Vector3(0, -0.01, 0), Basis(Vector3(0, -1, 0), Vector3.LEFT, Vector3(0, 0, -1)))   # Finger um den Henkel
 	var sw := Node3D.new()   # Pendel: Drehpunkt in der Faust
 	sw.name = "Swing"
 	n.add_child(sw)
-	var wood := Color(0.3, 0.19, 0.09)
-	var iron := Color(0.35, 0.35, 0.38)
-	var body := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 0.13
-	cm.bottom_radius = 0.105
-	cm.height = 0.22
-	cm.radial_segments = 14
-	cm.cap_top = false
-	var wm := StandardMaterial3D.new()
-	wm.albedo_color = wood
-	wm.roughness = 0.85
-	wm.cull_mode = BaseMaterial3D.CULL_DISABLED
-	cm.material = wm
-	body.mesh = cm
-	body.position = Vector3(0, -0.3, 0)
-	sw.add_child(body)
-	for y in [-0.23, -0.37]:   # Eisenreifen
-		var ring := MeshInstance3D.new()
-		var tm := TorusMesh.new()
-		var r: float = 0.13 - (y + 0.19) / -0.22 * 0.025
-		tm.inner_radius = r - 0.006
-		tm.outer_radius = r + 0.006
-		var im := StandardMaterial3D.new()
-		im.albedo_color = iron
-		im.metallic = 0.6
-		tm.material = im
-		ring.mesh = tm
-		ring.position.y = y
-		sw.add_child(ring)
-	var top := MeshInstance3D.new()   # Inhalt (oder der Boden, wenn leer)
-	var dm := CylinderMesh.new()
-	dm.top_radius = 0.125 if full else 0.105
-	dm.bottom_radius = dm.top_radius
-	dm.height = 0.005
-	var fm := StandardMaterial3D.new()
-	fm.albedo_color = fill
-	fm.roughness = (0.15 if fill.b > 0.5 else 0.45) if full else 0.9
-	fm.metallic_specular = 0.8 if fill.b > 0.5 else 0.15   # Pech: schwarz, nur matter Glanz
-	dm.material = fm
-	top.mesh = dm
-	top.position.y = -0.21 if full else -0.405
-	sw.add_child(top)
-	var hmat := StandardMaterial3D.new()   # Henkel: Bogen aus Drahtstücken, nur die obere Hälfte
-	hmat.albedo_color = iron
-	for i in 10:
-		var a0 := PI * i / 10.0
-		var a1 := PI * (i + 1) / 10.0
-		var p0 := Vector3(cos(a0) * 0.13, -0.19 + sin(a0) * 0.13, 0)
-		var p1 := Vector3(cos(a1) * 0.13, -0.19 + sin(a1) * 0.13, 0)
-		var seg := MeshInstance3D.new()
-		var cy := CylinderMesh.new()
-		cy.top_radius = 0.006
-		cy.bottom_radius = 0.006
-		cy.height = p0.distance_to(p1) + 0.004
-		cy.radial_segments = 6
-		cy.material = hmat
-		seg.mesh = cy
-		seg.position = (p0 + p1) * 0.5
-		seg.rotation.z = atan2(p1.y - p0.y, p1.x - p0.x) - PI / 2
-		sw.add_child(seg)
-	for mi in sw.find_children("*", "MeshInstance3D", true, false):
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sw.add_child(AnimUtil.bucket(fill))
+	_add_grip(sw, "GripPour", Vector3(-0.05, -0.41, 0.06), Basis(Vector3.RIGHT, Vector3.BACK, Vector3.DOWN).orthonormalized())   # linke Hand unterm Boden beim Ausgießen
 	return n
 
 
@@ -430,7 +375,58 @@ func _bucket_swing(delta: float) -> void:
 	_swing_v += _swing_w * delta
 	_swing_v = _swing_v.clamp(Vector2(-0.5, -0.5), Vector2(0.5, 0.5))
 	var step := sin(Time.get_ticks_msec() * 0.009) * minf(Vector2(v.x, v.z).length(), 6.0) * 0.012   # Schritttakt
-	sw.rotation = Vector3(_swing_v.y + step, 0, -_swing_v.x)
+	sw.rotation = Vector3(_swing_v.y + step + _tilt, 0, -_swing_v.x)
+
+
+var _tilt := 0.0         # Eimer gekippt
+var busy := ""           # trinken, schöpfen, ausgießen: der Körper bückt sich, die Kamera geht mit (player_shadow.gd)
+var _busy_tw: Tween
+
+
+func _busy_start(what: String, secs: float, pitch: float) -> Tween:
+	if _busy_tw and _busy_tw.is_running():
+		_busy_tw.custom_step(9.0)   # die alte Bewegung sofort beenden
+	busy = what
+	_show_act(what, secs)
+	get_node("Schatten")._swing(what, secs)
+	_busy_tw = create_tween()
+	var p0 := cam.rotation.x
+	var look := create_tween().set_trans(Tween.TRANS_SINE)
+	look.tween_property(cam, "rotation:x", pitch, secs * 0.35)
+	look.tween_property(cam, "rotation:x", p0, secs * 0.4).set_delay(secs * 0.25)
+	return _busy_tw
+
+
+## Eimer eintauchen (erst kippen, dann voll hochheben) oder ausgießen. from/to: Gegenstand vorher und nachher.
+func _bucket_move(what: String, from: String, to: String) -> void:
+	const SECS := 1.1
+	attack_cd = SECS
+	var tw := _busy_start(what, SECS, -0.85 if what == "dip" else -0.45)
+	var a: Node3D = tools[from]
+	var b: Node3D = tools[to]
+	var low := Vector3(0.14, -0.14, -0.82) if what == "dip" else Vector3(0.2, -0.24, -0.72)
+	tw.tween_property(a, "position", low, SECS * 0.35).set_trans(Tween.TRANS_SINE)
+	tw.parallel().tween_property(self, "_tilt", -0.9 if what == "dip" else -1.5, SECS * 0.35).set_trans(Tween.TRANS_SINE)
+	var fill: Node3D = a.find_child("Fill", true, false)
+	if fill:   # der Spiegel sinkt, während es herausläuft
+		tw.tween_callback(func(): Fx.pour(world, a.get_node("Swing").to_global(Vector3(0, AnimUtil.BUCKET_TOP, -0.1)), -global_transform.basis.z * 1.5 - global_transform.basis.x * 0.3 + Vector3(0, 0.35, 0), AnimUtil.WATER if from == "water_bucket" else AnimUtil.PITCH))
+		tw.tween_property(fill, "scale", Vector3.ONE * 0.75, SECS * 0.25)
+		tw.parallel().tween_property(fill, "position:y", -0.38, SECS * 0.25)
+	else:
+		tw.tween_interval(SECS * 0.15)
+	tw.tween_callback(func():
+		a.position = BUCKET_POS
+		if fill:
+			fill.scale = Vector3.ONE
+			fill.position.y = AnimUtil.BUCKET_TOP
+		b.position = low
+		if view_item == from:
+			view_item = to   # der neue Eimer kommt nicht noch einmal von unten ins Bild
+		if Game.count(from) > 0:   # nicht inzwischen weggelegt
+			Game.swap_item(from, to))
+	tw.tween_property(b, "position", BUCKET_POS, SECS * 0.4).set_trans(Tween.TRANS_SINE)
+	tw.parallel().tween_property(self, "_tilt", 0.0, SECS * 0.3).set_trans(Tween.TRANS_SINE)
+	tw.tween_callback(func(): busy = "")
 
 
 func _shovel_model() -> Node3D:   # linke Hand unten über dem Quergriff
@@ -686,10 +682,10 @@ func _unhandled_input(e: InputEvent) -> void:
 		else:
 			Game.notify("Take bow in hand")
 	elif e.is_action_pressed("interact"):
-		var target = _target()
+		var target = _target() if busy == "" else null
 		if target:
 			target.interact(self)
-		elif _can_drink():
+		elif busy == "" and _can_drink():
 			_drink()
 	elif e is InputEventKey and e.pressed and not e.echo:
 		if e.physical_keycode == KEY_ESCAPE:
@@ -713,9 +709,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e.is_action_pressed("demolish"):
 		if ghost_id == "":   # abgerissen wird mit X (gedrückt halten), nicht mehr mit Rechtsklick
 			var it := Game.selected_item()
-			if it in ["water_bucket", "pitch_bucket_full"] and Game.count(it) > 0 and not Game.ui_open:   # Rechtsklick: Eimer ausschütten
-				var col := Color(0.6, 0.8, 1.0) if it == "water_bucket" else Color(0.08, 0.07, 0.06)
-				preload("res://scripts/fx.gd").burst(world, global_position - global_transform.basis.z * 1.2 + Vector3.UP * 0.3, col, 16, 2.0, 0.06)
+			if it in ["water_bucket", "pitch_bucket_full"] and Game.count(it) > 0 and not Game.ui_open and busy == "":   # Rechtsklick: Eimer ausschütten
 				_bucket_done(it, "Bucket emptied", "splash" if it == "water_bucket" else "pitch_pour")
 		elif line_active and ghost_id == "palisade":
 			line_flip = not line_flip   # Rechtsklick beim Ziehen: Innenseite wechseln
@@ -2522,7 +2516,7 @@ func _physics_process(delta: float) -> void:
 			exhausted = true
 	_regen_stamina(delta)
 	_dash_tick(dir, delta)
-	var speed := (SPRINT if sprinting else SPEED) * (1.0 + Game.ring_bonus("speed") + Game.ts("move_speed")) * (0.55 if blocking else 1.0)
+	var speed := (SPRINT if sprinting else SPEED) * (1.0 + Game.ring_bonus("speed") + Game.ts("move_speed")) * (0.55 if blocking else 1.0) * (0.25 if busy != "" else 1.0)
 	var wm := Game.weight_mult()
 	speed *= wm   # zu schwer beladen: langsamer
 	if (wm < 1.0) != _overloaded:
@@ -2775,17 +2769,13 @@ func _use_bucket(item: String) -> bool:
 
 
 func _bucket_done(full: String, text: String, snd: String) -> void:
-	attack_cd = 0.5
-	_show_act("pour", 0.8)
-	Game.swap_item(full, "bucket")
+	_bucket_move("pour", full, "bucket")
 	Game.notify(text)
 	Sfx.play(snd, global_position, -6.0)
 
 
 func _bucket_fill(to: String, snd: String) -> void:
-	attack_cd = 0.5
-	_show_act("dip", 0.8)
-	Game.swap_item("bucket", to)
+	_bucket_move("dip", "bucket", to)
 	Game.notify("Bucket filled")
 	Sfx.play(snd, global_position, -6.0)
 
@@ -2817,16 +2807,27 @@ func _can_drink() -> bool:
 	return true
 
 
+const DRINK_TIME := 1.6
+
+
 func _drink() -> bool:
 	if attack_cd > 0:
 		return false
 	attack_cd = 0.5
 	if Game.thirst >= 99.0:
 		return false
-	_show_act("eat", 0.8)
+	attack_cd = DRINK_TIME
 	Game.thirst = minf(100.0, Game.thirst + 35.0)
-	Sfx.play("drink", global_position, -4.0)
-	preload("res://scripts/fx.gd").burst(world, global_position + Vector3.UP * 0.3 - global_transform.basis.z * 0.8, Color(0.6, 0.8, 1.0), 8, 1.5, 0.05)
+	view.visible = false   # beide Hände schöpfen, das Werkzeug ist so lange weg
+	var tw := _busy_start("drink", DRINK_TIME, -0.8)
+	tw.tween_interval(DRINK_TIME * 0.3)
+	tw.tween_callback(func(): Fx.burst(world, global_position + Vector3.UP * 0.3 - global_transform.basis.z * 0.8, Color(0.6, 0.8, 1.0), 8, 1.5, 0.05))
+	tw.tween_interval(DRINK_TIME * 0.25)
+	tw.tween_callback(func(): Sfx.play("drink", global_position, -4.0))
+	tw.tween_interval(DRINK_TIME * 0.45)
+	tw.tween_callback(func():
+		busy = ""
+		view.visible = true)
 	return true
 
 

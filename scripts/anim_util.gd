@@ -80,6 +80,34 @@ static func item_model(name: String, grip: Vector3, tilt: float, yaw: float, siz
 	return m
 
 
+const WATER := Color(0.42, 0.62, 0.78, 0.75)
+const PITCH := Color(0.05, 0.045, 0.04)
+
+
+## Holzeimer (tools/make_bucket.py), Henkel oben im Ursprung. fill: "" leer, "water" oder "pitch"; der Spiegel heißt "Fill".
+static func bucket(fill := "") -> Node3D:
+	var n := item_model("bucket", Vector3.ZERO, 0.0, 0.0, 1.0)
+	if fill != "":
+		var top := MeshInstance3D.new()
+		top.name = "Fill"
+		var dm := CylinderMesh.new()
+		dm.top_radius = BUCKET_R
+		dm.bottom_radius = BUCKET_R * 0.97
+		dm.height = 0.012
+		dm.radial_segments = 20
+		var fm := StandardMaterial3D.new()
+		fm.albedo_color = Color(0.16, 0.3, 0.4) if fill == "water" else PITCH
+		fm.roughness = 0.06 if fill == "water" else 0.35
+		fm.metallic_specular = 0.8 if fill == "water" else 0.4
+		dm.material = fm
+		top.mesh = dm
+		top.position.y = BUCKET_TOP
+		n.add_child(top)
+	return n
+const BUCKET_R := 0.108    # Innenmaß und Höhe des Spiegels (volle Füllung)
+const BUCKET_TOP := -0.2
+
+
 ## Ausrichtung für etwas in der Faust (hängender Arm in Ruhe): Stiel (+Y) zeigt nach vorn, Schneide (+Z) nach unten.
 ## up: so viele Grad hebt sich die Spitze.
 static func grip(sk: Skeleton3D, bone: String, up := 0.0) -> Basis:

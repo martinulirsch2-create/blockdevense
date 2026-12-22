@@ -12,6 +12,8 @@ func _ready() -> void:
 	b.set_barrel(0)
 	Game.add_item("water_bucket", 1)
 	b.interact(p)
+	while p.busy != "":
+		await get_tree().process_frame
 	print("TEST barrel=", b.get_meta("water"), " water_buckets=", Game.count("water_bucket"), " buckets=", Game.count("bucket"))
 	# Pecheimer an der Pechnase
 	Game.inventory["pitch_bucket_full"] = 1
@@ -23,7 +25,10 @@ func _ready() -> void:
 	await get_tree().physics_frame
 	p.attack_cd = 0.0
 	var before := Game.count("water_bucket")
-	print("TEST fill_at_lake=", p._use_bucket("bucket"), " water_buckets ", before, "->", Game.count("water_bucket"))
+	var filled: bool = p._use_bucket("bucket")
+	while p.busy != "":
+		await get_tree().process_frame
+	print("TEST fill_at_lake=", filled, " water_buckets ", before, "->", Game.count("water_bucket"))
 	# Gießen
 	main.till(Vector3i(3, main.h_at(3, 12), 12)) if main.has_method("till") else null
 	await get_tree().process_frame

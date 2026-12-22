@@ -25,7 +25,7 @@ const SWINGS := {
 	"chop": ["chop", 0.6, 1.2, 0.42], "mine": ["mine", 0.6, 1.2, 0.42], "stone": ["stone", 0.6, 1.3, 0.42],
 	"hoe": ["hoe", 0.62, 1.35, 0.42], "shovel": ["shovel", 0.72, 1.66, 0.3], "punch": ["punch", 0.6, 1.4, 0.3],
 	"cast": ["cast", 0.6, 1.4, 0.42], "throw": ["throw", 0.6, 1.4, 0.42], "place": ["place", 0.6, 1.4, 0.35],
-	"eat": ["eat", 0.6, 1.4, 0.4], "dip": ["dip", 0.5, 1.5, 0.45], "pour": ["pour", 0.5, 1.5, 0.45],
+	"eat": ["eat", 0.6, 1.4, 0.4], "drink": ["drink", 0.8, 1.75, 0.3], "dip": ["dip", 0.5, 1.5, 0.45], "pour": ["pour", 0.5, 1.5, 0.45],
 	"sow": ["sow", 0.65, 1.4, 0.4], "pick": ["pick", 0.72, 1.5, 0.35], "": ["", 0.0, 0.0, 0.42],
 }
 ## Dauerhaltung -> [Bewegung, Phase von, Phase bis, Sekunden je Durchgang]
@@ -292,12 +292,20 @@ func _exit_tree() -> void:
 		_bob.queue_free()
 
 
+## Der Strahl aus dem gekippten Eimer (den eigenen zeigt player.gd).
+func _pour() -> void:
+	if _view_player() == get("player"):
+		return
+	preload("res://scripts/fx.gd").pour(get_parent(), _bucket.global_position + Vector3.UP * 0.05, Vector3(sin(rotation.y), -0.3, cos(rotation.y)), AnimUtil.PITCH if item == "pitch_bucket_full" else AnimUtil.WATER)
+
+
 ## Handgriff, Schlag oder Schuss: act wie bei player.gd _show_act, secs = Dauer beim Mitspieler.
 func _swing(act := "", secs := 0.45) -> void:
 	if _tw:
 		_tw.kill()
 	_tw = create_tween()
 	var tw := _tw
+	hand.visible = true
 	pose.swing = 0.0
 	pose.act = ""
 	pose.aim = 0.0
@@ -319,9 +327,14 @@ func _swing(act := "", secs := 0.45) -> void:
 		pose.act = s[0]
 		tw.tween_property(pose, "phase", 1.0, hit).from(s[1])
 		tw.tween_property(pose, "phase", s[2], secs - hit)
+		hand.visible = act != "drink"   # zum Trinken braucht er beide Hände
+		if act == "pour" and is_instance_valid(_bucket):
+			tw.parallel().tween_callback(_pour)
 		if act in ["dip", "pour"]:
-			tw.parallel().tween_property(self, "_tilt", 0.0, secs - hit).from(-1.9 if act == "pour" else -0.9)
-		tw.tween_callback(func(): pose.act = "")
+			tw.parallel().tween_property(self, "_tilt", 0.0, secs - hit).from(-1.45 if act == "pour" else -0.9)
+		tw.tween_callback(func():
+			pose.act = ""
+			hand.visible = true)
 		return
 	tw.tween_property(pose, "swing", 1.0, hit * 0.5)
 	tw.tween_property(pose, "swing", -0.4, hit * 0.5)

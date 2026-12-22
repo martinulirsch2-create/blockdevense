@@ -40,6 +40,5 @@ func _ready() -> void:
 	hud.toggle_inventory()
 	await get_tree().create_timer(0.8).timeout
 	get_viewport().get_texture().get_image().save_png(S + "/dec16_inv.png")
-	print("TEST orb=", hud.orb.offset_left, "..", hud.orb.offset_right)
 	print("TEST DONE")
 	get_tree().quit()

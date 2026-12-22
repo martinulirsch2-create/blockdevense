@@ -55,6 +55,41 @@ static func burst(at: Node, pos: Vector3, color: Color, amount := 14, speed := 3
 
 
 ## Lässt alle Meshes eines Modells kurz in einer Farbe aufleuchten.
+## Wasser oder Pech läuft im Strahl aus einem gekippten Eimer.
+static func pour(at: Node, pos: Vector3, dir: Vector3, col: Color, secs := 0.45) -> void:
+	var p := CPUParticles3D.new()
+	p.amount = 140
+	p.lifetime = 0.55
+	p.one_shot = true
+	p.explosiveness = 1.0 - clampf(secs / 0.55, 0.0, 1.0)
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.05
+	p.direction = dir
+	p.spread = 7.0
+	p.initial_velocity_min = 1.7 * dir.length()
+	p.initial_velocity_max = 2.3 * dir.length()
+	p.gravity = Vector3(0, -9.8, 0)
+	p.scale_amount_min = 0.6
+	p.scale_amount_max = 1.5
+	var m := SphereMesh.new()
+	m.radius = 0.017
+	m.height = 0.08
+	m.radial_segments = 6
+	m.rings = 3
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.roughness = 0.1
+	if col.a < 1.0:
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.material = mat
+	p.mesh = m
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	at.add_child(p)
+	p.global_position = pos
+	p.emitting = true
+	p.finished.connect(p.queue_free)
+
+
 static func flash(model: Node, color := Color(1, 0.15, 0.1, 0.6), time := 0.12) -> void:
 	if model == null:
 		return

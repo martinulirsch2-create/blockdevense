@@ -354,8 +354,7 @@ func interact(p: Node) -> void:
 		return
 	if id == "well":
 		if _fill_bucket_wanted():
-			Game.swap_item("bucket", "water_bucket")   # gleicher Hotbarplatz, das Symbol wird zum vollen Eimer
-			Sfx.play("splash", global_position, -6.0)
+			p._bucket_fill("water_bucket", "splash")   # gleicher Hotbarplatz, das Symbol wird zum vollen Eimer
 			return
 		p._drink()
 		return
@@ -376,10 +375,8 @@ func interact(p: Node) -> void:
 	if id == "water_barrel":
 		if Game.count("water_bucket") > 0 and get_meta("water", 0) <= BARREL_MAX - 4:   # Wassereimer dabei: auffüllen
 			set_barrel(get_meta("water", 0) + 4)
-			Game.swap_item("water_bucket", "bucket")
 			Net.send("meta", [cells[0], "water", get_meta("water")])
-			Sfx.play("splash", global_position, -6.0)
-			Game.notify("Water poured into the barrel (%d/%d)" % [get_meta("water"), BARREL_MAX])
+			p._bucket_done("water_bucket", "Water poured into the barrel (%d/%d)" % [get_meta("water"), BARREL_MAX], "splash")
 			return
 		if get_meta("water", 0) <= 0:
 			Game.notify("Barrel empty")

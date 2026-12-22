@@ -2,16 +2,14 @@ extends CanvasLayer
 const UiStyle := preload("res://scripts/ui_style.gd")
 const Inv := preload("res://scripts/inv.gd")
 const Piles := preload("res://scripts/piles.gd")
-# HUD-Teile aus dem Bild des Spielers (tools/cut_ui.gd schneidet sie aus assets/ui/vorlage)
-const UI_PARCHMENT := preload("res://assets/ui/parchment.png")
-const UI_COMPASS := preload("res://assets/ui/compass.png")
-const UI_NEEDS := preload("res://assets/ui/needs3.png")   # Regal mit leerem Korb und Flasche (528 breit)
-const UI_ORB := preload("res://assets/ui/orb.png")
-const UI_SLOT := preload("res://assets/ui/slot.png")
-const UI_SLOT_SEL := preload("res://assets/ui/slot_selected.png")
-const UI_BREAD := preload("res://assets/ui/needs3_bread.png")   # nur die Brote, deckungsgleich mit needs3
-const UI_S := 0.69   # Maßstab: Bildpixel der Vorlage (1681 breit) -> Bildschirm
-const SMALL_S := UI_S * 0.75   # Pergament und Lebenskugel etwas kleiner als in der Vorlage
+# HUD-Teile aus den Overlay-Bildern des Spielers (tools/cut_overlay.gd)
+const UI_PARCHMENT := preload("res://assets/ui/ov_parchment.png")
+const UI_COMPASS := preload("res://assets/ui/ov_compass.png")
+const UI_LEFT := [preload("res://assets/ui/ov_left_ohne.png"), preload("res://assets/ui/ov_left_mit.png")]   # Regal, Lebenskugel, Thermometer: ohne/mit Erfahrungsflasche
+const UI_SLOT := preload("res://assets/ui/ov_slot.png")
+const UI_SLOT_SEL := preload("res://assets/ui/ov_slot_sel.png")
+const UI_BREAD := preload("res://assets/ui/needs3_bread.png")   # nur die Brote
+const UI_K := 1152.0 / 1329.0   # Bildpixel des Overlays -> Bildschirm
 const INK := Color(0.2, 0.12, 0.06)   # Tinte auf dem Pergament
 const BRASS := Color(0.84, 0.66, 0.36)
 ## HUD: Fadenkreuz, Hotbar, Status, Aufträge, Interaktionshinweis,
@@ -80,7 +78,6 @@ var build_panel: PanelContainer
 var build_list: VBoxContainer
 var build_cat := "Settlement"
 var cats_box: VBoxContainer
-var orb: Control
 var hurt: ColorRect
 var hurt_flash := 0.0
 var time := 0.0
@@ -124,7 +121,7 @@ func _ready() -> void:
 	parch.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	parch.stretch_mode = TextureRect.STRETCH_SCALE
 	parch.position = Vector2(10, 4)
-	parch.size = Vector2(UI_PARCHMENT.get_size()) * SMALL_S
+	parch.size = Vector2(UI_PARCHMENT.get_size()) * UI_K
 	add_child(parch)
 	gold = _ink_label(14)
 	gold.position = Vector2(23, 12)
@@ -3753,7 +3750,7 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 ## Einfache gezeichnete Symbole für die Rohstoffe.
 ## Werkzeuge, Waffen und Bauwerke mit eigenem Modell: gerenderte Bilder der Modelle
 ## (tests/make_icons.tscn rendert sie nach assets/icons).
-const MODEL_ICONS := ["hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
+const MODEL_ICONS := ["bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
 	"hut", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
 	"palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
 	"stone_block", "plank", "stone_brick", "bread", "baked_potato", "food_storage", "ammo_box", "gate", "stone", "iron", "copper_bar", "iron_ore", "copper_ore", "torch", "mushroom", "wood", "silver_ore", "silver_bar", "silver_sword", "silver_arrow", "spikes", "wand_arcane", "wand_fire", "wand_frost", "altar", "hide", "pitch", "magic_table", "charcoal_kiln", "foundry", "coal", "cobble", "stone_tip", "anvil"]
@@ -4303,34 +4300,6 @@ func _draw_icon(c: Control, id: String) -> void:
 			c.draw_line(Vector2(16, 24), Vector2(26, 20), Color(0.45, 0.42, 0.38), 2)
 			c.draw_circle(Vector2(30, 46), 3, Color(0.08, 0.07, 0.06))
 			c.draw_line(Vector2(30, 40), Vector2(30, 45), Color(0.08, 0.07, 0.06), 3)
-		"bucket":   # Holzeimer mit Eisenreifen und Henkel
-			c.draw_arc(Vector2(24, 18), 14, PI, TAU, 12, Color(0.5, 0.5, 0.52), 2)
-			c.draw_colored_polygon(PackedVector2Array([Vector2(10, 18), Vector2(38, 18), Vector2(34, 44), Vector2(14, 44)]), Color(0.58, 0.4, 0.2))
-			for x in [18, 24, 30]:
-				c.draw_line(Vector2(x, 19), Vector2(x - (x - 24) * 0.15, 43), Color(0.45, 0.3, 0.15), 1)
-			c.draw_line(Vector2(11, 24), Vector2(37, 24), Color(0.4, 0.4, 0.43), 3)
-			c.draw_line(Vector2(13, 38), Vector2(35, 38), Color(0.4, 0.4, 0.43), 3)
-			c.draw_colored_polygon(PackedVector2Array([Vector2(10, 18), Vector2(17, 15), Vector2(31, 15), Vector2(38, 18), Vector2(31, 21), Vector2(17, 21)]), Color(0.3, 0.2, 0.1))   # leer: dunkles Inneres
-		"pitch_bucket_full":   # Holzeimer voll schwarzem, glänzendem Pech, das über den Rand läuft
-			c.draw_arc(Vector2(24, 18), 14, PI, TAU, 12, Color(0.5, 0.5, 0.52), 2)
-			c.draw_colored_polygon(PackedVector2Array([Vector2(10, 18), Vector2(38, 18), Vector2(34, 44), Vector2(14, 44)]), Color(0.58, 0.4, 0.2))
-			for x in [18, 24, 30]:
-				c.draw_line(Vector2(x, 19), Vector2(x - (x - 24) * 0.15, 43), Color(0.45, 0.3, 0.15), 1)
-			c.draw_line(Vector2(11, 24), Vector2(37, 24), Color(0.4, 0.4, 0.43), 3)
-			c.draw_line(Vector2(13, 38), Vector2(35, 38), Color(0.4, 0.4, 0.43), 3)
-			c.draw_colored_polygon(PackedVector2Array([Vector2(10, 18), Vector2(17, 13), Vector2(31, 13), Vector2(38, 18), Vector2(31, 21), Vector2(17, 21)]), Color(0.07, 0.06, 0.05))
-			c.draw_colored_polygon(PackedVector2Array([Vector2(13, 19), Vector2(17, 19), Vector2(16, 30), Vector2(14, 31)]), Color(0.07, 0.06, 0.05))   # Pechnase am Rand
-			c.draw_circle(Vector2(15, 31), 2, Color(0.07, 0.06, 0.05))
-			c.draw_line(Vector2(18, 15.5), Vector2(27, 14.5), Color(0.5, 0.47, 0.42), 1.5)
-		"water_bucket":   # Holzeimer, randvoll mit Wasser
-			c.draw_arc(Vector2(24, 18), 14, PI, TAU, 12, Color(0.5, 0.5, 0.52), 2)
-			c.draw_colored_polygon(PackedVector2Array([Vector2(10, 18), Vector2(38, 18), Vector2(34, 44), Vector2(14, 44)]), Color(0.58, 0.4, 0.2))
-			for x in [18, 24, 30]:
-				c.draw_line(Vector2(x, 19), Vector2(x - (x - 24) * 0.15, 43), Color(0.45, 0.3, 0.15), 1)
-			c.draw_line(Vector2(11, 24), Vector2(37, 24), Color(0.4, 0.4, 0.43), 3)
-			c.draw_line(Vector2(13, 38), Vector2(35, 38), Color(0.4, 0.4, 0.43), 3)
-			c.draw_colored_polygon(PackedVector2Array([Vector2(10, 18), Vector2(17, 14), Vector2(31, 14), Vector2(38, 18), Vector2(31, 21), Vector2(17, 21)]), Color(0.3, 0.58, 0.9))
-			c.draw_line(Vector2(17, 16), Vector2(26, 15), Color(0.75, 0.9, 1.0), 1.5)
 		"mushroom_soup":   # Holzschale mit dampfender Pilzsuppe
 			c.draw_colored_polygon(PackedVector2Array([Vector2(4, 26), Vector2(44, 26), Vector2(38, 40), Vector2(30, 44), Vector2(18, 44), Vector2(10, 40)]), Color(0.55, 0.36, 0.18))
 			c.draw_line(Vector2(8, 34), Vector2(40, 34), Color(0.45, 0.29, 0.14), 1.5)
@@ -4865,10 +4834,9 @@ func cycle_mini_zoom() -> void:
 	if minimap:
 		minimap.queue_redraw()
 var minimap: Control
-## Rahmen (tools/cut_minimap.gd): runde Öffnung im 512er-Bild (Kreis rundum eingemessen, ohne das N-Schild)
-const MINI_FRAME := preload("res://assets/ui/minimap_frame.png")
-const MINI_HOLE_C := Vector2(255.9, 260.0)
-const MINI_HOLE_R := Vector2(174.5, 174.5)
+const MINI_FRAME := preload("res://assets/ui/ov_minimap.png")
+const MINI_HOLE_C := Vector2(106.5, 105.5)   # Mitte und Radius der Öffnung im Bild
+const MINI_HOLE_R := Vector2(84.0, 84.0)
 const MINI_MARGIN := 32.0   # Platz für den Rahmen bis zum Bildrand (und neben der Hotbar)
 var mini_t := 0.0
 var mini_fog_t := 0.0
@@ -4978,7 +4946,7 @@ func _draw_minimap() -> void:
 	_sym_arrow(v, c, d, Color(1.0, 0.92, 0.6))
 	# Rahmen mit Norden-Schild: Öffnung genau auf den Kartenkreis (2 px Überlappung gegen Lücken)
 	var fs := Vector2(rad - MINI_UNDER + 2.0, rad - MINI_UNDER + 2.0) / MINI_HOLE_R   # Rahmen bleibt so groß wie vorher
-	v.draw_texture_rect(MINI_FRAME, Rect2(c - MINI_HOLE_C * fs, Vector2(512, 512) * fs), false)
+	v.draw_texture_rect(MINI_FRAME, Rect2(c - MINI_HOLE_C * fs, Vector2(MINI_FRAME.get_size()) * fs), false)
 
 
 func _make_hurt_overlay() -> void:
@@ -5016,51 +4984,103 @@ func _make_needs() -> void:
 	add_child(needs)
 
 
-const HUD_EMPTY := preload("res://assets/models/HUD_Leer.png")   # Regal: Korb, Wasser- und Erfahrungsflasche, leer
-const HUD_FULL := preload("res://assets/models/HUD_Voll.png")     # dasselbe voll (wird von unten her eingeblendet)
-const HUD_K := 0.215   # Bildpixel -> Bildschirm
-const HUD_TOP := 150.0  # oberste sichtbare Bildzeile
-# je Behälter: Spalten x0..x1 im Bild, Füllhöhe von y_top (voll) bis y_bot (leer)
-const HUD_SLOTS := [[47, 474, 280, 470], [494, 774, 300, 500], [793, 1073, 300, 500]]
-
-
-func _draw_needs() -> void:
-	if _shelf_v2 != (USE_SHELF_V2 and Game.xp_unlocked):   # Spielstand geladen / Einleitung geschafft
-		_place_shelf.call_deferred()
-	if _shelf_v2:
-		_draw_needs_v2()
-		return
-	# gezeichnet wird in Pixeln des Bildes (needs3.png, doppelt so groß wie früher), verkleinert auf UI_S
-	needs.draw_set_transform(Vector2.ZERO, 0.0, Vector2(UI_S, UI_S) * 0.5)
-	var basket := Vector2(150, 180)
-	var flask := Vector2(394, 196)
-	for pair in [[Game.hunger, basket, 124.0], [Game.thirst, flask, 104.0]]:
-		if pair[0] < 25.0:
-			var gl := 0.25 + 0.2 * sin(time * 6.0)
-			needs.draw_circle(pair[1], pair[2], Color(0.9, 0.15, 0.08, gl * 0.5))
-			needs.draw_circle(pair[1], pair[2] * 0.7, Color(1, 0.25, 0.1, gl * 0.6))
-	# Brote sinken hinter den vorderen Korbrand, je hungriger man ist
-	needs.draw_texture(UI_NEEDS, Vector2.ZERO)
-	var bt := _bread_tex(roundi((1.0 - clampf(Game.hunger / 100.0, 0.0, 1.0)) * 140.0))
-	if bt:
-		needs.draw_texture(bt, Vector2.ZERO)
-	_need_glass(flask, Vector2(90, 76), Game.thirst)
-	needs.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	_need_number(Vector2(150, 258) * UI_S * 0.5, Game.hunger)
-	_need_number(Vector2(394, 212) * UI_S * 0.5, Game.thirst)
-
-
-const USE_SHELF_V2 := true   # neues Regal (Brot, Wasser, Erfahrung); false = altes Regal
-
-
-const SHELF := preload("res://scripts/hud_shelf_data.gd")   # vermessen: Füllhöhen der Flaschen, Korbrand
-const HUD_BREAD := preload("res://assets/ui/hud_bread.png")    # nur die Brote, deckungsgleich mit HUD_Voll
-const BREAD_SINK := 150   # so weit rutschen die Brote bei leerem Magen hinter den Korbrand
+# Lage der Teile in UI_LEFT (Bildpixel); Korb und Flasche stehen ohne Erfahrungsflasche weiter rechts
+const LEFT_SIZE := Vector2(275, 275)
+const ORB_C := Vector2(134, 194.3)
 var _xp_shown := -1.0      # angezeigte Füllung der Erfahrungsflasche (0..100), läuft dem Wert nach
 var _xp_lv_shown := 0
-var _bread2_img: Image
-var _bread2_sink := -1
-var _bread2_tex: ImageTexture
+
+
+func _basket_c() -> Vector2:
+	return Vector2(56 if Game.xp_unlocked else 90.5, 51)
+
+
+func _flask_c(k: int) -> Vector2:
+	return Vector2(148.7 + k * 74.8 if Game.xp_unlocked else 184.0, 72)
+
+
+## Alles unten links: erst die Füllungen (Leben, Ausdauer, Wasser, Erfahrung, Temperatur), dann das Bild mit dem Glas darüber.
+func _draw_needs() -> void:
+	needs.draw_set_transform(Vector2.ZERO, 0.0, Vector2(UI_K, UI_K))
+	var tex: Texture2D = UI_LEFT[1 if Game.xp_unlocked else 0]
+	var warn := Color(0.9, 0.15, 0.08, 0.12 + 0.1 * sin(time * 6.0))
+	if Game.hunger < 25.0:
+		needs.draw_circle(_basket_c() + Vector2(0, 10), 44.0, warn)
+	if Game.thirst < 25.0:
+		needs.draw_circle(_flask_c(0), 44.0, warn)
+	_draw_orb()
+	_flask(_flask_c(0), Game.thirst, Color(0.16, 0.45, 0.8))
+	if Game.xp_unlocked:
+		_flask(_flask_c(1), _xp_shown, Color(0.3, 0.68, 0.16))
+	var tf := clampf((Game.body_temp - 30.0) / 7.0, 0.0, 1.0)
+	var tc := Color(0.9, 0.25, 0.15).lerp(Color(0.35, 0.6, 1.0), 1.0 - tf)
+	needs.draw_circle(Vector2(30.2, 246), 12.0, tc)
+	needs.draw_rect(Rect2(24, 238 - 96 * tf, 13, 4 + 96 * tf), tc)
+	needs.draw_texture(tex, Vector2.ZERO)
+	# Brote: sinken hinter den vorderen Korbrand, je hungriger man ist
+	if Game.hunger > 0.0:
+		var bc := _basket_c()
+		var sink := (1.0 - clampf(Game.hunger / 100.0, 0.0, 1.0)) * 34.0
+		needs.draw_texture_rect_region(UI_BREAD, Rect2(bc.x - 43, 24 + sink, 86, 41), Rect2(16, 38, 264, 124))
+		var front := PackedVector2Array()
+		var uv := PackedVector2Array()
+		for i in 17:
+			var a := PI * i / 16.0
+			front.append(bc + Vector2(cos(a) * 45.0, sin(a) * 11.5))
+		front.append(bc + Vector2(-37, 51))
+		front.append(bc + Vector2(37, 51))
+		for q in front:
+			uv.append(q / LEFT_SIZE)
+		needs.draw_colored_polygon(front, Color.WHITE, uv, tex)
+	needs.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	_need_number(Vector2(_basket_c().x, 114) * UI_K, Game.hunger)
+	_need_number(Vector2(_flask_c(0).x, 114) * UI_K, Game.thirst)
+	var font := UiStyle.body_font()
+	var hp := str(ceili(Game.player_hp))
+	var at := ORB_C * UI_K + Vector2(-font.get_string_size(hp, HORIZONTAL_ALIGNMENT_LEFT, -1, 25).x / 2, 9)
+	needs.draw_string_outline(font, at, hp, HORIZONTAL_ALIGNMENT_LEFT, -1, 25, 4, Color(0.2, 0.02, 0.02, 0.8))
+	needs.draw_string(font, at, hp, HORIZONTAL_ALIGNMENT_LEFT, -1, 25, Color(0.98, 0.94, 0.88))
+	var tt := "%.1f°" % Game.body_temp
+	at = Vector2(30.2 * UI_K - font.get_string_size(tt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x / 2, 274 * UI_K)
+	needs.draw_string_outline(font, at, tt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 4, Color(0, 0, 0, 0.85))
+	needs.draw_string(font, at, tt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.72, 0.5) if Game.body_temp >= 36.5 else Color(0.6, 0.8, 1.0))
+	if not Game.xp_unlocked:
+		return
+	_need_number(Vector2(_flask_c(1).x, 114) * UI_K, int(_xp_shown), Color(0.75, 1, 0.6))   # Erfahrung bis zur nächsten Stufe
+	var txt := "Level %d" % _xp_lv_shown + (" (+%d)" % Game.talent_points if Game.talent_points > 0 else "")
+	at = Vector2(_flask_c(1).x * UI_K - font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x / 2, 0)
+	if Game.CLASS_BADGES.has(Game.player_class):   # eigenes Klassenabzeichen vor der Stufe
+		at.x += 10
+		needs.draw_texture_rect(Game.CLASS_BADGES[Game.player_class], Rect2(at + Vector2(-23, -15), Vector2(20, 20)), false)
+	needs.draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 4, Color(0.1, 0.05, 0.02, 0.95))
+	needs.draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.7, 1, 0.6) if Game.talent_points > 0 else Color(1, 0.92, 0.76))
+
+
+## Flüssigkeit in einer Flasche mit Mitte c: Kugelbauch bis pct Prozent des Volumens, der Spiegel schwappt leicht.
+func _flask(c: Vector2, pct: float, col: Color) -> void:
+	if pct <= 0.0:
+		return
+	const R := 32.0
+	var v := clampf(pct / 100.0, 0.0, 1.0)
+	var h := v
+	for i in 4:   # Kugelvolumen 3h² - 2h³ nach der Höhe auflösen
+		h = clampf(h - (h * h * (3.0 - 2.0 * h) - v) / maxf(0.15, 6.0 * h * (1.0 - h)), 0.0, 1.0)
+	var y := R - 2.0 * R * h
+	if h < 0.01:
+		return
+	if h > 0.985:   # voll: bis in den Hals
+		needs.draw_circle(c, R, col)
+		needs.draw_rect(Rect2(c + Vector2(-11, -40), Vector2(22, 14)), col)
+		return
+	var a0 := asin(clampf(y / R, -1.0, 1.0))
+	var pts := PackedVector2Array()
+	for i in 33:
+		pts.append(c + Vector2.from_angle(lerpf(a0, PI - a0, i / 32.0)) * R)
+	var tilt := Vector2(0, sin(time * 2.6) * minf(0.8, cos(a0) * (PI - 2.0 * a0) * 0.6))   # fast leer oder voll nur wenig, sonst überschneidet sich die Fläche
+	pts[0] += tilt
+	pts[32] -= tilt
+	needs.draw_colored_polygon(pts, col)
+	needs.draw_line(pts[32], pts[0], col.lightened(0.45), 2.0)
 
 
 ## Aufsteigende "+XP"-Zahlen über der grünen Flasche (kleine Gewinne werden kurz gesammelt).
@@ -5089,7 +5109,7 @@ func _xp_pop_tick(delta: float) -> void:
 	l.add_theme_constant_override("outline_size", 5)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	needs.add_child(l)
-	l.position = (Vector2(933, 300) + Vector2(-33, -HUD_TOP)) * HUD_K + Vector2(-20 + randf_range(-6, 6), 0)
+	l.position = _flask_c(1) * UI_K + Vector2(-20 + randf_range(-6, 6), 0)
 	var tw := l.create_tween().set_parallel()
 	tw.tween_property(l, "position:y", l.position.y - 46, 1.3).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 	tw.tween_property(l, "modulate:a", 0.0, 1.3).set_delay(0.35)
@@ -5117,156 +5137,6 @@ func _update_xp_anim(delta: float) -> void:
 		_xp_shown = target
 
 
-## Brote um sink Pixel nach unten versetzt, unter dem vorderen Korbrand abgeschnitten (wie beim alten Korb).
-func _bread2(sink: int) -> Texture2D:
-	if sink == _bread2_sink:
-		return _bread2_tex
-	_bread2_sink = sink
-	if _bread2_img == null:
-		# Brote sauber aus dem vollen Regalbild: alles, was sich vom leeren Bild unterscheidet
-		# (das alte Brotbild hatte senkrechte Ausschneide-Lücken und sah beim Auffüllen verzerrt aus)
-		var full := HUD_FULL.get_image()
-		var empt := HUD_EMPTY.get_image()
-		for im in [full, empt]:
-			if im.is_compressed():
-				im.decompress()
-			im.convert(Image.FORMAT_RGBA8)
-		_bread2_img = Image.create(full.get_width(), full.get_height(), false, Image.FORMAT_RGBA8)
-		var xa: int = HUD_SLOTS[0][0]
-		var xb: int = HUD_SLOTS[0][1]
-		for y in 560:
-			var last := -1   # letzte Brotspalte in dieser Zeile (kleine Lücken dazwischen auffüllen)
-			for x in range(xa, xb):
-				var a := full.get_pixel(x, y)
-				var e := empt.get_pixel(x, y)
-				if absf(a.r - e.r) + absf(a.g - e.g) + absf(a.b - e.b) + absf(a.a - e.a) > 0.15:
-					if last >= 0 and x - last > 1 and x - last < 12:
-						for k in range(last + 1, x):
-							_bread2_img.set_pixel(k, y, full.get_pixel(k, y))
-					_bread2_img.set_pixel(x, y, a)
-					last = x
-	var src := _bread2_img
-	var b: Dictionary = SHELF.DATA.bread
-	var x0 := int(b.x0)
-	var img := Image.create(src.get_width(), src.get_height(), false, Image.FORMAT_RGBA8)
-	for i in b.rim.size():
-		var h := int(b.rim[i]) + 1 - sink
-		if h > 0:
-			img.blit_rect(src, Rect2i(x0 + i, 0, 1, h), Vector2i(x0 + i, sink))
-	_bread2_tex = ImageTexture.create_from_image(img)
-	return _bread2_tex
-
-
-## Flasche k (0 = Wasser, 1 = Erfahrung) auf genau pct Prozent: Füllhöhe nach Volumen vermessen, 100 Stufen.
-func _shelf_flask(k: int, pct: int) -> void:
-	if pct <= 0:
-		return
-	var f: Dictionary = SHELF.DATA.flasks[k]
-	var sl: Array = HUD_SLOTS[k + 1]
-	var y := float(f.levels[mini(pct, 100)])
-	var rect := Rect2(sl[0], y, sl[1] - sl[0], 560.0 - y)
-	needs.draw_texture_rect_region(HUD_FULL, rect, rect)
-	if pct < 100:   # heller Flüssigkeitsspiegel
-		var sx: Array = f.surface[mini(pct, 100)]
-		needs.draw_line(Vector2(sx[0] + 3, y + 1), Vector2(sx[1] - 3, y + 1), Color(1, 1, 1, 0.35), 4.0)
-
-
-func _draw_needs_v2() -> void:
-	needs.draw_set_transform(Vector2(-33, -HUD_TOP) * HUD_K, 0.0, Vector2(HUD_K, HUD_K))
-	for k in 2:
-		var v: float = Game.hunger if k == 0 else Game.thirst
-		if v < 25.0:
-			var c := Vector2((HUD_SLOTS[k][0] + HUD_SLOTS[k][1]) * 0.5, 400)
-			var gl := 0.25 + 0.2 * sin(time * 6.0)
-			needs.draw_circle(c, 170.0, Color(0.9, 0.15, 0.08, gl * 0.5))
-	if Game.xp_unlocked:
-		needs.draw_texture(HUD_EMPTY, Vector2.ZERO)
-	else:   # vor dem Ende der Einleitung: Regal ohne Erfahrungsflasche (nur das Brett darunter)
-		needs.draw_texture_rect_region(HUD_EMPTY, Rect2(0, 0, 783, 864), Rect2(0, 0, 783, 864))
-		needs.draw_texture_rect_region(HUD_EMPTY, Rect2(783, 560, 369, 304), Rect2(783, 560, 369, 304))
-	var sink := roundi((1.0 - clampf(Game.hunger / 100.0, 0.0, 1.0)) * BREAD_SINK)
-	if sink == 0:   # voller Korb: sauber aus dem vollen Regalbild (das Brotbild hat Ausschneide-Streifen)
-		var bk := Rect2(HUD_SLOTS[0][0], 0, HUD_SLOTS[0][1] - HUD_SLOTS[0][0], 560)
-		needs.draw_texture_rect_region(HUD_FULL, bk, bk)
-	else:
-		needs.draw_texture(_bread2(sink), Vector2.ZERO)
-	_shelf_flask(0, ceili(clampf(Game.thirst, 0.0, 100.0)))
-	if Game.xp_unlocked:
-		_shelf_flask(1, int(_xp_shown))
-	needs.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	var off := Vector2(-33, -HUD_TOP)
-	_need_number((Vector2(260, 545) + off) * HUD_K, Game.hunger)
-	_need_number((Vector2(634, 545) + off) * HUD_K, Game.thirst)
-	if not Game.xp_unlocked:
-		return
-	_need_number((Vector2(933, 545) + off) * HUD_K, int(_xp_shown), Color(0.75, 1, 0.6))   # Erfahrung bis zur nächsten Stufe
-	var font := UiStyle.body_font()
-	var txt := "Level %d" % _xp_lv_shown + (" (+%d)" % Game.talent_points if Game.talent_points > 0 else "")
-	var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
-	var at := (Vector2(933, 175) + off) * HUD_K + Vector2(-w / 2, 0)
-	if Game.CLASS_BADGES.has(Game.player_class):   # eigenes Klassenabzeichen vor der Stufe
-		at.x += 10
-		needs.draw_texture_rect(Game.CLASS_BADGES[Game.player_class], Rect2(at + Vector2(-23, -15), Vector2(20, 20)), false)
-	needs.draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 4, Color(0.1, 0.05, 0.02, 0.95))
-	needs.draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.7, 1, 0.6) if Game.talent_points > 0 else Color(1, 0.92, 0.76))
-
-
-var _bread_rim := PackedInt32Array()   # je Spalte: Oberkante des vorderen Korbrands
-var _bread_src: Image
-var _bread_sink := -1
-var _bread_cache: ImageTexture
-
-
-## Brote um sink Pixel nach unten versetzt, unterhalb des Korbrands abgeschnitten (zwischengespeichert).
-func _bread_tex(sink: int) -> Texture2D:
-	if sink == _bread_sink:
-		return _bread_cache
-	_bread_sink = sink
-	if _bread_src == null:
-		_bread_src = UI_BREAD.get_image()
-		_bread_src.decompress()
-		_bread_src.convert(Image.FORMAT_RGBA8)
-		var w := _bread_src.get_width()
-		var bottom := PackedInt32Array()
-		bottom.resize(w)
-		for x in w:
-			for y in range(_bread_src.get_height() - 1, -1, -1):
-				if _bread_src.get_pixel(x, y).a > 0.5:
-					bottom[x] = y
-					break
-		_bread_rim.resize(w)
-		for x in w:   # Rand = tiefste Brotkante in der Nähe (Brote liegen am Rand an)
-			var m := 0
-			for k in range(maxi(0, x - 30), mini(w, x + 31)):
-				m = maxi(m, bottom[k])
-			_bread_rim[x] = m
-	var img := Image.create(_bread_src.get_width(), _bread_src.get_height(), false, Image.FORMAT_RGBA8)
-	for x in _bread_src.get_width():
-		var h := _bread_rim[x] - sink
-		if h > 0:
-			img.blit_rect(_bread_src, Rect2i(x, 0, 1, h), Vector2i(x, sink))
-	_bread_cache = ImageTexture.create_from_image(img)
-	return _bread_cache
-
-
-## Wasserflasche: über dem Wasserspiegel wird das Glas dunkel und leer (der Spiegel schwappt leicht).
-func _need_glass(c: Vector2, r: Vector2, val: float) -> void:
-	if val >= 99.5:
-		return
-	var circle := PackedVector2Array()
-	for k in 48:
-		circle.append(c + Vector2.from_angle(TAU * k / 48.0) * r)
-	var level := lerpf(c.y + r.y, c.y - r.y, clampf(val / 100.0, 0.0, 1.0))
-	var wave := sin(time * 2.6) * 2.4
-	var l := c.x - r.x - 2.0
-	var rr := c.x + r.x + 2.0
-	var above := PackedVector2Array([Vector2(l, c.y - r.y - 2), Vector2(rr, c.y - r.y - 2), Vector2(rr, level + wave), Vector2(l, level - wave)])
-	for poly in Geometry2D.intersect_polygons(circle, above):
-		if _area(poly) > 1.0:   # winzige Reste lassen sich nicht zeichnen
-			needs.draw_colored_polygon(poly, Color(0.06, 0.09, 0.14, 0.86))
-	needs.draw_arc(c, r.y * 0.7, PI * 1.1, PI * 1.45, 12, Color(1, 1, 1, 0.3), 8.0)   # Glanz
-
-
 func _area(poly: PackedVector2Array) -> float:
 	var a := 0.0
 	for i in poly.size():
@@ -5288,47 +5158,13 @@ func _need_number(bottom_center: Vector2, val: float, col := Color(1, 0.92, 0.76
 var effects: Control
 
 
-var body_thermo: Control
 func _make_effects() -> void:
 	effects = Control.new()
 	effects.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	effects.draw.connect(_draw_effects)
 	add_child(effects)
-	body_thermo = Control.new()   # Körpertemperatur ganz unten links (wie im Inventar, immer sichtbar)
-	body_thermo.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(body_thermo)
-	_place(body_thermo, Control.PRESET_BOTTOM_LEFT, 2, -74, 40, -2)
-	body_thermo.draw.connect(func():
-		var t := Game.body_temp
-		_draw_thermo(body_thermo, Vector2(19, 18), (t - 30.0) / 7.0)
-		var font := UiStyle.body_font()
-		var txt := "%.1f°" % t
-		var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
-		var tp := Vector2(19 - tw / 2, 64)
-		body_thermo.draw_string_outline(font, tp, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 4, Color(0, 0, 0, 0.85))
-		body_thermo.draw_string(font, tp, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.72, 0.5) if t >= 36.5 else Color(0.6, 0.8, 1.0)))
-	_place_shelf()
-	Game.level_up.connect(func(_lv): _place_shelf())
-
-
-## Neues Regal (Brot, Wasser, Erfahrung) ab dem Ende der Einleitung; vorher das alte (nur Brot und Wasser).
-var _shelf_v2 := false
-func _place_shelf() -> void:
-	_shelf_v2 = USE_SHELF_V2 and Game.xp_unlocked
-	if _shelf_v2:
-		_place(needs, Control.PRESET_BOTTOM_LEFT, 6, -256, 6 + 1085 * HUD_K, -140)
-	else:
-		_place(needs, Control.PRESET_BOTTOM_LEFT, 6, -256, 189, -140)
-	_place(effects, Control.PRESET_BOTTOM_LEFT, 250 if _shelf_v2 else 196, -200, 614 if _shelf_v2 else 560, -140)
-	_place_orb()
-
-
-## Lebenskugel mittig unter dem Regal (das neue Regal mit Erfahrungsflasche ist breiter).
-func _place_orb() -> void:
-	if orb == null:
-		return
-	var mid := (6.0 + 1085 * HUD_K / 2.0) if _shelf_v2 else 100.5
-	_place(orb, Control.PRESET_BOTTOM_LEFT, mid - 66.5, -151, mid + 66.5, -19)
+	_place(needs, Control.PRESET_BOTTOM_LEFT, 0, -286 * UI_K, LEFT_SIZE.x * UI_K, -11 * UI_K)
+	_place(effects, Control.PRESET_BOTTOM_LEFT, 250, -200, 614, -140)
 
 
 ## [Art, Text darunter, Rest 0..1 (-1 = ohne Dauer), Farbe des Texts]
@@ -5458,11 +5294,6 @@ func _snowflake(c: Vector2, r: float, col: Color) -> void:
 func _make_orb() -> void:
 	_make_needs()
 	_make_effects()
-	orb = Control.new()
-	_place_orb()   # mittig unter dem Essens-/Trinkregal
-	orb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	orb.draw.connect(_draw_orb)
-	add_child(orb)
 
 
 # ------------------------------------------------------------ Kompass
@@ -5484,8 +5315,8 @@ func _draw_compass() -> void:
 	var c := compass
 	var w := float(COMPASS_W)
 	var mid := w / 2.0
-	var y := 25.0   # Mitte des dunklen Bands
-	c.draw_texture_rect(UI_COMPASS, Rect2(0, 0, w, 58), false)
+	var y := 23.0   # Mitte des dunklen Bands
+	c.draw_texture_rect(UI_COMPASS, Rect2(0, 0, w, 45), false)
 	var fwd: Vector3 = -p.global_transform.basis.z
 	var heading := _bearing(fwd)
 	var px_per_deg := COMPASS_HALF * 2.0 / COMPASS_SPAN
@@ -5508,7 +5339,7 @@ func _draw_compass() -> void:
 			c.draw_string_outline(font, Vector2(x - tw / 2.0, y + fs * 0.35), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 3, Color(0, 0, 0, fade * 0.7))
 			c.draw_string(font, Vector2(x - tw / 2.0, y + fs * 0.35), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 		else:
-			c.draw_line(Vector2(x, 14), Vector2(x, 21), Color(0.85, 0.8, 0.7, 0.55 * fade), 1.5)
+			c.draw_line(Vector2(x, 12), Vector2(x, 18), Color(0.85, 0.8, 0.7, 0.55 * fade), 1.5)
 	# Lagerfeuer-Symbol: am Rand festhalten, wenn es hinter einem liegt
 	var to_camp: Vector3 = Vector3(0, 0, 0) - p.global_position
 	to_camp.y = 0
@@ -5683,50 +5514,30 @@ func _on_player_hit(amount: float) -> void:
 	hurt_flash = clampf(hurt_flash + 0.45 + amount / 25.0, 0.0, 1.0)
 
 
-## Rote Lebenskugel, darum ein Ring für die Ausdauer.
+## Lebenskugel: Blut im runden Glas, im Ring darum die blaue Ausdauer (gezeichnet unter dem Bild, in Bildpixeln).
 func _draw_orb() -> void:
-	# gezeichnet wird in Pixeln des Bildes (orb.png), verkleinert auf SMALL_S
-	orb.draw_set_transform(Vector2.ZERO, 0.0, Vector2(SMALL_S, SMALL_S))
-	var c := Vector2(127.5, 128)   # Mitte der Kugel im Bild
-	var r := 76.0                  # rotes Glas
+	const R := 50.0
 	var hp := clampf(Game.player_hp / Game.hp_max(), 0.0, 1.0)
 	var st := clampf(Game.player_stamina / (Game.STAMINA_MAX * (1.0 + Game.ts("stam_max"))), 0.0, 1.0)
-	orb.draw_texture(UI_ORB, Vector2.ZERO)
-	# Ausdauer: der blaue Runenring wird für den verbrauchten Teil dunkel
-	if st < 0.999:
-		var a0 := -PI / 2 + TAU * st
-		var dim := 0.8 if st > 0.25 else 0.65 + 0.2 * sin(time * 7.0)
-		orb.draw_arc(c, 104.0, a0, 3 * PI / 2, 96, Color(0.04, 0.04, 0.06, dim), 24)
-	# Leben: über dem Blutspiegel ist das Glas dunkel
-	if hp < 0.999:
+	needs.draw_circle(ORB_C, 70.0, Color(0.05, 0.05, 0.07, 0.85))
+	if st > 0.0:
+		var blue := Color(0.2, 0.5, 0.95) if st > 0.25 else Color(0.2, 0.5, 0.95).lerp(Color(1, 0.4, 0.2), 0.4 + 0.3 * sin(time * 7.0))
+		needs.draw_arc(ORB_C, 61.0, -PI / 2, -PI / 2 + TAU * st, 96, blue, 13)
+	needs.draw_circle(ORB_C, R, Color(0.1, 0.02, 0.02))
+	if hp > 0.0:
 		var circle := PackedVector2Array()
 		for k in 64:
-			circle.append(c + Vector2.from_angle(TAU * k / 64.0) * r)
-		var level := c.y + r - 2.0 * r * hp
-		var top := PackedVector2Array()
-		top.append(Vector2(c.x - r - 2, c.y - r - 2))
-		top.append(Vector2(c.x + r + 2, c.y - r - 2))
-		for i in 17:   # wellige Oberfläche, von rechts nach links
-			var x := lerpf(r + 2, -r - 2, i / 16.0)
-			top.append(Vector2(c.x + x, level + sin(time * 3.0 + x * 0.08) * 1.8))
-		for poly in Geometry2D.intersect_polygons(circle, top):
-			if _area(poly) > 1.0:
-				orb.draw_colored_polygon(poly, Color(0.07, 0.02, 0.02, 0.9))
+			circle.append(ORB_C + Vector2.from_angle(TAU * k / 64.0) * R)
+		var level := ORB_C.y + R - 2.0 * R * hp
+		var blood := PackedVector2Array([ORB_C + Vector2(R + 2, R + 2), ORB_C + Vector2(-R - 2, R + 2)])
+		for i in 17:   # wellige Oberfläche
+			var x := lerpf(-R - 2, R + 2, i / 16.0)
+			blood.append(Vector2(ORB_C.x + x, level + (sin(time * 3.0 + x * 0.12) * 1.2 if hp < 0.999 else -3.0)))
+		for poly in Geometry2D.intersect_polygons(circle, blood):
+			if _area(poly) > 1.0:   # winzige Reste lassen sich nicht zeichnen
+				needs.draw_colored_polygon(poly, Color(0.72, 0.07, 0.06))
 	if Game.player_hp < 30:
-		orb.draw_circle(c, r, Color(1, 0.2, 0.12, 0.12 + 0.12 * sin(time * 8.0)))
-	if false:   # Mana-Ring ausgeblendet: Zauber zehren jetzt von der Ladung des Stabs
-		var mf := clampf(Game.mana / Game.mana_max(), 0.0, 1.0)
-		orb.draw_arc(c, r + 6.0, -PI / 2, 3 * PI / 2, 96, Color(0.08, 0.03, 0.12, 0.7), 7)
-		if mf > 0.0:
-			orb.draw_arc(c, r + 6.0, -PI / 2, -PI / 2 + TAU * mf, 96, Color(0.7, 0.4, 1.0, 0.95), 7)
-	orb.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	# Zahl in der Mitte
-	var font := UiStyle.body_font()
-	var txt := str(ceili(Game.player_hp))
-	var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 25).x
-	var at := c * SMALL_S + Vector2(-w / 2, 9)
-	orb.draw_string_outline(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 25, 4, Color(0.2, 0.02, 0.02, 0.8))
-	orb.draw_string(font, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 25, Color(0.98, 0.94, 0.88))
+		needs.draw_circle(ORB_C, R, Color(1, 0.2, 0.12, 0.12 + 0.12 * sin(time * 8.0)))
 
 
 var cd_ring: Control
@@ -5868,7 +5679,6 @@ func _process(delta: float) -> void:
 		cd_ring.queue_redraw()
 	if effects and redraw:
 		effects.queue_redraw()
-		body_thermo.queue_redraw()
 	if bld_panel and bld_panel.visible:
 		bld_tick -= delta
 		if bld_tick <= 0.0:   # Inventar läuft mit
@@ -5897,7 +5707,6 @@ func _process(delta: float) -> void:
 	clock.text = Game.clock_text + ("
 " + Game.camp_name if Game.camp_name != "" else "")
 	if redraw:
-		orb.queue_redraw()
 		needs.queue_redraw()
 	compass.queue_redraw()
 	if redraw:

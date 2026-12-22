@@ -1630,7 +1630,8 @@ func _make_tools() -> void:
 	tools["fish"].get_child(0).rotation.x = 0.55
 	tools["fish"].get_child(1).rotation.x = -0.52   # hängt von der Rutenspitze senkrecht herab
 	# Pechsammler: Holzeimer mit Henkel, innen schwarz
-	tools["pitch"] = _tool([[Vector3(0.2, 0.22, 0.2), wood, Vector3(0, -0.12, 0.05)], [Vector3(0.21, 0.025, 0.21), Color(0.25, 0.25, 0.27), Vector3(0, -0.06, 0.05)], [Vector3(0.17, 0.01, 0.17), Color(0.03, 0.025, 0.02), Vector3(0, -0.005, 0.05)], [Vector3(0.015, 0.16, 0.015), Color(0.25, 0.25, 0.27), Vector3(0, 0.06, 0.05)]])
+	tools["pitch"] = _tool([])
+	tools["pitch"].add_child(AnimUtil.bucket("pitch"))
 	# Koch: Kochlöffel
 	tools["cook"] = _tool([[Vector3(0.03, 0.45, 0.03), wood, Vector3(0, 0.15, 0)], [Vector3(0.09, 0.03, 0.12), wood.lightened(0.1), Vector3(0, 0.38, 0.03)]])
 	# Werkstätten: Werkzeug nur während der Arbeit in der Hand
@@ -1680,8 +1681,7 @@ func _make_tools() -> void:
 	farm_bucket.scale = Vector3.ONE * 0.5   # Hand der Figur ist groß skaliert: Eimer sonst wie eine Kiste
 	farm_bucket.visible = false
 	att_l.add_child(farm_bucket)
-	for p in [[Vector3(0.2, 0.22, 0.2), wood, Vector3(0, -0.2, 0)], [Vector3(0.21, 0.025, 0.21), Color(0.25, 0.25, 0.27), Vector3(0, -0.14, 0)], [Vector3(0.17, 0.01, 0.17), Color(0.25, 0.4, 0.55), Vector3(0, -0.095, 0)], [Vector3(0.015, 0.14, 0.015), Color(0.25, 0.25, 0.27), Vector3(0, -0.02, 0)]]:
-		farm_bucket.add_child(_part(p[0], p[1], p[2]))
+	farm_bucket.add_child(AnimUtil.bucket("water"))
 	torch_node = Node3D.new()
 	torch_node.visible = false
 	att_l.add_child(torch_node)
@@ -2529,8 +2529,8 @@ func _want_water() -> bool:
 			bd = d
 			best = s
 	var w := get_parent()
-	# Graben: nur wenn er deutlich näher ist als ein Brunnen (Brunnenwasser ist besser)
-	var ditch: Vector3 = w.ditch_spot(global_position, minf(45.0, bd - 15.0)) if clock > ditch_check else Vector3.INF
+	# Bach, See oder umgeleitetes Wasser: sobald es näher ist als ein Brunnen (bei etwa gleichem Weg lieber der Brunnen)
+	var ditch: Vector3 = w.ditch_spot(global_position, minf(45.0, bd - 4.0)) if clock > ditch_check else Vector3.INF
 	if ditch != Vector3.INF:
 		errand = {"kind": "drink", "to": ditch, "id": "water", "n": 1, "stage": 0, "ditch": true}
 		return true
@@ -2538,10 +2538,18 @@ func _want_water() -> bool:
 		errand = {"kind": "drink", "to": best, "id": "water", "n": 1, "stage": 0}
 		return true
 	var spot: Dictionary = w.fishing_spot(w.nearest_explored_lake(global_position), global_position, self)
-	if spot.is_empty():
-		return false
+	if spot.is_empty():   # der See ist ausgetrocknet: weiter weg nach Wasser suchen
+		ditch = w.ditch_spot(global_position, 90.0) if clock > ditch_check else Vector3.INF
+		if ditch == Vector3.INF:
+			drink_check = clock + 15.0
+			return false
+		errand = {"kind": "drink", "to": ditch, "id": "water", "n": 1, "stage": 0, "ditch": true}
+		return true
 	errand = {"kind": "drink", "to": spot.pos, "id": "water", "n": 1, "stage": 0}
 	return true
+
+
+const DRINK_SECS := 3.2   # zweimal schöpfen
 
 
 func _drink_errand(delta: float) -> void:
@@ -2555,6 +2563,18 @@ func _drink_errand(delta: float) -> void:
 		errand = {}
 		return
 	if not _go(spot, 0.7 if to is Vector3 else 1.4, delta):
+		return
+	if not errand.has("t"):   # angekommen: zum Wasser drehen und trinken
+		errand.t = 0.0
+		var at := spot
+		if to is Vector3:
+			for q in [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1)]:
+				if get_parent().water_level(spot.x + q.x, spot.z + q.z) > -INF:
+					at = spot + q
+		errand.face = atan2(at.x - global_position.x, at.z - global_position.z)
+	errand.t += delta
+	rotation.y = lerp_angle(rotation.y, errand.face, minf(1.0, delta * 8.0))
+	if errand.t < DRINK_SECS:
 		return
 	if to is Node:
 		if to.id == "water_barrel":
@@ -2675,7 +2695,8 @@ func puppet_apply(s: Array) -> void:
 				pose.phase = ac[1]
 				off = 0.0
 			_p_act_speed = maxf(0.0, ac[2] + off * 3.0)   # Abstand durchs Tempo aufholen, nie rückwärts
-		_show_craft_tool(pose.act != "")
+		_show_craft_tool(pose.act not in ["", "drink"])
+		_hide_tool(pose.act == "drink")
 	if not is_equal_approx(hat_hue, s[10]):
 		hat_hue = s[10]
 		for c in get_children():
@@ -2761,6 +2782,15 @@ func bow_tip() -> Vector3:
 func _update_pose(delta: float, moving: bool) -> void:
 	var working := target != null and not moving and not delivering and manning == null and job != "ballista" and velocity.length() < 0.1
 	var act := _work_act() if working and _strike_t <= 0.0 else ""
+	if errand.has("t"):
+		pose.act = "drink"
+		pose.phase = fposmod(errand.t / (DRINK_SECS * 0.5) - 0.1, 1.0)
+		_act_rate = 2.0 / DRINK_SECS / _act_n
+		_act_last = work_t
+		_show_craft_tool(false)
+		_hide_tool(true)
+		return
+	_hide_tool(false)
 	if job == "hunt":   # Jäger spannt den Bogen und lässt los
 		var aiming: bool = working and is_instance_valid(target) and target.hp > 0
 		bow_node.visible = aiming
@@ -2820,6 +2850,12 @@ func _act_sound(act: String) -> void:
 	match act:
 		"chop", "saw": Sfx.play("hit_wood", at, -10.0 if act == "chop" else -16.0)
 		"mine", "hammer": Sfx.play("hit_stone", at, -10.0 if act == "mine" else -15.0)
+
+
+## Zum Trinken sind beide Hände frei.
+func _hide_tool(on: bool) -> void:
+	tool_holder.visible = not on
+	farm_bucket.visible = job == "farm" and not on
 
 
 func _show_craft_tool(on: bool) -> void:

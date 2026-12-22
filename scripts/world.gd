@@ -7628,7 +7628,7 @@ func _imp_tick(delta: float) -> void:
 ## Neue Baummodelle (vereinfacht, *_lod.glb): ersetzen Eiche, Birke und Fichte; die Buche wird zur Eiche.
 const NEW_TREES := {0: "eiche", 1: "birke3", 2: "fichte", 3: "eiche"}
 # Rinde je Baumart leicht umgefärbt: Eiche warm graubraun, Birke kühles Weiß, Fichte rötlich, Buche silbergrau
-const BARK_TINT := {0: Color(0.86, 0.8, 0.72), 1: Color(1.0, 0.99, 0.96), 2: Color(1.12, 0.9, 0.78), 3: Color(0.92, 0.94, 0.98)}
+const BARK_TINT := {0: Color(0.86, 0.8, 0.72), 1: Color(1.0, 0.99, 0.96), 2: Color(1.7, 1.42, 1.25), 3: Color(0.92, 0.94, 0.98)}
 const NEW_TREE_STANDIN := {0: 1, 3: 2}   # Eiche fehlt noch: Eichen werden Birken, Buchen Fichten
 const NEW_TREE_H := {0: 7.5, 1: 8.5, 2: 9.5, 3: 7.5}   # Höhe in Metern (vor der Zufallsgröße)
 
@@ -8063,21 +8063,25 @@ var fish_taken := {}   # Zelle -> Angler, damit nicht zwei auf einem Platz stehe
 
 
 ## Trockener Stehplatz am nächsten fließenden Wasser (gegrabener Graben, umgeleiteter Bach) bis r Blöcke, sonst Vector3.INF.
+func _drinkable(c: Vector2i) -> bool:
+	return live_water.depth(c) >= 0.05 or (stream_cells.has(c) and water_level(c.x + 0.5, c.y + 0.5) > -INF)
+
+
 func ditch_spot(from: Vector3, r: float) -> Vector3:
-	if not live_water.running:
-		return Vector3.INF
 	var o := Vector2i(floori(from.x), floori(from.z))
 	for k in range(0, ceili(r)):   # Ringe von innen nach außen
 		var best := Vector3.INF
 		for z in range(-k, k + 1):
 			for x in range(-k, k + 1, 1 if absi(z) == k else maxi(1, 2 * k)):
 				var c := o + Vector2i(x, z)
-				if maxi(absi(c.x), absi(c.y)) >= HALF - 2 or live_water.depth(c) < 0.05:
+				if maxi(absi(c.x), absi(c.y)) >= HALF - 2 or not _drinkable(c):
 					continue
-				var top: float = live_water.g[live_water._idx(c)] + live_water.depth(c)
+				var top := water_level(c.x + 0.5, c.y + 0.5)
+				if top == -INF:   # flaches Rinnsal: zählt sonst nicht als Wasser
+					top = live_water.g[live_water._idx(c)] + live_water.depth(c)
 				for q: Vector2i in [c + Vector2i(1, 0), c + Vector2i(-1, 0), c + Vector2i(0, 1), c + Vector2i(0, -1)]:
 					var h := h_at(q.x, q.y)
-					if live_water.depth(q) > 0.02 or absf(h - top) > 2.0 or farmland.has(q) or structures.has(Vector3i(q.x, h, q.y)):
+					if _drinkable(q) or absf(h - top) > 2.0 or farmland.has(q) or structures.has(Vector3i(q.x, h, q.y)):
 						continue
 					var p := Vector3(q.x + 0.5, h, q.y + 0.5)
 					if p.distance_squared_to(from) < best.distance_squared_to(from):

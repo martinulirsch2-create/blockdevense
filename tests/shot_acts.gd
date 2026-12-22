@@ -1,7 +1,7 @@
 extends Node
 ## Arbeitsbewegungen als Bilderreihe: je Arbeit ein Arbeiter pro Schlüsselphase nebeneinander.
 ## ACTS=chop,mine (Standard: alle), SHOT_DIR = Zielordner.
-const JOB := {"chop": "wood", "mine": "stone", "hoe": "farm", "pick": "farm", "sow": "farm", "angle": "fish", "stir": "cook", "scoop": "pitch",
+const JOB := {"drink": "farm", "chop": "wood", "mine": "stone", "hoe": "farm", "pick": "farm", "sow": "farm", "angle": "fish", "stir": "cook", "scoop": "pitch",
 	"hammer": "mason", "saw": "saw", "carve": "fletch", "shovel": "coal", "shoot": "hunt", "crank": "ballista"}
 
 
