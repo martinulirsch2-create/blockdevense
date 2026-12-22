@@ -22,6 +22,7 @@ var peer_id := 0
 var model: Node3D
 var anim: AnimationPlayer
 var pose: WorkPose
+var _tw: Tween   # laufender Schlag oder Schuss
 var label: Label3D
 var badge: Sprite3D   # Klassenabzeichen über dem Namen
 var player_class := ""
@@ -103,33 +104,17 @@ func _make_figure() -> void:
 	sk.add_child(att)
 	hand = Node3D.new()
 	hand.position = Vector3(0, 0.08, 0.02)
-	hand.basis = _hand_fix(sk, "wrist.R")   # Hand anders gedreht als beim Jungen: Werkzeug gleich halten
+	hand.basis = AnimUtil.grip(sk, "wrist.R", 30.0)
 	att.add_child(hand)
 	var att_l := BoneAttachment3D.new()
 	att_l.bone_name = "wrist.L"
 	sk.add_child(att_l)
 	bow_hand = Node3D.new()
 	bow_hand.position = Vector3(0, 0.08, 0.02)
-	bow_hand.basis = _hand_fix(sk, "wrist.L")
+	bow_hand.basis = AnimUtil.grip(sk, "wrist.L")
 	att_l.add_child(bow_hand)
-
-
-## Drehung, die eine Hand der Figur so ausrichtet wie die Hand des Jungen (für Werkzeuge gebaut).
-func _hand_fix(sk: Skeleton3D, bone: String) -> Basis:
-	var b: Node3D = load("res://assets/models/boy.glb").instantiate()
-	var bs: Skeleton3D = b.find_children("*", "Skeleton3D", true, false)[0]
-	var want := _rest_basis(bs, b, bone)
-	b.free()
-	return _rest_basis(sk, model, bone).inverse() * want
-
-
-func _rest_basis(sk: Skeleton3D, root: Node, bone: String) -> Basis:
-	var t := sk.get_bone_global_rest(sk.find_bone(bone))
-	var n: Node = sk
-	while n != root and n is Node3D:
-		t = (n as Node3D).transform * t
-		n = n.get_parent()
-	return t.basis.orthonormalized()
+	pose.tool = hand
+	pose.bow = bow_hand
 
 
 func _update_label() -> void:
@@ -178,14 +163,19 @@ func apply(pos: Vector3, rot: float, held: String, swings: int, life: float) -> 
 		hitbox.hp = hp
 	if down != (hp <= 0):
 		down = hp <= 0
-		model.rotation.x = -PI / 2 if down else 0.0
-		model.position.y = 0.25 if down else 0.0
+		_fall()
 		revive_spot.set_down(down)
 		if hitbox:
 			hitbox.collision_layer = 0 if down else 1
 		if down:
 			Game.notify("%s is knocked down – help them up (E)!" % Net.names.get(peer_id, "Teammate"))
 	_update_label()
+
+
+## Niedergeschlagen: bricht zusammen; wiederbelebt: steht wieder.
+func _fall() -> void:
+	anim.stop()
+	AnimUtil.once(anim, "dead" if down else "idle")
 
 
 func _show_item() -> void:
@@ -195,17 +185,33 @@ func _show_item() -> void:
 		var t: Array = TOOLS[item]
 		hand.add_child(AnimUtil.item_model(t[0], t[1], t[2], -PI / 2 if t[0] == "axe" else PI / 2, t[3], t[4]))   # Axt: Schneide nach vorn
 	elif item == "bow":
-		var b := AnimUtil.item_model("bow", Vector3(0, 0.3, 0), 0.0, 0.0, 0.7)
-		b.rotation.x = PI / 2
-		bow_hand.add_child(b)
+		bow_hand.add_child(AnimUtil.bow_model())
 	elif item == "crossbow":
-		var b := AnimUtil.crossbow_model(0.45)
-		b.rotation.x = PI / 2
-		bow_hand.add_child(b)
+		bow_hand.add_child(AnimUtil.crossbow_model(0.45))
 
 
+## Schlag oder Schuss mit dem, was die Figur gerade hält.
 func _swing() -> void:
-	var tw := create_tween()
+	if _tw:
+		_tw.kill()
+	_tw = create_tween()
+	var tw := _tw
+	pose.swing = 0.0
+	pose.act = ""
+	pose.aim = 0.0
+	if item in ["bow", "crossbow"]:   # anlegen, spannen, loslassen, kurz so stehen bleiben
+		pose.aim = 1.0
+		tw.tween_property(pose, "draw", 1.0 if item == "bow" else 0.3, 0.3).from(0.0)
+		tw.tween_property(pose, "draw", 0.0, 0.06)
+		tw.tween_interval(0.9)
+		tw.tween_callback(func(): pose.aim = 0.0)
+		return
+	if "axe" in item:   # Axt und Spitzhacke: beidhändig ausholen und zuschlagen (Phase 1 = Treffer)
+		pose.act = "mine" if "pickaxe" in item else "chop"
+		tw.tween_property(pose, "phase", 1.0, 0.26).from(0.6)
+		tw.tween_property(pose, "phase", 1.2, 0.3)
+		tw.tween_callback(func(): pose.act = "")
+		return
 	tw.tween_property(pose, "swing", 1.0, 0.12)
 	tw.tween_property(pose, "swing", -0.4, 0.14)
 	tw.tween_property(pose, "swing", 0.0, 0.2)

@@ -23,9 +23,11 @@ const ROLES := {
 	"hand.R": ["hand.R"], "fl_paw.L": ["fl_paw.L"], "fl_paw.R": ["fl_paw.R"], "hl_paw.L": ["hl_paw.L"], "hl_paw.R": ["hl_paw.R"],
 }
 ## Arme, die im Modell schon etwas halten (Stab, Keule, Schild): behalten ihre Haltung und wippen nur leicht mit.
-const HOLD := {"dwarf": ["L"], "cultist": ["L", "R"], "orc_chief": ["L"], "skeleton": ["L"], "troll": ["R"]}
+const HOLD := {"cultist": ["L", "R"], "orc_chief": ["L"], "skeleton": ["L"], "troll": ["R"]}
 ## Diese Figuren passen schon genau so, wie sie sind: keine Bodenkorrektur
 const AS_IS := ["worker_lumber", "worker_stone", "orc"]
+## Neue Figuren (tools/rig_figure.py): bringen Gehen, Rennen, Hieb und Sterben im Modell mit, nur der Rest wird berechnet.
+const OWN := ["player", "dwarf"]
 
 
 ## Baut die neuen Animationen für das Modell (einmal pro Bibliothek) und gibt "humanoid",
@@ -86,6 +88,7 @@ static func _rig(ap: AnimationPlayer, sk: Skeleton3D) -> Dictionary:
 	r["leg"] = maxf(hip_y - lo, 0.2)
 	var key: String = ap.get_node(ap.root_node).scene_file_path.get_file().get_basename()
 	r["hold"] = HOLD.get(key, [])
+	r["own"] = key in OWN
 	r["soles"] = [] if key in AS_IS else _soles(r)
 	return r
 
@@ -263,6 +266,8 @@ static func _solve(r: Dictionary, p: Dictionary) -> Dictionary:
 
 ## Erzeugt eine Animation aus einer Posen-Funktion f(t in 0..1) -> Pose.
 static func _bake(lib: AnimationLibrary, r: Dictionary, name: String, length: float, f: Callable, looped: bool) -> void:
+	if r.own and lib.has_animation(name):
+		return
 	var a := Animation.new()
 	a.length = length
 	a.loop_mode = Animation.LOOP_LINEAR if looped else Animation.LOOP_NONE
@@ -293,12 +298,21 @@ static func _bake(lib: AnimationLibrary, r: Dictionary, name: String, length: fl
 			var off: Vector3 = p.get("hip_pos", Vector3.ZERO)
 			if not r.soles.is_empty():
 				off.y = off.y + rise if fly else p._up
+			if p.has("lie"):   # im Liegen trägt der Rücken, nicht die Füße
+				off.y = maxf(off.y, p.lie - 1.0)
 			off *= r.leg
 			var hi: int = r.b.hips
 			var par: int = r.sk.get_bone_parent(hi)
 			if par >= 0:
 				off = r.sk.get_bone_global_rest(par).basis.orthonormalized().inverse() * off
 			a.position_track_insert_key(pos_t, t * length, r.sk.get_bone_rest(hi).origin + off)
+	if r.own:   # übrige Knochen in die Ruhe: sonst bliebe z. B. der Hals so stehen, wie ihn der letzte Hieb ließ
+		for i in r.sk.get_bone_count():
+			var path := NodePath("%s:%s" % [r.path, r.sk.get_bone_name(i)])
+			if a.find_track(path, Animation.TYPE_ROTATION_3D) < 0:
+				var ti := a.add_track(Animation.TYPE_ROTATION_3D)
+				a.track_set_path(ti, path)
+				a.rotation_track_insert_key(ti, 0.0, r.sk.get_bone_rest(i).basis.get_rotation_quaternion())
 	if lib.has_animation(name):
 		lib.remove_animation(name)
 	lib.add_animation(name, a)
@@ -391,7 +405,7 @@ static func _humanoid(lib: AnimationLibrary, r: Dictionary, kind: String) -> voi
 				lib.remove_animation("_tmp")
 	if kind.begins_with("melee") and arms:   # "melee_old" = alter, weiter Hieb (Skelette)
 		var old := kind == "melee_old"
-		_bake(lib, r, "attack", 1.0, func(t: float) -> Dictionary: return _swing_pose(t, old), false)
+		_bake(lib, r, "attack2" if r.own else "attack", 1.0, func(t: float) -> Dictionary: return _swing_pose(t, old), false)
 
 
 ## Keulen-/Schwerthieb mit der rechten Hand: Gewicht zurück und weit ausholen (0,0–0,38 s),
@@ -438,6 +452,68 @@ static func _swing_pose(t: float, old := false) -> Dictionary:
 	return {"strike.R": 60.0 * smoothstep(0.38, 0.47, t) * (1.0 - smoothstep(0.6, 1.0, t)),
 		"hips": m.call("hips"), "hip_pos": m.call("hp"), "chest": m.call("chest"), "head": m.call("head"),
 		"leg.L": m.call("lL"), "leg.R": m.call("lR"), "arm.L": m.call("aL"), "arm.R": m.call("aR")}
+
+
+# ------------------------------------------------------------------ Zweite Todesart
+## Knochennamen aus Mixamo (Ork): nur für den Sturz, seine übrigen Bewegungen bringt er selbst mit.
+const MIXAMO := {"hips": "Hips", "back1": "Spine", "back2": "Spine1", "chest": "Spine2", "neck": "Neck", "head": "Head",
+	"upper.L": "LeftArm", "fore.L": "LeftForeArm", "upper.R": "RightArm", "fore.R": "RightForeArm",
+	"thigh.L": "LeftUpLeg", "shin.L": "LeftLeg", "foot.L": "LeftFoot", "thigh.R": "RightUpLeg", "shin.R": "RightLeg", "foot.R": "RightFoot"}
+
+
+## Gibt jedem Modell mit Becken die Bewegung "dead2": nach hinten umfallen (einmal je Modell).
+static func add_fall(ap: AnimationPlayer) -> void:
+	var lib := ap.get_animation_library("") if ap.has_animation_library("") else null
+	var sk := _skeleton(ap)
+	if lib == null or sk == null or lib.has_animation("dead2"):
+		return
+	var r := _rig(ap, sk)
+	if not r.b.has("hips"):
+		for role in MIXAMO:
+			var i := sk.find_bone("mixamorig_" + MIXAMO[role])
+			if i >= 0:
+				r.b[role] = i
+		if not r.b.has("hips"):
+			return
+		r.leg = maxf(sk.get_bone_global_rest(r.b.hips).origin.y, 0.01)
+		r.soles = _soles(r)
+	r.own = true   # alle übrigen Knochen in die Ruhe
+	var top: int = r.b.get("head", r.b.hips)
+	var spine := sk.get_bone_global_rest(top).origin - sk.get_bone_global_rest(r.b.hips).origin
+	if spine.normalized().y > 0.6:
+		_bake(lib, r, "dead2", 1.5, _fall_back, false)
+	else:
+		_bake(lib, r, "dead2", 1.4, _fall_quad, false)
+
+
+## Zweibeiner: getroffen, Arme fliegen hoch, stürzt nach hinten auf den Rücken und bleibt liegen.
+static func _fall_back(t: float) -> Dictionary:
+	var jolt := sin(PI * clampf(t / 0.22, 0.0, 1.0))
+	var f := clampf((t - 0.12) / 0.43, 0.0, 1.0)
+	f = f * f   # fällt immer schneller
+	var hit := sin(PI * clampf((t - 0.55) / 0.2, 0.0, 1.0))   # prallt kurz auf
+	var rest := smoothstep(0.55, 0.9, t)
+	var a := deg_to_rad(88.0 * f - 5.0 * hit)
+	var fling := smoothstep(0.05, 0.4, t)
+	var knee := 26.0 * sin(PI * clampf((t - 0.08) / 0.5, 0.0, 1.0))
+	return {"hips": [-rad_to_deg(a), 0, 0], "hip_pos": Vector3(0, cos(a) - 1.0, -sin(a)), "lie": 0.15,
+		"chest": [-10.0 * jolt + 12.0 * hit, 6.0 * fling, 0], "head": [-14.0 * jolt + 20.0 * hit, 22.0 * rest, 0], "neck": [0, 0, 0],
+		"leg.L": [18.0 * hit + 8.0 * rest, 8.0 * fling, knee + 14.0 * rest, 0], "leg.R": [10.0 * hit, -10.0 * fling, knee, 0],
+		"arm.L": [70.0 * fling * (1.0 - rest) - 6.0 * rest, 20.0 + 50.0 * fling, 30.0], "arm.R": [60.0 * fling * (1.0 - rest) - 6.0 * rest, 20.0 + 35.0 * fling, 24.0]}
+
+
+## Vierbeiner: bäumt sich auf und kippt nach hinten auf den Rücken, die Beine werden schlaff.
+static func _fall_quad(t: float) -> Dictionary:
+	var up := smoothstep(0.0, 0.32, t)
+	var over := clampf((t - 0.28) / 0.34, 0.0, 1.0)
+	over *= over
+	var limp := smoothstep(0.6, 1.0, t)
+	var p := {"hips": [-60.0 * up - 115.0 * over, 0, 24.0 * limp], "hip_pos": Vector3(0, 0, -0.5 * over), "lie": 0.95 - 0.6 * over, "chest": [0, 0, 0],
+		"head": [-20.0 * up + 30.0 * limp, 18.0 * limp, 0], "neck": [-12.0 * up, 10.0 * limp, 0], "tail": [0, 0, 0]}
+	for leg in ["fl_up.L", "fl_up.R", "hl_up.L", "hl_up.R"]:
+		var front: bool = leg.begins_with("fl")
+		p[leg] = [(35.0 if front else 20.0) * up * (1.0 - 0.6 * limp), 0.0, (50.0 if front else -45.0) * up, 0.0]
+	return p
 
 
 # ------------------------------------------------------------------ Vierbeiner

@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cy2sft4vhwxeb"
-path="res://.godot/imported/dwarf_Zwerg_rm.jpg-e4ea6b21326d65b5a103dbdd93f3f387.ctex"
+uid="uid://dg600f4e7ppio"
+path="res://.godot/imported/dwarf_farbe.jpg-6737588beb8fc53c7028ab5d99e52cbf.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "43759b0870b3425bc4a5bccb9578324e"
+"md5": "04b36f3ad7e695ecd650bb7b6a20fd0d"
 }
 
 [deps]
 
-source_file="res://assets/models/dwarf_Zwerg_rm.jpg"
-dest_files=["res://.godot/imported/dwarf_Zwerg_rm.jpg-e4ea6b21326d65b5a103dbdd93f3f387.ctex"]
+source_file="res://assets/models/dwarf_farbe.jpg"
+dest_files=["res://.godot/imported/dwarf_farbe.jpg-6737588beb8fc53c7028ab5d99e52cbf.ctex"]
 
 [params]
 

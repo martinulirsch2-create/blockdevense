@@ -72,13 +72,8 @@ var fishing := {}    # ausgeworfene Angel: {"node": Schwimmer, "t": Wartezeit, "
 var starve_t := 0.0  # Hunger/Durst bei 0: kostet regelmäßig Leben
 const HUNGER_RATE := 100.0 / 2400.0   # in 40 Minuten von satt auf hungrig
 const THIRST_RATE := 100.0 / 900.0    # in 15 Minuten durstig
-# Eigener Körper: Arme vor der Kamera, Beine sieht man beim Runterschauen
-const SKIN := Color(0.72, 0.5, 0.36)
-const SHIRT := Color(0.36, 0.42, 0.25)
-const PANTS := Color(0.32, 0.24, 0.16)
-const BOOTS := Color(0.2, 0.14, 0.09)
-var skin_mat: StandardMaterial3D
-var sleeve_mat: StandardMaterial3D
+# Eigener Körper: player_shadow.gd (Figur ohne Kopf), ihre Hände greifen an die Griffe GripR/GripL der Werkzeuge
+var view: Node3D   # alles, was vor der Kamera gehalten wird (hebt sich beim Wechseln ins Bild)
 var hand: Node3D   # leere Hand (kein Werkzeug ausgewählt)
 var walk_phase := 0.0
 var walk_amount := 0.0
@@ -113,8 +108,8 @@ func _ready() -> void:
 	ray.collision_mask = 1 | 2 | 4 | 8 | 16 | 64   # 8 = Tore, 64 = Tierzäune
 	ray.add_exception(self)
 	cam.add_child(ray)
-	skin_mat = _mat(SKIN)
-	sleeve_mat = _mat(SHIRT)
+	view = Node3D.new()
+	cam.add_child(view)
 	_make_axe()
 	_make_body()
 	Game.hotbar_changed.connect(_on_hotbar_changed)
@@ -152,28 +147,29 @@ func _make_axe() -> void:
 		tools[b[0]] = _bucket_model(b[1], b[0] != "bucket")
 	# Bogen: gebogener Holzstab mit Sehne, links vor der Kamera
 	bow = Node3D.new()
-	bow.position = Vector3(0.3, -0.25, -0.55)
-	bow.rotation = Vector3(0, 0.1, 0.25)
-	cam.add_child(bow)
+	bow.position = BOW_REST
+	bow.rotation = Vector3(0, -0.1, -0.25)
+	view.add_child(bow)
 	bow.add_child(AnimUtil.item_model("bow", Vector3(0, 0.3, 0), 1.05, -PI / 2, 0.8, Color.WHITE, false))
-	_add_arm(bow, Vector3.ZERO, Vector3(0.62, -0.75, 0.05))
+	_add_grip(bow, "GripL")
 	# Armbrust: Schaft nach vorn, rechts vor der Kamera (Bauplan aus dem Talentbaum)
 	xbow = Node3D.new()
 	xbow.position = XBOW_POS
 	xbow.visible = false
-	cam.add_child(xbow)
+	view.add_child(xbow)
 	var xm: Node3D = AnimUtil.crossbow_model(0.42)
 	xm.rotation.y = PI   # Modell: vorn +Z, Kamera schaut nach -Z
 	xbow.add_child(xm)
 	xbow_bolt = preload("res://scripts/shot_look.gd").bolt(0.45)
 	xbow_bolt.position = Vector3(-0.02, 0.05, -0.2)
 	xbow.add_child(xbow_bolt)
-	_add_arm(xbow, Vector3.ZERO, Vector3(0.62, -0.75, 0.05))
+	_add_grip(xbow, "GripR", Vector3(0, -0.05, 0.1))
+	_add_grip(xbow, "GripL", Vector3(0, -0.06, -0.06), UNDER)
 	# AK-47: rechts an der Hüfte, Mündung nach vorn (Modell: Mündung bei -X)
 	ak = Node3D.new()
 	ak.position = AK_POS
 	ak.visible = false
-	cam.add_child(ak)
+	view.add_child(ak)
 	var gun: Node3D = load("res://assets/models/items/ak47.glb").instantiate()
 	gun.rotation.y = -PI / 2
 	gun.scale = Vector3.ONE * 0.75
@@ -181,20 +177,71 @@ func _make_axe() -> void:
 	for mi in gun.find_children("*", "MeshInstance3D", true, false):
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ak.add_child(gun)
-	_add_arm(ak, Vector3(0, -0.06, 0.2), Vector3(0.45, -0.75, 0.25))
+	_add_grip(ak, "GripR", Vector3(0, -0.06, 0.2))
+	_add_grip(ak, "GripL", Vector3(0, -0.02, -0.16), UNDER)
 	hand = _tool_root()
 	_on_hotbar_changed()
 
 
-## grip: Modell aus Blender, in dem Hand und Werkzeug zusammen stecken (grip_axe usw.).
-func _tool_root(grip := "", look := "") -> Node3D:
+const FRONT := Basis(Vector3(-1, 0, 0), Vector3.UP, Vector3(0, 0, -1))      # Stiel aufrecht, Schneide nach vorn
+const UNDER := Basis(Vector3(0, -1, 0), Vector3(0, 0, -1), Vector3.RIGHT)    # linke Hand stützt den Schaft von unten
+const TOOL_POS := Vector3(0.26, -0.21, -0.5)
+const TOOL_ROT := Vector3(0.2, 0.3, 0.15)
+const TWO_POS := Vector3(0.2, -0.17, -0.48)   # beidhändig: Stiel schräg vor der Brust
+const TWO_ROT := Vector3(0.2, 0.3, -0.5)
+## Werkzeugmodell -> [Griffpunkt, Neigung, Drehung um den Stiel, Größe, zweite Hand so weit unter der ersten (0 = einhändig)]
+const HELD := {
+	"axe": [Vector3(0.078, 0.36, 0), 0.0, -PI / 2, Vector3(0.45, 0.66, 0.32), 0.17],   # Stiel des Modells ist zu dick für eine Faust: schmaler
+	"pickaxe": [Vector3(-0.215, 0.25, 0), PI / 4, PI / 2, Vector3.ONE * 0.7, 0.17],
+	"sword": [Vector3(-0.44, 0.08, 0), 1.08, PI / 2, Vector3.ONE * 0.75, 0.0],
+}
+
+
+## Griffstelle für eine Hand der Figur ("GripR"/"GripL").
+func _add_grip(n: Node3D, side: String, at := Vector3.ZERO, b := FRONT) -> void:
+	var g := Node3D.new()
+	g.name = side
+	g.transform = Transform3D(b, at)
+	n.add_child(g)
+
+
+## Griffe des gerade gezeigten Werkzeugs: [rechts, links] (null = Arm hängt frei).
+func view_grips() -> Array:
+	var n: Node3D = null
+	for t in tools.values() + [bow, xbow, ak]:
+		if t.visible:
+			n = t
+	if n == null:
+		return [hand.get_node("GripR") if hand.visible and punching else null, null]
+	var right: Node3D = n.get_node_or_null("GripR")
+	if n == bow and nocked and nocked.visible:
+		right = nocked.get_node("GripR")
+	return [right, n.get_node_or_null("GripL")]
+
+
+## Halter vor der Kamera: +Y = Stiel, Griff im Ursprung. kind: Modell aus Blender (HELD), look: Material des Kopfes.
+func _tool_root(kind := "", look := "", two := 0.0) -> Node3D:
 	var n := Node3D.new()
-	n.position = Vector3(0.42, -0.38, -0.6)
-	n.rotation = Vector3(0.2, 0.3, 0.15)
-	n.scale = Vector3.ONE * 0.8
+	if HELD.has(kind):
+		two = HELD[kind][4]
+	n.position = TWO_POS if two > 0.0 else TOOL_POS
+	n.rotation = TWO_ROT if two > 0.0 else TOOL_ROT
+	n.set_meta("rest", [n.position, n.rotation])
 	n.visible = false
-	cam.add_child(n)
-	_add_arm(n, Vector3(0, 0.1, 0), Vector3(0.6, -0.85, -0.05), grip, look)
+	view.add_child(n)
+	_add_grip(n, "GripR")
+	if two > 0.0:
+		_add_grip(n, "GripL", Vector3(0, -two, 0))
+	if kind != "":
+		var h: Node3D = load("res://assets/models/items/grip_%s.glb" % kind).instantiate()
+		var tool: Node3D = h.find_child("Tool", true, false)
+		for mi in h.find_children("*", "MeshInstance3D", true, false):
+			mi.visible = mi == tool   # die Hand im Griffmodell wird nicht mehr gebraucht
+		preload("res://scripts/tool_look.gd").apply(h, kind, look)
+		var d: Array = HELD[kind]
+		var b := Basis(Vector3.UP, d[2]) * Basis(Vector3.BACK, d[1]) * Basis.from_scale(d[3])
+		tool.transform = Transform3D(b, -(b * d[0]))
+		n.add_child(h)
 	return n
 
 
@@ -203,87 +250,30 @@ func _hand_axe_stone(root: Node3D) -> void:
 	const P := "res://assets/models/items/hand_axe_stone.glb"
 	if not ResourceLoader.exists(P):
 		return
-	var tool := root.find_child("Tool", true, false) as Node3D
-	if tool == null:
-		return
-	tool.visible = false
+	root.find_child("Tool", true, false).visible = false
+	root.get_node("GripL").free()
+	root.position = TOOL_POS
+	root.rotation = TOOL_ROT
+	root.set_meta("rest", [TOOL_POS, TOOL_ROT])
 	var st: Node3D = load(P).instantiate()
-	var b := tool.basis.orthonormalized()
-	st.transform = Transform3D(b, tool.transform * Vector3(0, 0.36, 0))   # Stielstelle, an der die Faust zugreift (≈0,3), Spitze ragt nach oben
-	for mi in st.find_children("*", "MeshInstance3D", true, false):
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	st.scale = Vector3.ONE * 1.3
-	tool.get_parent().add_child(st)
-	root.position += Vector3(-0.04, 0.14, 0.04)   # kleines Werkzeug: Faust höher ins Bild
+	st.position.y = 0.05   # Spitze ragt aus der Faust
+	root.add_child(st)
 
 
-func _mat(col: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = col
-	m.roughness = 1.0
-	m.metallic_specular = 0.1
-	return m
-
-
-## Arm vom Schultergelenk (unten rechts, knapp hinter der Kamera) bis zur Hand.
-## grip: Griffstelle im Werkzeug, shoulder: Schulter in Kamera-Koordinaten.
-## Der Arm hängt am Werkzeug und schwingt mit.
-const HAND_ROLL := 0.0
-const HAND_SIZE := 0.8
-const GRIP_SIZE := 0.8   # Hand mit Werkzeug aus Blender (so groß wie die alte Hand)
-const GRIP_SLIDE := {"pickaxe": 0.14}   # Anteil der Stiellänge, um den das Werkzeug nach oben rückt
-
-
-func _add_arm(parent: Node3D, grip_local: Vector3, shoulder: Vector3, grip := "", look := "") -> void:
-	var arm := Node3D.new()
-	var dir := parent.transform * grip_local - shoulder
-	var length := dir.length()
-	var cam_xf := Transform3D(Basis.looking_at(dir.normalized(), Vector3.UP), shoulder)
-	arm.transform = parent.transform.affine_inverse() * cam_xf
-	var sleeve := MeshInstance3D.new()   # Ärmel bis kurz vor den Unterarm
-	var bm := BoxMesh.new()
-	var sl := maxf(length - 0.42, 0.1)
-	bm.size = Vector3(0.14, 0.14, sl)
-	bm.material = sleeve_mat
-	sleeve.mesh = bm
-	sleeve.position = Vector3(0, 0, -sl / 2.0)
-	sleeve.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	arm.add_child(sleeve)
-	# Hand-Modell: Handfläche im Ursprung, Unterarm zeigt zur Schulter (+Z)
-	var h: Node3D = load("res://assets/models/items/%s.glb" % ("grip_" + grip if grip != "" else "hand_r")).instantiate()
-	h.position = Vector3(0, 0, -length)
-	h.rotation.z = HAND_ROLL
-	h.scale = Vector3.ONE * (GRIP_SIZE if grip != "" else HAND_SIZE)
-	for mi in h.find_children("*", "MeshInstance3D", true, false):
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if look != "":   # Kopf/Klinge aus Stein, Holz oder Eisen (wie das Symbol)
-		preload("res://scripts/tool_look.gd").apply(h, grip, look)
-	if GRIP_SLIDE.has(grip):   # Werkzeug im Griffmodell entlang des Stiels verschieben (Hand weiter unten am Stiel)
-		var tool := h.find_child("Tool", true, false) as Node3D
-		if tool and tool is MeshInstance3D:
-			var ab: AABB = (tool as MeshInstance3D).get_aabb()
-			var ax := 0 if ab.size.x >= ab.size.y and ab.size.x >= ab.size.z else (1 if ab.size.y >= ab.size.z else 2)
-			var dir_l := Vector3.ZERO
-			dir_l[ax] = 1.0
-			tool.position += (tool.basis * dir_l).normalized() * ab.size[ax] * tool.scale[ax] * GRIP_SLIDE[grip]
-	arm.add_child(h)
-	parent.add_child(arm)
-
-
-## Eigener Körper: nur der Schatten, geworfen von der echten Spielerfigur (gehen, rennen, ausholen, Werkzeug).
+## Eigener Körper: die echte Spielerfigur, ohne Kopf vor der Kamera, ganz als Schatten.
 func _make_body() -> void:
 	var fig := Node3D.new()
 	fig.set_script(preload("res://scripts/player_shadow.gd"))
 	add_child(fig)
 	fig.setup_shadow(self)
-	# Hände und Werkzeug der Ich-Ansicht werfen keinen Schatten mehr: das Werkzeug hält die Schattenfigur
+	# Das Werkzeug der Ich-Ansicht wirft keinen Schatten: das hält die Schattenfigur
 	for mi in cam.find_children("*", "GeometryInstance3D", true, false):
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _hoe_model() -> Node3D:
-	var n := _tool_root()
-	n.add_child(_box(Vector3(0.04, 0.75, 0.04), Color(0.45, 0.3, 0.15), Vector3(0, 0.25, 0)))
+	var n := _tool_root("", "", 0.2)
+	n.add_child(_box(Vector3(0.035, 0.95, 0.035), Color(0.45, 0.3, 0.15), Vector3(0, 0.15, 0)))
 	n.add_child(_box(Vector3(0.05, 0.04, 0.12), Color(0.4, 0.4, 0.42), Vector3(0, 0.6, -0.05)))
 	n.add_child(_box(Vector3(0.16, 0.12, 0.025), Color(0.5, 0.5, 0.52), Vector3(0, 0.55, -0.11)))
 	return n
@@ -294,8 +284,9 @@ func _wand_model(n: int) -> Node3D:
 	var root := _tool_root()
 	var w: Node3D = AnimUtil.wand_model(n)   # lange Achse +Y, Länge 1
 	w.scale *= 0.62
-	w.position = Vector3(0, 0.2, -0.1)
-	w.rotation.x = -0.55
+	w.position = Vector3(0, 0.13, 0)
+	root.rotation.x = -0.2
+	root.set_meta("rest", [root.position, root.rotation])
 	for mi in w.find_children("*", "MeshInstance3D", true, false):
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(w)
@@ -333,45 +324,26 @@ func _cast(item: String, quiet := false) -> void:
 	s.setup(from, fwd * sp.speed, sid, Game.spell_damage(sid, item), rank)   # Stab-Grundschaden + Zauber-Zusatzschaden
 	var w: Node3D = tools[item]
 	var tw := create_tween()
-	tw.tween_property(w, "rotation:x", 0.55, 0.06)
-	tw.tween_property(w, "rotation:x", 0.2, 0.2)
+	tw.tween_property(w, "rotation:x", 0.2, 0.06)
+	tw.tween_property(w, "rotation:x", -0.2, 0.2)
 
 
 func _rod_model() -> Node3D:
 	var n := _tool_root()
-	var stick := _box(Vector3(0.03, 1.3, 0.03), Color(0.5, 0.36, 0.2), Vector3(0, 0.5, -0.25))
-	stick.rotation.x = -0.5
-	n.add_child(stick)
-	n.add_child(_box(Vector3(0.06, 0.08, 0.06), Color(0.35, 0.35, 0.38), Vector3(0, 0.05, 0.02)))   # Rolle
+	n.add_child(_box(Vector3(0.028, 1.4, 0.028), Color(0.5, 0.36, 0.2), Vector3(0, 0.5, 0)))
+	n.rotation.x = -0.5
+	n.set_meta("rest", [n.position, n.rotation])
+	n.add_child(_box(Vector3(0.05, 0.07, 0.05), Color(0.35, 0.35, 0.38), Vector3(0, 0.1, 0.03)))   # Rolle
 	return n
 
 
 ## Holzeimer hängt am Henkel in der Faust (pendelt beim Laufen). fill: Farbe des Inhalts (leer: dunkler Boden).
 func _bucket_model(fill: Color, full: bool) -> Node3D:
 	var n := Node3D.new()
-	n.position = Vector3(0.6, 0.0, -0.68)   # rechts unten neben der Hotbar, Arm hängt von unten
+	n.position = Vector3(0.36, -0.13, -0.5)   # rechts vor dem Körper
 	n.visible = false
-	cam.add_child(n)
-	# Faust um den Henkel (der Arm liegt außerhalb des Bilds)
-	var fist := MeshInstance3D.new()   # rundliche Faust, Knöchel nach vorn
-	var fb := SphereMesh.new()
-	fb.radius = 0.05
-	fb.height = 0.1
-	fb.material = skin_mat
-	fist.mesh = fb
-	fist.scale = Vector3(0.85, 0.9, 1.15)
-	fist.position = Vector3(0, -0.045, 0)
-	n.add_child(fist)
-	var cuff := MeshInstance3D.new()   # Handgelenk/Ärmel: kurz schräg nach hinten oben
-	var cb := CylinderMesh.new()
-	cb.top_radius = 0.045
-	cb.bottom_radius = 0.04
-	cb.height = 0.16
-	cb.material = sleeve_mat
-	cuff.mesh = cb
-	cuff.position = Vector3(0.03, 0.04, 0.06)
-	cuff.rotation = Vector3(0.6, 0, -0.35)
-	n.add_child(cuff)
+	view.add_child(n)
+	_add_grip(n, "GripR", Vector3(0, -0.06, 0), Basis(Vector3(0, -1, 0), Vector3.LEFT, Vector3(0, 0, -1)))   # Finger um den Henkel
 	var sw := Node3D.new()   # Pendel: Drehpunkt in der Faust
 	sw.name = "Swing"
 	n.add_child(sw)
@@ -462,9 +434,9 @@ func _bucket_swing(delta: float) -> void:
 
 
 func _shovel_model() -> Node3D:
-	var n := _tool_root()
-	n.add_child(_box(Vector3(0.04, 0.7, 0.04), Color(0.45, 0.3, 0.15), Vector3(0, 0.22, 0)))
-	n.add_child(_box(Vector3(0.16, 0.04, 0.04), Color(0.45, 0.3, 0.15), Vector3(0, -0.13, 0)))   # Griff
+	var n := _tool_root("", "", 0.2)
+	n.add_child(_box(Vector3(0.035, 0.85, 0.035), Color(0.45, 0.3, 0.15), Vector3(0, 0.145, 0)))
+	n.add_child(_box(Vector3(0.14, 0.035, 0.035), Color(0.45, 0.3, 0.15), Vector3(0, -0.28, 0)))   # Griff
 	n.add_child(_box(Vector3(0.17, 0.22, 0.025), Color(0.55, 0.55, 0.58), Vector3(0, 0.66, -0.02)))   # Blatt
 	return n
 
@@ -481,6 +453,28 @@ func _box(size: Vector3, color: Color, pos: Vector3) -> MeshInstance3D:
 	return mi
 
 
+var view_item := ""
+var punching := false   # Faustschlag: nur dann kommt die leere Hand ins Bild
+
+
+const STRIKES := {   # [Dauer-Anteil, Versatz, Drehung dazu]
+	"two": [[0.22, Vector3(0.04, 0.2, 0.08), Vector3(0.9, -0.1, 0.1)], [0.2, Vector3(-0.12, 0.0, -0.1), Vector3(-1.35, 0.1, 0.35)], [0.12, Vector3(-0.12, -0.02, -0.1), Vector3(-1.4, 0.1, 0.35)], [0.46, Vector3.ZERO, Vector3.ZERO]],
+	"one": [[0.2, Vector3(0.05, 0.14, 0.06), Vector3(0.5, -0.4, -0.5)], [0.22, Vector3(-0.26, -0.04, -0.08), Vector3(-1.2, 0.5, 0.7)], [0.1, Vector3(-0.3, -0.08, -0.06), Vector3(-1.3, 0.6, 0.8)], [0.48, Vector3.ZERO, Vector3.ZERO]],
+}
+var _view_tw: Tween
+
+
+## Schlag in der Ich-Ansicht: ausholen, durchziehen, zurück. Die Hände folgen dem Griff.
+func _swing_view(n: Node3D) -> void:
+	var rest: Array = n.get_meta("rest")
+	if _view_tw:
+		_view_tw.kill()
+	_view_tw = create_tween()
+	for k in STRIKES["two" if n.has_node("GripL") else "one"]:
+		_view_tw.tween_property(n, "position", rest[0] + k[1], attack_cd * k[0])
+		_view_tw.parallel().tween_property(n, "rotation", rest[1] + k[2], attack_cd * k[0])
+
+
 func _on_hotbar_changed() -> void:
 	var item := Game.selected_item()
 	for id in tools:
@@ -492,7 +486,9 @@ func _on_hotbar_changed() -> void:
 	for id in tools:
 		holding = holding or tools[id].visible
 	hand.visible = not holding and (manning == null or on_bow_tower())
-	sleeve_mat.albedo_color = Color(0.55, 0.57, 0.6) if Game.player_gear.chest != "" else SHIRT
+	if item != view_item:   # neues Werkzeug hebt sich von unten ins Bild
+		view_item = item
+		create_tween().tween_property(view, "position:y", 0.0, 0.18).from(-0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	# Nur Bauwerke haben eine Bauvorschau (Gegenstände wie Bogen nicht)
 	var bp := item if Game.BLUEPRINTS.has(item) and not Game.BLUEPRINTS[item].has("item") else ""
 	if bp != ghost_id:
@@ -756,8 +752,10 @@ func _attack() -> void:
 		# leere Hand: nur ausholen (macht keinen Schaden)
 		attack_cd = 0.35
 		var pt := create_tween()
-		pt.tween_property(hand, "position:z", -0.85, 0.08)
-		pt.tween_property(hand, "position:z", -0.6, 0.18)
+		punching = true
+		pt.tween_property(hand, "position", Vector3(0.08, -0.16, -0.62), 0.09).from(Vector3(0.28, -0.4, -0.25))
+		pt.tween_property(hand, "position", Vector3(0.28, -0.45, -0.2), 0.2)
+		pt.tween_callback(func(): punching = false)
 		_try_grass()
 		return
 	if tool_node == null or attack_cd > 0 or stamina < SWING_COST or blocking:
@@ -774,9 +772,7 @@ func _attack() -> void:
 		cost /= 1.0 + Game.ts("wood_speed" if looked.item == "wood" else "mine_speed")
 	_use_stamina(cost)
 	Sfx.play("swing", global_position + Vector3.UP, -8.0)
-	var tw := create_tween()
-	tw.tween_property(tool_node, "rotation:x", -1.1, 0.1)
-	tw.tween_property(tool_node, "rotation:x", 0.2, 0.25)
+	_swing_view(tool_node)
 	if _hit_distance() > 2.8:
 		return
 	var n: Node = ray.get_collider()
@@ -977,6 +973,7 @@ var blocking := false         # Rechtsklick mit Schwert halten: Blocken (weniger
 const BLOCK_TAKE := 0.35       # so viel Schaden kommt beim Blocken noch durch
 var wheel_open := false        # R gehalten: Pfeilwahl-Rad offen, die Maus dreht nicht die Sicht
 var spell_wheel := false       # das Rad zeigt Zauber statt Pfeile
+const BOW_REST := Vector3(-0.2, -0.2, -0.52)
 const BOW_AIM_PITCH := 0.45    # so weit kippt der Bogen beim Spannen nach vorn
 var sway := Vector2.ZERO       # aktuelles Zielwackeln (wird jedes Bild wieder herausgerechnet)
 var sway_clock := 0.0
@@ -1019,9 +1016,9 @@ func _update_bow(delta: float) -> void:
 	var f := draw_frac()
 	# Bogen zur Mitte ziehen, Pfeil zurückziehen, leicht heranzoomen
 	var e := 1.0 - pow(1.0 - f, 2.0)
-	bow.position = Vector3(0.3, -0.25, -0.55).lerp(Vector3(0.17, -0.2, -0.47), e)
+	bow.position = BOW_REST.lerp(Vector3(-0.09, -0.2, -0.47), e)
 	bow.rotation.x = lerpf(0.0, -BOW_AIM_PITCH, e)   # nach vorn kippen: der Pfeil zeigt aufs Ziel
-	bow.rotation.z = lerpf(0.25, 0.4, e)
+	bow.rotation.z = -lerpf(0.25, 0.4, e)
 	_show_nocked(e)
 	if f >= 1.0:   # voll gespannt: leichtes Zittern
 		bow.position += Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * 0.002
@@ -1085,6 +1082,7 @@ func _fire_xbow() -> void:
 	xbow_loaded = false
 	xbow_load = 0.0
 	xbow_kick = 1.0
+	swing_n += 1   # Schatten und Mitspieler: Figur legt an und schießt
 	attack_cd = 0.25
 	var fletched := shaft in ["feather_arrow", "silver_arrow"]
 	Game.remove_items({shaft: 1})
@@ -1185,8 +1183,8 @@ func _stone_tool() -> Node3D:
 	m.albedo_color = Color(0.42, 0.41, 0.4)
 	m.roughness = 0.95
 	mi.material_override = m
-	mi.scale = Vector3(0.24, 0.2, 0.23)
-	mi.position = Vector3(0, 0.2, 0)
+	mi.scale = Vector3(0.15, 0.13, 0.15)
+	mi.position = Vector3(0, 0.05, -0.03)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	n.add_child(mi)
 	return n
@@ -1247,11 +1245,12 @@ var nocked: Node3D             # aufgelegter Pfeil, nur beim Spannen zu sehen
 func _show_nocked(e: float) -> void:
 	if nocked == null:
 		nocked = preload("res://scripts/projectile.gd").arrow_model(0.55)
-		cam.add_child(nocked)
+		view.add_child(nocked)
+		_add_grip(nocked, "GripR", Vector3(0.02, 0, 0.27))   # rechte Hand am Pfeilende
 	nocked.visible = draw_t >= 0.0
 	if nocked.visible:
-		var tip := Vector3(0.075, -0.12, -0.95 - 0.12 * (1.0 - e))
-		var tail := Vector3(0.1, -0.12, -0.42 - 0.12 * (1.0 - e)).lerp(Vector3(0.2, -0.2, -0.5), 1.0 - e)
+		var tip := Vector3(0.005, -0.12, -0.95 - 0.12 * (1.0 - e))
+		var tail := Vector3(0.02, -0.12, -0.42 - 0.12 * (1.0 - e)).lerp(Vector3(0.0, -0.2, -0.45), 1.0 - e)
 		nocked.transform = Transform3D(Basis.looking_at(tip - tail), tip - (tip - tail).normalized() * 0.275)
 
 
@@ -1277,6 +1276,7 @@ func _release_bow() -> void:
 		return
 	var fletched := shaft in ["feather_arrow", "silver_arrow"]
 	attack_cd = BOW_COOLDOWN
+	swing_n += 1
 	cooldown_max = BOW_COOLDOWN
 	_use_stamina(BOW_COST * maxf(0.2, 1.0 - Game.ts("bow_stam")))
 	Game.remove_items({shaft: 1})
@@ -2925,8 +2925,8 @@ func _regen_stamina(delta: float) -> void:
 ## Blockhaltung: Schwert schräg vor dem Körper (Klinge von rechts unten nach links oben), sonst die Grundhaltung aus _tool_root.
 func _block_pose(t: Node3D, on: bool) -> void:
 	var tw := create_tween()
-	tw.tween_property(t, "position", Vector3(0.3, -0.3, -0.6) if on else Vector3(0.42, -0.38, -0.6), 0.12)
-	tw.parallel().tween_property(t, "rotation", Vector3(0.15, 0.1, 0.62) if on else Vector3(0.2, 0.3, 0.15), 0.12)
+	tw.tween_property(t, "position", Vector3(0.22, -0.26, -0.48) if on else TOOL_POS, 0.12)
+	tw.parallel().tween_property(t, "rotation", Vector3(0.15, 0.1, 0.62) if on else TOOL_ROT, 0.12)
 
 
 func _block_tick(delta: float) -> void:

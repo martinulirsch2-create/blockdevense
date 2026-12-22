@@ -196,6 +196,8 @@ func setup(k: String, the_player: Node3D) -> void:
 				_tint(model, s.tint, s.get("tint_flat", false))
 		var own := _own_anims(model)   # Modell mit eigenen Animationen (Walking, Running, RunFast, Attack, Skill_01, Dead)
 		anim = null if s.get("still", false) else AnimUtil.setup(model, "" if own else ("archer" if k == "orc_archer" else ("melee_old" if k.begins_with("skeleton") else "melee")))   # sonst neu berechnete Bewegungen
+	if kind == "dwarf":
+		_give_axe(model)
 	if kind == "orc" and not s.get("ladder", false):   # Leiterträger ziehen sie erst, wenn die Leiter steht
 		_give_club(model)
 	if kind == "king" or s.has("crown"):
@@ -1758,6 +1760,11 @@ func _death_fx() -> void:
 			Sfx.play(VOICE[base_kind], global_position + Vector3.UP, 0.0, 0.25, 0.0)
 		else:
 			Sfx.play("die", global_position + Vector3.UP, -2.0, 0.1 if kind != "troll" and kind != "chief" else 0.0, 0.1)
+		if anim and not anim.has_animation("dead") and anim.has_animation("dead2") and randf() < 0.5:   # zweite Todesart: nach hinten umfallen
+			AnimUtil.once(anim, "dead2")
+			label.hide()
+			get_tree().create_timer(4.0).timeout.connect(queue_free)
+			return
 		if anim and anim.has_animation("dead"):   # eigene Sterbe-Animation statt Umkippen
 			AnimUtil.once(anim, "dead")
 			label.hide()
@@ -1776,6 +1783,11 @@ func _death_fx() -> void:
 			tw.tween_property(self, "rotation:z", PI / 2, 0.3)   # kippt auf die Seite
 		else:
 			tw.tween_property(self, "rotation:x", -PI / 2, 0.4)
+		if base_kind in ["spider", "scorpion"] and randf() < 0.5:   # zweite Todesart ohne Becken (Spinne): überschlägt sich auf den Rücken
+			tw.kill()
+			tw = create_tween()
+			tw.tween_property(self, "position:y", position.y + STATS[kind].height * 0.9, 0.35)
+			tw.parallel().tween_property(self, "rotation:x", -PI, 0.45)
 		tw.tween_interval(1.5)
 		tw.tween_callback(queue_free)
 
@@ -1953,7 +1965,7 @@ func _loop(n: String, sp := 1.0) -> void:
 			AnimUtil.loop(ap, "carry", sp if n == "walk" else 0.15)
 	else:
 		if n == "walk" and anim and anim.has_animation("sprint"):   # eigenes Modell: Schrittweite passend zum echten Tempo
-			var v := sp * 2.6   # m/s (so rechnet der Aufrufer: walk_speed / 2.6)
+			var v: float = sp * 2.6 / anim.get_meta("stride", 1.0)   # m/s (so rechnet der Aufrufer: walk_speed / 2.6), kurze Beine: mehr Schritte
 			if enraged:
 				n = "sprint"
 				sp = clampf(v / 5.5, 0.6, 1.3)   # RunFast macht etwa 5,5 m/s
@@ -2002,6 +2014,21 @@ func _give_club(m: Node3D) -> void:
 	club.name = "Club"
 	club.rotation = CLUB_XF
 	ba.add_child(club)
+
+
+## Axt des Zwergs in der rechten Faust: Stiel nach vorn, Schneide nach unten (bei hängendem Arm).
+func _give_axe(m: Node3D) -> void:
+	anim.set_meta("act_speed", {"attack": 2.0})
+	anim.set_meta("stride", 0.7)
+	var sk: Skeleton3D = m.find_children("*", "Skeleton3D", true, false)[0]
+	var ba := BoneAttachment3D.new()
+	ba.bone_name = "hand.R"
+	sk.add_child(ba)
+	var hold := Node3D.new()
+	hold.position = Vector3(0, 0.075, 0)
+	hold.basis = AnimUtil.grip(sk, "hand.R", 15.0)
+	hold.add_child(AnimUtil.item_model("axe", Vector3(0.06, 0.3, 0), 0.0, -PI / 2, 0.85))
+	ba.add_child(hold)
 
 
 ## Der neue Ork hat ein anderes Rig (mixamorig): die Keule liegt quer in der Faust, vom kleinen Finger zum Zeigefinger.

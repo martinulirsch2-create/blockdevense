@@ -1,7 +1,13 @@
 extends "res://scripts/remote_player.gd"
-## Schatten des eigenen Spielers: dieselbe Figur, die die Mitspieler sehen, aber nur als Schattenwerfer.
+## Körper des eigenen Spielers: dieselbe Figur, die die Mitspieler sehen. Ganz zu sehen ist nur ihr Schatten,
+## vor der Kamera steht sie ohne Kopf (Arme am Werkzeug, Rumpf und Beine beim Blick nach unten).
 
+const EYE_SIZE := 0.95     # Augen der Figur auf Kamerahöhe (1,6 m)
+const NECK_BACK := 0.18    # Hals so weit hinter der Kamera, sonst ragt der Kragen ins Bild
 var player: CharacterBody3D
+var body: MeshInstance3D   # sichtbarer Körper ohne Kopf
+var _sk: Skeleton3D
+var _neck := -1
 
 
 func setup_shadow(p: CharacterBody3D) -> void:
@@ -9,7 +15,51 @@ func setup_shadow(p: CharacterBody3D) -> void:
 	name = "Schatten"
 	rotation.y = PI   # Modell schaut nach +Z, der Spieler nach -Z
 	_make_figure()
+	model.scale = Vector3.ONE * EYE_SIZE
 	_shadow_only(model)
+	_sk = pose.get_parent()
+	_neck = _sk.find_bone("neck")
+	_make_body()
+	var arms: Node = preload("res://scripts/fp_arms.gd").new()
+	arms.pose = pose
+	arms.hold = {"R": hand, "L": bow_hand}
+	arms.grips = player.view_grips
+	_sk.add_child(arms)
+
+
+func _make_body() -> void:
+	var src: MeshInstance3D = _sk.find_children("*", "MeshInstance3D", true, false).filter(func(m): return m.skin != null)[0]
+	var mesh := ArrayMesh.new()
+	for s in src.mesh.get_surface_count():
+		var arr: Array = src.mesh.surface_get_arrays(s)
+		var bones: PackedInt32Array = arr[Mesh.ARRAY_BONES]
+		var weights: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS]
+		var per: int = bones.size() / arr[Mesh.ARRAY_VERTEX].size()
+		var head := {}
+		for i in src.skin.get_bind_count():
+			var n: String = src.skin.get_bind_name(i)
+			if n == "":
+				n = _sk.get_bone_name(src.skin.get_bind_bone(i))
+			head[i] = n in ["head", "neck"]
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		var keep := PackedInt32Array()
+		for t in range(0, idx.size(), 3):
+			var w := 0.0
+			for k in per:
+				if head.get(bones[idx[t] * per + k], false):
+					w += weights[idx[t] * per + k]
+			if w < 0.35:
+				keep.append_array([idx[t], idx[t + 1], idx[t + 2]])
+		arr[Mesh.ARRAY_INDEX] = keep
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS if per == 8 else 0)
+		mesh.surface_set_material(s, src.get_active_material(s))
+	body = MeshInstance3D.new()
+	body.mesh = mesh
+	body.skin = src.skin
+	body.transform = src.transform
+	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	src.get_parent().add_child(body)
+	body.skeleton = body.get_path_to(_sk)
 
 
 func _shadow_only(n: Node) -> void:
@@ -24,14 +74,13 @@ func _process(delta: float) -> void:
 		_show_item()
 		_shadow_only(hand)
 		_shadow_only(bow_hand)
-	if player.swing_n != swing_n:
-		swing_n = player.swing_n
-		_swing()
 	var lies: bool = player.hp <= 0 or player.downed > 0.0
 	if lies != down:
 		down = lies
-		model.rotation.x = -PI / 2 if down else 0.0
-		model.position.y = 0.25 if down else 0.0
+		_fall()
+	body.visible = not down and player.cam.current   # am Boden liegt die Kamera im Körper
 	var flat := Vector2(player.velocity.x, player.velocity.z).length() if player.is_on_floor() else 0.0
 	speed = lerpf(speed, flat, minf(1.0, delta * 8.0))
 	_walk_anim()
+	var n := _sk.get_bone_global_pose(_neck).origin * EYE_SIZE   # Hals bleibt hinter der Kamera, auch vorgebeugt beim Rennen
+	model.position = Vector3.ZERO if down else Vector3(-n.x, 0, -NECK_BACK - n.z)

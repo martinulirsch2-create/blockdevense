@@ -2,7 +2,7 @@ extends RefCounted
 ## Hilfsfunktionen für die Animationen der Figuren-Modelle (aus Blender).
 
 const LOOPING := ["idle", "walk", "run", "sprint", "graze", "hop", "strafe_l", "strafe_r"]
-const ACTIONS := ["attack", "cast", "shoot_l", "shoot_r", "rage", "dead"]   # laufen zu Ende, bevor Gehen/Stehen übernimmt
+const ACTIONS := ["attack", "attack2", "cast", "shoot_l", "shoot_r", "rage", "dead", "dead2", "death"]   # laufen zu Ende, bevor Gehen/Stehen übernimmt
 const Motion := preload("res://scripts/motion.gd")
 
 
@@ -14,6 +14,7 @@ static func setup(model: Node, motion := "") -> AnimationPlayer:
 		return null
 	if motion != "":
 		Motion.apply(ap, motion)
+	Motion.add_fall(ap)
 	for n in ap.get_animation_list():
 		var a := ap.get_animation(n)
 		a.loop_mode = Animation.LOOP_LINEAR if n in LOOPING else Animation.LOOP_NONE
@@ -46,6 +47,10 @@ static func loop(ap: AnimationPlayer, anim: String, speed := 1.0) -> void:
 
 static func once(ap: AnimationPlayer, anim: String) -> void:
 	if ap and ap.has_animation(anim):
+		if anim == "attack" and ap.has_animation("attack2") and randf() < 0.5:   # zweiter Hieb zur Abwechslung
+			anim = "attack2"
+		if anim in ["dead", "death"] and ap.has_animation("dead2") and randf() < 0.5:   # zweite Todesart: nach hinten umfallen
+			anim = "dead2"
 		ap.play(anim, 0.1)
 		ap.speed_scale = ap.get_meta("act_speed", {}).get(anim, 1.0)   # z. B. lange Angriffsanimation des Orks schneller
 
@@ -68,6 +73,12 @@ static func item_model(name: String, grip: Vector3, tilt: float, yaw: float, siz
 					mat.albedo_color = mat.albedo_color * tint
 					mi.set_surface_override_material(s, mat)
 	return m
+
+
+## Ausrichtung für etwas in der Faust (hängender Arm in Ruhe): Stiel (+Y) zeigt nach vorn, Schneide (+Z) nach unten.
+## up: so viele Grad hebt sich die Spitze.
+static func grip(sk: Skeleton3D, bone: String, up := 0.0) -> Basis:
+	return sk.get_bone_global_rest(sk.find_bone(bone)).basis.orthonormalized().inverse() * Basis(Vector3.RIGHT, PI / 2 - deg_to_rad(up))
 
 
 ## Bogen für eine Hand der Figuren (wie beim Bogenturm-Arbeiter: senkrecht, vorn +Z).

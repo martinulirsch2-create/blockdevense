@@ -5,14 +5,16 @@ extends VBoxContainer
 const AnimUtil := preload("res://scripts/anim_util.gd")
 const Hud := preload("res://scripts/hud.gd")
 const FIG := Vector2i(230, 268)
-## Rüstung je Platz: Knochen, deren Haut die Schale bildet, und der Höhenbereich in der Grundhaltung (m)
-const REGION := {
-	"head": {"bones": ["head"], "lo": 1.64, "hi": 9.0},
-	"chest": {"bones": ["spine03", "hips", "upperarm01.L", "upperarm01.R"], "lo": 0.98, "hi": 1.47},
-	"legs": {"bones": ["hips", "upperleg01.L", "upperleg01.R", "lowerleg01.L", "lowerleg01.R"], "lo": 0.36, "hi": 0.98},
-	"feet": {"bones": ["foot.L", "foot.R", "lowerleg01.L", "lowerleg01.R"], "lo": -1.0, "hi": 0.36},
+## Rüstung je Platz: Platten als Röhren um den Körper. [Knochen, deren Haut sie umschließen, von, bis (m, links; Mittelachse), Luft, beidseitig]
+const PLATES := {
+	"head": [[["head"], Vector3(0, 1.6, 0), Vector3(0, 1.825, 0), 0.012, false]],
+	"chest": [[["spine03", "back02", "back01", "hips"], Vector3(0, 1.0, 0), Vector3(0, 1.45, 0), 0.012, false],
+		[["upperarm01.L", "clavicle.L"], Vector3(0.18, 1.45, 0), Vector3(0.29, 1.23, 0), 0.014, true]],
+	"legs": [[["upperleg01.L"], Vector3(0.115, 0.88, 0), Vector3(0.185, 0.56, 0), 0.01, true],
+		[["lowerleg01.L", "upperleg01.L"], Vector3(0.185, 0.56, 0), Vector3(0.215, 0.38, 0), 0.016, true]],
+	"feet": [[["lowerleg01.L"], Vector3(0.22, 0.36, 0), Vector3(0.265, 0.13, 0), 0.01, true],
+		[["foot.L", "lowerleg01.L"], Vector3(0.27, 0.05, -0.1), Vector3(0.29, 0.05, 0.2), 0.008, true]],
 }
-const ELBOW := 0.46   # Ärmel der Brustrüstung enden hier (Abstand von der Körpermitte)
 ## Werte unter der Figur: Schlüssel -> Erklärung
 const STATS := [
 	["armor", "Armor\nSum of your armor pieces, rings and talents. Each point blocks 2.5 % damage."],
@@ -135,7 +137,7 @@ func _process(delta: float) -> void:
 func refresh() -> void:
 	if model == null:
 		return
-	for slot in REGION:
+	for slot in PLATES:
 		var id: String = Game.player_gear[slot]
 		var old = armor.get(slot)
 		if old != null and old.get_meta("id") == id:
@@ -168,7 +170,7 @@ func _update_values() -> void:
 
 
 # ---------------------------------------------------------------- Rüstung
-## Rüstungsteil als Schale: die Haut dieser Körperstelle, etwas nach außen versetzt. Bewegt sich mit.
+## Rüstungsteil als Platten um den Körper (PLATES). Bewegt sich mit.
 func _wear(slot: String, id: String) -> MeshInstance3D:
 	if not _shells.has(slot):
 		_shells[slot] = _shell(slot)
@@ -213,55 +215,144 @@ func _wear(slot: String, id: String) -> MeshInstance3D:
 
 
 func _shell(slot: String) -> ArrayMesh:
-	var reg: Dictionary = REGION[slot]
 	var arr: Array = skin_mesh.mesh.surface_get_arrays(0)
+	var bones: PackedInt32Array = arr[Mesh.ARRAY_BONES]
+	var per: int = bones.size() / arr[Mesh.ARRAY_VERTEX].size()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	if per == 8:
+		st.set_skin_weight_count(SurfaceTool.SKIN_8_WEIGHTS)
+	var n := 0
+	for pl in PLATES[slot]:
+		n = _plate(st, n, arr, per, pl, false, slot)
+		if pl[4]:
+			n = _plate(st, n, arr, per, pl, true, slot)
+	st.generate_normals()
+	return st.commit()
+
+
+const RINGS := 10
+const SECT := 28
+
+
+## Eine Platte: Röhre von A nach B, die überall knapp außen um die Haut liegt. Gibt die neue Eckenzahl zurück.
+func _plate(st: SurfaceTool, n0: int, arr: Array, per: int, pl: Array, right: bool, slot: String) -> int:
 	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 	var bones: PackedInt32Array = arr[Mesh.ARRAY_BONES]
 	var weights: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS]
-	var per := bones.size() / vs.size()
 	var want := {}
 	for i in skin_mesh.skin.get_bind_count():
 		var bname: String = skin_mesh.skin.get_bind_name(i)
 		if bname == "":
 			bname = skel.get_bone_name(skin_mesh.skin.get_bind_bone(i))
-		want[i] = bname in reg.bones or bname.replace("_", ".") in reg.bones
-	var inside := PackedByteArray()
-	inside.resize(vs.size())
-	var push := 0.02 if slot in ["head", "chest"] else 0.014
+		bname = bname.replace("_", ".")
+		if right and (bname.ends_with(".L") or bname.ends_with(".R")):
+			bname = bname.left(-1) + ("L" if bname.ends_with("R") else "R")
+		want[i] = bname in pl[0]
+	var flip := Vector3(-1, 1, 1) if right else Vector3.ONE
+	var a: Vector3 = pl[1] * flip
+	var b: Vector3 = pl[2] * flip
+	var dir := (b - a).normalized()
+	var length := a.distance_to(b)
+	var mine := PackedInt32Array()
+	var lo := INF
+	var hi := -INF
 	for v in vs.size():
 		var best := 0
 		for k in per:
 			if weights[v * per + k] > weights[v * per + best]:
 				best = k
-		var p := vs[v]
-		inside[v] = 1 if want.get(bones[v * per + best], false) and p.y >= reg.lo and p.y <= reg.hi and (slot != "chest" or absf(p.x) < ELBOW) else 0
-	# gleiche Lage = gleiche Normale, sonst reißt die Schale an den Nähten der Textur auf
-	var soft := {}
-	for v in vs.size():
-		if inside[v]:
-			var key := Vector3i((vs[v] * 2000.0).round())
-			soft[key] = soft.get(key, Vector3.ZERO) + ns[v]
-	for v in vs.size():
-		if inside[v]:
-			var n: Vector3 = soft[Vector3i((vs[v] * 2000.0).round())].normalized()
-			vs[v] += n * push
-			ns[v] = n
-	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-	var keep := PackedInt32Array()
-	for t in range(0, idx.size(), 3):
-		if inside[idx[t]] and inside[idx[t + 1]] and inside[idx[t + 2]]:
-			keep.append_array([idx[t], idx[t + 1], idx[t + 2]])
-	var out := []
-	out.resize(Mesh.ARRAY_MAX)
-	out[Mesh.ARRAY_VERTEX] = vs
-	out[Mesh.ARRAY_NORMAL] = ns
-	out[Mesh.ARRAY_BONES] = bones
-	out[Mesh.ARRAY_WEIGHTS] = weights
-	out[Mesh.ARRAY_INDEX] = keep
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, out, [], {}, Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS if per == 8 else 0)
-	return mesh
+		if not want.get(bones[v * per + best], false):
+			continue
+		if absf(dir.z) > 0.5 and vs[v].y > 0.13:   # Schuh: nur bis zum Knöchel
+			continue
+		var s := (vs[v] - a).dot(dir)
+		if s > -0.02 and s < length + 0.02:
+			mine.append(v)
+			lo = minf(lo, vs[v].z)
+			hi = maxf(hi, vs[v].z)
+	if mine.is_empty():
+		return n0
+	if pl[4]:   # Arm, Bein, Fuß: Achse durch die Mitte der Haut legen
+		var ends: Array[AABB] = [AABB(), AABB()]
+		for v in mine:
+			var s := (vs[v] - a).dot(dir) / length
+			var e := 0 if s < 0.25 else (1 if s > 0.75 else -1)
+			if e >= 0:
+				ends[e] = ends[e].expand(vs[v]) if ends[e].size != Vector3.ZERO else AABB(vs[v], Vector3.ONE * 1e-5)
+		var ca := ends[0].get_center() - a
+		var cb := ends[1].get_center() - b
+		a += ca - dir * ca.dot(dir)
+		b += cb - dir * cb.dot(dir)
+		dir = (b - a).normalized()
+		length = a.distance_to(b)
+	else:   # Achse in die Mitte der Tiefe legen
+		a.z += (lo + hi) * 0.5
+		b.z += (lo + hi) * 0.5
+	var u := (Vector3.BACK - dir * dir.z).normalized() if absf(dir.z) < 0.5 else Vector3.UP   # Winkel 0 = vorn
+	var w := dir.cross(u)
+	var rad := PackedFloat32Array()
+	var who := PackedInt32Array()
+	rad.resize(RINGS * SECT)
+	who.resize(RINGS * SECT)
+	who.fill(mine[0])
+	for v in mine:
+		var q := vs[v] - a
+		var s := clampi(roundi(q.dot(dir) / length * (RINGS - 1)), 0, RINGS - 1)
+		var c := posmod(roundi(atan2(q.dot(w), q.dot(u)) / TAU * SECT), SECT)
+		var r := Vector2(q.dot(u), q.dot(w)).length()
+		if r > rad[s * SECT + c]:
+			rad[s * SECT + c] = r
+			who[s * SECT + c] = v
+	for round in 6:   # Lücken füllen und glätten wie Blech, nie enger als die Haut (bis auf die letzten Male)
+		var old := rad.duplicate()
+		var ow := who.duplicate()
+		for s in RINGS:
+			for c in SECT:
+				var sum := 0.0
+				var cnt := 0
+				var i := s * SECT + c
+				for o in [Vector2i(0, 1), Vector2i(0, -1), Vector2i(0, 2), Vector2i(0, -2), Vector2i(1, 0), Vector2i(-1, 0)]:
+					var k: int = clampi(s + o.x, 0, RINGS - 1) * SECT + posmod(c + o.y, SECT)
+					if old[k] > 0.0:
+						sum += old[k]
+						cnt += 1
+						if old[i] <= 0.0:
+							who[i] = ow[k]
+				if cnt:
+					rad[i] = maxf(old[i], sum / cnt) if round < 4 else lerpf(old[i], sum / cnt, 0.6)
+	var head := slot == "head"
+	if head:   # Kuppel: unten senkrecht, oben rund
+		for c in SECT:
+			var m := 0.0
+			for s in RINGS:
+				m = maxf(m, rad[s * SECT + c])
+			for s in RINGS:
+				var h := maxf(0.0, (float(s) / (RINGS - 1) - 0.3) / 0.7)
+				rad[s * SECT + c] = m * sqrt(maxf(0.0, 1.0 - h * h * h)) - pl[3] * (1.0 if s == RINGS - 1 else 0.0)
+	for s in RINGS + 1:   # letzter Ring: Kante nach innen (Blechdicke)
+		var s0 := mini(s, RINGS - 1)
+		for c in SECT:
+			var i := s0 * SECT + c
+			var ang := TAU * c / SECT
+			var r: float = rad[i] + pl[3] - (0.015 if s == RINGS and not head else 0.0)
+			var bb := PackedInt32Array()
+			var ww := PackedFloat32Array()
+			for k in per:
+				bb.append(bones[who[i] * per + k])
+				ww.append(weights[who[i] * per + k])
+			st.set_bones(bb)
+			st.set_weights(ww)
+			st.add_vertex(a.lerp(b, float(s0) / (RINGS - 1)) + (u * cos(ang) + w * sin(ang)) * r)
+	for s in RINGS:
+		for c in SECT:
+			if head and s < 5 and (c + 5) % SECT < 10:   # Gesicht bleibt frei
+				continue
+			var i := n0 + s * SECT + c
+			var j := n0 + s * SECT + (c + 1) % SECT
+			for k in [i, j, i + SECT, j, j + SECT, i + SECT]:
+				st.add_index(k)
+	return n0 + (RINGS + 1) * SECT
 
 
 # ---------------------------------------------------------------- Symbole (24 x 24)

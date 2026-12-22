@@ -468,10 +468,13 @@ func take_damage(amount: float) -> void:
 	if Net.active and net_id != 0:
 		Net.send("wdie", [net_id])
 	Game.announce("%s has fallen! Their belongings lie on the ground." % worker_name)
-	if anim:
-		anim.stop()
 	var tw := create_tween()
-	tw.tween_property(self, "rotation:x", -PI / 2, 0.6)
+	if anim and anim.has_animation("dead2") and randf() < 0.5:   # zweite Todesart: nach hinten umfallen
+		AnimUtil.once(anim, "dead2")
+	else:
+		if anim:
+			anim.stop()
+		tw.tween_property(self, "rotation:x", -PI / 2, 0.6)
 	tw.tween_interval(20.0)
 	tw.tween_callback(queue_free)
 
@@ -2733,10 +2736,13 @@ func remote_die() -> void:
 	collision_layer = 0
 	set_physics_process(false)
 	Game.announce("%s has fallen!" % worker_name)
-	if anim:
-		anim.stop()
 	var tw := create_tween()
-	tw.tween_property(self, "rotation:x", -PI / 2, 0.6)
+	if anim and anim.has_animation("dead2") and randf() < 0.5:   # zweite Todesart: nach hinten umfallen
+		AnimUtil.once(anim, "dead2")
+	else:
+		if anim:
+			anim.stop()
+		tw.tween_property(self, "rotation:x", -PI / 2, 0.6)
 	tw.tween_interval(20.0)
 	tw.tween_callback(queue_free)
 
