@@ -4603,6 +4603,12 @@ func _discover_mines() -> void:
 			var v := o.dot(Vector2(fw))
 			if v > -PYR_HALL - 1.0 and v < PYR_DOOR and absf(o.dot(Vector2(-fw.y, fw.x))) < 14.0:
 				want = maxf(want, clampf((PYR_DOOR - v) / 7.0, 0.0, 0.9))
+		elif lm.kind == "tomb" and absf(pp.y - lm.h) < 4.0:
+			var o := Vector2(pp.x - lm.center.x - 0.5, pp.z - lm.center.y - 0.5)
+			var fw: Vector2i = _desert_frame(lm)[0]
+			var v := o.dot(Vector2(fw))
+			if v > -1.9 and v < 2.2 and absf(o.dot(Vector2(-fw.y, fw.x))) < 3.7:
+				want = maxf(want, clampf((2.2 - v) / 1.2, 0.0, 0.75))
 	if absf(want - cave_dim) > 0.01:
 		cave_dim = move_toward(cave_dim, want, get_process_delta_time() * 1.5)
 		_update_daylight()
@@ -10001,7 +10007,7 @@ func _scorch(at: Vector3) -> void:
 
 
 ## Sandstein-Bauten in der Wüste. Pyramide: gestufte Hülle (innen hohl = Grabkammer), Eingang 1 x 2 an einer Seite.
-## Wüstengrab (Mastaba): flacher Kasten mit Kammer, Tür vorn, zwei Obelisken am Eingang.
+## Wüstengrab (nur ohne Modell, sonst _tomb_model): flacher Kasten mit Kammer, Tür vorn, zwei Obelisken am Eingang.
 const SANDSTONE := Color(1.0, 0.92, 0.8)   # Vertexfarbe (höchstens 1); den Sandton gibt _sand_material
 var _sand_mat: ShaderMaterial
 
@@ -10125,6 +10131,59 @@ func _pyramid_model(body: StaticBody3D, lm: Dictionary) -> void:
 		body.add_child(lt)
 
 
+## Wüstengrab aus dem Modell (tomb_game.glb, 12,4 m breit, Tür auf +Z), innen eine Grabkammer (tomb_inside.glb).
+const TOMB_MODEL := "res://assets/models/tomb_game.glb"   # tools/make_tomb.py und make_tomb_inside.py
+## Kollision: [x0, x1, z0, z1, y0, y1], die Außenseiten laufen schräg zu (_tomb_out). Gespiegelt, wenn x0 > 0.
+const TOMB_WALLS := [["side", 3.6, 9, -9, 9, 0, 4.0], ["back", -3.6, 3.6, -9, -1.8, 0, 4.0], ["front", 0.73, 3.6, 1.4, 9, 0, 4.0],
+	["roof", -4.75, 4.75, -2.2, 2.1, 4.0, 5.0], ["door", -0.73, 0.73, 1.4, 2.1, 3.45, 4.0], ["pillar", 1.2, 2.0, 2.0, 2.85, 0, 3.7],
+	["coffin", 1.95, 3.15, -1.5, 1.1, 0, 1.05]]
+const TOMB_LAMPS := [Vector3(-3.3, 2.03, -0.2), Vector3(3.3, 2.23, -0.2)]
+
+
+func _tomb_model(body: StaticBody3D, lm: Dictionary) -> void:
+	var fw: Vector2i = _desert_frame(lm)[0]
+	var root := Node3D.new()
+	root.position = Vector3(lm.center.x + 0.5, lm.h, lm.center.y + 0.5)
+	root.rotation.y = atan2(fw.x, fw.y)
+	body.add_child(root)
+	var shell: Node3D = load(TOMB_MODEL).instantiate()
+	shell.position.y = -0.07   # kein Spalt unter dem Sandrand
+	root.add_child(shell)
+	var inside: Node3D = load("res://assets/models/tomb_inside.glb").instantiate()
+	root.add_child(inside)
+	for mi: MeshInstance3D in inside.find_children("*", "MeshInstance3D", true, false):
+		mi.material_override = _pyr_mat(mi.name.begins_with("Gold"))
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for r in TOMB_WALLS:
+		var pts := PackedVector3Array()
+		for y: float in [r[5], r[6]]:   # Außenmaße in dieser Höhe
+			for x: float in [r[1], minf(r[2], 6.07 - 0.35 * y)]:
+				for z: float in [maxf(r[3], -2.88 + 0.175 * y), minf(r[4], 2.38 - 0.1 * y) if r[0] != "pillar" else r[4]]:
+					pts.append(Vector3(x, y, z))
+		for m in ([1.0, -1.0] if r[1] > 0.0 and r[0] != "coffin" else [1.0]):
+			var cs := CollisionShape3D.new()
+			var sh := ConvexPolygonShape3D.new()
+			var q := PackedVector3Array()
+			for p in pts:
+				q.append(p * Vector3(m, 1, 1))
+			sh.points = q
+			cs.shape = sh
+			cs.transform = root.transform
+			body.add_child(cs)
+	for p in TOMB_LAMPS:
+		var fl: Node3D = TorchFlame.new()
+		fl.size = 0.5
+		fl.with_light = false
+		fl.position = p
+		root.add_child(fl)
+		var lt := OmniLight3D.new()
+		lt.light_color = Color(1.0, 0.65, 0.3)
+		lt.light_energy = 1.0
+		lt.omni_range = 5.0
+		lt.position = p * Vector3(0.75, 1.0, 1.0) + Vector3(0, 0.3, 0)
+		root.add_child(lt)
+
+
 func _desert_frame(lm: Dictionary) -> Array:
 	var f: Vector2i = [Vector2i(0, 1), Vector2i(1, 0), Vector2i(0, -1), Vector2i(-1, 0)][lm.get("face", 0)]
 	return [f, Vector2i(-f.y, f.x)]   # vorn, seitlich
@@ -10143,6 +10202,9 @@ func _desert_build(st: SurfaceTool, body: StaticBody3D, lm: Dictionary) -> void:
 		_ruin_block(st, body, Vector3(q.x, h + y, q.y), col, tex)
 	if lm.kind == "pyramid" and ResourceLoader.exists(PYR_MODEL):
 		_pyramid_model(body, lm)
+	elif lm.kind == "tomb" and ResourceLoader.exists(TOMB_MODEL):
+		_tomb_model(body, lm)
+		return   # Lichter und Kollision sind schon da
 	elif lm.kind == "pyramid":
 		for k in 8:
 			var hs := 7 - k
