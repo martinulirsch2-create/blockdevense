@@ -273,7 +273,7 @@ func _path(ia: String, ib: String) -> PackedVector2Array:
 		pts.append(_scr(a))
 		pts.append(_scr(b))
 		return pts
-	var straight := ia.ends_with("_t") or ib.ends_with("_t")
+	var straight := ia.ends_with("_t") or ib.ends_with("_t") or "magic_hub" in [ia, ib]   # Magie: enger Fächer, ohne Schwung
 	var a0 := a.angle()
 	var da := wrapf(b.angle() - a0, -PI, PI)
 	var n := clampi(int(a.distance_to(b) / 10.0), 2, 30)

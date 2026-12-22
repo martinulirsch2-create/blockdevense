@@ -13,6 +13,9 @@ const STATS := {
 	"rod_bp": ["blueprint Fine Fishing Rod (bites faster, lasts longer)", "flag", "fishing_rod"],
 	"ghost_hit": ["arrows hit ghosts (30 % damage)", "flag", "silver_arrow"],
 	"xbow_bp": ["blueprint Crossbow (loads slowly, hits hard and flies straight; uses arrows)", "flag", "crossbow"],
+	"staff1_bp": ["blueprint Hazel Staff (grade 1)", "flag", "wand_arcane"],
+	"staff2_bp": ["blueprint Copper Staff (grade 2, needed for the Fireball)", "flag", "wand_fire"],
+	"staff3_bp": ["blueprint Opal Staff (grade 3, needed for Lightning Shot and Frost Shard)", "flag", "wand_frost"],
 	"dodge": ["chance to dodge projectiles", "pct", "fur_boots"],
 	"mine_speed": ["mining speed", "pct", "pickaxe"], "mine_yield": ["mining yield", "pct", "iron_ore"],
 	"craft_dur": ["less tool wear", "pct", "nail"],
@@ -37,6 +40,9 @@ const STATS := {
 	"spell_lightning": ["spell Lightning Shot (needs Opal Staff)", "flag", "wand_frost"], "chain_chance": ["chance for chain lightning", "pct", "wand_frost"],
 	"spell_frost": ["spell Frost Shard (needs Opal Staff)", "flag", "wand_frost"], "frost_dur": ["frost lasts longer", "pct", "wand_frost"],
 }
+
+## Staff nodes: effect -> [blueprint, gold, element amount]; each step costs three times the one before.
+const STAFFS := {"staff1_bp": ["wand_arcane", 60, 30], "staff2_bp": ["wand_fire", 180, 90], "staff3_bp": ["wand_frost", 540, 270]}
 
 ## Areas. Crafting first (top), Magic in the middle of the list (bottom). Right side: the ones between, left side: the rest.
 ## station: symbol, lv: from level, magic: costs gold and an element.
@@ -67,7 +73,8 @@ const CLUSTERS := [
 		[["altar_cap", 0.1], ["altar_cap", 0.1], ["altar_cap", 0.1], ["altar_cap", 0.3, "Deep Altar"]],
 		[["altar_charge", 0.1], ["altar_charge", 0.1], ["altar_charge", 0.1], ["altar_charge", 0.3, "Altar Blessing"]],
 		[["elem_prot", 0.05], ["elem_prot", 0.05], ["elem_prot", 0.05], ["elem_prot", 0.12, "Elemental Shield"]],
-		[["elem_dmg", 0.05], ["elem_dmg", 0.05], ["elem_dmg", 0.05], ["elem_dmg", 0.12, "Elemental Might"]]]},
+		[["elem_dmg", 0.05], ["elem_dmg", 0.05], ["elem_dmg", 0.05], ["elem_dmg", 0.12, "Elemental Might"]],
+		[["staff1_bp", 1.0, "Hazel Staff", "earth"], ["staff2_bp", 1.0, "Copper Staff", "fire"], ["staff3_bp", 1.0, "Opal Staff", "water"]]]},   # last = far left
 	{"id": "melee", "name": "Melee", "station": "anvil", "icon": "sword", "lv": 6, "buff": ["melee_dmg", 0.04], "branches": [
 		["atk_speed", 0.04, 0.1, "Blade Whirl"],
 		[["hp_max", 0.03], ["hp_regen", 0.1], ["hp_max", 0.03], ["hp_regen", 0.25, "Vigor"]],
@@ -152,9 +159,16 @@ const MAGIC_ELEM := {"prim_dmg": "air", "prim_range": "air", "seek_range": "air"
 	"fire_radius": "fire", "chain_chance": "air", "frost_dur": "earth", "charge_save": "water", "altar_cap": "water",
 	"altar_charge": "earth", "elem_prot": "earth", "elem_dmg": "fire"}
 
-const HUB_R := 360.0     # distance of the workstations from the middle
+## Where the branches of a cluster sit (in branch widths) and how wide the cluster is; default: evenly spaced, one and a half free on each side.
+## Room for side branches (bow_1, xp_0); melee: Vigor next to Armor, because Bloodthirst links to it.
+const SLOTS := {"bow": [[1.5, 2.5, 5.0], 7.0], "xp": [[3.2, 4.4], 6.0], "melee": [[1.5, 3.5, 2.5], 5.0]}
+const HUB_R := 440.0     # distance of the workstations from the middle
 const STEP := 76.0       # distance between nodes along a branch
 const FAN := 0.05        # branches spread further apart towards the end (curved fan)
+
+
+static func _width(c: Dictionary) -> float:
+	return SLOTS[c.id][1] if SLOTS.has(c.id) else c.branches.size() + 2.0
 
 
 ## Builds all nodes: id -> {pos, kind ("start", "hub", "small", "big", "travel"), stat, val, extra, name, cluster, links, elem}
@@ -168,13 +182,13 @@ static func build() -> Dictionary:
 		var ids: Array = range(0, MAGIC_INDEX + 1) if side == 0 else range(MAGIC_INDEX, CLUSTERS.size()) + [0]
 		var units := 0.0
 		for k in ids.size():
-			var w: float = CLUSTERS[ids[k]].branches.size() + 2.0
+			var w := _width(CLUSTERS[ids[k]])
 			units += w * (0.5 if k == 0 or k == ids.size() - 1 else 1.0)
 		var deg := -90.0 if side == 0 else 90.0
 		for k in ids.size():
-			var w: float = CLUSTERS[ids[k]].branches.size() + 2.0
+			var w := _width(CLUSTERS[ids[k]])
 			if k > 0:
-				deg += (CLUSTERS[ids[k - 1]].branches.size() + 2.0 + w) * 0.5 * 180.0 / units
+				deg += (_width(CLUSTERS[ids[k - 1]]) + w) * 0.5 * 180.0 / units
 			if k < ids.size() - 1 or side == 0:
 				angles[ids[k]] = [deg, 180.0 / units]
 	var hubs := []
@@ -197,7 +211,8 @@ static func build() -> Dictionary:
 		var nb: int = c.branches.size()
 		for bi in nb:
 			var br: Array = c.branches[bi]
-			var off := (bi - (nb - 1) * 0.5) * unit * 0.9
+			var slot: float = SLOTS[c.id][0][bi] if SLOTS.has(c.id) else bi + 1.5
+			var off := (slot - _width(c) * 0.5) * unit * 0.9
 			var list := []
 			if br[0] is Array:
 				list = br
@@ -208,7 +223,7 @@ static func build() -> Dictionary:
 			var prev := hub_id
 			for j in list.size():
 				var e: Array = list[j]
-				var r := hub_r + STEP * (j + 1.15)
+				var r := hub_r + STEP * (j + (2.5 if c.get("magic", false) else 1.15))   # Magic: wide fan, paths need room
 				# fan: outer branches bend away from the middle the further out they go; small sway for curves
 				var aa := a + off * (1.0 + FAN * j * j * 0.5) + sin(j * 1.7 + bi * 2.1) * 4.0 / r
 				var nid := "%s_%d_%d" % [c.id, bi, j]
@@ -276,7 +291,7 @@ const SKETCH_U := Vector2(-145, 35)   # Astrichtung in der Skizze (= ein Knotena
 const SKETCH := [
 	["evade_a", Vector2(605, 215), 0.02, "", "armor", "dodge", ["@att"]],
 	["evade_b", Vector2(525, 260), 0.02, "", "armor", "dodge", ["evade_a"]],
-	["evade_c", Vector2(435, 240), 0.06, "Evasion", "armor", "dodge", ["evade_b"]],
+	["evade_c", Vector2(440, 275), 0.06, "Evasion", "armor", "dodge", ["evade_b"]],
 	["evade_d", Vector2(605, 300), 0.02, "", "armor", "dodge", ["evade_a"]],
 	["leech_0", Vector2(665, 370), 0.01, "", "melee", "lifesteal", ["@vigor", "evade_d"]],
 	["leech_1", Vector2(575, 370), 0.01, "", "melee", "lifesteal", ["leech_0"]],

@@ -1184,9 +1184,17 @@ func tree_has(id: String) -> bool:
 	return id == "start" or tree.has(id)
 
 
+## Stab-Knoten, dessen Bauplan schon bekannt ist (Forschungstisch, alter Spielstand, Magier): kostet nichts mehr.
+func _staff_known(n: Dictionary) -> bool:
+	return TreeData.STAFFS.has(n.stat) and TreeData.STAFFS[n.stat][0] in blueprints
+
+
 ## Kosten eines Magie-Knotens: Gold und das Element seines Astes (steigt mit jedem gelernten Magie-Knoten).
 func node_magic_cost(id: String) -> Dictionary:
 	var nd := tree_data()
+	if TreeData.STAFFS.has(nd[id].stat):   # Stäbe: feste Preise, je Stufe das Dreifache
+		var s: Array = TreeData.STAFFS[nd[id].stat]
+		return {"gold": 0} if _staff_known(nd[id]) else {"gold": s[1], String(nd[id].elem): s[2]}
 	var k := 0
 	for t in tree:
 		if nd.has(t) and nd[t].get("magic", false) and nd[t].kind != "hub":
@@ -1224,7 +1232,7 @@ func tree_lock(id: String) -> String:
 
 ## Talentpunkte eines Knotens: Werkstationen und große Knoten 1, kleine 1, kleine Magieknoten 0 (die kosten Gold und Elemente).
 func _node_points(n: Dictionary) -> int:
-	if n.get("magic", false) and n.kind == "small":
+	if n.get("magic", false) and n.kind == "small" or _staff_known(n):
 		return 0
 	return 1
 
@@ -1232,6 +1240,8 @@ func _node_points(n: Dictionary) -> int:
 ## Was der Knoten kostet (Text).
 func tree_cost_text(id: String) -> String:
 	var n: Dictionary = tree_data()[id]
+	if _staff_known(n):
+		return "free (you already know this blueprint)"
 	if n.get("magic", false) and n.kind != "hub":
 		var c := node_magic_cost(id)
 		var parts := ["1 talent point"] if _node_points(n) > 0 else []
@@ -1258,6 +1268,8 @@ func learn_node(id: String) -> bool:
 			if e != "gold":
 				elements[e] = int(elements[e]) - int(c[e])
 	talent_points -= _node_points(n)
+	if TreeData.STAFFS.has(n.stat):   # erst nach dem Bezahlen: ein bekannter Bauplan kostet nichts
+		unlock_blueprint(TreeData.STAFFS[n.stat][0])
 	tree[id] = true
 	_tstat.clear()
 	tree_changed.emit()
@@ -1495,8 +1507,7 @@ func _gain_xp(gain: float) -> void:
 		level_up.emit(level)
 		Sfx.ui("levelup", -4.0)
 		if level == magic_level():
-			unlock_blueprint("wand_arcane", false)
-			notify("Magic opens up to you: Hazel Staff at the workbench, spells in the talent tree (K)")
+			notify("Magic opens up to you: staffs and spells in the talent tree (K)")
 
 
 ## Erfahrung aus einer Tätigkeit: füllt die grüne Flasche; volle Flasche = nächste Stufe + 1 Talentpunkt.
@@ -2062,8 +2073,6 @@ func load_state(d: Dictionary) -> void:
 		spell_pick = "primitive"
 	player_gear = {"head": "", "chest": "", "legs": "", "feet": "", "ring1": "", "ring2": ""}
 	player_gear.merge(d.get("player_gear", {}), true)
-	if magic_unlocked() and "wand_arcane" not in blueprints:   # Einstiegsstab nachreichen
-		blueprints.append("wand_arcane")
 	if SHOW_AK47 and "ak47" not in blueprints:   # alter Spielstand: AK-47 nachreichen
 		blueprints.append("ak47")
 		if count("ak47") <= 0:
