@@ -51,8 +51,13 @@ void vertex() {
 		}
 	}
 	s = n > 0.0 ? s / n : me;
-	float hx = clamp(cell(o + ivec2(1, 0)).r - me.r, -0.6, 0.6) - clamp(cell(o - ivec2(1, 0)).r - me.r, -0.6, 0.6);
-	float hz = clamp(cell(o + ivec2(0, 1)).r - me.r, -0.6, 0.6) - clamp(cell(o - ivec2(0, 1)).r - me.r, -0.6, 0.6);
+	// Neigung an der Ecke (nicht je Feld): benachbarte Felder teilen sie, die Fläche wirkt rund statt gekachelt
+	float r00 = clamp(cell(c - ivec2(1, 1)).r - s.r, -0.6, 0.6);
+	float r10 = clamp(cell(c - ivec2(0, 1)).r - s.r, -0.6, 0.6);
+	float r01 = clamp(cell(c - ivec2(1, 0)).r - s.r, -0.6, 0.6);
+	float r11 = clamp(cell(c).r - s.r, -0.6, 0.6);
+	float hx = r10 + r11 - r00 - r01;
+	float hz = r01 + r11 - r00 - r10;
 	fall = 1.0 - abs(NORMAL.y);
 	up = fall > 0.5 ? NORMAL : normalize(vec3(-hx, 2.0, -hz));
 	NORMAL = up;

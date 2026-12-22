@@ -27,7 +27,7 @@ void fragment() {
 	vec3 w = pow(abs(normalize(ln)), vec3(4.0));
 	w /= (w.x + w.y + w.z);
 	vec3 b = texture(bark, lp.zy * scale).rgb * w.x + texture(bark, lp.xz * scale).rgb * w.y + texture(bark, lp.xy * scale).rgb * w.z;
-	ALBEDO = mix(o.rgb, b * tint.rgb, m);
+	ALBEDO = mix(o.rgb, b * tint.rgb, m) * mix(vec3(0.3, 0.2, 0.15), vec3(1.0), COLOR.r);   // dünne Birkenzweige sind braun (Vertexfarbe)
 	float snow2 = max(snow, scov);   // Winter: Schnee auch außerhalb des Schneegebiets
 	if (snow2 > 0.0) {
 		float up = normalize(ln).y;

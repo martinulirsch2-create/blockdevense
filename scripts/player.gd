@@ -101,6 +101,8 @@ func _ready() -> void:
 	cam.far = Game.settings.view
 	add_child(cam)
 	get_viewport().scaling_3d_scale = Game.settings.res3d
+	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR   # hochgerechnetes Bild bleibt scharf statt pixelig
+	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA   # Kanten ohne Treppen
 	Game.settings_changed.connect(func():
 		cam.fov = Game.settings.fov
 		cam.far = Game.settings.view
@@ -913,6 +915,9 @@ func _mark_soil() -> void:
 	world.mark_cell(c, world.terrain_locked(c.x, c.y) == "")
 
 
+const DIG_TIME := 1.2   # Sekunden je Erdblock (vorher 0,56)
+
+
 ## Schaufel: angeschauten Erdblock abgraben (gibt 1 Erde).
 func _try_dig() -> bool:
 	if _hit_distance() > REACH + 1.0:
@@ -921,10 +926,10 @@ func _try_dig() -> bool:
 	if n == null or not (n.get_parent() is MeshInstance3D and n.get_parent().get_parent() and n.get_parent().get_parent().name == "Terrain"):
 		return false
 	var p := _soil_point(true)
-	attack_cd = 0.45 * 1.25 / (1.0 + Game.ts("dig_speed"))
+	attack_cd = DIG_TIME / (1.0 + Game.ts("dig_speed"))
 	var tw := create_tween()
-	tw.tween_property(tools["shovel"], "rotation:x", -1.0, 0.1)
-	tw.tween_property(tools["shovel"], "rotation:x", 0.2, 0.25)
+	tw.tween_property(tools["shovel"], "rotation:x", -1.0, attack_cd * 0.2)
+	tw.tween_property(tools["shovel"], "rotation:x", 0.2, attack_cd * 0.6)
 	var why: String = world.dig(floori(p.x), floori(p.z))
 	if why != "":
 		Game.notify(why)
@@ -933,7 +938,7 @@ func _try_dig() -> bool:
 	var dug_items := {"dirt": 1}
 	Game.use_tool("shovel")
 	Sfx.play("mine", p, -6.0, 0.2)
-	Game.add_xp("digging", 1.0)
+	Game.add_xp("digging", 0.2 / Game.XP_RATE)   # 0,2 XP je Erde (add_xp rechnet XP_RATE wieder hinein)
 	# Gras abgegraben: kleine Chance auf Samen
 	if world.last_dig_grass and randf() < 0.1 + 0.15 * Game.ts("dig_speed"):
 		var sid: String = ["seed_wheat", "seed_potato", "seed_carrot"].pick_random()
@@ -2129,7 +2134,8 @@ func _mushroom_poison() -> void:
 
 
 var downed := 0.0   # Mehrspieler: > 0 = liegt niedergeschlagen am Boden (Sekunden bis zum Lager)
-const DOWNED_TIME := 15.0
+const DOWNED_TIME := 8.0
+const WAKE_TIME := 3.0   # allein: so lange liegt man, bevor man im Lager aufwacht
 var spectator: Camera3D = null   # Zuschauen (nach dem Tod im Mehrspieler oder nach dem Spielende)
 var game_ended := false
 
@@ -2226,7 +2232,12 @@ func take_damage(amount: float, from := Vector3.INF) -> void:
 			start_spectating(DOWNED_TIME, true)
 			Game.announce("You have fallen!\nA teammate can help you up (E), otherwise you wake up at the camp in %d s." % int(DOWNED_TIME))
 		else:
-			_respawn()
+			hp = 0.0
+			downed = WAKE_TIME
+			velocity = Vector3.ZERO
+			if manning:
+				unman()
+			cam.rotation.z = 0.5
 			Game.announce("You were knocked down!")
 	Game.set_player_hp(hp)
 

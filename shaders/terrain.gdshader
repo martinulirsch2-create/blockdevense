@@ -1,14 +1,8 @@
 shader_type spatial;
-// Gelände im Stil von AoE IV, aber pixelig wie die Blöcke:
-//  1. Triplanar in Weltkoordinaten: 1 Block = 1 Kachel aus jeder Richtung. Hänge werden nicht mehr gestreckt,
-//     weil auf steilen Flächen die Projektion von der Seite (X/Z) übernimmt. Die Wahl der Projektion ist je
-//     Texel gerastert (Dithering) statt überblendet: keine doppelten, verschwommenen Pixel.
-//  2. Bodenvarianten je Texel: Gras, Erde, Kies, Moos, Laub, Pfad, am Hang Erde und Fels. Die Wahl kommt aus
-//     Rauschen in mehreren Größen (Weltkoordinaten) und aus der Bodenkarte "splat" (ein Pixel je Rasterzelle,
-//     bilinear = weiche Übergänge über die Zellgrenzen): R = Laub unter Bäumen, G = Trampelpfad, B = Feuchte.
-//  3. Jede Zelle dreht/spiegelt ihre Kachel zufällig (8 Lagen) und verschiebt sie um ganze Texel: keine Zelle
-//     ist eine Kopie der Nachbarzelle. Großflächiges Rauschen tönt das Gras (trockener, satter, dunkler).
-// Seitenwände (Klippen, Grubenwände) nutzen weiter ihre Mesh-UV: sie sind höchstens 1x1 groß und nie gestreckt.
+// Gelände: echte Bodentexturen (1024 px auf 2,5 m) in Weltkoordinaten, von oben und von den Seiten projiziert.
+// Die Bodenart (Gras, Erde, Kies, Moos, Laub, Pfad, am Hang Erde und Fels) kommt aus Rauschen und der Bodenkarte
+// "splat" (ground_tile.gdshaderinc); an den Grenzen gewinnt, was höher liegt. Großes Rauschen tönt die Flächen.
+// Pflaster und andere gebaute Böden nutzen weiter die Kacheln aus dem Atlas.
 render_mode cull_disabled, specular_schlick_ggx;
 
 uniform sampler2D atlas : source_color, filter_nearest, repeat_disable;
@@ -112,6 +106,54 @@ float height_at(int ax, vec3 p, float tile, vec2 rid) {
 }
 
 
+// Echte Bodentexturen (tools/make_ground_tex.py): eine Ebene je Bodenart, 1 Bild = 2,5 m. Farbe + Höhe, Normale + Rauheit.
+uniform sampler2DArray ground_c : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2DArray ground_n : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float layer[26];   // Atlas-Kachel -> Ebene, -1 = weiter die Kachel aus dem Atlas
+
+// Zwei verschobene Abgriffe, nach Rauschen gemischt: das Bild wiederholt sich nirgends sichtbar.
+void ground_tap(vec2 p, float lay, out vec4 c, out vec4 nr) {
+	vec2 uv = p / 2.5;
+	vec2 gx = dFdx(uv);
+	vec2 gy = dFdy(uv);
+	float k = vnoise(p * 0.42 + 13.0) * 7.0;
+	float i = floor(k);
+	vec2 oa = sin(vec2(3.0, 7.0) * (i + lay));
+	vec2 ob = sin(vec2(3.0, 7.0) * (i + 1.0 + lay));
+	vec4 ca = textureGrad(ground_c, vec3(uv + oa, lay), gx, gy);
+	vec4 cb = textureGrad(ground_c, vec3(uv + ob, lay), gx, gy);
+	float f = smoothstep(0.25, 0.75, fract(k) + (cb.a - ca.a) * 0.25);
+	c = mix(ca, cb, f);
+	nr = mix(textureGrad(ground_n, vec3(uv + oa, lay), gx, gy), textureGrad(ground_n, vec3(uv + ob, lay), gx, gy), f);
+}
+
+// Von oben und von den Seiten, weich überblendet. off = Neigung der Normale in Weltrichtung.
+void ground_tri(vec3 p, vec3 bw, float lay, out vec4 c, out vec3 off, out float rough) {
+	c = vec4(0.0);
+	off = vec3(0.0);
+	rough = 0.0;
+	vec4 a;
+	vec4 nr;
+	if (bw.y > 0.04) {
+		ground_tap(p.xz, lay, a, nr);
+		c += a * bw.y;
+		off += vec3(nr.r - 0.5, 0.0, nr.g - 0.5) * bw.y;
+		rough += nr.b * bw.y;
+	}
+	if (bw.x > 0.04) {
+		ground_tap(vec2(p.z, -p.y), lay, a, nr);
+		c += a * bw.x;
+		off += vec3(0.0, 0.5 - nr.g, nr.r - 0.5) * bw.x;
+		rough += nr.b * bw.x;
+	}
+	if (bw.z > 0.04) {
+		ground_tap(vec2(p.x, -p.y), lay, a, nr);
+		c += a * bw.z;
+		off += vec3(nr.r - 0.5, 0.5 - nr.g, 0.0) * bw.z;
+		rough += nr.b * bw.z;
+	}
+}
+
 // Weicher Boden: statt eines harten Texels werden die vier umliegenden (je mit eigener Bodenart)
 // bilinear gemischt. Wirkt wie gefilterte Texturen, bleibt aber nahtlos über gedrehte Flecken.
 vec3 smooth_col(int ax, vec3 p, vec2 rid, float tile0, bool grassy, vec3 n, vec3 d1, vec3 d2, out vec3 pbr_out) {
@@ -152,8 +194,8 @@ void fragment() {
 			tile = ground_tile(n, wpos.xz, wet);
 		} else if (abs(mtile - t_cave) < 0.5 && n.y > 0.0) {
 			// Höhlenboden: Fels mit Kies- und Erdflecken nach Rauschen, nicht je Zelle
-			vec2 cq = (floor(wpos.xz * texel) + 0.5) / texel;
-			float cd = (hash2(floor(wpos.xz * texel)) - 0.5) * 0.16;
+			vec2 cq = wpos.xz;
+			float cd = (vnoise(wpos.xz * 3.1) - 0.5) * 0.16;
 			float cm = fbm(cq * 0.35 + 71.0);
 			if (cm + cd > 0.66) {
 				tile = t_gravel;
@@ -161,18 +203,18 @@ void fragment() {
 				tile = t_dirt;
 			}
 		}
-		vec2 rid = region(wpos.xz);
 		vec3 bw = pow(abs(n), vec3(6.0));
 		bw /= (bw.x + bw.y + bw.z);
-		float r = hash3(floor(wpos * texel) + 0.5);
-		int ax = r < bw.y ? 1 : (r < bw.y + bw.x ? 0 : 2);
-		// Detail-Normale aus den Höhen der Nachbartexel in Weltrichtung (dreht mit der Kachel mit)
-		vec3 d1 = ax == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-		vec3 d2 = ax == 1 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+		bw = max(bw - 0.04, vec3(0.0));
+		bw /= (bw.x + bw.y + bw.z);
+		vec4 c4;
+		vec3 off;
+		float ro;
 		if (abs(mtile - t_grass) < 0.5) {
-			// Bodenarten weich überblenden: Art an vier Punkten eines 0,35-m-Rasters, dazwischen gemischt
+			// Bodenarten weich überblenden: Art an vier Punkten eines 0,35-m-Rasters; dazwischen gewinnt, was höher liegt
+			// (Kiesel und Halme ragen über die Grenze)
 			const float G = 0.35;
-			vec2 ga = wpos.xz / G - 0.5;
+			vec2 ga = wpos.xz / G - 0.5 + (vec2(vnoise(wpos.xz * 7.0), vnoise(wpos.xz * 7.0 + 31.0)) - 0.5) * 0.9;
 			vec2 gf = smoothstep(0.0, 1.0, fract(ga));
 			vec2 g0 = (floor(ga) + 0.5) * G;
 			float tt[4];
@@ -182,8 +224,10 @@ void fragment() {
 				tt[j] = ground_tile(n, g0 + vec2(float(j % 2), float(j / 2)) * G, wt);
 				ww[j] = (j % 2 == 1 ? gf.x : 1.0 - gf.x) * (j / 2 == 1 ? gf.y : 1.0 - gf.y);
 			}
-			col = vec3(0.0);
-			px = vec3(0.0);
+			vec4 sum = vec4(0.0);
+			vec3 osum = vec3(0.0);
+			float rsum = 0.0;
+			float wsum = 0.0;
 			float best = -1.0;
 			for (int j = 0; j < 4; j++) {
 				float w = 0.0;
@@ -194,20 +238,35 @@ void fragment() {
 						w += ww[k];
 					}
 				}
-				if (!first || w < 0.001) { continue; }
-				vec3 pj;
-				col += smooth_col(ax, wpos, rid, tt[j], false, n, d1, d2, pj) * w;
-				px += pj * w;
+				if (!first || w < 0.004) { continue; }
+				ground_tri(wpos, bw, layer[int(tt[j] + 0.5)], c4, off, ro);
+				w = w * w * exp2(c4.a * 5.0);
+				sum += c4 * w;
+				osum += off * w;
+				rsum += ro * w;
+				wsum += w;
 				if (w > best) { best = w; tile = tt[j]; }
 			}
-		} else {
-			col = smooth_col(ax, wpos, rid, tile, false, n, d1, d2, px);
+			c4 = sum / wsum;
+			off = osum / wsum;
+			ro = rsum / wsum;
+		} else if (layer[int(tile + 0.5)] >= 0.0) {
+			ground_tri(wpos, bw, layer[int(tile + 0.5)], c4, off, ro);
+		} else {   // Pflaster und Ähnliches: Kachel aus dem Atlas
+			int ax = bw.y > 0.5 ? 1 : (bw.x > bw.z ? 0 : 2);
+			vec3 d1 = ax == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+			vec3 d2 = ax == 1 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+			vec2 rid = region(wpos.xz);
+			vec3 pj;
+			c4 = vec4(smooth_col(ax, wpos, rid, tile, false, n, d1, d2, pj), 0.5);
+			float e = 1.0 / texel;
+			off = -(d1 * (height_at(ax, wpos + d1 * e, tile, rid) - height_at(ax, wpos - d1 * e, tile, rid))
+				+ d2 * (height_at(ax, wpos + d2 * e, tile, rid) - height_at(ax, wpos - d2 * e, tile, rid))) * 0.3 * bump;
+			ro = pj.g;
 		}
-		float e = 1.0 / texel;
-		float g1 = height_at(ax, wpos + d1 * e, tile, rid) - height_at(ax, wpos - d1 * e, tile, rid);
-		float g2 = height_at(ax, wpos + d2 * e, tile, rid) - height_at(ax, wpos - d2 * e, tile, rid);
-		float fade = 1.0 - smoothstep(30.0, 60.0, length(VERTEX));
-		nw = normalize(n - (d1 * g1 + d2 * g2) * bump * (0.25 + 0.4 * fade));
+		col = c4.rgb;
+		px = vec3(c4.a, ro, 0.0);
+		nw = normalize(n + off * 1.7 * (1.0 - 0.6 * smoothstep(20.0, 60.0, length(VERTEX))));
 		// Farbvariation in drei Größen: weite Flächen trockener/satter, mittlere Flecken heller/dunkler
 		if (tile == t_grass || tile == t_moss || tile == t_leaf) {
 			float big = fbm(wpos.xz * 0.018 + 3.0);
@@ -220,7 +279,7 @@ void fragment() {
 			// Biome aus der Biomkarte (world.gd _build_biomes), je Texel verrauscht: ausgefranste Ränder
 			vec2 buv = (wpos.xz + world_half) / world_size;
 			vec2 bm = max(texture(biome_map, buv).rg, season_cover(wpos.xz));   // Biome wandern mit der Jahreszeit
-			float jit = (fbm(wpos.xz * 0.21 + 17.0) - 0.5) * 0.5 + (hash2(floor(wpos.xz * texel)) - 0.5) * 0.12;
+			float jit = (fbm(wpos.xz * 0.21 + 17.0) - 0.5) * 0.5 + (vnoise(wpos.xz * 5.3) - 0.5) * 0.16 + (px.r - 0.5) * 0.18;
 			float lum = dot(col, vec3(0.3, 0.59, 0.11));
 			col = mix(col, col * vec3(1.22, 0.98, 0.62), autumn * 0.55 * (1.0 - smoothstep(0.2, 0.6, bm.r)));   // Herbst: welk
 			float snowr = bm.r;
@@ -254,7 +313,7 @@ void fragment() {
 			if (abs(mtile - t_grass) < 0.5 && texture(soil, (wpos.xz + world_half) / world_size).b <= 0.3) {
 				// Erd-/Kiesflecken in Wüste und Schnee: wie der Boden dort einfärben, sonst stehen braune Inseln im Sand
 				vec2 bm = max(texture(biome_map, (wpos.xz + world_half) / world_size).rg, season_cover(wpos.xz));
-				float jit = (fbm(wpos.xz * 0.21 + 17.0) - 0.5) * 0.5 + (hash2(floor(wpos.xz * texel)) - 0.5) * 0.12;
+				float jit = (fbm(wpos.xz * 0.21 + 17.0) - 0.5) * 0.5 + (vnoise(wpos.xz * 5.3) - 0.5) * 0.16 + (px.r - 0.5) * 0.18;
 				float lum = dot(col, vec3(0.3, 0.59, 0.11));
 				col = mix(col, vec3(0.9, 0.93, 0.98) * (0.9 + 0.6 * (lum - 0.3)), smoothstep(0.45, 0.6, bm.r + jit) * smoothstep(0.35, 0.6, n.y));
 				col = mix(col, vec3(0.66, 0.5, 0.3) * (0.9 + 0.7 * (lum - 0.3)) * (0.94 + 0.12 * fbm(wpos.xz * 0.05 + 7.0)), smoothstep(0.45, 0.6, bm.g + jit));
@@ -264,12 +323,15 @@ void fragment() {
 		// Seitenwand (Höhle, Gewölbe, Klippe): Mesh-UV wie bei den Blöcken
 		vec2 luv = vec2(UV.x * tiles - mtile, UV.y);
 		vec2 auv = to_atlas(luv, mtile);
-		if (abs(mtile - t_dirt) < 0.5) {
-			// Erdwand unter Bauwerken und an Kanten: weich wie der Boden, keine Klötze
-			int ax = abs(n.x) > abs(n.z) ? 0 : 2;
-			vec3 d1 = ax == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-			col = smooth_col(ax, wpos, region(wpos.xz + wpos.y), mtile, false, n, d1, vec3(0.0, 1.0, 0.0), px);
-			col *= 0.8 + 0.35 * fbm(vec2((wpos.x + wpos.z) * 0.5, wpos.y * 2.0) + 5.0);
+		if (layer[int(mtile + 0.5)] >= 0.0) {   // Erd- und Felswände: gleiche Texturen wie der Boden
+			vec4 c4;
+			vec3 off;
+			float ro;
+			vec3 bw = pow(abs(n), vec3(6.0));
+			ground_tri(wpos, bw / (bw.x + bw.y + bw.z), layer[int(mtile + 0.5)], c4, off, ro);
+			col = c4.rgb * (0.8 + 0.35 * fbm(vec2((wpos.x + wpos.z) * 0.5, wpos.y * 2.0) + 5.0));
+			px = vec3(c4.a, ro, 0.0);
+			nw = normalize(n + off * 1.7);
 		} else {
 			col = texture(atlas, auv).rgb;
 			px = texture(pbr, auv).rgb;

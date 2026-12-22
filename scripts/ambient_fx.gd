@@ -437,70 +437,132 @@ func _wing_mat(col: Color) -> StandardMaterial3D:
 	return m
 
 
-var _bf_mats: Array = []
+const BF_COLORS := [Color(0.95, 0.72, 0.15), Color(0.95, 0.95, 0.88), Color(0.25, 0.5, 0.95), Color(0.95, 0.42, 0.12), Color(0.75, 0.42, 0.85)]
+const BF_TEX := 48
+var _bf_mats := {}     # Farbe (Nummer) -> Material, erst beim ersten Schmetterling dieser Farbe gemalt
+var _bf_wings := {}    # Seite (-1/1) -> Mesh
+var _bf_body: Node3D   # Vorlage: Kopf, Brust, Hinterleib, Fühler
 
 
-## Flügelbild: großer Vorderflügel, kleiner Hinterflügel, dunkler Rand und ein Augenfleck.
-func _bf_mat(col: Color) -> StandardMaterial3D:
-	var img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
-	for y in 32:
-		for x in 32:
-			var fx := (x + 0.5) / 32.0   # 0 = am Körper, 1 = Flügelspitze
-			var fy := (y + 0.5) / 32.0   # 0 = vorn, 1 = hinten
-			var d1 := Vector2((fx - 0.5) / 0.5, (fy - 0.32) / 0.32).length()   # Vorderflügel
-			var d2 := Vector2((fx - 0.36) / 0.36, (fy - 0.74) / 0.25).length()  # Hinterflügel
-			var d := minf(d1, d2)
+## Flügelbild: spitzer Vorderflügel, runder Hinterflügel, Adern, dunkler Saum mit hellen Punkten und Augenflecken.
+func _bf_mat(kind: int) -> StandardMaterial3D:
+	if _bf_mats.has(kind):
+		return _bf_mats[kind]
+	var col: Color = BF_COLORS[kind]
+	var dark := Color(0.09, 0.07, 0.07)
+	var root := Vector2(0.0, 0.46)   # hier sitzt der Flügel am Körper, von hier laufen die Adern aus
+	var img := Image.create(BF_TEX, BF_TEX, false, Image.FORMAT_RGBA8)
+	for y in BF_TEX:
+		for x in BF_TEX:
+			var p := Vector2(x + 0.5, y + 0.5) / BF_TEX   # x: 0 = Körper, 1 = Spitze; y: 0 = vorn, 1 = hinten
+			var q1 := (p - Vector2(0.5, 0.28)).rotated(0.42)
+			var q2 := (p - Vector2(0.36, 0.7)).rotated(-0.5)
+			var fore := Vector2(q1.x / 0.56, q1.y / 0.23).length()
+			var hind := Vector2(q2.x / 0.4, q2.y / 0.25).length()
+			var d := minf(fore, hind)
 			if d > 1.0:
-				img.set_pixel(x, y, Color(0, 0, 0, 0))
+				img.set_pixel(x, y, Color(dark, 0.0))
 				continue
-			var c := col.lerp(col.lightened(0.25), fx * 0.5)
-			if d > 0.78:
-				c = Color(0.12, 0.1, 0.1)   # dunkler Rand
-			elif Vector2(fx - 0.62, fy - 0.3).length() < 0.09:
-				c = Color(0.1, 0.1, 0.12)   # Augenfleck
-			elif Vector2(fx - 0.62, fy - 0.3).length() < 0.13:
-				c = Color(1, 1, 1)
+			var v := p - root
+			var r := v.length()
+			var c := col.darkened(0.35).lerp(col.lightened(0.2), clampf(r * 1.6, 0.0, 1.0))   # am Körper dunkler
+			var a := v.angle()
+			if r > 0.12 and absf(fposmod(a * 4.5, 1.0) - 0.5) < 0.05 + 0.02 / r:   # Adern
+				c = c.lerp(dark, 0.65)
+			if fore < 1.0 and hind < 1.0 and absf(fore - hind) < 0.08:   # Kante zwischen Vorder- und Hinterflügel
+				c = c.lerp(dark, 0.6)
+			if d > 0.76:
+				c = dark
+				if d < 0.93 and r > 0.4 and fposmod(a * 5.5, 1.0) < 0.4:   # helle Punkte im Saum
+					c = Color(1.0, 0.97, 0.88)
+			for e in [[Vector2(0.66, 0.24), 1.0], [Vector2(0.42, 0.74), 0.8]]:   # Augenflecken
+				var m: float = p.distance_to(e[0]) / e[1]
+				if m < 0.035:
+					c = Color(0.85, 0.92, 1.0)
+				elif m < 0.075:
+					c = dark
+				elif m < 0.1:
+					c = col.lightened(0.65)
 			img.set_pixel(x, y, c)
-	var m := StandardMaterial3D.new()
-	m.albedo_texture = ImageTexture.create_from_image(img)
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	m.alpha_scissor_threshold = 0.5
-	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.roughness = 0.8
-	return m
+	img.generate_mipmaps()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = ImageTexture.create_from_image(img)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	mat.alpha_scissor_threshold = 0.4
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.roughness = 0.7
+	_bf_mats[kind] = mat
+	return mat
+
+
+## Ein Flügel, leicht gewölbt; side = 1 rechts (+X), -1 links. Vorn ist +Z. Zwei echte Meshes statt negativer Skalierung.
+func _bf_wing(side: int) -> ArrayMesh:
+	if _bf_wings.has(side):
+		return _bf_wings[side]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 4:
+		var quad := [Vector2(i, 0), Vector2(i + 1, 0), Vector2(i + 1, 1), Vector2(i, 0), Vector2(i + 1, 1), Vector2(i, 1)]
+		if side > 0:   # Vorderseite bei beiden oben, sonst wäre ein Flügel falsch beleuchtet
+			quad.reverse()
+		for uv: Vector2 in quad:
+			var u := uv.x / 4.0
+			st.set_uv(Vector2(u, uv.y))
+			st.set_normal(Vector3(side * u * 0.3, 1, 0).normalized())
+			st.add_vertex(Vector3(side * (0.006 + u * 0.11), -0.014 * u * u, 0.055 - uv.y * 0.12))
+	_bf_wings[side] = st.commit()
+	return _bf_wings[side]
+
+
+func _bf_part(parent: Node3D, r: float, h: float, at: Vector3, tilt: float, mat: Material) -> void:
+	var cm := CapsuleMesh.new()
+	cm.radius = r
+	cm.height = h
+	cm.radial_segments = 6
+	cm.rings = 2
+	var mi := MeshInstance3D.new()
+	mi.mesh = cm
+	mi.material_override = mat
+	mi.position = at
+	mi.rotation.x = tilt
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
 
 
 func _new_butterfly() -> Dictionary:
-	var n := Node3D.new()
-	if _bf_mats.is_empty():
-		for c in [Color(0.95, 0.75, 0.2), Color(0.95, 0.95, 0.9), Color(0.35, 0.55, 0.95), Color(0.95, 0.45, 0.2), Color(0.8, 0.5, 0.85)]:
-			_bf_mats.append(_bf_mat(c))
-	var mat: StandardMaterial3D = _bf_mats.pick_random()
-	var body := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.02, 0.02, 0.09)
-	body.mesh = bm
-	body.material_override = _wing_mat(Color(0.12, 0.1, 0.08))
-	body.rotation.y = PI / 2
-	n.add_child(body)
-	var qm := QuadMesh.new()
-	qm.size = Vector2(0.1, 0.1)
-	qm.center_offset = Vector3(0.05, 0, 0)   # Flügel dreht sich am Körper
+	if _bf_body == null:
+		_bf_body = Node3D.new()
+		var fur := _wing_mat(Color(0.2, 0.15, 0.1))
+		var black := _wing_mat(Color(0.07, 0.06, 0.06))
+		_bf_part(_bf_body, 0.009, 0.034, Vector3(0, 0, 0.008), PI / 2, fur)         # Brust
+		_bf_part(_bf_body, 0.0065, 0.056, Vector3(0, -0.004, -0.03), PI / 2 - 0.14, black)   # Hinterleib, hängt etwas
+		_bf_part(_bf_body, 0.0075, 0.016, Vector3(0, 0.002, 0.029), PI / 2, black)   # Kopf
+		for s in [-1, 1]:   # Fühler mit Kolben
+			var f := Node3D.new()
+			f.position = Vector3(s * 0.003, 0.006, 0.033)
+			f.rotation = Vector3(0, s * 0.4, 0)
+			_bf_body.add_child(f)
+			_bf_part(f, 0.001, 0.036, Vector3(0, 0.007, 0.015), PI / 2 - 0.45, black)
+			_bf_part(f, 0.0024, 0.008, Vector3(0, 0.0145, 0.031), PI / 2 - 0.45, black)
+	var n: Node3D = _bf_body.duplicate()
+	var mat := _bf_mat(randi() % BF_COLORS.size())
 	var wings := []
 	for side in [-1, 1]:
-		var piv := Node3D.new()
 		var w := MeshInstance3D.new()
-		w.mesh = qm
+		w.mesh = _bf_wing(side)
 		w.material_override = mat
-		w.rotation.x = -PI / 2
+		w.position.y = 0.004
 		w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		piv.scale.x = side
-		piv.add_child(w)
-		n.add_child(piv)
-		wings.append(piv)
+		n.add_child(w)
+		wings.append(w)
+	n.scale = Vector3.ONE * randf_range(0.85, 1.2)
 	add_child(n)
 	return {"n": n, "l": wings[0], "r": wings[1], "home": Vector3.ZERO, "ph": randf() * TAU, "spd": randf_range(0.7, 1.3)}
+
+
+func _exit_tree() -> void:
+	if _bf_body:
+		_bf_body.free()
 
 
 ## Schmetterlinge: tagsüber bei trockenem Wetter in der Nähe der Kamera über Gras.
@@ -537,10 +599,12 @@ func _update_butterflies(cam: Camera3D, delta: float) -> void:
 		n.global_position = prev.lerp(target, minf(1.0, delta * 2.0))
 		var mv := n.global_position - prev
 		if Vector2(mv.x, mv.z).length() > 0.001:
-			n.rotation.y = atan2(mv.x, mv.z) - PI / 2
-		var flap := sin(t * 18.0 * spd + ph) * 1.1
-		b.l.rotation.z = flap
+			n.rotation.y = lerp_angle(n.rotation.y, atan2(mv.x, mv.z), minf(1.0, delta * 8.0))   # Kopf (+Z) voran
+		# beide Flügel zugleich hoch und runter (spiegelbildlich), zwischendurch kurz gleiten
+		var beat := smoothstep(-0.75, -0.45, sin(t * 0.9 * spd + ph * 3.0))
+		var flap := 0.35 + sin(t * 18.0 * spd + ph) * 0.95 * beat
 		b.r.rotation.z = flap
+		b.l.rotation.z = -flap
 
 
 ## Vogelschwarm: alle ein bis zwei Minuten tagsüber, hoch am Himmel, in V-Form.

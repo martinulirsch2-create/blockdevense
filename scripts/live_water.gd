@@ -50,6 +50,8 @@ var _task := -1
 var _todo: Array = []              # Aufgaben für zwischen zwei Rechengängen (Callable)
 var _t := 0.0
 var _still := 0
+var _beds := PackedInt32Array()     # Felder der alten Seen und Bäche (Karte)
+var _beds_n := 0
 var _moved := 0.0
 var _settle_left := 0
 var _shown := {}                   # Kachel -> {"mi", "mat", "a", "b", "k"}
@@ -95,6 +97,27 @@ func level(c: Vector2i) -> float:
 	if d[i] > DEEP:
 		return g[i] + d[i]
 	return -INF if kind[i] == 1 or kind[i] == 4 else NAN
+
+
+## Für die Karte, wo das Wasser vom ersten Tag abweichen kann: Feld -> true nass, false trockenes altes Bett.
+func map_cells() -> Dictionary:
+	var out := {}
+	if not running:
+		return out
+	hold()
+	for i in act:
+		if d[i] > DEEP:
+			out[_cell(i)] = true
+	if _beds_n != live_lakes.size():   # neue Seen dazugekommen
+		_beds_n = live_lakes.size()
+		_beds.clear()
+		for i in kind.size():
+			if kind[i] == 1 or kind[i] == 4:
+				_beds.append(i)
+	for i in _beds:
+		if d[i] <= DEEP and (kind[i] == 1 or kind[i] == 4):
+			out[_cell(i)] = false
+	return out
 
 
 func depth(c: Vector2i) -> float:
@@ -694,8 +717,11 @@ func _paint(key: Vector2i) -> PackedFloat32Array:
 							edge = true
 					var ci := i * 4
 					var cc: PackedFloat32Array = w._corner_cache
-					if minf(minf(cc[ci], cc[ci + 1]), minf(cc[ci + 2], cc[ci + 3])) < sum - 0.7:
-						edge = true   # Ufer fällt hier steil ab
+					for q in 4:   # Ufer fällt hier steil ab? Ecken, die ins Wasser hinabreichen, zählen nicht: das ist nur die Böschung
+						var sx := 1 if q == 1 or q == 2 else -1
+						var sz := S if q >= 2 else -S
+						if cc[ci + q] < sum - 0.7 and dd[i + sx] <= WET and dd[i + sz] <= WET and dd[i + sx + sz] <= WET:
+							edge = true
 					if edge:
 						sum = gi - 3.0   # Rand über einer Felswand: hier ragte sonst eine Wasserplatte ins Freie
 					out[o] = sum if gi >= sum - 0.06 else gi - 0.06   # Ufer: Fläche läuft in den Hang; tiefer gelegen: Wasserkante dünn auslaufen lassen

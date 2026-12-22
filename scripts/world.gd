@@ -1769,13 +1769,18 @@ func _load_rocks(list: Array) -> void:
 	for e in list:
 		var c: Vector3i = e[0]
 		var b := _rock_cube(mat, c.x, c.y, c.z)
-		b.position.y = e[1]
+		if _rock_mesh == null:
+			b.position.y = e[1]
+		else:   # nicht die gespeicherte Höhe: ältere Spielstände haben Steine halb im Boden
+			b.position.y = ground_y(c.x + 0.5, c.z + 0.5)
 		b.hp = e[2]
 		b.add_to_group("field_rocks")
 		by_cell[c] = b
 	for e in list:
 		if e[3] != null and by_cell.has(e[3]):
 			by_cell[e[0]].set_meta("above", by_cell[e[3]])
+			if _rock_mesh != null:
+				by_cell[e[3]].position.y += ROCK_STEP
 
 
 ## Stöcke und Kiesel: aufgehobene weg, nachgewachsene dazu.
@@ -4070,9 +4075,10 @@ static func wade(deep: float) -> float:
 	return 1.0 if deep < 0.15 else lerpf(0.7, 0.4, clampf(deep, 0.0, 1.0))
 
 
-## Darf ein Gegner diese Erdstufe abtragen? Nur, wo schon jemand gegraben oder aufgeschüttet hat: Berge und Wiesen bleiben heil.
+## Darf ein Gegner diese Erdstufe abtragen? Nur, wo schon jemand gegraben, aufgeschüttet oder gebaut hat: Berge und Wiesen
+## bleiben heil. Steht ein Bauwerk darauf, verliert es seinen Halt (support_lost) und stürzt ein.
 func can_burrow(from: Vector2i, c: Vector2i) -> bool:
-	return (dug.has(c) or dug.has(from)) and terrain_locked(c.x, c.y) == "" and not farmland.has(c) and not structures.has(Vector3i(c.x, h_at(c.x, c.y), c.y))
+	return (dug.has(c) or dug.has(from) or structures.has(Vector3i(c.x, h_at(c.x, c.y), c.y))) and terrain_locked(c.x, c.y) == "" and not farmland.has(c)
 
 
 const BURROW_S := 2.4   # Sekunden je Erdblock
@@ -4335,7 +4341,7 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wi
 			elif ch - nh > 4:
 				continue
 			elif nh - ch > 1:
-				if _burrow_cost <= 0.0 or di > 3 or nh - ch > 4 or col[1] != null or not can_burrow(cur, nb):
+				if _burrow_cost <= 0.0 or di > 3 or nh - ch > 4 or not can_burrow(cur, nb):
 					continue
 				digs = nh - ch - 1.0   # so viele Erdblöcke müssen weg
 				nh = ch + 1.0
@@ -4363,7 +4369,7 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wi
 				step += 0.414
 			elif wide and not in_site and col[1] == null and not _enemy_open(nb + Vector2i(d.y, d.x)) and not _enemy_open(nb - Vector2i(d.y, d.x)):
 				continue   # Lücke zu eng für ihn: lieber herum oder eine Mauer zerschlagen
-			if col[1] != null:
+			if col[1] != null and digs == 0.0:   # wird die Erde darunter abgetragen, fällt es von selbst
 				step += 1.0 + col[1].hp * break_cost
 			if nav_pitch.has(nb):
 				step += 40.0   # Pech: lieber (fast jeden) Umweg
@@ -4410,7 +4416,8 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wi
 			j += 1
 		var q: Vector2i = cells[j]
 		pts.append(Vector3(q.x + 0.5, hts[key.call(q)], q.y + 0.5))
-		walls.append(via.get(key.call(q), _enemy_col(q)[1]))
+		var under: bool = came.has(key.call(q)) and _enemy_col(q)[0] - hts[key.call(q)] >= 1.0 and not _site_cells.has(q)   # er gräbt die Erde darunter weg
+		walls.append(via.get(key.call(q), null if under else _enemy_col(q)[1]))
 		anchor = Vector2(q) + Vector2(0.5, 0.5)
 		ah = hts[key.call(q)]
 		i = j + 1
@@ -5940,6 +5947,10 @@ func _block_material() -> ShaderMaterial:
 
 ## Gelände: eigenes Material (gleicher Shader), damit nur der Boden das Bauraster zeigt.
 var terrain_mat: ShaderMaterial
+## Bodentexturen (assets/ground, tools/make_ground_tex.py) und welche Atlas-Kacheln sie im Gelände ersetzen
+const GROUND_LAYERS := {"grass": [Tex.GRASS_TOP], "dirt": [Tex.DIRT, Tex.GRASS_SIDE], "gravel": [Tex.GRAVEL], "moss": [Tex.MOSS],
+	"leaf": [Tex.LEAF_LITTER], "path": [Tex.PATH], "rock": [Tex.CAVE_STONE, Tex.STONE], "dead": [Tex.DEAD_GRASS_TOP],
+	"barren": [Tex.BARREN_TOP, Tex.BARREN_SIDE, Tex.DEAD_GRASS_SIDE], "tar": [Tex.TAR_SOIL]}
 var _grid_frame := -1
 
 func _terrain_material() -> ShaderMaterial:
@@ -5951,6 +5962,24 @@ func _terrain_material() -> ShaderMaterial:
 			terrain_mat.set_shader_parameter(p, bm.get_shader_parameter(p))
 		terrain_mat.set_shader_parameter("world_half", float(HALF))
 		terrain_mat.set_shader_parameter("world_size", float(SIZE))
+		var cols: Array[Image] = []
+		var nrms: Array[Image] = []
+		for k in GROUND_LAYERS:
+			cols.append((load("res://assets/ground/%s_c.webp" % k) as Texture2D).get_image())
+			nrms.append((load("res://assets/ground/%s_n.webp" % k) as Texture2D).get_image())
+		var ca := Texture2DArray.new()
+		ca.create_from_images(cols)
+		var na := Texture2DArray.new()
+		na.create_from_images(nrms)
+		terrain_mat.set_shader_parameter("ground_c", ca)
+		terrain_mat.set_shader_parameter("ground_n", na)
+		var layer := PackedFloat32Array()
+		layer.resize(TILES)
+		layer.fill(-1.0)
+		for i in GROUND_LAYERS.size():
+			for t in GROUND_LAYERS.values()[i]:
+				layer[t] = i
+		terrain_mat.set_shader_parameter("layer", layer)
 		if _biome_n == 0:
 			_build_biomes()
 		terrain_mat.set_shader_parameter("biome_map", biome_tex)
@@ -5974,6 +6003,8 @@ var _base_g := PackedFloat32Array()   # G ohne Laufspuren und Bauplätze
 var pad_g := {}          # Vector2i -> Array[float]: festgetretener Boden rund um planierte Gebäude
 var splat_tex: ImageTexture
 var tree_cells: Array[Vector2i] = []
+var map_trees := {}                    # dieselben Felder zum Nachschlagen (Karte)
+var map_dirty: Array[Vector2i] = []    # hier kam ein Baum dazu oder weg, seit die Karte zuletzt gemalt wurde
 var _leaf_fade := {}    # Vector2i -> Sekunden seit dem Fällen: das Laub darunter verblasst langsam
 var _leaf_t := 0.0
 const LEAF_DELAY := 120.0   # so lange bleibt der braune Fleck nach dem Fällen ganz
@@ -6157,6 +6188,8 @@ func tree_felled(pos: Vector3) -> void:
 	var c := Vector2i(floori(pos.x), floori(pos.z))
 	if tree_cells.has(c):
 		tree_cells.erase(c)
+		map_trees.erase(c)
+		map_dirty.append(c)
 		_leaf_fade[c] = 0.0
 
 
@@ -7004,6 +7037,51 @@ func quarry_d(x: float, z: float) -> float:
 	return best
 
 
+## Ring rund um den Steinbruch: beginnt unter dem Fuß des Felsrands und läuft flach in den Boden aus. Er deckt die graue
+## Platte am Modellrand zu. Das Geländematerial malt ihn wie den Boden daneben (Weltkoordinaten), man sieht keinen Übergang.
+## faces in Metern um die Modellmitte.
+func _quarry_bank(faces: PackedVector3Array) -> ArrayMesh:
+	const SEG := 180
+	var ground := QUARRY_RIM * QUARRY_S
+	var foot := PackedFloat32Array()   # je Richtung: so weit außen ragt der Fels noch aus dem Boden
+	foot.resize(SEG)
+	for i in range(0, faces.size(), 3):
+		for k in 3:
+			var a := faces[i + k]
+			var b := faces[i + (k + 1) % 3]
+			if maxf(a.y, b.y) < ground or maxf(Vector2(a.x, a.z).length(), Vector2(b.x, b.z).length()) < QUARRY_S * 0.8:
+				continue
+			for s in 5:   # auch auf den Kanten, sonst bleiben Richtungen leer
+				var p := a.lerp(b, s / 4.0)
+				if p.y > ground + 0.06:
+					var j := posmod(roundi(atan2(p.z, p.x) / TAU * SEG), SEG)
+					foot[j] = maxf(foot[j], Vector2(p.x, p.z).length())
+	var ring := func(j: int, k: int) -> Vector3:
+		var r := 0.0
+		for d in range(-2, 3):   # geglättet
+			r += foot[posmod(j + d, SEG)] / 5.0
+		var t: float = [0.0, 0.0, 0.3, 0.65, 1.0][k]
+		r += -0.9 if k == 0 else t * (2.3 + 0.45 * sin(j * TAU * 6.0 / SEG) + 0.3 * sin(j * TAU * 17.0 / SEG + 1.0))
+		var a := (j % SEG) * TAU / SEG
+		return Vector3(cos(a) * r, lerpf(ground + 0.3, ground - 0.1, smoothstep(0.0, 1.0, t)), sin(a) * r)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(0)
+	for j in SEG:
+		for k in 4:
+			var a: Vector3 = ring.call(j, k)
+			var b: Vector3 = ring.call(j + 1, k)
+			var c: Vector3 = ring.call(j + 1, k + 1)
+			var d: Vector3 = ring.call(j, k + 1)
+			for p in [a, c, b, a, d, c]:
+				st.set_uv(Vector2((Tex.GRASS_TOP + 0.5) / TILES, 0.5))
+				st.set_color(Color.WHITE)
+				st.add_vertex(p)
+	st.index()
+	st.generate_normals()
+	return st.commit()
+
+
 ## Steinbruch: Modell mit Kollision (Treppen begehbar), Grube mit unerschöpflichen Steinen in der Mitte,
 ## ringsum festgetretener, erdiger Boden als Übergang zum Gelände.
 func _make_quarries() -> void:
@@ -7033,6 +7111,13 @@ func _make_quarries() -> void:
 		var cs := CollisionShape3D.new()
 		cs.shape = shape
 		body.add_child(cs)
+		var bank := MeshInstance3D.new()   # Böschung aus Gelände um den Rand: keine Kante, kein Blick unter das Modell
+		bank.mesh = _quarry_bank(faces)
+		bank.material_override = _terrain_material()
+		body.add_child(bank)
+		var bs := CollisionShape3D.new()
+		bs.shape = bank.mesh.create_trimesh_shape()
+		body.add_child(bs)
 		var fy := oy + QUARRY_PIT * QUARRY_S
 		for li in 5:   # Steinquelle wie früher in der Steinhöhle: nie leer
 			var a := li * TAU / 5.0 + body.rotation.y
@@ -7478,11 +7563,36 @@ func _imp_tick(delta: float) -> void:
 			d.mm.set_instance_color(i, Color(1, 1, 1, 1.0 if tm.has_meta("snow") else 0.0))
 
 ## Neue Baummodelle (vereinfacht, *_lod.glb): ersetzen Eiche, Birke und Fichte; die Buche wird zur Eiche.
-const NEW_TREES := {0: "eiche", 1: "birke", 2: "fichte", 3: "eiche"}
+const NEW_TREES := {0: "eiche", 1: "birke3", 2: "fichte", 3: "eiche"}
 # Rinde je Baumart leicht umgefärbt: Eiche warm graubraun, Birke kühles Weiß, Fichte rötlich, Buche silbergrau
 const BARK_TINT := {0: Color(0.86, 0.8, 0.72), 1: Color(1.0, 0.99, 0.96), 2: Color(1.12, 0.9, 0.78), 3: Color(0.92, 0.94, 0.98)}
 const NEW_TREE_STANDIN := {0: 1, 3: 2}   # Eiche fehlt noch: Eichen werden Birken, Buchen Fichten
 const NEW_TREE_H := {0: 7.5, 1: 8.5, 2: 9.5, 3: 7.5}   # Höhe in Metern (vor der Zufallsgröße)
+
+
+## Birke: die Flächen "Far_0"/"FarLeaf" werden die Fernfassung (LOD) von "Material_0"/"Leaf". Godots eigene Vereinfachung
+## verklebt die Blattkarten zu großen Fetzen und zieht Kanten in den Stamm, deshalb eine von Hand gebaute.
+const TREE_LOD_EDGE := 0.016   # etwa ab 30 m
+func _join_far(m: Mesh) -> ArrayMesh:
+	var by := {}
+	for i in m.get_surface_count():
+		by[m.surface_get_material(i).resource_name] = i
+	var out := ArrayMesh.new()
+	for pair in [["Material_0", "Far_0"], ["Leaf", "FarLeaf"]]:
+		var a := m.surface_get_arrays(by[pair[0]])
+		var b := m.surface_get_arrays(by[pair[1]])
+		var n: int = a[Mesh.ARRAY_VERTEX].size()
+		var far := PackedInt32Array()
+		for k: int in b[Mesh.ARRAY_INDEX]:
+			far.append(k + n)
+		for k in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_TANGENT, Mesh.ARRAY_COLOR, Mesh.ARRAY_TEX_UV]:
+			if a[k] != null and b[k] != null:
+				a[k].append_array(b[k])
+			else:
+				a[k] = null
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {TREE_LOD_EDGE: far})
+		out.surface_set_material(out.get_surface_count() - 1, m.surface_get_material(by[pair[0]]))
+	return out
 
 
 func _new_tree_model(kind: int) -> Mesh:
@@ -7500,7 +7610,9 @@ func _new_tree_model(kind: int) -> Mesh:
 	var bark_surfs := []
 	if ResourceLoader.exists(path):
 		out = _glb_mesh(path)   # unverändert lassen: Godots Detailstufen (LOD) aus dem Import bleiben erhalten
-		if out != null and not path.contains(NEW_TREES[kind]):
+		if "birke3" in path:
+			out = _join_far(out)
+		elif out != null and not path.contains(NEW_TREES[kind]):
 			out = out.duplicate()   # Ersatzmodell: eigene Kopie, damit die Rinde ihre eigene Tönung bekommt
 		if out != null:
 			for i in out.get_surface_count():
@@ -7509,7 +7621,7 @@ func _new_tree_model(kind: int) -> Mesh:
 					var bm := ShaderMaterial.new()
 					bm.shader = preload("res://shaders/tree_bark.gdshader")
 					bm.set_shader_parameter("atlas", mat.albedo_texture)
-					bm.set_shader_parameter("bark", load("res://assets/textures/bark_birch.png" if "birke" in path else "res://assets/textures/bark_oak.png"))   # bark_oak: tools/make_bark_blender.py
+					bm.set_shader_parameter("bark", load("res://assets/textures/bark_birch2.png" if "birke" in path else "res://assets/textures/bark_oak.png"))   # bark_oak: tools/make_bark_blender.py
 					bm.set_shader_parameter("scale", 9.0 if "birke" in path else 7.0)
 					bm.set_shader_parameter("brown_mask", not "birke" in path)
 					if "fichte" in path:   # neuer Stamm: alle Punkte liegen auf dieser einen Stelle des Atlas (tools/fix_spruce_trunk.py)
@@ -7635,6 +7747,8 @@ const BIG_TREE_SCALE := 1.8
 ## kind_override: feste Art (Setzling), growth >= 0: junger Baum, der von da an wächst.
 func spawn_tree(x: int, z: int, kind_override := -1, growth := -1.0) -> StaticBody3D:
 	tree_cells.append(Vector2i(x, z))
+	map_trees[Vector2i(x, z)] = true
+	map_dirty.append(Vector2i(x, z))
 	if _shroom_mesh and _hash01(x, 33, z) < SHROOM_REGROW:   # nachgewachsener Baum: manchmal Pilze am Fuß
 		spawn_shrooms.call_deferred(Vector3(x + 0.5, 0, z + 0.5))
 	var h := h_at(x, z)
@@ -8209,12 +8323,9 @@ func _make_trees_and_rocks(save := {}) -> void:
 				continue
 			var gh := h_at(x + c.x, z + c.y)
 			var low := _rock_cube(mat, x + c.x, gh, z + c.y)   # Kupfer gibt es hier nur als Beifang beim Steinabbau
-			var sink := gh - ground_min(x + c.x, z + c.y)   # am Hang etwas eingegraben statt schwebend
-			low.position.y -= sink
 			low.add_to_group("field_rocks")
 			if rng.randf() < 0.45:
 				var up := _rock_cube(mat, x + c.x, gh + 1, z + c.y)
-				up.position.y -= sink
 				up.add_to_group("field_rocks")
 				low.set_meta("above", up)
 		rocks += 1
@@ -8819,6 +8930,9 @@ func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], 
 	return mmi
 
 
+const ROCK_STEP := 0.62   # so weit sitzt der obere Stein über dem unteren
+
+
 ## Ein abbaubarer Stein- oder Eisenerzwürfel mit genau passender Hitbox.
 func _rock_cube(mat: Material, x: int, y: int, z: int, ore := false, copper := false) -> StaticBody3D:
 	var st := SurfaceTool.new()
@@ -8836,6 +8950,8 @@ func _rock_cube(mat: Material, x: int, y: int, z: int, ore := false, copper := f
 	b.chip_h = 0.5
 	b.set_meta("cell", Vector3i(x, y, z))   # für den Spielstand
 	_rock_look(b, Vector3(1, 1, 1), x * 73 + y * 31 + z * 17, "copper" if copper else ("iron" if ore else "stone"), y > h_at(x, z))
+	if _rock_mesh != null and y - h_at(x, z) in [0, 1]:   # auf der sichtbaren, schrägen Oberfläche statt auf der Rasterhöhe (Erz in Dungeons bleibt, wo es ist)
+		b.position.y = ground_y(x + 0.5, z + 0.5) + (ROCK_STEP if y > h_at(x, z) else 0.0)
 	return b
 
 
@@ -8865,7 +8981,8 @@ func _rock_look(b: StaticBody3D, size: Vector3, seed: int, kind: String, upper :
 	var r := RandomNumberGenerator.new()
 	r.seed = seed
 	var n := r.randi_range(3, 4)
-	var sink := 0.62 if upper else 0.18   # oberer Stein sitzt in den unteren, untere stecken im Boden
+	var sink := 0.2 if upper else 0.07   # oberer Stein sitzt in den unteren, untere liegen auf dem Boden
+	var top := 0.3
 	for i in n:
 		var mi := MeshInstance3D.new()
 		mi.mesh = _rock_mesh
@@ -8882,6 +8999,12 @@ func _rock_look(b: StaticBody3D, size: Vector3, seed: int, kind: String, upper :
 		mi.visibility_range_end = FAR
 		mi.visibility_range_end_margin = 10.0
 		b.add_child(mi)
+		if big:
+			top = (mi.transform * _rock_mesh.get_aabb()).end.y * 0.92   # gekippte Hülle ist etwas zu hoch
+	for c in b.get_children():   # Hitbox so hoch wie der Stein
+		if c is CollisionShape3D:
+			(c.shape as BoxShape3D).size.y = top + 0.1
+			c.position.y = top * 0.5 - 0.05
 
 
 ## Steinklumpen für den Haufen im Höhlenende: kleiner, schief liegend, dunkel wie Höhlengestein.
@@ -10395,19 +10518,14 @@ func _make_glow_shrooms() -> void:
 	cap.radial_segments = 7
 	cap.rings = 2
 	var cm := StandardMaterial3D.new()
-	cm.albedo_color = Color(0.55, 0.8, 0.95)
-	cm.emission_enabled = true
-	cm.emission = Color(0.3, 0.75, 1.0)
-	cm.emission_energy_multiplier = 1.6
+	cm.albedo_color = Color(0.45, 0.28, 0.15)
 	cap.material = cm
-	var shroom: Mesh = null   # Modell (Pilz.glb): Hut leuchtet nachts bläulich
+	var shroom: Mesh = null   # Modell (Pilz.glb), braun umgefärbt (tools/make_shroom_brown.gd)
 	if ResourceLoader.exists("res://assets/models/glow_shroom.glb"):
 		shroom = _glb_mesh("res://assets/models/glow_shroom.glb").duplicate()
 		var gm := shroom.surface_get_material(0).duplicate() as BaseMaterial3D
-		gm.emission_enabled = true
-		gm.emission = Color(0.3, 0.75, 1.0)
-		gm.emission_energy_multiplier = 0.6
-		gm.emission_texture = gm.albedo_texture
+		gm.albedo_texture = load("res://assets/textures/shroom_brown.png")
+		gm.emission_enabled = false
 		shroom.surface_set_material(0, gm)
 	_shroom_mesh = shroom
 	if shroom:   # Modell da: jede Pilzgruppe ist ein Sammelgegenstand (E = ernten)
@@ -11692,7 +11810,6 @@ func spawn_regen_rock(x: int, z: int, n: int) -> void:
 		var c: Vector2i = base[i]
 		var gh := h_at(x + c.x, z + c.y)
 		var low := _rock_cube(mat, x + c.x, gh, z + c.y)
-		low.position.y -= gh - ground_min(x + c.x, z + c.y)
 		low.add_to_group("field_rocks")
 
 
@@ -16834,10 +16951,6 @@ func map_row(z: int, surf: PackedInt32Array, bloom: FastNoiseLite) -> PackedByte
 		var wx := x - half
 		var h: int = h1[x + 1]   # Höhlengang unter der Erde: Wiese darüber, keine Spirale
 		var c := Color(0.32, 0.5, 0.22).lightened(clampf((h - 4) * 0.022, -0.15, 0.4))
-		if veg.get_noise_2d(wx, wz) > FOREST:
-			# Wald: dunkle Baumtupfer statt einer glatten Fläche
-			var tree_dot := ((wx * 73856093) ^ (wz * 19349663)) & 7
-			c = c.darkened(0.48 if tree_dot < 3 else 0.28)
 		if true:
 			# Relief: Hänge zum Licht (Nordwest) heller, abgewandte dunkler; Höhenlinien alle 4 Stufen
 			var slope: int = h0[x] - h2[x + 2]

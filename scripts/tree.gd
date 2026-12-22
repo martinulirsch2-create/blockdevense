@@ -155,10 +155,10 @@ func remote_hit(power: int) -> void:
 ## Baum fällt / Steinwürfel zerfällt.
 func _fell() -> void:
 	collision_layer = 0
-	# Steinwürfel darüber fällt eine Stufe nach unten
+	# Stein darüber fällt auf den Boden (world.gd ROCK_STEP)
 	var above = get_meta("above") if has_meta("above") else null
 	if is_instance_valid(above):
-		above.create_tween().tween_property(above, "position:y", above.position.y - 1.0, 0.25).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+		above.create_tween().tween_property(above, "position:y", above.position.y - 0.62, 0.25).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
 	if item == "wood":
 		_topple()
 		return

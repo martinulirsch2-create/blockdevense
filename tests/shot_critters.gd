@@ -23,7 +23,7 @@ func _ready() -> void:
 	for k in 3:
 		var b = amb.butterflies[k]
 		b.n.global_position = c0 + Vector3(k * 0.35, k * 0.12, -k * 0.3)
-		b.l.rotation.z = 0.5 * k
+		b.l.rotation.z = -0.5 * k
 		b.r.rotation.z = 0.5 * k
 	cam.look_at(c0 + Vector3(0.3, 0, -0.2))
 	await get_tree().create_timer(0.1).timeout

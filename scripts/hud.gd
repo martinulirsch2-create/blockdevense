@@ -995,6 +995,10 @@ var map_view: Control
 var map_ground: Control          # Gelände, Nebel und Bäche: nur neu gemalt, wenn sich der Ausschnitt ändert
 var map_ground_key := []
 var map_tex: ImageTexture
+var map_base: Image   # Gelände, Straßen, altes Wasser: ändert sich nie
+var map_img: Image    # dazu Bäume und lebendiges Wasser, wie es gerade ist
+var map_wet := {}     # Vector2i -> true nass, false trockenes altes Bett (nur Abweichungen von map_base)
+var map_live_t := 0.0
 var fog_tex: ImageTexture
 var map_workers: VBoxContainer
 var map_info: Label
@@ -1052,8 +1056,7 @@ func toggle_map() -> void:
 		map_info.custom_minimum_size.x = 280
 		var help := _label("Left click: set work circle (wood/stone)\nMouse wheel: zoom in/out\nCtrl + mouse wheel: circle bigger/smaller\nClick cave/quarry/pond: send worker there\nClick workshop: assign craftsman there\nClick tower/turret: assign marksman there\nRight click: clear area\nM/Esc: close", 13, side)
 		help.modulate.a = 0.65
-	if map_tex == null:
-		map_tex = ImageTexture.create_from_image(_map_image(world))
+	_map_refresh(world)
 	# Nebel: nur erkundete Gegenden sind sichtbar
 	if world.fog.is_empty():
 		world.reveal(0, 0, world.REVEAL_R)
@@ -1067,7 +1070,62 @@ func toggle_map() -> void:
 	Game.set_ui_open(true)
 
 
-## Geländebild: Höhe als Helligkeit, Wald dunkler, Seen blau, Höhlengänge grau.
+const MAP_WATER := Color(0.3, 0.5, 0.8)
+const MAP_DRY := Color(0.5, 0.42, 0.3)
+
+
+## Karte auf den Stand der Welt bringen: gefällte und neue Bäume, umgeleitete Flüsse. Malt nur geänderte Felder neu.
+func _map_refresh(world: Node) -> void:
+	var redo := {}
+	if map_tex == null:
+		map_base = _map_image(world)
+		map_img = map_base.duplicate()
+		world.map_trees.clear()
+		for t in world.tree_cells:
+			world.map_trees[t] = true
+		world.map_dirty.assign(world.map_trees.keys())
+	for t: Vector2i in world.map_dirty:
+		for d in MAP_CROWN:
+			redo[t + d] = true
+	world.map_dirty.clear()
+	var wet: Dictionary = world.live_water.map_cells()
+	if not wet.is_empty() or not map_wet.is_empty():
+		for c in wet:
+			if map_wet.get(c) != wet[c]:
+				redo[c] = true
+		for c in map_wet:
+			if not wet.has(c):
+				redo[c] = true
+		map_wet = wet
+	if redo.is_empty() and map_tex != null:
+		return
+	var half: int = world.HALF
+	for c: Vector2i in redo:
+		var x := c.x + half
+		var z := c.y + half
+		if x < 0 or z < 0 or x >= map_img.get_width() or z >= map_img.get_height():
+			continue
+		var col := map_base.get_pixel(x, z)
+		if map_wet.has(c):
+			col = MAP_WATER if map_wet[c] else MAP_DRY
+		elif not world.stream_cells.has(c):
+			if world.map_trees.has(c):
+				col = col.darkened(0.48)
+			elif MAP_CROWN.any(func(d): return world.map_trees.has(c - d)):
+				col = col.darkened(0.28)
+		map_img.set_pixel(x, z, col)
+	if map_tex == null:
+		map_tex = ImageTexture.create_from_image(map_img)
+	else:
+		map_tex.update(map_img)
+	map_ground_key = []   # große Karte neu malen, falls sie offen ist
+
+
+const MAP_CROWN: Array[Vector2i] = [Vector2i(0, 0), Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, 1),
+	Vector2i(1, -1), Vector2i(-1, -1), Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]
+
+
+## Geländebild ohne Bäume (die malt _map_refresh): Höhe als Helligkeit, Seen blau, Höhlengänge grau.
 func _map_image(world: Node) -> Image:
 	var n: int = world.SIZE
 	var half: int = world.HALF
@@ -4508,7 +4566,22 @@ var news_label: Label
 var bad_feed: VBoxContainer
 
 
+## Randmeldungen, die trotzdem ins Protokoll gehören (alles andere dort ist Kleinkram: Aufsammeln, "Missing: ...").
+const NEWS_KEEP := ["coming from the", "got away.", "still alive", "at the wall", "crate empty", "storm is coming", "Winter is coming", "freezing cold",
+	"approaches", "marked on the map", "is knocked down", "left the game", "Inventory lies", "inventory is lost", "talent point"]
+## Große Ansagen, die man nicht nachlesen muss.
+const NEWS_SKIP := ["Chest looted", "Plundered", "The door is open", "Night falls", " dawns", "Save loaded", "Playing with", "Everything unlocked",
+	"equipped:", "You woke up", "helped you up", "has dropped", "now waits at the campfire"]
+
+
+func _in_text(text: String, parts: Array) -> bool:
+	return parts.any(func(p): return text.contains(p))
+
+
 func _log_news(text: String) -> void:
+	for i in range(news_log.size() - 1, -1, -1):   # dieselbe Meldung nochmal (Angriff alle paar Sekunden): nur die neueste behalten
+		if news_log[i][1] == text.replace("\n", " "):
+			news_log.remove_at(i)
 	news_log.append([Game.clock_text.get_slice("\n", 0).rsplit("·")[-1].strip_edges(), text.replace("\n", " ")])
 	while news_log.size() > 12:
 		news_log.pop_front()
@@ -4571,7 +4644,8 @@ func _fill_news() -> void:
 
 
 func _on_notify(text: String) -> void:
-	_log_news(text)
+	if _in_text(text, NEWS_KEEP):
+		_log_news(text)
 	if _is_bad(text):   # schlechte Meldung: kurz links am Rand, rötlich
 		var b := _label(text, 17, bad_feed)
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -4602,7 +4676,8 @@ func _on_alert(text: String) -> void:
 
 
 func _on_announce(text: String) -> void:
-	_log_news(text)
+	if not _in_text(text, NEWS_SKIP):
+		_log_news(text)
 	banner.text = text
 	banner.modulate.a = 1.0
 	banner_timer = 4.0
@@ -4772,8 +4847,10 @@ func _tick_minimap(delta: float) -> void:
 	minimap.visible = not (map_panel and map_panel.visible) and world and world.get("player") != null
 	if not minimap.visible:
 		return
-	if map_tex == null:   # Geländebild einmal bauen (wie für die große Karte)
-		map_tex = ImageTexture.create_from_image(_map_image(world))
+	map_live_t -= 0.05
+	if map_tex == null or map_live_t <= 0.0:   # Geländebild (wie für die große Karte): Bäume und Wasser nachführen
+		map_live_t = 2.0
+		_map_refresh(world)
 	mini_fog_t -= 0.05
 	if fog_tex == null or (mini_fog_t <= 0.0 and world.get("fog_ver") != mini_fog_ver):   # neu aufgedecktes Gebiet gleich zeigen (höchstens 4x je s)
 		mini_fog_t = 0.25

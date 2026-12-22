@@ -36,7 +36,7 @@ func _ready() -> void:
 	var body: Node3D = main.get_node("Quarry1")
 	var views := {"stair_low": [Vector2(0.47, -0.36), Vector2(0.15, -0.15), 0.06], "stair_up": [Vector2(0.48, 0.17), Vector2(0.6, -0.12), 0.16],
 		"rim_s": [Vector2(-0.13, -0.75), Vector2(-0.1, -0.45), 0.22], "rim_e": [Vector2(0.85, 0.06), Vector2(0.6, 0.0), 0.25],
-		"corner": [Vector2(0.75, -0.75), Vector2(0.45, -0.6), 0.3], "corner2": [Vector2(-0.8, 0.7), Vector2(-1.2, 0.6), 0.2]}
+		"corner": [Vector2(0.75, -0.75), Vector2(0.45, -0.6), 0.3], "corner2": [Vector2(-0.95, 0.5), Vector2(-1.25, 0.35), 0.13]}
 	for k in views:
 		var vw: Array = views[k]
 		cam.global_position = body.to_global(Vector3(vw[1].x, vw[2], -vw[1].y) * main.QUARRY_S)

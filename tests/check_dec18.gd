@@ -50,7 +50,7 @@ func _ready() -> void:
 	_shot("sea18_dark")
 	p.air = -p.FAINT_TIME + 0.05
 	p.global_position.y = main.SEA_FLOOR + 0.2
-	await get_tree().create_timer(0.5).timeout
+	await get_tree().create_timer(4.0).timeout
 	print("TEST drowned respawn_dist=", int(p.global_position.distance_to(Vector3(H + 4, 0, 0.5))), " hp=", int(p.hp))
 	# Munitionslager mit Kanonenkugeln
 	main.place_structure("ammo_depot", main.plot_cell("ammo_depot"), 0)
