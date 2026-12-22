@@ -691,7 +691,13 @@ func _update_daylight() -> void:
 	if cloud_mat:
 		cloud_mat.albedo_color = cloud_mat.albedo_color.lerp(grey * 1.1, wk * 0.8)
 		cloud_shader.set_shader_parameter("tint", cloud_mat.albedo_color)
+		cloud_shader.set_shader_parameter("grow", lerpf(2.3, 3.2, weather_storm_k))
+		cloud_shader.set_shader_parameter("cover", wk)   # Sonnenschein: gar keine Wolken
+		if clouds[0].visible != (wk > 0.0):
+			for c in clouds:
+				c.visible = wk > 0.0
 	env.fog_density = 0.006 + 0.012 * wk + 0.016 * morning_mist()
+	env.fog_light_color = env.fog_light_color.lerp(grey * 1.25, wk * 0.7)   # sonst leuchtet der Himmel weiß durch die Wolkenlücken
 	_color_mood(day, dusk, wk)
 	# Wind-Takt selbst aufsummieren: TIME * Windstärke im Shader ließe das Gras bei jeder Änderung rasend zittern
 	var wind := 0.25 + wk * (0.5 + 0.25 * weather_storm_k)
@@ -699,8 +705,8 @@ func _update_daylight() -> void:
 		gm.set_shader_parameter("wind", wind)
 		gm.set_shader_parameter("wind_time", _wind_phase)
 	_grass_push()
-	# Wolkenschatten: tagsüber, bei dichter Bewölkung schwächer (dann ist ohnehin alles im Schatten)
-	RenderingServer.global_shader_parameter_set("cloud_shadow", Vector4(0.85, 0.45, _wind_phase, 0.75 * day * (1.0 - wk * 0.7)))
+	# Wolkenschatten: nur wenn Wolken da sind, schwach (dann ist ohnehin alles im Schatten)
+	RenderingServer.global_shader_parameter_set("cloud_shadow", Vector4(0.85, 0.45, _wind_phase, 0.23 * day * wk))
 	var to_sun := sun.global_transform.basis.z
 	RenderingServer.global_shader_parameter_set("sun_glow", Vector4(to_sun.x, to_sun.y, to_sun.z, (0.45 + dusk * 0.6) * day * (1.0 - wk * 0.8)))   # tief stehende Sonne: stärker
 	is_night = hour >= 20.0 or hour < 6.0
@@ -15984,8 +15990,17 @@ func _make_clouds() -> void:
 		mi.mesh = st.commit()
 		mi.material_override = cloud_shader
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.custom_aabb = AABB(Vector3(-20, -10, -20), Vector3(40 + 16 * s, 30, 40 + 16 * s))
+		mi.custom_aabb = AABB(Vector3(-150, -20, -150), Vector3(300, 60, 300))   # im Sturm mehr als doppelt so groß
 		mi.position = Vector3(rng.randf_range(-CLOUD_LIMIT, CLOUD_LIMIT), CLOUD_H + rng.randi_range(0, 2) * 2.0, rng.randf_range(-CLOUD_LIMIT, CLOUD_LIMIT))
+		add_child(mi)
+		clouds.append(mi)
+	# Geschlossene Decke: jede Form noch zweimal, anders gedreht. Eigener Zufall, damit gleiche Karten gleich bleiben.
+	var own := RandomNumberGenerator.new()
+	own.seed = 5
+	for i in clouds.size() * 2:
+		var mi: MeshInstance3D = clouds[i % 110].duplicate()
+		mi.rotation.y = own.randf() * TAU
+		mi.position = Vector3(own.randf_range(-CLOUD_LIMIT, CLOUD_LIMIT), CLOUD_H + own.randf_range(2.0, 9.0), own.randf_range(-CLOUD_LIMIT, CLOUD_LIMIT))
 		add_child(mi)
 		clouds.append(mi)
 

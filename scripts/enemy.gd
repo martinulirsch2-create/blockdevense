@@ -126,6 +126,10 @@ var _see_t := 0.0
 var _prowl_to := Vector3.INF  # Ziel unerreichbar: Umherstreifen statt gegen die Wand zu laufen
 var _prowl_t := 0.0
 var path_target: Node3D = null
+var _plan_at := Vector3.ZERO  # wo das Ziel stand, als der Weg geplant wurde
+var _plan_age := 0.0
+var _direct := false          # freie, ebene Strecke bis zum Ziel: ohne Weg direkt hinterher
+var _direct_t := 0.0
 var wall_goal: Node = null    # Bauwerk auf dem Weg, das zerschlagen wird
 # Taktik: Wellen sammeln sich erst und greifen dann gemeinsam an; Verwundete ziehen sich kurz zurück
 var rally := Vector3.INF
@@ -2187,7 +2191,20 @@ func _on_carrier_killed(_e: Node) -> void:
 		queue_free()
 
 
-## Nächster Wegpunkt (Vector3.INF = direkt aufs Ziel). Plant alle 2-3 s neu; pro Bild
+## Freie Bahn bis zum Ziel? Dann läuft er ihm direkt nach (alle 0,2 s geprüft, viel billiger als eine Wegsuche).
+func _straight(delta: float, dest: Vector3, flat: float) -> bool:
+	_direct_t -= delta
+	if _direct_t <= 0.0:
+		_direct_t = randf_range(0.15, 0.25)
+		var w := get_parent()
+		var h := roundi(global_position.y)
+		_direct = flat < 14.0 and absf(dest.y - global_position.y) < 1.5 and not w._site_cells.has(Vector2i(floori(dest.x), floori(dest.z))) \
+			and not w._site_cells.has(Vector2i(floori(global_position.x), floori(global_position.z))) \
+			and w._nav_clear(Vector2(global_position.x, global_position.z), Vector2(dest.x, dest.z), h, true, 0.6 if STATS[kind].radius > 0.5 else 0.4)
+	return _direct
+
+
+## Nächster Wegpunkt (Vector3.INF = direkt aufs Ziel). Plant alle 2-3 s neu, früher, wenn das Ziel weggelaufen ist; pro Bild
 ## rechnet nur ein Gegner, damit es nicht ruckelt.
 ## at: ohne Ziel zu diesem Punkt laufen (Wächter auf dem Heimweg).
 func _path_goal(delta: float, target: Node3D, reach: float, at := Vector3.INF) -> Vector3:
@@ -2200,11 +2217,22 @@ func _path_goal(delta: float, target: Node3D, reach: float, at := Vector3.INF) -
 	var flat := Vector2(dest.x - global_position.x, dest.z - global_position.z).length()
 	var open := target == null or _sees(delta, target)
 	path_t -= delta
+	_plan_age += delta
 	if target != path_target:
 		path_t = minf(path_t, 0.0)
+	elif target != null and open and _straight(delta, dest, flat):
+		path_pts.clear()
+		path_walls.clear()
+		wall_goal = null
+		path_t = minf(path_t, 0.2)   # sobald etwas im Weg ist, gleich planen
+		return Vector3.INF
+	elif target != null and _plan_age > (0.35 + flat * 0.02 if path_found else 1.5) and _plan_at.distance_to(dest) > maxf(1.0, flat * 0.12):
+		path_t = minf(path_t, 0.0)   # Ziel ist weitergelaufen: nicht erst zur alten Stelle rennen
 	if path_t <= 0.0 and w.path_ready():
 		path_t = randf_range(2.0, 3.0)
 		path_target = target
+		_plan_at = dest
+		_plan_age = 0.0
 		path_pts.clear()
 		path_walls.clear()
 		path_found = true
