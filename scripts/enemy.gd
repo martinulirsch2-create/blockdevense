@@ -2301,16 +2301,8 @@ func _fire(target: Node3D) -> void:
 	var glow := OmniLight3D.new()
 	glow.light_color = Color(1, 0.5, 0.1)
 	glow.omni_range = 4.0
-	var orb := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.25
-	sm.height = 0.5
-	var gm := StandardMaterial3D.new()
-	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	gm.albedo_color = Color(1, 0.45, 0.05, 0.7)
-	sm.material = gm
-	orb.mesh = sm
+	var Look := preload("res://scripts/shot_look.gd")
+	var orb: MeshInstance3D = Look._mesh(Look._ball(), Look.orb_mat("fire", 0.0, 0.4))
 	glow.add_child(orb)
 	get_parent().add_child(glow)
 	var t := 0.0
@@ -2322,7 +2314,7 @@ func _fire(target: Node3D) -> void:
 		var k := t / WINDUP
 		glow.global_position = _staff_tip()
 		glow.light_energy = 3.0 * k + sin(t * 40.0) * 0.4
-		orb.scale = Vector3.ONE * (0.2 + 0.8 * k) * (1.0 + sin(t * 30.0) * 0.1)
+		orb.scale = Vector3.ONE * 0.3 * (0.2 + 0.8 * k) * (1.0 + sin(t * 30.0) * 0.1)
 	glow.queue_free()
 	if hp <= 0 or not is_instance_valid(target):
 		return

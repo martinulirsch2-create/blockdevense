@@ -165,7 +165,7 @@ func _make_axe() -> void:
 	var xm: Node3D = AnimUtil.crossbow_model(0.42)
 	xm.rotation.y = PI   # Modell: vorn +Z, Kamera schaut nach -Z
 	xbow.add_child(xm)
-	xbow_bolt = preload("res://scripts/projectile.gd").arrow_model(0.45)
+	xbow_bolt = preload("res://scripts/shot_look.gd").bolt(0.45)
 	xbow_bolt.position = Vector3(-0.02, 0.05, -0.2)
 	xbow.add_child(xbow_bolt)
 	_add_arm(xbow, Vector3.ZERO, Vector3(0.62, -0.75, 0.05))
@@ -1097,7 +1097,7 @@ func _fire_xbow() -> void:
 	p.hit_enemies = true
 	get_tree().current_scene.add_child(p)
 	var dmg := XBOW_DAMAGE * (1.0 + Game.ring_bonus("bow")) * Game.cls("bow") * (FEATHER_DMG if fletched else 1.0)
-	p.setup(from, from + fwd * 50.0, 58.0, dmg, Color(0.6, 0.45, 0.25), 0.06, false)
+	p.setup(from, from + fwd * 50.0, 58.0, dmg, Color(0.31, 0.3, 0.32), 0.06, false)
 	p.fall = 2.5
 	if shaft == "silver_arrow":
 		p.silver = true

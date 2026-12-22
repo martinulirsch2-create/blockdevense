@@ -1,17 +1,10 @@
 extends Area3D
 ## Zauber des Spielers aus einem Zauberstab: "arcane" (violett, sucht sich sein Ziel),
 ## "fire" (Feuerkugel, explodiert und setzt in Brand), "frost" (Eissplitter, friert ein).
-## Leuchtender Kern mit weichem Halo, Partikelschweif, Licht; beim Einschlag Blitz, Druckwelle und Funken.
+## Aussehen im Flug und beim Einschlag: shot_look.gd.
 
 const FB := preload("res://scripts/fireball.gd")
-const LOOK := {
-	"arcane": {"core": Color(0.95, 0.85, 1.0), "glow": Color(0.62, 0.28, 1.0), "dark": Color(0.25, 0.05, 0.55)},
-	"fire": {"core": Color(1.0, 0.95, 0.6), "glow": Color(1.0, 0.45, 0.08), "dark": Color(0.5, 0.08, 0.02)},
-	"frost": {"core": Color(0.92, 0.98, 1.0), "glow": Color(0.35, 0.8, 1.0), "dark": Color(0.1, 0.3, 0.6)},
-	"poison": {"core": Color(0.85, 1.0, 0.6), "glow": Color(0.4, 0.85, 0.15), "dark": Color(0.12, 0.3, 0.05)},
-	"primitive": {"core": Color(1.0, 0.97, 0.9), "glow": Color(0.85, 0.75, 0.55), "dark": Color(0.35, 0.28, 0.2)},
-	"lightning": {"core": Color(1.0, 1.0, 1.0), "glow": Color(0.55, 0.75, 1.0), "dark": Color(0.15, 0.2, 0.6)},
-}
+const Look := preload("res://scripts/shot_look.gd")
 
 var kind := "arcane"
 var velocity := Vector3.ZERO
@@ -21,10 +14,7 @@ var life := 3.0
 var visual := false        # Mehrspieler: nur zum Ansehen
 var done := false
 var t := 0.0
-var halo: MeshInstance3D
-var light: OmniLight3D
-var orbit: Array[Node3D] = []
-var trails: Array[CPUParticles3D] = []
+var look: Node3D
 
 
 func setup(from: Vector3, vel: Vector3, k: String, dmg := 0.0, r := 0) -> void:
@@ -44,75 +34,7 @@ func setup(from: Vector3, vel: Vector3, k: String, dmg := 0.0, r := 0) -> void:
 	sh.radius = 0.18
 	cs.shape = sh
 	add_child(cs)
-	var look: Dictionary = LOOK[kind]
-	# Kern: fester heller Punkt (Frost: länglicher Splitter)
-	var core := MeshInstance3D.new()
-	if kind == "frost":
-		var pm := PrismMesh.new()
-		pm.size = Vector3(0.12, 0.42, 0.12)
-		core.mesh = pm
-		core.rotation.x = -PI / 2   # Spitze nach vorn (-Z)
-	else:
-		var sm := SphereMesh.new()
-		sm.radius = 0.09 if kind in ["arcane", "primitive", "lightning"] else 0.14
-		sm.height = sm.radius * 2.0
-		core.mesh = sm
-	var cm := StandardMaterial3D.new()
-	cm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	cm.albedo_color = look.core
-	core.material_override = cm
-	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(core)
-	# Halo: weicher, additiver Schein, immer zur Kamera gedreht
-	halo = MeshInstance3D.new()
-	var qm := QuadMesh.new()
-	qm.size = Vector2.ONE * (0.75 if kind == "arcane" else 1.0)
-	var hm := FB._glow_mat(look.glow)
-	hm.albedo_texture = FB._blob()
-	hm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	hm.albedo_color = Color(look.glow, 0.6)
-	qm.material = hm
-	halo.mesh = qm
-	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(halo)
-	# Schweif
-	var tr: CPUParticles3D
-	match kind:
-		"arcane":
-			tr = FB._particles(60, 0.45, 0.16, [Color(1, 0.9, 1, 1), look.glow, Color(look.dark, 0.0)])
-			tr.initial_velocity_max = 0.4
-			for i in 2:   # zwei kleine Funken kreisen um den Kern
-				var m := MeshInstance3D.new()
-				var q := QuadMesh.new()
-				q.size = Vector2.ONE * 0.22
-				q.material = hm
-				m.mesh = q
-				add_child(m)
-				orbit.append(m)
-		"fire":
-			tr = FB._particles(70, 0.45, 0.3, [Color(1, 0.85, 0.35, 0.95), Color(1, 0.4, 0.05, 0.8), Color(0.5, 0.08, 0.02, 0.4), Color(0.1, 0.05, 0.03, 0.0)], false)
-			tr.gravity = Vector3(0, 1.6, 0)
-			tr.initial_velocity_max = 0.6
-			tr.spread = 180.0
-			var sparks := FB._particles(24, 0.7, 0.07, [Color(1, 0.9, 0.5, 1), Color(1, 0.4, 0.05, 0.0)])
-			sparks.gravity = Vector3(0, -4.0, 0)
-			sparks.initial_velocity_min = 1.0
-			sparks.initial_velocity_max = 2.5
-			sparks.spread = 180.0
-			add_child(sparks)
-			trails.append(sparks)
-		_:
-			tr = FB._particles(50, 0.55, 0.12, [Color(1, 1, 1, 1), look.glow, Color(look.dark, 0.0)])
-			tr.gravity = Vector3(0, -1.5, 0)   # fallender Reif
-			tr.initial_velocity_max = 0.3
-	add_child(tr)
-	trails.append(tr)
-	light = OmniLight3D.new()
-	light.light_color = look.glow
-	light.omni_range = 4.5 if kind == "fire" else 3.2
-	light.light_energy = 2.0
-	light.shadow_enabled = false
-	add_child(light)
+	look = Look.add(self, kind, 0.2 if kind == "fire" else (0.13 if kind != "poison" else 0.17))
 	look_at_from_position(from, from + vel, Vector3.UP if absf(vel.normalized().y) < 0.98 else Vector3.RIGHT)
 	body_entered.connect(_on_body)
 	Sfx.play("fire_whoosh" if kind == "fire" else "magic", from, -6.0, 0.15, 0.1)
@@ -127,12 +49,6 @@ func _physics_process(delta: float) -> void:
 	position += velocity * delta
 	if velocity.length() > 0.1:
 		look_at(global_position + velocity, Vector3.UP if absf(velocity.normalized().y) < 0.98 else Vector3.RIGHT)
-	var pulse := 1.0 + 0.15 * sin(t * 30.0)
-	halo.scale = Vector3.ONE * pulse
-	light.light_energy = 1.8 + 0.4 * sin(t * 23.0)
-	for i in orbit.size():
-		var a := t * 14.0 + PI * i
-		orbit[i].position = Vector3(cos(a), sin(a), 0.0) * 0.22
 	life -= delta
 	if life <= 0.0:
 		_impact(null)
@@ -169,16 +85,7 @@ func _impact(b: Node) -> void:
 	if not visual:
 		_apply(b, at)
 	_fx(at)
-	for p in trails:
-		p.emitting = false
-	halo.hide()
-	for o in orbit:
-		o.hide()
-	for c in get_children():
-		if c is MeshInstance3D and c != halo:
-			c.hide()
-	var tw := create_tween()
-	tw.tween_property(light, "light_energy", 0.0, 0.35)
+	look.stop()
 	get_tree().create_timer(1.0).timeout.connect(queue_free)
 
 
@@ -267,20 +174,11 @@ func _chain(first: Node, at: Vector3) -> void:
 ## Zackige Blitzlinie zwischen zwei Punkten (kurz sichtbar).
 func _bolt(a: Vector3, b: Vector3) -> void:
 	var im := ImmediateMesh.new()
-	im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
-	for k in 9:
-		var f := k / 8.0
-		var p := a.lerp(b, f)
-		if k > 0 and k < 8:
-			p += Vector3(randf_range(-0.3, 0.3), randf_range(-0.3, 0.3), randf_range(-0.3, 0.3))
-		im.surface_add_vertex(p)
-	im.surface_end()
+	for k in 3:   # ein Hauptblitz, zwei feine daneben
+		Look.arc(im, a, b, 0.035 if k == 0 else 0.012, get_viewport())
 	var mi := MeshInstance3D.new()
 	mi.mesh = im
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_color = Color(0.85, 0.92, 1.0)
-	mi.material_override = m
+	mi.material_override = Look.arc_mat(Color(0.35, 0.6, 1.0))
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	get_tree().current_scene.add_child(mi)
 	_soft_burst(b, [Color(1, 1, 1, 1), Color(0.55, 0.75, 1.0, 0.0)], 12, 3.0, 0.1, true)
@@ -304,49 +202,9 @@ static func poison(n: Node, dps: float, secs: int) -> void:
 		n.set_meta("spell_poison", false)
 
 
-## Einschlag: heller Blitz, sich ausdehnende Druckwelle, Funken (Frost: Eissplitter).
 func _fx(at: Vector3) -> void:
-	var look: Dictionary = LOOK[kind]
-	var big := 2.6 if kind == "fire" else 1.0
-	var flash := MeshInstance3D.new()
-	var qm := QuadMesh.new()
-	qm.size = Vector2.ONE
-	var fm := FB._glow_mat(look.glow)
-	fm.albedo_texture = FB._blob()
-	fm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	qm.material = fm
-	flash.mesh = qm
-	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(flash)
-	flash.global_position = at
-	flash.scale = Vector3.ONE * 0.4 * big
-	var ring := MeshInstance3D.new()   # flache Druckwelle
-	var tm := TorusMesh.new()
-	tm.inner_radius = 0.42
-	tm.outer_radius = 0.5
-	tm.rings = 24
-	tm.ring_segments = 6
-	var rm := FB._glow_mat(look.glow)
-	rm.albedo_color = Color(look.glow, 0.8)
-	rm.billboard_mode = BaseMaterial3D.BILLBOARD_DISABLED
-	rm.albedo_texture = null
-	tm.material = rm
-	ring.mesh = tm
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(ring)
-	ring.global_position = at
-	ring.global_rotation = Vector3.ZERO
-	ring.scale = Vector3.ONE * 0.3
-	var tw := create_tween().set_parallel()
-	tw.tween_property(flash, "scale", Vector3.ONE * 2.2 * big, 0.25)
-	tw.tween_property(fm, "albedo_color:a", 0.0, 0.35)
-	tw.tween_property(ring, "scale", Vector3.ONE * 2.4 * big, 0.4).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	tw.tween_property(rm, "albedo_color:a", 0.0, 0.45)
-	_soft_burst(at, [Color(look.core, 1.0), look.glow, Color(look.dark, 0.0)], 40 if kind == "fire" else 24, 4.5 * sqrt(big), 0.18, true)
-	if kind == "fire":   # Rauchwolke
-		_soft_burst(at + Vector3.UP * 0.3, [Color(0.3, 0.25, 0.22, 0.0), Color(0.25, 0.22, 0.2, 0.55), Color(0.12, 0.11, 0.1, 0.0)], 16, 1.2, 0.9, false)
-	elif kind == "frost":   # Reif rieselt
-		_soft_burst(at, [Color(1, 1, 1, 0.9), Color(look.glow, 0.0)], 20, 1.5, 0.1, true)
+	var hit := Look.surface(self, velocity)
+	Look.impact(self, kind, hit[0] if life > 0.0 else at, hit[1], {"fire": 1.9, "poison": 1.3, "lightning": 0.7}.get(kind, 0.85))
 
 
 ## Weiche, leuchtende Funken (keine Pixelwürfel), einmalig.

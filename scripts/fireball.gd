@@ -1,8 +1,8 @@
 extends Area3D
-## Feuerball des Ork-Häuptlings: weiß-gelber Kern, flackernde Flammenhülle, Flammen- und
-## Funkenschweif, Rauch und ein Licht. Explodiert beim Aufprall mit Flächenschaden.
+## Feuerball des Ork-Häuptlings (Aussehen: shot_look.gd). Explodiert beim Aufprall mit Flächenschaden.
 
 const FxLib := preload("res://scripts/fx.gd")
+const Look := preload("res://scripts/shot_look.gd")
 const RADIUS := 2.6
 
 var velocity := Vector3.ZERO
@@ -11,17 +11,18 @@ var life := 5.0
 var source: Node = null
 var done := false
 var visual := false   # Mehrspieler: nur zum Ansehen, Schaden rechnet der Host
-var shells: Array[MeshInstance3D] = []
-var light: OmniLight3D
-var trails: Array[CPUParticles3D] = []
-var t := 0.0
+var look: Node3D
+
+
+const FX_LAYER := 1 << 9   # eigene Ebene: Brandflecken (Decals) färben Rauch und Flammen nicht
 
 
 static func _blob() -> GradientTexture2D:
 	var g := Gradient.new()
 	g.set_color(0, Color(1, 1, 1, 1))
 	g.set_color(1, Color(1, 1, 1, 0))
-	g.add_point(0.45, Color(1, 1, 1, 0.55))
+	g.add_point(0.25, Color(1, 1, 1, 0.5))   # fällt schnell ab: ein Schein, keine Scheibe
+	g.add_point(0.55, Color(1, 1, 1, 0.12))
 	var tex := GradientTexture2D.new()
 	tex.gradient = g
 	tex.fill = GradientTexture2D.FILL_RADIAL
@@ -32,6 +33,29 @@ static func _blob() -> GradientTexture2D:
 	return tex
 
 
+static var _puffs: Array = []
+
+## Vier zerfranste Rauchballen auf einem Bild (single: nur einer, für Flecken am Boden).
+static func puff_tex(single := false) -> ImageTexture:
+	if _puffs.is_empty():
+		var nz := FastNoiseLite.new()
+		nz.frequency = 0.045
+		nz.fractal_octaves = 4
+		var img := Image.create(128, 128, false, Image.FORMAT_RGBA8)
+		for y in 128:
+			for x in 128:
+				var o := Vector2(x % 64 - 31.5, y % 64 - 31.5) / 31.5
+				var n := nz.get_noise_2d(x + x / 64 * 200, y + y / 64 * 200)
+				var a := smoothstep(0.0, 0.55, 1.0 - o.length() - 0.12 + n * 0.75) * smoothstep(1.0, 0.8, o.length())
+				var l := clampf(0.86 + n * 0.5 - o.y * 0.14, 0.0, 1.0)   # Wölbung: oben heller
+				img.set_pixel(x, y, Color(l, l, l, a))
+		var one := img.get_region(Rect2i(0, 0, 64, 64))
+		img.generate_mipmaps()
+		one.generate_mipmaps()
+		_puffs = [ImageTexture.create_from_image(img), ImageTexture.create_from_image(one)]
+	return _puffs[1 if single else 0]
+
+
 static func _glow_mat(col: Color, additive := true) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -40,6 +64,8 @@ static func _glow_mat(col: Color, additive := true) -> StandardMaterial3D:
 		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	m.albedo_color = col
 	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true   # sonst blass
+	m.billboard_keep_scale = true   # sonst gelten Teilchengrößen nicht und ungeborene Teilchen sind ein schwarzer Fleck
 	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	m.albedo_texture = _blob()
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -47,14 +73,31 @@ static func _glow_mat(col: Color, additive := true) -> StandardMaterial3D:
 
 
 ## Partikel-Schweif: Farbverlauf von hell nach dunkel/durchsichtig, Größe schrumpft.
-static func _particles(amount: int, lifetime: float, size: float, cols: Array, additive := true) -> CPUParticles3D:
+static func _particles(amount: int, lifetime: float, size: float, cols: Array, additive := true, swell := false) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	p.amount = amount
 	p.lifetime = lifetime
 	p.local_coords = false
+	p.layers = FX_LAYER
 	var qm := QuadMesh.new()
 	qm.size = Vector2(size, size)
-	qm.material = _glow_mat(Color.WHITE, additive)
+	var gm := _glow_mat(Color.WHITE, additive)
+	if size > 0.12:   # Flammen und Rauch: zerfranste Ballen, jeder anders und gedreht
+		gm.albedo_texture = puff_tex()
+		gm.proximity_fade_enabled = true   # keine harte Schnittkante am Boden
+		gm.proximity_fade_distance = 0.35
+		gm.particles_anim_h_frames = 2
+		gm.particles_anim_v_frames = 2
+		gm.particles_anim_loop = false
+		p.anim_offset_max = 1.0
+		var vary := Gradient.new()   # Ballen verschieden hell: sonst eine flache Farbfläche
+		vary.set_color(0, Color(0.62, 0.5, 0.45) if cols[0].r > cols[0].b * 1.6 else Color(0.75, 0.75, 0.75))
+		vary.set_color(1, Color(1, 1, 1))
+		p.color_initial_ramp = vary
+		p.angle_max = 360.0
+		p.angular_velocity_min = -60.0
+		p.angular_velocity_max = 60.0
+	qm.material = gm
 	p.mesh = qm
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 	p.emission_sphere_radius = size * 0.4
@@ -65,8 +108,8 @@ static func _particles(amount: int, lifetime: float, size: float, cols: Array, a
 		g.add_point(float(i) / (cols.size() - 1), cols[i])
 	p.color_ramp = g
 	var c := Curve.new()
-	c.add_point(Vector2(0, 1))
-	c.add_point(Vector2(1, 0.2))
+	c.add_point(Vector2(0, 0.45 if swell else 1.0))   # Rauch quillt auf, Funken und Flammen schrumpfen
+	c.add_point(Vector2(1, 1.0 if swell else 0.25))
 	p.scale_amount_curve = c
 	return p
 
@@ -84,49 +127,8 @@ func setup(from: Vector3, to: Vector3, speed: float, dmg: float) -> void:
 	sh.radius = 0.3
 	cs.shape = sh
 	add_child(cs)
-	# Kern und zwei Flammenhüllen (flackern gegeneinander)
-	for spec in [[0.13, Color(1, 0.92, 0.55, 1)], [0.24, Color(1, 0.45, 0.05, 0.8)], [0.36, Color(0.85, 0.12, 0.02, 0.45)]]:
-		var mi := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = spec[0]
-		sm.height = spec[0] * 2.0
-		sm.radial_segments = 16
-		sm.rings = 8
-		var m := StandardMaterial3D.new()
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.albedo_color = spec[1]
-		if spec[1].a < 1.0:
-			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA   # gemischt: bleibt auch vor hellem Himmel orange
-		sm.material = m
-		mi.mesh = sm
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(mi)
-		shells.append(mi)
-	# Flammenschweif
-	var flames := _particles(90, 0.5, 0.6, [Color(1, 0.8, 0.3, 0.95), Color(1, 0.4, 0.05, 0.85), Color(0.75, 0.1, 0.02, 0.6), Color(0.2, 0.05, 0.02, 0.0)], false)
-	flames.gravity = Vector3(0, 1.8, 0)
-	flames.initial_velocity_min = 0.2
-	flames.initial_velocity_max = 0.8
-	flames.spread = 180.0
-	add_child(flames)
-	# Funken, die abfallen
-	var sparks := _particles(40, 0.9, 0.09, [Color(1, 0.85, 0.4, 1), Color(1, 0.4, 0.05, 1), Color(0.6, 0.1, 0.0, 0)])
-	sparks.gravity = Vector3(0, -5.0, 0)
-	sparks.initial_velocity_min = 1.2
-	sparks.initial_velocity_max = 3.0
-	sparks.spread = 180.0
-	add_child(sparks)
-	# Rauch hinterher
-	var smoke := _particles(30, 1.2, 0.8, [Color(0.3, 0.22, 0.18, 0.0), Color(0.22, 0.19, 0.17, 0.5), Color(0.12, 0.11, 0.1, 0.0)], false)
-	smoke.gravity = Vector3(0, 1.2, 0)
-	smoke.initial_velocity_max = 0.3
-	add_child(smoke)
-	trails = [flames, sparks, smoke]
-	light = OmniLight3D.new()
-	light.light_color = Color(1, 0.55, 0.15)
-	light.omni_range = 6.0
-	light.light_energy = 2.5
-	add_child(light)
+	look_at_from_position(from, to, Vector3.UP if absf(velocity.normalized().y) < 0.98 else Vector3.RIGHT)
+	look = Look.add(self, "fire", 0.34)
 	body_entered.connect(_on_body)
 	Sfx.play("fire_whoosh", from, 0.0)
 	Sfx.loop(self, "fire_loop", -2.0, 5.0)
@@ -135,14 +137,7 @@ func setup(from: Vector3, to: Vector3, speed: float, dmg: float) -> void:
 func _physics_process(delta: float) -> void:
 	if done:
 		return
-	t += delta
 	position += velocity * delta
-	# Flackern: Hüllen pulsieren und drehen sich
-	for i in shells.size():
-		var k := 1.0 + sin(t * (17.0 + i * 6.0) + i) * 0.12 * i
-		shells[i].scale = Vector3(k, k * (1.0 + 0.08 * sin(t * 23.0)), k)
-		shells[i].rotation.y += delta * (3.0 + i * 2.0)
-	light.light_energy = 2.3 + sin(t * 19.0) * 0.4 + sin(t * 31.0) * 0.25
 	life -= delta
 	if life <= 0:
 		_explode()
@@ -160,6 +155,7 @@ func _explode() -> void:
 	done = true
 	set_deferred("monitoring", false)
 	var at := global_position
+	var hit := Look.surface(self, velocity)
 	Sfx.play("explosion", at, 4.0, 0.06, 0.0)
 	for c in get_children():
 		if c is AudioStreamPlayer3D:
@@ -180,46 +176,7 @@ func _explode() -> void:
 				n.take_damage(dmg * 0.5)
 			elif n.has_method("is_alive") and n.is_alive():
 				n.take_damage(dmg)
-	for s in shells:
-		s.hide()
-	for p in trails:
-		p.emitting = false
-	# Feuerblitz, der sich ausdehnt und verblasst
-	var flash := MeshInstance3D.new()
-	var fm := SphereMesh.new()
-	fm.radius = 1.0
-	fm.height = 2.0
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(1, 0.45, 0.08, 0.55)
-	fm.material = mat
-	flash.mesh = fm
-	flash.scale = Vector3.ONE * 0.3
-	add_child(flash)
-	var tw := create_tween().set_parallel()
-	tw.tween_property(flash, "scale", Vector3.ONE * RADIUS * 0.8, 0.3).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	tw.tween_property(mat, "albedo_color:a", 0.0, 0.3)
-	tw.tween_property(light, "light_energy", 6.0, 0.08)
-	tw.chain().tween_property(light, "light_energy", 0.0, 0.6)
-	# Flammenwolke und Funkenregen
-	var boom := _particles(80, 0.8, 1.0, [Color(1, 0.85, 0.4, 1), Color(1, 0.45, 0.05, 0.9), Color(0.6, 0.1, 0.02, 0.6), Color(0.15, 0.08, 0.05, 0.0)], false)
-	boom.one_shot = true
-	boom.explosiveness = 0.95
-	boom.spread = 180.0
-	boom.initial_velocity_min = 2.5
-	boom.initial_velocity_max = 6.0
-	boom.gravity = Vector3(0, 2.0, 0)
-	boom.damping_min = 4.0
-	boom.damping_max = 6.0
-	add_child(boom)
-	var embers := _particles(40, 1.3, 0.09, [Color(1, 0.9, 0.5, 1), Color(1, 0.4, 0.05, 1), Color(0.5, 0.1, 0.0, 0)])
-	embers.one_shot = true
-	embers.explosiveness = 1.0
-	embers.spread = 180.0
-	embers.initial_velocity_min = 4.0
-	embers.initial_velocity_max = 8.0
-	embers.gravity = Vector3(0, -9.0, 0)
-	add_child(embers)
+	look.stop()
+	Look.impact(self, "fire", hit[0], hit[1], RADIUS * 0.75)
 	FxLib.burst(get_parent(), at, Color(0.2, 0.18, 0.16), 18, 2.5, 0.12)   # Rußbrocken
 	get_tree().create_timer(1.6).timeout.connect(queue_free)

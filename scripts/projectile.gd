@@ -1,5 +1,5 @@
 extends Area3D
-## Lila Zauberkugel der Kultisten (oder ein anderes Geschoss).
+## Fluch der Kultisten, Gift der Hexen, Pfeile, Bolzen, Kugeln und Steine (Aussehen der Zauber: shot_look.gd).
 ## Fliegt geradeaus, trifft Spieler, Bewohner und Bauwerke, zerplatzt an Gelände.
 
 const FxLib := preload("res://scripts/fx.gd")
@@ -22,12 +22,16 @@ var silver := false        # Silberpfeil: mehr Schaden an Untoten
 var visual := false        # Mehrspieler: nur zum Ansehen (der Schütze rechnet den Schaden)
 var start := Vector3.ZERO
 var drop_bonus := 0.0      # geworfener Stein: Schaden je Meter Fallhöhe dazu (Hurde, Mauer, Turm)
-var glowing := false       # Leuchtkugel (Zauber der Kultisten usw.)
+var glowing := ""          # Zauber: Art in shot_look.gd
+var stick_len := 0.0       # Pfeil/Bolzen: Länge
+var is_bolt := false
 var clear_dist := 0.0      # Geschosse der Gegner fliegen auf den ersten Metern durch Zinnen und eigene Blöcke
 
 
 const ARROW_GLB := preload("res://assets/models/arrow.glb")
 const FB := preload("res://scripts/fireball.gd")
+const Look := preload("res://scripts/shot_look.gd")
+const Ribbon := preload("res://scripts/shot_ribbon.gd")
 
 
 ## Pfeilmodell (assets/models/arrow.glb, 0,6 m) auf Länge len, Spitze nach tip (Standard -Z wie look_at).
@@ -63,84 +67,92 @@ func setup(from: Vector3, to: Vector3, speed: float, dmg: float, col: Color, rad
 	cs.shape = sh
 	add_child(cs)
 	if heavy:
-		var ball := MeshInstance3D.new()
-		var bs := SphereMesh.new()
-		bs.radius = radius
-		bs.height = radius * 2
-		bs.radial_segments = 8
-		bs.rings = 5
-		var bmat := StandardMaterial3D.new()
-		bmat.albedo_color = col
-		bmat.roughness = 0.9
-		bs.material = bmat
-		ball.mesh = bs
-		var shown: Node3D = ball
+		var shown: Node3D = Look.rock(radius)
 		var by_player: bool = source != null and is_instance_valid(source) and source.is_in_group("player")
 		if radius >= 0.12 and not by_player and ResourceLoader.exists(BALL_MODEL):   # Kanone/Katapult: dein Kanonenkugel-Modell (nicht die AK47)
 			shown = load(BALL_MODEL).instantiate()
 			shown.scale = Vector3.ONE * radius * 2.0 / BALL_SIZE
 		add_child(shown)
 		spin = shown
-		if radius >= 0.12:   # Kanonen-/Katapultkugel zieht eine Rauchspur
-			var smoke := FB._particles(26, 0.8, radius * 3.0, [Color(0.55, 0.52, 0.48, 0.0), Color(0.5, 0.48, 0.45, 0.45), Color(0.3, 0.29, 0.28, 0.0)], false)
-			smoke.gravity = Vector3(0, 0.6, 0)
+		if radius >= 0.12 and not by_player:
+			if col.get_luminance() < 0.2:   # Kanone: heiße Kugel mit Pulverdampf
+				Ribbon.add(self, Color(1.0, 0.35, 0.05, 0.4), radius * 0.6, 0.09)
+				Ribbon.add(self, Color(0.62, 0.6, 0.58, 0.55), radius * 0.9, 0.3, false, 2.5)
+			else:   # Katapultstein: Staub und Brösel
+				Ribbon.add(self, Color(0.6, 0.55, 0.47, 0.35), radius * 0.9, 0.3, false, 1.2)
+				var crumbs := CPUParticles3D.new()
+				crumbs.amount = 16
+				crumbs.lifetime = 0.8
+				crumbs.local_coords = false
+				crumbs.mesh = Fx._bit("lump")
+				crumbs.material_override = Look._rock_mat()
+				crumbs.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+				crumbs.emission_sphere_radius = radius
+				crumbs.scale_amount_min = 0.03
+				crumbs.scale_amount_max = 0.09
+				crumbs.initial_velocity_max = 0.8
+				crumbs.spread = 180.0
+				add_child(crumbs)
+			var smoke := FB._particles(26, 0.9, radius * 3.0, [Color(0.55, 0.52, 0.48, 0.0), Color(0.5, 0.48, 0.45, 0.4), Color(0.4, 0.39, 0.38, 0.0)], false, true)
+			smoke.gravity = Vector3(0, 0.5, 0)
 			smoke.initial_velocity_max = 0.3
 			add_child(smoke)
+		elif by_player:
+			Ribbon.add(self, Color(0.85, 0.85, 0.8, 0.22), radius * 0.6, 0.12, false)
 		body_entered.connect(_on_body)
 		return
 	if not glow:
-		add_child(arrow_model(0.55 * maxf(1.0, radius / 0.06)))   # dein Pfeilmodell, Spitze nach -Z
-		var streak := FB._particles(14, 0.22, 0.05, [Color(1, 1, 1, 0.35), Color(1, 1, 1, 0.0)])   # feiner Luftstreif hinter dem Pfeil
-		streak.initial_velocity_max = 0.0
-		streak.emission_sphere_radius = 0.01
-		streak.position = Vector3(0, 0, 0.25)
-		add_child(streak)
+		is_bolt = radius > 0.065 or (col.r < 0.4 and col.b > col.g * 0.95)   # Geschütze und Armbrüste
+		stick_len = (0.5 if is_bolt else 0.62) * maxf(1.0, radius / 0.06)
+		add_child(shaft_model())
+		Ribbon.add(self, Color(0.95, 0.97, 1.0, 0.3), 0.022 * maxf(1.0, radius / 0.06), 0.09, false)   # Luftstreif
+		_silver_look.call_deferred()
 		body_entered.connect(_on_body)
 		look_at_from_position(from, to, Vector3.UP)
 		return
-	var mi := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = radius
-	sm.height = radius * 2
-	var m := StandardMaterial3D.new()
-	m.albedo_color = col
-	m.emission_enabled = true
-	m.emission = col
-	m.emission_energy_multiplier = 3.0
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_color = col.lerp(Color.WHITE, 0.55)   # heller Kern, Farbe kommt vom Schein
-	sm.radius = radius * 0.6
-	sm.height = radius * 1.2
-	sm.material = m
-	mi.mesh = sm
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
-	glowing = true
-	var halo := MeshInstance3D.new()   # weicher Schein, immer zur Kamera gedreht
-	var qm := QuadMesh.new()
-	qm.size = Vector2.ONE * radius * 6.0
-	var hm := FB._glow_mat(col)
-	hm.albedo_texture = FB._blob()
-	hm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	hm.albedo_color = Color(col, 0.7)
-	qm.material = hm
-	halo.mesh = qm
-	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(halo)
-	var tr := FB._particles(40, 0.4, radius * 1.6, [Color(col.lerp(Color.WHITE, 0.5), 0.9), col, Color(col.darkened(0.6), 0.0)])
-	tr.initial_velocity_max = 0.3
-	add_child(tr)
-	var light := OmniLight3D.new()
-	light.light_color = col
-	light.omni_range = 3.0
-	light.light_energy = 1.5
-	add_child(light)
+	glowing = "witch" if col.g > col.r and col.g > col.b else ("volley" if col.r > 0.8 else "curse")
+	look_at_from_position(from, to, Vector3.UP if absf(velocity.normalized().y) < 0.98 else Vector3.RIGHT)
+	Look.add(self, glowing, radius * 1.15)
 	body_entered.connect(_on_body)
+
+
+## Der Schaft zum Fliegen und Steckenbleiben.
+func shaft_model() -> Node3D:
+	return Look.bolt(stick_len) if is_bolt else arrow_model(stick_len)
+
+
+## Schnelle Geschosse springen je Schritt fast einen Meter: ohne diese Prüfung flogen sie durch Boden und Felsen.
+## Bauwerke und Kreaturen meldet weiterhin die Area (dort gelten eigene Ausnahmen).
+func _sweep(from: Vector3) -> void:
+	var q := PhysicsRayQueryParameters3D.create(from, global_position, 1)
+	if is_instance_valid(source) and source is CollisionObject3D:
+		q.exclude = [source.get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty() or not hit.collider is StaticBody3D or hit.collider.is_in_group("structures") or hit.collider.has_method("take_damage"):
+		return
+	var n: Node = hit.collider.get_parent()
+	while n:
+		if n.is_in_group("structures") or n.has_method("take_damage"):
+			return
+		n = n.get_parent()
+	global_position = hit.position
+	_on_body(hit.collider)
+
+
+## Silberpfeil: glänzt und zieht einen feinen hellen Faden.
+func _silver_look() -> void:
+	if silver:
+		Ribbon.add(self, Color(0.75, 0.88, 1.0, 0.8), 0.018, 0.16)
 
 
 func _physics_process(delta: float) -> void:
 	velocity.y -= fall * delta
+	var from := global_position
 	position += velocity * delta
+	if velocity.length_squared() > 200.0:
+		_sweep(from)
+		if is_queued_for_deletion():
+			return
 	if spin:
 		spin.rotation.x += delta * 8.0
 	elif fall > 0.0 and velocity.length() > 0.1:
@@ -175,12 +187,29 @@ func make_poop() -> void:
 	spin = pile
 
 
+## Brennender Lappen um die Spitze: Flammen, Glut und dünner Rauch.
+func _flame() -> Node3D:
+	var n := Node3D.new()
+	var fl := FB._particles(40, 0.3, 0.22, [Color(1, 0.75, 0.25, 0.95), Color(1, 0.36, 0.04, 0.85), Color(0.4, 0.05, 0.01, 0.0)], false)
+	fl.gravity = Vector3(0, 2.4, 0)
+	var em := FB._particles(12, 0.6, 0.035, [Color(1, 0.85, 0.4), Color(1, 0.35, 0.05, 0.0)])
+	em.spread = 180.0
+	em.initial_velocity_max = 1.2
+	em.gravity = Vector3(0, -2.0, 0)
+	var sm := FB._particles(12, 0.9, 0.3, [Color(0.15, 0.13, 0.12, 0.0), Color(0.15, 0.13, 0.12, 0.35), Color(0.2, 0.19, 0.18, 0.0)], false, true)
+	sm.gravity = Vector3(0, 1.6, 0)
+	for p in [fl, em, sm]:
+		n.add_child(p)
+	return n
+
+
 ## Brandpfeil: Flämmchen und Licht an der Spitze, das Ziel fängt Feuer.
 func make_burning() -> void:
 	burn = 6.0
-	var fl := preload("res://scripts/fireball.gd")._particles(30, 0.35, 0.22, [Color(1, 0.8, 0.3, 0.95), Color(1, 0.4, 0.05, 0.8), Color(0.2, 0.05, 0.02, 0.0)], false)
-	fl.gravity = Vector3(0, 2.0, 0)
+	var fl := _flame()
+	fl.position = Vector3(0, 0, -0.2)
 	add_child(fl)
+	Ribbon.add(self, Color(1.0, 0.36, 0.04, 0.4), 0.06, 0.1)
 	var l := OmniLight3D.new()
 	l.light_color = Color(1, 0.55, 0.15)
 	l.omni_range = 3.5
@@ -194,7 +223,7 @@ func _announce(from: Vector3, col: Color, radius: float, glow: bool, heavy: bool
 
 
 func _on_body(b: Node) -> void:
-	if b == source:
+	if b == source or is_queued_for_deletion():
 		return
 	if b.is_in_group("structures") and b.id == "round_tower" and is_instance_valid(source) and source.has_method("own_tower") and source.own_tower() == b and global_position.distance_to(start) < 3.0:
 		return   # Geschütz auf dem Turm schießt durch die Scharten
@@ -207,7 +236,7 @@ func _on_body(b: Node) -> void:
 	if clear_dist > 0.0 and global_position.distance_to(start) < clear_dist 			and not (b.is_in_group("player") or b.is_in_group("inhabitants") or b.is_in_group("workers")):
 		return
 	if visual:
-		_impact_fx()
+		_impact_fx(b)
 		queue_free()
 		return
 	if (b.is_in_group("enemies") or b.is_in_group("foe_guns")) and not hit_enemies:
@@ -222,7 +251,7 @@ func _on_body(b: Node) -> void:
 	var n := b
 	while n and not n.has_method("take_damage"):
 		n = n.get_parent()
-	if n and n.is_in_group("enemies") and n.get("kind") == "wraith" and not glowing and not silver:
+	if n and n.is_in_group("enemies") and n.get("kind") == "wraith" and glowing == "" and not silver:
 		if xp_skill == "" or Game.ts("ghost_hit") <= 0.0:
 			return   # Pfeile, Bolzen und Kugeln fliegen durch Geister hindurch (Silber und Magie nicht)
 		damage *= 0.3   # Talentbaum "Spirit Arrows": eigene Pfeile treffen Geister mit 30 % Schaden
@@ -256,18 +285,27 @@ func _on_body(b: Node) -> void:
 				Game.hit_xp(n, hp0, xp_skill)
 			if burn > 0.0 and is_instance_valid(n) and n.is_in_group("enemies") and n.hp > 0:
 				preload("res://scripts/pitch.gd").ignite(n, burn, 5.0)
-	_impact_fx()
+	_impact_fx(b)
 	queue_free()
 
 
-## Einschlag: Leuchtkugeln versprühen weiche Funken, Pfeile und Kugeln wirbeln etwas Staub auf.
-func _impact_fx() -> void:
-	var at := global_position
-	if glowing:
-		FxLib.soft_burst(self, at, [Color(color.lerp(Color.WHITE, 0.6), 1.0), color, Color(color.darkened(0.6), 0.0)], 20, 3.5, 0.16)
-	else:
-		FxLib.soft_burst(self, at, [Color(0.6, 0.55, 0.48, 0.0), Color(0.55, 0.5, 0.42, 0.5), Color(0.4, 0.36, 0.3, 0.0)], 8, 1.2, 0.25, false)
-		FxLib.burst(self, at, color, 6, 2.5, 0.04)   # ein paar Splitter
+## Einschlag: Zauber reißen auf und hinterlassen einen Fleck, Pfeile bleiben stecken, Kugeln wirbeln Staub auf.
+func _impact_fx(b: Node) -> void:
+	var hit := Look.surface(self, velocity)
+	var at: Vector3 = hit[0]
+	if glowing != "":
+		Look.impact(self, glowing, at, hit[1], 0.75)
+		return
+	var alive: bool = b.is_in_group("enemies") or b.is_in_group("animals") or b.is_in_group("player") or b.is_in_group("workers") or b.is_in_group("inhabitants")
+	if stick_len > 0.0 and not b.is_in_group("player") and not (alive and float(b.get("hp") if b.get("hp") != null else 0.0) <= 0.0):
+		var m := shaft_model()
+		if burn > 0.0:
+			m.add_child(_flame())
+		Look.stick(m, b, at, velocity, 2.5 if alive else 14.0)
+	if alive:
+		return
+	FxLib.soft_burst(self, at, [Color(0.6, 0.55, 0.48, 0.0), Color(0.55, 0.5, 0.42, 0.5), Color(0.4, 0.36, 0.3, 0.0)], 8, 1.2, 0.3, false)
+	FxLib.burst(self, at, color, 6, 2.5, 0.04)   # ein paar Splitter
 
 
 ## Trifft das Geschoss das obere Fünftel des Gegners (den Kopf)?
@@ -307,7 +345,9 @@ func _explode() -> void:
 			else:
 				e.take_damage(damage * clampf(1.2 - d / (splash + 0.8), 0.35, 1.0))
 	FxLib.burst(self, global_position, Color(0.55, 0.45, 0.3), 14, 5.0, 0.1)   # Erdbrocken
-	FxLib.soft_burst(self, global_position + Vector3.UP * 0.3, [Color(1, 0.9, 0.5, 1.0), Color(1, 0.5, 0.1, 0.8), Color(0.3, 0.1, 0.03, 0.0)], 26, 4.5, 0.35)
+	var hit := Look.surface(self, velocity)
+	Look.impact(self, "fire" if siege <= 0.0 and color.get_luminance() < 0.2 else "primitive", hit[0], hit[1], minf(splash, 3.0) * 0.55)
+	Fx.mine_hit(self, hit[0], "dirt")
 	FxLib.soft_burst(self, global_position + Vector3.UP * 0.5, [Color(0.4, 0.37, 0.33, 0.0), Color(0.38, 0.35, 0.32, 0.6), Color(0.2, 0.19, 0.18, 0.0)], 14, 1.5, 1.1, false)
 	var pl := get_tree().get_first_node_in_group("player")
 	if pl and pl.global_position.distance_to(global_position) < 14.0:

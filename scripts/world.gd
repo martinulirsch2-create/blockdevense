@@ -594,7 +594,10 @@ func _make_environment() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_color = Color(0.55, 0.55, 0.55)
 	env.ambient_light_energy = 0.36
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_white = 5.0   # helle Stellen laufen weich aus, statt weiß auszureißen
+	env.tonemap_exposure = 0.92
+	env.fog_aerial_perspective = 0.35   # Dunst nimmt in der Ferne die Himmelsfarbe an
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.7, 0.75, 0.8)
 	env.fog_density = 0.006
@@ -636,12 +639,19 @@ func _make_environment() -> void:
 	moon.light_color = Color(0.55, 0.65, 1.0)
 	moon.light_energy = 0.0
 	moon.rotation_degrees = Vector3(-60, 150, 0)
+	moon.shadow_enabled = true   # Mondschatten: nur nachts, dann ruht der Sonnenschatten
+	moon.directional_shadow_max_distance = 45
+	moon.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	moon.shadow_normal_bias = 2.5
+	moon.shadow_blur = 2.0
+	moon.shadow_opacity = 0.85
 	add_child(moon)
 	_update_daylight()
 
 
 # ---------------------------------------------------------------- Tag und Nacht
 ## Ein ganzer Tag dauert DAY_LENGTH Sekunden; nachts kommen mehr Gegner.
+const SUN_MAX := 1.75     # kräftige Sonne, dafür wenig Himmelslicht: klare Licht- und Schattenseiten
 const SUN_RAYS := true   # Sonnenstrahlen über Volumen-Dunst (Forward+); false spart Leistung
 
 
@@ -654,7 +664,7 @@ func _update_daylight() -> void:
 	var dusk := clampf(1.0 - absf(elev - 0.03) / 0.3, 0.0, 1.0) * (1.0 - cave_dim)
 	# Die Sonne wandert jedes Bild ein Stück weiter (flüssige Schatten); ganz flach nie (Streifen), aber tief: lange Schatten
 	sun.rotation = Vector3(-maxf(elev * PI / 2.2, 0.11), (hour - 12.5) / 13.5 * PI * 0.9 - 0.5, 0)
-	sun.light_energy = 1.15 * smoothstep(-0.06, 0.16, elev)   # am Horizont sanft weg
+	sun.light_energy = SUN_MAX * smoothstep(-0.06, 0.16, elev)   # am Horizont sanft weg
 	sun.visible = sun.light_energy > 0.01
 	sun.shadow_normal_bias = lerpf(4.0, 2.5, smoothstep(0.1, 0.4, elev))   # tiefe Sonne: keine Streifen
 	if SUN_RAYS:
@@ -663,19 +673,21 @@ func _update_daylight() -> void:
 		sun.light_volumetric_fog_energy = rays
 		env.volumetric_fog_density = (0.003 + 0.004 * dusk + 0.006 * morning_mist()) * (1.0 - cave_dim)
 		env.volumetric_fog_albedo = Color(1, 1, 1).lerp(Color(1, 0.8, 0.6), dusk)
-	moon.light_energy = 0.22 * (1.0 - day)
-	moon.visible = day < 0.99
-	sky_mat.sky_top_color = Color(0.02, 0.03, 0.08).lerp(Color(0.35, 0.55, 0.85), day).lerp(Color(0.28, 0.26, 0.5), dusk * 0.45)
-	var horizon := Color(0.05, 0.06, 0.13).lerp(Color(0.75, 0.8, 0.85), day)
+	moon.light_energy = 1.0 * (1.0 - day)
+	moon.visible = moon.light_energy > 0.01 and not sun.visible   # nie zwei Schattenlichter zugleich
+	sky_mat.sky_top_color = Color(0.05, 0.1, 0.25).lerp(Color(0.12, 0.33, 0.78), day).lerp(Color(0.2, 0.28, 0.52), dusk * 0.55)
+	var horizon := Color(0.13, 0.2, 0.38).lerp(Color(0.58, 0.74, 0.92), day)
 	sky_mat.sky_horizon_color = horizon.lerp(Color(1.0, 0.52, 0.24), dusk * 0.85)   # Abendrot / Morgenrot
+	sky_mat.sky_curve = lerpf(0.15, 0.3, dusk)   # Abendrot steigt höher
 	sky_mat.sun_curve = lerpf(0.15, 0.04, dusk)   # tiefe Sonne: großer, weicher Schein am Himmel
 	sky_mat.ground_horizon_color = Color(0.04, 0.04, 0.05).lerp(Color(0.5, 0.5, 0.45), day)
 	if cloud_mat:
 		cloud_mat.albedo_color = Color(0.16, 0.18, 0.26).lerp(Color.WHITE, day).lerp(Color(1, 0.62, 0.45), dusk * 0.75)   # angestrahlte Wolken
 	# in der Höhle kaum Himmelslicht: dunkel und grau statt bläulich
-	env.ambient_light_energy = lerpf(0.12, 0.36, day) * (1.0 - 0.7 * cave_dim)
+	env.ambient_light_energy = (lerpf(lerpf(0.65, 0.12, cave_dim), 0.42, day) + 0.9 * day * (1.0 - cave_dim) * (1.0 - smoothstep(0.1, 0.5, elev))) * (1.0 - 0.7 * cave_dim)   # tiefe Sonne: Schatten nicht schwarz
 	env.ambient_light_sky_contribution = 1.0 - 0.85 * cave_dim
-	env.fog_light_color = Color(0.04, 0.05, 0.1).lerp(Color(0.7, 0.75, 0.8), day)
+	env.tonemap_exposure = 0.92 + 0.3 * day * (1.0 - smoothstep(0.1, 0.5, elev)) * (1.0 - cave_dim)   # Auge gewöhnt sich ans Dämmerlicht
+	env.fog_light_color = Color(0.04, 0.06, 0.13).lerp(Color(0.6, 0.71, 0.84), day)
 	if water_mat:   # Wasser spiegelt den Himmel und wird nachts dunkel
 		water_mat.set_shader_parameter("sky_color", sky_mat.sky_horizon_color.lerp(sky_mat.sky_top_color, 0.4))
 		water_mat.set_shader_parameter("night", 1.0 - day)
@@ -696,7 +708,8 @@ func _update_daylight() -> void:
 		if clouds[0].visible != (wk > 0.0):
 			for c in clouds:
 				c.visible = wk > 0.0
-	env.fog_density = 0.006 + 0.012 * wk + 0.016 * morning_mist()
+	env.fog_density = 0.0048 + 0.0132 * wk + 0.016 * morning_mist()
+	env.fog_sky_affect = lerpf(0.12 + 0.2 * dusk, 1.0, maxf(wk, morning_mist()))   # vorher lag der Dunst ganz über dem Himmel: nur eine Farbfläche
 	env.fog_light_color = env.fog_light_color.lerp(grey * 1.25, wk * 0.7)   # sonst leuchtet der Himmel weiß durch die Wolkenlücken
 	_color_mood(day, dusk, wk)
 	# Wind-Takt selbst aufsummieren: TIME * Windstärke im Shader ließe das Gras bei jeder Änderung rasend zittern
@@ -936,7 +949,7 @@ func _prints_fade(delta: float) -> void:
 	if _print_fade_t > 0.0:
 		return
 	_print_fade_t = 0.5
-	_prints_mat.set_shader_parameter("light", sun.light_energy / 1.1 if sun.visible else 0.0)
+	_prints_mat.set_shader_parameter("light", sun.light_energy / SUN_MAX if sun.visible else 0.0)
 	for i in PRINT_MAX:
 		var age := t - _print_born[i]
 		if age >= 0.0 and age < PRINT_LIFE + 1.0:
@@ -4580,6 +4593,13 @@ func _discover_mines() -> void:
 	var want := 0.0 if im.is_empty() else clampf((im.h0 - pp.y) / 5.0, 0.0, 1.0)
 	if im.is_empty() and not in_dungeon(pp).is_empty():
 		want = 0.85
+	for lm in landmarks:
+		if lm.kind == "pyramid" and absf(pp.y - lm.h) < 7.0:   # in der Pyramide nur das Licht der Öllampen
+			var o := Vector2(pp.x - lm.center.x - 0.5, pp.z - lm.center.y - 0.5)
+			var fw: Vector2i = _desert_frame(lm)[0]
+			var v := o.dot(Vector2(fw))
+			if v > -PYR_HALL - 1.0 and v < PYR_DOOR and absf(o.dot(Vector2(-fw.y, fw.x))) < 14.0:
+				want = maxf(want, clampf((PYR_DOOR - v) / 7.0, 0.0, 0.9))
 	if absf(want - cave_dim) > 0.01:
 		cave_dim = move_toward(cave_dim, want, get_process_delta_time() * 1.5)
 		_update_daylight()
@@ -7562,7 +7582,7 @@ func _imp_tick(delta: float) -> void:
 	if _imp_t > 0.0:
 		return
 	_imp_t = 2.0
-	var lt: float = sun.light_energy / 1.1 if sun and sun.visible else 0.15
+	var lt: float = sun.light_energy / SUN_MAX if sun and sun.visible else 0.15
 	for m in _imp:
 		_imp[m].mat.set_shader_parameter("light", clampf(lt, 0.15, 1.2))
 	_imp_season()
