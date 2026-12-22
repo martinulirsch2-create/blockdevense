@@ -44,5 +44,10 @@ func _ready() -> void:
 		cam.look_at(Vector3(best.x, y, best.y))
 		await get_tree().create_timer(1.5).timeout
 		get_viewport().get_texture().get_image().save_png(S + "/river%d.png" % i)
+	var hud = main.player.hud
+	hud._map_refresh(main)
+	var mc: Dictionary = lw.map_cells() if lw.running else {}
+	print("TEST karte wasserfelder ", mc.values().count(true), " trockenes altes bett ", mc.values().count(false))
+	hud.map_img.save_png(OS.get_environment("SHOT_DIR") + "/river_map.png")
 	print("TEST DONE")
 	get_tree().quit()
