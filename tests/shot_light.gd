@@ -40,7 +40,10 @@ func _ready() -> void:
 		"lager": [Vector3(7, main.CAMP_H + 2.4, 9), Vector3(0, main.CAMP_H + 0.8, 0)],
 		"wald": [Vector3(r.x - 2, main.ground_y(r.x - 2, r.y - 2) + 2.0, r.y - 2), Vector3(r.x + 6, main.ground_y(r.x + 6, r.y + 6) + 1.5, r.y + 6)],
 		"pyramide": [pyr + fw * 5.5 + sd * 2.0 + Vector3(0, 2.0, 0), pyr - fw * 5.0 - sd * 2.0 + Vector3(0, 1.8, 0)]}
+	views.himmel = [views.lager[0], views.lager[0] + Vector3(0.3, 1, -0.6)]
 	var shots := [["lager", 7.0], ["lager", 12.0], ["lager", 18.4], ["lager", 23.0], ["wald", 9.0], ["wald", 13.0], ["wald", 18.4], ["wald", 23.0], ["pyramide", 13.0]]
+	if OS.get_environment("BD_WEATHER") != "":   # Regen, Sturm, Dämmerung und Höhlenlicht (cave_dim)
+		shots = [["wald", 12.0, "rain"], ["wald", 12.0, "storm"], ["lager", 23.0, "storm"], ["wald", 5.6], ["wald", 19.6], ["wald", 20.4], ["wald", 19.2], ["himmel", 22.0], ["himmel", 1.0]]
 	var out := Image.create(W * 3, H * 3, false, Image.FORMAT_RGB8)
 	var last := ""
 	for i in shots.size():
@@ -49,6 +52,15 @@ func _ready() -> void:
 		cam.look_at(v[1])
 		main.player.global_position = v[0] - Vector3(0, 1.6, 0)
 		main.hour = shots[i][1]
+		var wx: String = shots[i][2] if shots[i].size() > 2 else ""
+		main.set_process(wx != "cave")   # sonst regelt die Welt cave_dim zurück
+		if wx == "cave":
+			main.cave_dim = 1.0
+			main._update_daylight()
+		main.weather = wx if wx in ["rain", "storm"] else "clear"
+		main.weather_t = 999.0
+		main.weather_k = 1.0 if wx in ["rain", "storm"] else 0.0
+		main.weather_storm_k = 1.0 if wx == "storm" else 0.0
 		await get_tree().create_timer(2.5 if last != shots[i][0] else 1.0).timeout
 		last = shots[i][0]
 		var g := 0.0

@@ -400,6 +400,8 @@ func _update_sky(cam: Camera3D) -> void:
 	moon_disc.visible = k > 0.01
 	if not stars.visible:
 		return
+	stars.visibility_range_end = 0.0   # die Sparregel der Welt (kleine Teile ab 70 m weg) löschte Mond und Sterne
+	moon_disc.visibility_range_end = 0.0
 	var rad := cam.far * 0.96   # hinter allem, was man sieht
 	var at := cam.global_position
 	stars.global_transform = Transform3D(Basis.from_euler(Vector3(0, hour / 24.0 * TAU * 0.25, 0)).scaled(Vector3.ONE * rad), at)
@@ -412,7 +414,7 @@ func _update_sky(cam: Camera3D) -> void:
 		if mdir.y < 0.15:
 			mdir = Vector3(mdir.x, 0.15, mdir.z).normalized()
 	var mp := at + mdir * rad * 0.9
-	moon_disc.global_transform = Transform3D(Basis.looking_at(at - mp, Vector3.UP).scaled(Vector3.ONE * rad * 0.22), mp)
+	moon_disc.global_transform = Transform3D(Basis.looking_at(at - mp, Vector3.UP).scaled(Vector3.ONE * rad * 0.16), mp)
 	moon_mat.albedo_color = Color(1, 1, 1, k)
 
 

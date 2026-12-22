@@ -638,6 +638,7 @@ func _make_environment() -> void:
 	moon = DirectionalLight3D.new()
 	moon.light_color = Color(0.55, 0.65, 1.0)
 	moon.light_energy = 0.0
+	moon.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY   # die Mondscheibe malt ambient_fx.gd
 	moon.rotation_degrees = Vector3(-60, 150, 0)
 	moon.shadow_enabled = true   # Mondschatten: nur nachts, dann ruht der Sonnenschatten
 	moon.directional_shadow_max_distance = 45
@@ -711,6 +712,8 @@ func _update_daylight() -> void:
 	env.fog_density = 0.0048 + 0.0132 * wk + 0.016 * morning_mist()
 	env.fog_sky_affect = lerpf(0.12 + 0.2 * dusk, 1.0, maxf(wk, morning_mist()))   # vorher lag der Dunst ganz über dem Himmel: nur eine Farbfläche
 	env.fog_light_color = env.fog_light_color.lerp(grey * 1.25, wk * 0.7)   # sonst leuchtet der Himmel weiß durch die Wolkenlücken
+	# schwache Sonne nicht mehr an den Himmel malen: sie wäre dunkler als das Abendrot (dunkler Fleck)
+	sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY if sun.light_energy > 0.8 else DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	_color_mood(day, dusk, wk)
 	# Wind-Takt selbst aufsummieren: TIME * Windstärke im Shader ließe das Gras bei jeder Änderung rasend zittern
 	var wind := 0.25 + wk * (0.5 + 0.25 * weather_storm_k)
