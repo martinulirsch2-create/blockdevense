@@ -31,6 +31,8 @@ func _ready() -> void:
 	await get_tree().create_timer(5.0).timeout
 	print("TEST host gold kasse+=", Game.money - g0, " bereit=", main.totem_gold, " aus=", main.fire_out)
 	print("TEST host haendler=", main.has_node("Haendler"))
+	var ld: Node = main.nights.spawn_leader(0.0, [])
+	print("TEST host anführer=", ld.get_meta("boss_name"), " ", roundi(ld.hp))
 	main.hour = 20.0   # der Gast bittet um einen Segen
 	await get_tree().create_timer(6.0).timeout
 	print("TEST host opfer=", main.pact, " stunde=", snappedf(main.hour, 0.1))

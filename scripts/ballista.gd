@@ -350,7 +350,7 @@ func _launch(dir: Vector3) -> void:
 		p.life = w.range * 1.25 / w.speed   # Bolzen und Kugeln fallen hinter der Reichweite ab
 	get_tree().current_scene.add_child(p)
 	var heavy: bool = w.splash > 0.0
-	p.setup(from, from + dir * 60.0, w.speed, w.damage * (1.1 if int(get_meta("rp", Game.my_perks())) & Game.PERK_BITS.sharp_bolts else 1.0) * (1.3 if _fletched else 1.0) * (1.3 if not has_meta("rival") and get_parent().get("pact") == "iron" else 1.0), w.color, w.radius, false, heavy)
+	p.setup(from, from + dir * 60.0, w.speed, w.damage * (1.1 if int(get_meta("rp", Game.my_perks())) & Game.PERK_BITS.sharp_bolts else 1.0) * (1.3 if _fletched else 1.0) * (1.1 if not has_meta("rival") and get_parent().get("pact") == "iron" else 1.0), w.color, w.radius, false, heavy)
 
 
 func _recoil() -> void:

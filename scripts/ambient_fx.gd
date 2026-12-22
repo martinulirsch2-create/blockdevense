@@ -395,6 +395,8 @@ func _update_sky(cam: Camera3D) -> void:
 	var wk: float = float(world.get("weather_k") if world.get("weather_k") != null else 0.0)
 	var dim: float = float(world.get("cave_dim") if world.get("cave_dim") != null else 0.0)
 	var k := night * clampf(1.0 - wk * 1.5, 0.0, 1.0) * (1.0 - dim)
+	if world.get("nights") and world.nights.tonight() == "fog":   # Nebelnacht: kein Stern zu sehen
+		k *= 1.0 - world.nights.strength()
 	_sky_k = k
 	stars.visible = k > 0.01
 	moon_disc.visible = k > 0.01
@@ -415,7 +417,7 @@ func _update_sky(cam: Camera3D) -> void:
 			mdir = Vector3(mdir.x, 0.15, mdir.z).normalized()
 	var mp := at + mdir * rad * 0.9
 	moon_disc.global_transform = Transform3D(Basis.looking_at(at - mp, Vector3.UP).scaled(Vector3.ONE * rad * 0.16), mp)
-	moon_mat.albedo_color = Color(1, 1, 1, k)
+	moon_mat.albedo_color = Color(Color.WHITE.lerp(Color(1.0, 0.25, 0.15), world.nights.strength() if world.get("nights") and world.nights.tonight() == "blood" else 0.0), k)
 
 
 func _daylight_k() -> float:

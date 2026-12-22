@@ -863,6 +863,10 @@ func _strike(item: String) -> void:
 			Game.set_player_hp(hp)
 		Game.use_tool(item)
 		shake = maxf(shake, 0.08)
+		if n.is_in_group("enemies"):   # Wucht: die Welt stockt einen Wimpernschlag, beim tödlichen Hieb etwas länger
+			var dead: bool = n.hp <= 0
+			shake = maxf(shake, 0.24 if dead else 0.14)
+			Game.slow_motion([[0.05, 0.09 if dead else 0.045]])
 
 
 ## Grasbüschel am anvisierten Boden abmähen (mit jedem Werkzeug, auch mit der Hand).
@@ -2935,7 +2939,7 @@ func _use_stamina(amount: float) -> void:
 ## Leben je Minute (Lagerfeuer 5, sonst 1; Medizin, Ring und Lebenskraft obendrauf). Anzeige im HUD nutzt denselben Wert.
 func heal_per_min() -> float:
 	var fire_k := 5.0 if _near_campfire() else 1.0
-	return fire_k * (3.0 if world and world.pact == "blood" else 1.0) * (1.3 if Game.has_research("medicine") else 1.0) * (1.0 + Game.ring_bonus("regen")) * (1.0 + Game.ts("hp_regen")) 
+	return fire_k * (1.5 if world and world.pact == "blood" else 1.0) * (1.3 if Game.has_research("medicine") else 1.0) * (1.0 + Game.ring_bonus("regen")) * (1.0 + Game.ts("hp_regen")) 
 
 
 ## Nur wenn es brennt: am Tag ist das Totem kalt.

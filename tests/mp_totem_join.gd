@@ -42,12 +42,14 @@ func _check() -> void:
 			print("TEST join kasse+=", Game.money - g0, " bereit=", w.totem_gold, " aus=", w.fire_out)
 		if paid and w.pact == "" and w.hour >= 16.0 and not asked:
 			asked = true
-			Game.add_item("meat", 5)
-			w.ask_pact("blood")
-			w.ask_pact("blood")   # doppelt geklickt: nur einmal bezahlt
+			var id: String = tot.offer()
+			for k in tot.price(id):
+				Game.add_item(k, tot.price(id)[k] + 1)
+			w.ask_pact(id)
+			w.ask_pact(id)   # doppelt geklickt: nur einmal bezahlt
 		if asked and w.pact != "" and not blessed:
 			blessed = true
-			print("TEST join segen=", w.pact, " fleisch=", Game.count("meat"), " heilung=", w.player.heal_per_min())
+			print("TEST join segen=", w.pact, " übrig (je 1 oder mehr)=", tot.price(w.pact).keys().map(func(k): return Game.count(k)), " anführer=", get_tree().get_nodes_in_group("leaders").map(func(e): return [e.get_meta("boss_name"), roundi(e.hp), roundi(e.get_meta("max_hp")), e.has_node("Banner"), e.puppet]))
 		if w.game_over:
 			break
 	print("TEST join vision=", seen, " stage=", tot.stage, " brot=", "bread" in Game.blueprints, " haendler=", w.has_node("Haendler"), " hp=", tot.hp, " verloren=", w.game_over)

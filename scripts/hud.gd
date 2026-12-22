@@ -2990,37 +2990,34 @@ func open_pact(tot: Node) -> void:
 	close_menus()
 	if pact_panel:
 		pact_panel.queue_free()
-	pact_panel = _panel(720, 370)
+	pact_panel = _panel(560, 250)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
+	v.add_theme_constant_override("separation", 12)
 	pact_panel.add_child(v)
-	var title := _label("An offering for the night", 24, v)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_color_override("font_color", Color(0.6, 1.0, 0.65))
-	var sub := _label("One each night. It lasts until morning.", 15, v)
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub.modulate.a = 0.7
-	for id in tot.PACTS:
-		var pc: Dictionary = tot.PACTS[id]
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 14)
-		v.add_child(row)
-		var tx := VBoxContainer.new()
-		tx.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tx.add_theme_constant_override("separation", 0)
-		row.add_child(tx)
-		_label(pc.name, 19, tx).add_theme_color_override("font_color", Color(1.0, 0.5, 0.4) if id == "greed" else Color(1.0, 0.85, 0.45))
-		_label(pc.text, 15, tx).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var id: String = tot.offer()
+	var need: Dictionary = tot.price(id)
+	var rows := [["The totem demands an offering", 24, Color(0.6, 1.0, 0.65)], [tot.PACTS[id].name, 20, Color(1.0, 0.5, 0.4) if id == "greed" else Color(1.0, 0.85, 0.45)],
+		[tot.PACTS[id].text, 16, Color.WHITE], ["Lasts until morning. The price rises every night.", 14, Color(1, 1, 1, 0.65)]]
+	for r in rows:
+		var l := _label(r[0], r[1], v)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.add_theme_color_override("font_color", r[2])
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 14)
+	v.add_child(row)
+	var give := func(): get_parent().ask_pact(id)
+	for o in [["Give " + Game.cost_text(need), give, not Game.has_items(need)], ["Leave it", func(): pass, false]]:
 		var b := Button.new()
-		b.text = Game.cost_text(pc.need) if not pc.need.is_empty() else "Accept"
-		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(190, 44)
-		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		b.disabled = not Game.has_items(pc.need)
+		b.text = o[0]
+		b.disabled = o[2]
 		b.tooltip_text = "You do not have enough" if b.disabled else ""
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(150, 44)
 		b.pressed.connect(func():
 			close_menus()
-			get_parent().ask_pact(id))
+			o[1].call())
 		row.add_child(b)
 	var li := Button.new()
 	li.text = "Just listen to the totem"
@@ -5509,7 +5506,7 @@ func _draw_boss_bar() -> void:
 	# Nur Bosse auf derselben Ebene wie der Spieler (Höhlentroll unter der Erde nicht von oben),
 	# Burg-Häuptlinge erst, wenn man ihnen nahe kommt oder sie einen jagen.
 	var bosses := []
-	for b in get_tree().get_nodes_in_group("bosses"):
+	for b in get_tree().get_nodes_in_group("bosses") + get_tree().get_nodes_in_group("leaders"):
 		if b.hp <= 0:
 			continue
 		if pl:

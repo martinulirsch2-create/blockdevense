@@ -87,13 +87,14 @@ const QUESTS := [
 	},
 ]
 
-## Opfer für die Nacht (ab 16 Uhr, eines je Nacht): Segen oder Fluch. Wirkung: ballista.gd, player.gd, world.gd.
+## Opfer für die Nacht (ab 16 Uhr): je Abend bietet das Totem genau eines an, Preis steigt jede Nacht (offer). Wirkung: ballista.gd, player.gd, world.gd.
 const PACTS := {
-	"iron": {"name": "Blessing of Iron", "text": "Your turrets and siege weapons deal 30 % more damage tonight.", "need": {"iron": 4}},
-	"blood": {"name": "Blessing of Blood", "text": "You heal three times as fast tonight, and so does the totem.", "need": {"meat": 4}},
-	"mist": {"name": "Blessing of Mist", "text": "A quarter of tonight's attackers lose their way.", "need": {"wood": 20, "hide": 3}},
-	"greed": {"name": "Curse of Greed", "text": "Half as many attackers again. The totem's gold for this night doubles.", "need": {}},
+	"iron": {"name": "Blessing of Iron", "text": "Your turrets and siege weapons deal 10 % more damage tonight.", "need": {"iron": 12}},
+	"blood": {"name": "Blessing of Blood", "text": "You heal half again as fast tonight, and so does the totem.", "need": {"meat": 12}},
+	"mist": {"name": "Blessing of Mist", "text": "One in ten of tonight's attackers loses its way.", "need": {"wood": 60, "hide": 8}},
+	"greed": {"name": "Curse of Greed", "text": "Half as many attackers again, and half again as much gold from the totem.", "need": {"stone": 40}},
 }
+const PACT_RISE := 0.25   # so viel vom Grundpreis kommt jede Nacht dazu
 const REGEN := 0.15   # 9 Leben pro Minute: von fast tot bis heil knapp ein Tag und eine Nacht (55 Minuten)
 
 var girth := 1.35   # Halbmesser: Gegner schlagen vom Rand aus zu (enemy.gd)
@@ -189,7 +190,7 @@ func _make_pile() -> void:
 
 
 func _process(delta: float) -> void:
-	regen = REGEN * (3.0 if world.pact == "blood" else 1.0)
+	regen = REGEN * (1.5 if world.pact == "blood" else 1.0)
 	super(delta)
 	_soak = minf(BURST, _soak + delta * MAX_DPS)
 	pile.visible = world.totem_gold > 0
@@ -272,6 +273,18 @@ func listen(p: Node) -> void:
 	elif first and talked:   # es erwacht: Augen flammen auf, Flüstern
 		vision_t = 1.6
 		Sfx.play("whisper", global_position + Vector3.UP * 3.0, 0.0)
+
+
+## Was das Totem heute Abend verlangt (nur von Weltsaat und Tag abhängig: bei allen Spielern gleich).
+func offer() -> String:
+	return PACTS.keys()[absi(hash([world.world_seed, "pact", world.day_count])) % PACTS.size()]
+
+
+func price(id: String) -> Dictionary:
+	var out := {}
+	for k in PACTS[id].need:
+		out[k] = ceili(PACTS[id].need[k] * (1.0 + PACT_RISE * (world.day_count - 1)))
+	return out
 
 
 ## Das Opfer ist angenommen: Augen flammen auf, Funken, Ansage (bei jedem Spieler selbst).

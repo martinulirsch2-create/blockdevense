@@ -17,21 +17,30 @@ func _ready() -> void:
 	main.hour = 13.0
 	await wait(0.6)
 	print("TEST mittag feuer nah=", p._near_campfire(), " heilung=", p.heal_per_min(), " luft=", p.air_temp(), " opfer offen=", main.pact_open(), " ", tot.get_prompt())
-	main.ask_pact("iron")
+	main.ask_pact(tot.offer())
 	print("TEST mittags abgelehnt=", main.pact == "")
 	main.hour = 23.0
 	await wait(4.5)
 	print("TEST nacht feuer nah=", p._near_campfire(), " heilung=", p.heal_per_min(), " luft=", p.air_temp(), " ", tot.get_prompt())
-	Game.add_item("meat", 5)
+	for i in [1, 5, 10, 20]:
+		main.day_count = i
+		print("TEST angebot nacht ", i, ": ", tot.offer(), " ", tot.price(tot.offer()))
+	main.day_count = 5
+	while tot.offer() != "blood":
+		main.day_count += 1
+	var need: Dictionary = tot.price("blood")
+	Game.add_item("meat", need.meat + 1)
 	tot.interact(p)
 	await wait(0.4)
 	await snap("opfer")
 	p.hud.close_menus()
+	main.ask_pact("iron")
+	print("TEST fremdes Opfer abgelehnt=", main.pact == "")
 	var normal: int = main._wave_troops(8).reduce(func(a, t): return a + t[1].size(), 0)
 	main.ask_pact("blood")
 	print("TEST blut=", main.pact, " fleisch übrig=", Game.count("meat"), " heilung=", p.heal_per_min(), " totem regen=", snappedf(tot.regen, 0.01))
-	main.ask_pact("greed")
-	print("TEST zweites Opfer abgelehnt=", main.pact == "blood", " gespeichert=", main.save_data().pact)
+	main.ask_pact("blood")
+	print("TEST zweites Opfer abgelehnt=", Game.count("meat") == 1, " gespeichert=", main.save_data().pact)
 	await wait(4.0)
 	var sum := {}
 	for id in ["", "mist", "greed"]:

@@ -2485,6 +2485,16 @@ func letter_all(title: String, text: String, from: String, seal := Color(0.6, 0.
 	Net.world_event("letter", [title, text, from, seal])
 
 
+## Zeitlupe: steps = [[Tempo, echte Sekunden], ...]. Im Mehrspieler nie (sonst liefen die Welten auseinander).
+func slow_motion(steps: Array) -> void:
+	if Net.active or Engine.time_scale != 1.0:
+		return
+	for s in steps:
+		Engine.time_scale = s[0]
+		await get_tree().create_timer(s[1], true, false, true).timeout
+	Engine.time_scale = 1.0
+
+
 func announce_all(text: String) -> void:
 	announce(text)
 	Net.world_event("announce", [text, "", 0.0])

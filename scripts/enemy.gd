@@ -97,6 +97,10 @@ var wander_time := 0.0
 var blocker: Node = null   # Bauwerk, das im Weg steht
 var provoked := 0.0        # Sekunden, die der Gegner nach einem Treffer den Spieler jagt
 var knock := Vector3.ZERO  # Rückstoß, klingt ab
+var stun := 0.0            # taumelt nach einem harten Treffer (unterbricht sein Ausholen)
+var _stun_at := -9.0
+var leader := {}           # Anführer mit Namen (nights.gd): {name, trait, rank}
+var flee_t := 0.0          # > 0: er flieht und ist danach verschwunden
 var boss_phase := 1          # Boss: 1 normal, 2 Wut + Stampfen (ab 2/3 Leben), 3 ruft Verstärkung (ab 1/3)
 var slam_t := 5.0
 var rage_checked := false   # Ork: Wut-Wurf bei halbem Leben schon gemacht
@@ -573,6 +577,66 @@ func make_dungeon_boss(title: String, hp_mult: float, dmg_mult: float, size_mult
 		set_meta("boss_name", title)
 		add_to_group("bosses")
 	_update_label()
+
+
+## Anführer mit Namen: zäher, größer, trägt sein Banner. Auch beim Abbild der Mitspieler (snap).
+func make_leader(d: Dictionary) -> void:
+	leader = d
+	var tr: Dictionary = preload("res://scripts/nights.gd").TRAITS[d.trait]
+	make_dungeon_boss("%s %s" % [d.name, tr.name], 3.0 + 0.8 * d.rank, 1.25 + 0.1 * d.rank, 1.2, false)
+	set_meta("boss_name", get_meta("title"))
+	add_to_group("leaders")
+	if d.trait == "swift":
+		speed *= 1.35
+	var h: float = STATS[kind].height * 1.2
+	var b := Node3D.new()
+	b.name = "Banner"
+	b.position = Vector3(0, h * 0.45, -STATS[kind].radius - 0.1)
+	add_child(b)
+	for q in [[Vector3(0.05, h * 0.95, 0.05), Vector3(0, h * 0.475, 0), Color(0.22, 0.14, 0.08)], [Vector3(0.6, 0.05, 0.05), Vector3(0, h * 0.93, 0), Color(0.22, 0.14, 0.08)],
+			[Vector3(0.52, 0.8, 0.02), Vector3(0, h * 0.93 - 0.42, 0), tr.color]]:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = q[0]
+		mi.mesh = bm
+		mi.position = q[1]
+		var m := StandardMaterial3D.new()
+		m.albedo_color = q[2]
+		m.roughness = 0.9
+		mi.material_override = m
+		mi.visibility_range_end = 130.0
+		b.add_child(mi)
+
+
+## Er flieht: weg vom Dorf, nach kurzer Zeit im Rauch verschwunden.
+func flee() -> void:
+	if flee_t > 0.0 or hp <= 0:
+		return
+	flee_t = 14.0
+	speed *= 1.15
+	get_parent().announce_all("%s flees!\nStop him!" % get_meta("boss_name"), "horn", -6.0)
+
+
+func _escape() -> void:
+	set_meta("escaped", true)
+	set_physics_process(false)
+	FxLib.burst(get_parent(), global_position + Vector3.UP, Color(0.35, 0.35, 0.38), 50, 3.0, 0.16)
+	killed.emit(self)
+	queue_free()
+
+
+## Kurz aus dem Tritt: Oberkörper ruckt zurück. Schwere Gegner, Bosse und Anführer bleiben stehen.
+func _stagger() -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - _stun_at < 1.5 or STATS[kind].get("heavy", false) or not leader.is_empty() or is_in_group("bosses") or engine != null or model == null:
+		return
+	_stun_at = now
+	stun = 0.3
+	if not has_meta("tilt0"):
+		set_meta("tilt0", model.rotation.x)
+	var tw := create_tween()
+	tw.tween_property(model, "rotation:x", float(get_meta("tilt0")) - 0.3, 0.06)
+	tw.tween_property(model, "rotation:x", float(get_meta("tilt0")), 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 ## Lebensbalken über dem Kopf: nur sichtbar, wenn der Spieler nah dran ist.
@@ -1212,7 +1276,7 @@ var _step_t := 0.0   # Rüstungsschritte des Schwarzen Ritters
 
 ## Sammelpunkt / Rückzug: gibt den Punkt zurück, auf den er gerade zuläuft (oder INF).
 func _regroup(delta: float, target: Node3D) -> Vector3:
-	if retreat_t > 0.0:
+	if retreat_t > 0.0 or flee_t > 0.0:
 		retreat_t -= delta
 		var away := Vector3(global_position.x, 0, global_position.z)
 		return global_position + (away.normalized() if away.length() > 1.0 else Vector3.FORWARD) * 8.0
@@ -1265,6 +1329,12 @@ func _physics_process(delta: float) -> void:
 	attack_cd -= delta
 	provoked -= delta
 	slowed -= delta
+	stun -= delta
+	if flee_t > 0.0:
+		flee_t -= delta
+		if flee_t <= 0.0:
+			_escape()
+			return
 	fire_cd -= delta
 	if engine:
 		engine.tick(delta)
@@ -1286,7 +1356,7 @@ func _physics_process(delta: float) -> void:
 	if regroup != Vector3.INF:   # sammeln oder zurückziehen: kein Ziel, direkt dorthin
 		target = null
 		goal = regroup
-	var walk_speed := speed * (0.3 if slowed > 0.0 else 1.0)
+	var walk_speed := speed * (0.3 if slowed > 0.0 else 1.0) * (0.0 if stun > 0.0 else 1.0)
 	if kind == "wraith":
 		_update_cloak(delta, target)
 		if cloak_t > 0.0:
@@ -1953,7 +2023,7 @@ func _attack(target: Node) -> void:
 	_voice()
 	Sfx.play("swing", global_position + Vector3.UP, -10.0, 0.15)
 	await get_tree().create_timer(0.47).timeout   # Treffer, wenn die Waffe unten ist (nach dem Ausholen)
-	if hp > 0 and is_instance_valid(target) and target.is_inside_tree() and is_inside_tree() and target.has_method("take_damage"):
+	if hp > 0 and stun <= 0.0 and is_instance_valid(target) and target.is_inside_tree() and is_inside_tree() and target.has_method("take_damage"):
 		if target.global_position.distance_to(global_position) < 3.6 + _girth(target) * 2.0:   # auch Schützen auf Geschützen
 			Sfx.play("hit_wood" if target.is_in_group("structures") else "hit", target.global_position + Vector3.UP, -6.0, 0.1, 0.15)
 			if target.is_in_group("player"):
@@ -1965,6 +2035,11 @@ func _attack(target: Node) -> void:
 					target.chill()
 			else:
 				target.take_damage(damage)
+			if leader.get("trait") == "fire" and (target.is_in_group("structures") or target.is_in_group("player")):
+				preload("res://scripts/pitch.gd").ignite(target, 3.0, 4.0)
+			elif leader.get("trait") == "blood":
+				hp = minf(hp + damage * 1.5, float(get_meta("max_hp", hp)))
+				_update_label()
 			if base_kind == "spider":
 				_poison(target)
 			if STATS[kind].get("chill", false) and target.has_method("chill"):   # Eiswolf: Biss lähmt wie Kälte
@@ -2008,11 +2083,15 @@ func take_damage(amount: float, trap := false) -> void:
 	if puppet:
 		_puppet_hit(amount, trap)
 		return
+	if leader.get("trait") == "stone":
+		amount *= 0.65
 	hp -= amount
+	if not leader.is_empty() and hp > 0 and hp < float(get_meta("max_hp", hp)) * 0.3:
+		flee()
 	_check_rage()
 	_check_boss_phase()
 	# schwer verwundet: manche ziehen sich kurz zurück (nicht Bosse, Wächter und Rammböcke)
-	if hp > 0 and not _retreated and not guard and engine == null and amount >= 1.0 and hp < float(get_meta("max_hp", STATS[kind].hp)) * 0.25 			and base_kind not in ["chief", "dark_knight", "troll", "ram", "rat", "wolf"] and randf() < 0.4:
+	if hp > 0 and not _retreated and not guard and engine == null and leader.is_empty() and amount >= 1.0 and hp < float(get_meta("max_hp", STATS[kind].hp)) * 0.25 			and base_kind not in ["chief", "dark_knight", "troll", "ram", "rat", "wolf"] and randf() < 0.4:
 		_retreated = true
 		retreat_t = 5.0
 		rally = Vector3.INF
@@ -2045,12 +2124,19 @@ func take_damage(amount: float, trap := false) -> void:
 			knock = push.normalized() * force
 		if is_on_floor():
 			velocity.y = 3.0
+		if amount >= 6.0 and hp > 0:
+			_stagger()
 	if hp <= 0:
 		set_physics_process(false)
 		collision_layer = 0
 		if Net.active and net_id != 0:
 			Net.send("edie", [net_id])
 		var b: float = BOUNTY.get(kind, 0.5) * (1.0 + Game.ring_bonus("gold")) * Game.rule("gold")
+		var blood_moon: bool = get_parent().get("nights") != null and get_parent().nights.on("blood")
+		if blood_moon:   # Blutmond: doppeltes Gold, manchmal Eisen
+			b *= 2.0
+			if randf() < 0.1:
+				get_parent().drop_items(global_position + Vector3.UP * 0.8, {"iron": 2})
 		var coins := floori(b) + (1 if randf() < b - floorf(b) else 0)
 		if coins > 0:
 			get_parent().drop_items(global_position + Vector3.UP * 0.8, {"gold": coins})
@@ -2090,6 +2176,8 @@ func _drop_ring(id: String) -> void:
 
 ## Umfallen und verschwinden (auch beim Abbild, wenn der Host meldet: gefallen).
 func _death_fx() -> void:
+	if has_node("Banner"):
+		get_node("Banner").hide()
 	if engine:
 		engine.collapse()
 		label.hide()
@@ -2137,7 +2225,7 @@ func _death_fx() -> void:
 # ---------------------------------------------------------------- Mehrspieler-Abbild
 ## Zustand für Mitspieler: [id, Art, Platz, Drehung, Leben, Angriffe, Angriffsart, Burgherr, trägt Leiter, Tarnung, Wut]
 func snap() -> Array:
-	return [net_id, kind, global_position, rotation.y, hp, act_n, act_anim, has_meta("castle"), carried != null, cloak_alpha, enraged, boss_phase, level, get_meta("circle", -1)]
+	return [net_id, kind, global_position, rotation.y, hp, act_n, act_anim, has_meta("castle"), carried != null, cloak_alpha, enraged, boss_phase, level, get_meta("circle", -1), leader]
 
 
 ## Augen der Kreiswächter im Kopfknochen: [rechtes Auge, linkes Auge, Halbmesser]
@@ -2212,6 +2300,8 @@ func puppet_start(s: Array) -> void:
 		set_level(int(s[12]))
 	if s.size() > 13 and int(s[13]) >= 0:
 		circle_mark(int(s[13]))
+	if s.size() > 14 and not s[14].is_empty():
+		make_leader(s[14])
 	if s[7]:
 		set_meta("castle", -1)
 		make_castle_boss()
@@ -2281,6 +2371,8 @@ func _puppet_hit(amount: float, trap: bool) -> void:
 	if amount >= 1.0:
 		var chest: Vector3 = global_position + Vector3.UP * STATS[kind].height * 0.6
 		FxLib.flash(model)
+		if amount >= 6.0:
+			_stagger()
 		FxLib.burst(self, chest, STATS[kind].get("blood", Color(0.45, 0.03, 0.02)), 12, 3.0)
 		_damage_number(amount, chest)
 	Net.send("ehit", [net_id, amount, multiplayer.get_unique_id()])

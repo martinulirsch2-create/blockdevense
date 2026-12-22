@@ -299,6 +299,7 @@ var fire_light: OmniLight3D
 var pyre: Node3D          # Holzstoß unter dem Totem
 var _fire_snd: AudioStreamPlayer3D
 var totem_gold := 0       # Lohn der besiegten Wellen, liegt am Totem bereit
+var nights: Node = preload("res://scripts/nights.gd").new()   # besondere Nächte, Anführer mit Namen
 var pact := ""            # Opfer für diese Nacht (totem.gd PACTS), gilt bis zum Morgen
 var fire_out := false     # Gold geholt: das Feuer bleibt bis zum nächsten Abend aus
 var player
@@ -726,6 +727,8 @@ func _update_daylight() -> void:
 	# schwache Sonne nicht mehr an den Himmel malen: sie wäre dunkler als das Abendrot (dunkler Fleck)
 	sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY if sun.light_energy > 0.8 else DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	_color_mood(day, dusk, wk)
+	if nights.world:
+		nights.tint()
 	# Wind-Takt selbst aufsummieren: TIME * Windstärke im Shader ließe das Gras bei jeder Änderung rasend zittern
 	var wind := 0.25 + wk * (0.5 + 0.25 * weather_storm_k)
 	for gm in grass_mats:
@@ -1446,6 +1449,8 @@ func net_apply(kind: String, a: Array) -> void:
 		"totemgold":   # [Lohn am Totem, Feuer aus]
 			totem_gold = a[0]
 			fire_out = a[1]
+		"bolt":   # Blitz einer Gewitternacht (Schaden rechnet der Host)
+			lightning_bolt(a[0])
 		"pactask":   # [Opfer, Peer]: Mitspieler bittet um einen Segen
 			if Net.hosting:
 				net_quiet = false
@@ -1675,7 +1680,7 @@ func apply_snap(foes: Array, ws: Array) -> void:
 func save_data() -> Dictionary:
 	if game_over or player == null:
 		return {}
-	var d := {"version": 1, "rules": Game.rules.duplicate(), "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "wave_paid": wave_paid, "totem_gold": totem_gold, "fire_out": fire_out, "pact": pact, "weather": weather,
+	var d := {"version": 1, "rules": Game.rules.duplicate(), "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "wave_paid": wave_paid, "totem_gold": totem_gold, "fire_out": fire_out, "pact": pact, "nemesis": nights.nemesis, "weather": weather,
 		"dig_log": dig_log, "dug": dug, "washed": washed, "wear": wear, "house_paths": house_paths, "fog": fog, "game": Game.save_state(),
 		"player": {"pos": player.global_position, "rot": player.rotation.y, "hp": player.hp},
 		"merchant": has_node("Haendler"), "castles_won": castles_won, "trade_sold": trade_sold, "kills": kill_count, "camp_level": camp_level,
@@ -1966,6 +1971,7 @@ func _load_rest_inner(d: Dictionary) -> void:
 	totem_gold = int(d.get("totem_gold", 0))
 	fire_out = d.get("fire_out", false)
 	pact = d.get("pact", "")
+	nights.nemesis = d.get("nemesis", {})
 	pyre.power = -1.0
 	Game.waves_done = maxi(Game.waves_done, wave)
 	weather = d.get("weather", "clear")
@@ -2153,6 +2159,8 @@ func _advance_time(delta: float) -> void:
 		_circle_midnight()   # Steinkreise: Blitz, neue Wächter
 		if not game_over and Game.has_axe and not Net.is_client():
 			_start_wave()   # Punkt Mitternacht: große Welle (im Mehrspieler nur beim Host)
+	if before < 18.0 and hour >= 18.0 and not game_over and Game.has_axe:
+		nights.warn()
 	if before < 20.0 and hour >= 20.0:
 		Game.announce("Night falls")
 	if before < 22.0 and hour >= 22.0 and not game_over and Game.has_axe:
@@ -12107,6 +12115,9 @@ func _make_camp() -> void:
 	fire.set_meta("far_view", true)
 	camp.add_child(fire)
 	pyre = fire
+	nights.world = self
+	nights.name = "Nights"
+	add_child(nights)
 	pyre.power = -1.0   # beim ersten Bild gleich auf den richtigen Stand
 	_fire_snd = Sfx.loop(fire, "fire_loop", -6.0, 3.0)
 	var fire_body := StaticBody3D.new()
@@ -16789,6 +16800,8 @@ func _update_waves(delta: float) -> void:
 		return
 	# abends (18-24 Uhr) ansagen, welche Sippen heute Nacht kommen
 	var ahead := "" if hour < 18.0 else "Tonight: " + " + ".join(wave_themes(wave + 1).map(func(t): return TROOPS[t].name))
+	if ahead != "" and nights.tonight() != "":
+		ahead = "Tonight: " + nights.title() + ("" if nights.tonight() == "calm" else "  –  " + ahead.trim_prefix("Tonight: "))
 	if Game.waves_done < 1:   # vor der ersten Welle bleibt es ruhig (keine Streuner), angesagt wird sie trotzdem
 		Game.set_wave_text(ahead if hour >= 18.0 else "")
 		return
@@ -16796,8 +16809,8 @@ func _update_waves(delta: float) -> void:
 		_dawn_retreat(delta)
 		Game.set_wave_text(ahead)
 		return
-	if Game.rule("roam") <= 0.0:   # Spielregel: keine Streuner
-		Game.set_wave_text("")
+	if Game.rule("roam") <= 0.0 or nights.tonight() == "calm":   # Spielregel oder stille Nacht: keine Streuner
+		Game.set_wave_text(ahead if nights.tonight() == "calm" else "")
 		return
 	trickle_timer -= delta * 1.5 * Game.rule("roam")
 	if trickle_timer <= 0:
@@ -17060,7 +17073,7 @@ func camp_season_theme() -> String:
 ## schwache Trupps sind viele kleine Gegner, starke wenige zähe.
 func _wave_troops(n: int) -> Array:
 	var ids := wave_themes(n)
-	var power: float = (6.0 + 3.2 * (n - 1) + 0.12 * (n - 1) * (n - 1)) * Game.rule("count") * 0.75 * {"mist": 0.75, "greed": 1.5}.get(pact, 1.0)
+	var power: float = (6.0 + 3.2 * (n - 1) + 0.12 * (n - 1) * (n - 1)) * Game.rule("count") * 0.75 * {"mist": 0.9, "greed": 1.5}.get(pact, 1.0) * (1.3 if nights.tonight() == "blood" else 1.0)
 	var share := {1: 0.8, 2: 1.0, 3: 1.2}
 	var total := 0.0
 	for id in ids:
@@ -17099,6 +17112,11 @@ func _start_wave() -> void:
 	next_wave_angle = -1.0
 	Game.wave_dir = Vector3.INF
 	net_send("wdir", [Vector3.INF])
+	if nights.tonight() == "calm":   # stille Nacht: niemand, oder ein einziger starker Gegner
+		wave_title = nights.title()
+		if rng.randf() < 0.5:
+			nights.spawn_leader(a0, [])
+		return
 	# Etappen: die Welle kommt in Trupps nacheinander, jeder aus einer anderen Richtung
 	var plan := _wave_troops(wave)
 	var troops := plan.map(func(t): return t[1])
@@ -17110,6 +17128,8 @@ func _start_wave() -> void:
 		var idx: int = [0, 2, 1, 3][si] if stages == 4 else si
 		angles.append(a0 + TAU * idx / stages + rng.randf_range(-0.35, 0.35))
 	announce_all(" + ".join(names) if names.size() > 1 else names[0], "horn", -2.0)   # Mitternacht: z. B. "Ork-Welle" oder "Ork-Welle + Wilde Welle"
+	if not boss:
+		nights.maybe_leader(a0, troops.reduce(func(l, t): return l + t, []))
 	var wv := wave
 	for si in stages:
 		var troop: Array = troops[si]
@@ -17191,7 +17211,7 @@ const DIR_NAMES := ["north", "northeast", "east", "southeast", "south", "southwe
 
 ## Wachturm: zwei Stunden vor Mitternacht läutet die Glocke und verrät die Richtung.
 func _ring_bell() -> void:
-	if Net.is_client():
+	if Net.is_client() or nights.tonight() == "calm":
 		return   # Ansage und Richtung kommen vom Host (announce, wdir)
 	var towers := get_tree().get_nodes_in_group("watchtowers")
 	if towers.is_empty():   # ohne Wachturm keine Glocke und keine Richtung, aber die Warnung kommt (sonst überrascht die erste Welle)
@@ -17229,6 +17249,9 @@ func wave_dawn() -> int:
 		if e.hp > 0 and not e.is_queued_for_deletion():
 			n += 1
 	_pay_wave()
+	for e in get_tree().get_nodes_in_group("leaders"):   # bei Tageslicht verschwindet der Anführer
+		if e.hp > 0:
+			e.flee()
 	if n > 0:
 		Game.notify_all("%d enemies are still alive – see the pulsing dots on the map (M)" % n)
 	return n
@@ -17238,9 +17261,11 @@ var wave_title := ""   # Trupps der laufenden Nacht, für die Siegmeldung
 var wave_paid := 0   # bis zu welcher Welle die Belohnung schon ausgezahlt ist (nur einmal je Welle)
 
 
-func _on_wave_enemy_killed(_e: Node) -> void:
+func _on_wave_enemy_killed(e: Node) -> void:
 	wave_alive -= 1
 	if wave_alive <= 0:
+		if wave_paid < wave and not game_over and not e.has_meta("escaped") and player and e.global_position.distance_to(player.global_position) < 60.0:
+			Game.slow_motion([[0.25, 1.0], [0.55, 0.35]])   # der letzte Gegner der Nacht fällt
 		_pay_wave()
 
 
@@ -17248,7 +17273,7 @@ func _on_wave_enemy_killed(_e: Node) -> void:
 func _pay_wave() -> void:
 	if wave_paid < wave and not game_over:
 		wave_paid = wave
-		var gold := roundi((60 + wave * 3) * Game.rule("gold") * (2.0 if pact == "greed" else 1.0))   # Wellenlohn (Tage sind 1,5x so lang: Lohn 1,5x): mit Abschüssen etwa 75–180 Gold je Nacht
+		var gold := roundi((60 + wave * 3) * Game.rule("gold") * (1.5 if pact == "greed" else 1.0) * {"blood": 1.5, "calm": 0.5}.get(nights.tonight(), 1.0))   # Wellenlohn (Tage sind 1,5x so lang: Lohn 1,5x): mit Abschüssen etwa 75–180 Gold je Nacht
 		_set_totem_gold(totem_gold + gold, false)   # liegt am Totem, bis es jemand holt (gemeinsame Kasse)
 		Game.waves_done = maxi(Game.waves_done, wave)
 		if wave_title == "":   # mitten in der Nacht geladen
@@ -17295,7 +17320,7 @@ func pact_open() -> bool:
 func ask_pact(id: String, peer := 0) -> void:
 	if Net.is_client():
 		net_send("pactask", [id, multiplayer.get_unique_id()])
-	elif pact == "" and hour >= PACT_FROM:
+	elif pact == "" and hour >= PACT_FROM and id == get_node("Camp/Totem").offer():
 		_set_pact(id, peer == 0)
 		net_send("pact", [id, peer])
 
@@ -17304,7 +17329,7 @@ func _set_pact(id: String, mine: bool) -> void:
 	pact = id
 	var tot := get_node("Camp/Totem")
 	if mine:
-		Game.remove_items(tot.PACTS[id].need)
+		Game.remove_items(tot.price(id))
 	tot.bless(id)
 
 
