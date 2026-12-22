@@ -194,8 +194,8 @@ const TWO_POS := Vector3(0.2, -0.17, -0.48)   # beidhändig: Stiel schräg vor d
 const TWO_ROT := Vector3(0.2, 0.3, -0.5)
 ## Werkzeugmodell -> [Griffpunkt, Neigung, Drehung um den Stiel, Größe, zweite Hand so weit unter der ersten (0 = einhändig)]
 const HELD := {
-	"axe": [Vector3(0.078, 0.36, 0), 0.0, -PI / 2, Vector3(0.45, 0.66, 0.32), 0.17],   # Stiel des Modells ist zu dick für eine Faust: schmaler
-	"pickaxe": [Vector3(-0.215, 0.25, 0), PI / 4, PI / 2, Vector3.ONE * 0.7, 0.17],
+	"axe": [Vector3(0, 0.3, 0), 0.0, -PI / 2, Vector3(0.74, 0.74, 0.6), 0.17],
+	"pickaxe": [Vector3(0, 0.3, 0), 0.0, PI / 2, Vector3(0.6, 0.74, 0.55), 0.17],
 	"sword": [Vector3(-0.44, 0.08, 0), 1.08, PI / 2, Vector3.ONE * 0.75, 0.0],
 }
 
@@ -238,7 +238,7 @@ func _tool_root(kind := "", look := "", two := 0.0) -> Node3D:
 	if two > 0.0:
 		_add_grip(n, "GripL", Vector3(0, -two, 0))
 	if kind != "":
-		var h: Node3D = load("res://assets/models/items/grip_%s.glb" % kind).instantiate()
+		var h: Node3D = load("res://assets/models/items/%s%s.glb" % ["" if "axe" in kind else "grip_", kind]).instantiate()
 		var tool: Node3D = h.find_child("Tool", true, false)
 		for mi in h.find_children("*", "MeshInstance3D", true, false):
 			mi.visible = mi == tool   # die Hand im Griffmodell wird nicht mehr gebraucht

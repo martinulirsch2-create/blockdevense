@@ -6,6 +6,10 @@ extends RefCounted
 const SHADER := """
 shader_type spatial;
 uniform sampler2D tex : source_color, filter_linear_mipmap;
+uniform sampler2D nor : hint_normal, filter_linear_mipmap;
+uniform sampler2D rm : hint_default_white, filter_linear_mipmap;
+uniform float real = 0.0;             // 1 = Modell mit guter eigener Textur: Stiel bleibt, nur der Kopf wird umgefärbt
+uniform float keep_head = 0.0;        // 1 = auch der Kopf bleibt (geschmiedetes Eisen)
 uniform vec3 axis = vec3(0.0, 1.0, 0.0);
 uniform float split = 0.0;
 uniform float soft = 0.02;
@@ -28,14 +32,24 @@ void fragment() {
 	float k = max(smoothstep(split - soft, split + soft, along), smoothstep(grip_r, grip_r * 1.25, off_axis));
 	vec3 head = head_col * (0.6 + l * 0.6);
 	vec3 grip = grip_col * (0.6 + l * 0.6);
+	if (real > 0.5) {
+		grip = c;
+		head = mix(head_col * (0.55 + l * 1.7), c * 1.5, keep_head);
+		NORMAL_MAP = texture(nor, UV).rgb;
+	}
 	ALBEDO = mix(grip, head, k);
 	METALLIC = head_metal * k;
 	ROUGHNESS = mix(0.95, head_rough, k);
+	if (real > 0.5) {
+		ROUGHNESS = mix(texture(rm, UV).g, max(head_rough, texture(rm, UV).g), k * (1.0 - keep_head));
+	}
 }
 """
 
 ## Wo der Kopf anfängt (Anteil entlang der langen Achse, vom Griffende aus).
-const SPLIT := {"axe": 0.72, "pickaxe": 0.86, "sword": 0.28}
+const SPLIT := {"axe": 0.88, "pickaxe": 0.863, "sword": 0.28}
+## Axt und Spitzhacke (Meshy): so weit weg von der Stielachse beginnt der Kopf (Anteil der Länge)
+const REAL := {"axe": 0.085, "pickaxe": 0.07}
 ## Schwert: der Schwerpunkt liegt beim Knauf, die Klinge ist das andere Ende
 const FLIP := {"sword": true}
 ## Material -> [Farbe, Metall, Rauheit]
@@ -108,6 +122,8 @@ static func _apply_mesh(mi: MeshInstance3D, kind: String, material: String) -> v
 			var d: Vector3 = v - hc
 			r = maxf(r, (d - axis * d.dot(axis)).length())
 		grip_r = r * 1.5
+	if REAL.has(kind):
+		grip_r = REAL[kind] * (hi - lo)
 	if kind == "sword":
 		grip_r = 1000.0   # Parierstange gehört zum Griff
 	var m: Array = MATERIALS.get(material, MATERIALS.iron)
@@ -117,6 +133,12 @@ static func _apply_mesh(mi: MeshInstance3D, kind: String, material: String) -> v
 		sm.shader = _shader
 		if base is BaseMaterial3D and base.albedo_texture:
 			sm.set_shader_parameter("tex", base.albedo_texture)
+			if REAL.has(kind):
+				sm.set_shader_parameter("real", 1.0)
+				sm.set_shader_parameter("keep_head", 1.0 if material == "iron" else 0.0)
+				sm.set_shader_parameter("soft", 0.004)
+				sm.set_shader_parameter("nor", base.normal_texture)
+				sm.set_shader_parameter("rm", base.roughness_texture)
 		sm.set_shader_parameter("axis", axis)
 		sm.set_shader_parameter("split", split)
 		sm.set_shader_parameter("soft", (hi - lo) * 0.01)

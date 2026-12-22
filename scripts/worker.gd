@@ -1620,8 +1620,8 @@ func _make_tools() -> void:
 	pose.tool = tool_holder
 	var wood := Color(0.42, 0.28, 0.14)
 	var stone := Color(0.5, 0.5, 0.52)
-	tools["wood"] = _item_tool("axe", Vector3(0.06, 0.12, 0), 0.0, 0.74)
-	tools["stone"] = _item_tool("pickaxe", Vector3(-0.38, 0.07, 0), 0.76, 0.6)
+	tools["wood"] = _item_tool("axe", Vector3(0, 0.14, 0), 0.0, 0.8)
+	tools["stone"] = _item_tool("pickaxe", Vector3(0, 0.14, 0), 0.0, 0.8)
 	tools["farm"] = _item_tool("hoe", Vector3(0.03, 0.14, 0), -0.1, 1.3)
 	tools["ballista"] = Node3D.new()
 	tool_holder.add_child(tools["ballista"])
@@ -1668,11 +1668,14 @@ func _make_tools() -> void:
 		seg.position = Vector3(0, sin(a) * 0.32, cos(a) * 0.12 - 0.12)
 		seg.rotation.x = -a
 		bow_parts.add_child(seg)
-	bow_string = _part(Vector3(0.008, 0.62, 0.008), Color(0.9, 0.88, 0.8), Vector3(0, 0, -0.03))
+	bow_string = Node3D.new()   # zwei Hälften, von den Bogenspitzen zur Zughand
+	for i in 2:
+		bow_string.add_child(_part(Vector3(0.008, 1, 0.008), Color(0.9, 0.88, 0.8), Vector3.ZERO))
 	bow_node.add_child(bow_string)
 	bow_arrow = preload("res://scripts/projectile.gd").arrow_model(0.5, true)   # dein Pfeilmodell, Spitze nach vorn
 	bow_arrow.position = Vector3(0, 0, 0.1)
 	bow_node.add_child(bow_arrow)
+	_bow_string()
 	# Bauer: Holzeimer in der linken Hand (Henkel in der Faust)
 	farm_bucket = Node3D.new()
 	farm_bucket.position = Vector3(0, 0.08, 0.02)
@@ -2035,11 +2038,25 @@ const SWORD_GRIP := Vector3(-0.44, 0.08, 0)   # Griffstelle im Schwertmodell
 const SWORD_TILT := 0.76                       # wie die Spitzhacke: Klinge schräg nach oben vorn
 
 
-func _bone_part(bone: String, size: Vector3, col: Color, pos: Vector3) -> void:
+## Gewölbtes Blech an einem Knochen (dome = nur die obere Hälfte, für den Helm).
+func _bone_part(bone: String, size: Vector3, col: Color, pos: Vector3, dome := false) -> void:
 	var att := BoneAttachment3D.new()
 	att.bone_name = bone
 	skel.add_child(att)
-	var mi := _part(size, col, pos)
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.is_hemisphere = dome
+	sm.height = 0.5 if dome else 1.0
+	sm.radial_segments = 24
+	sm.rings = 10
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.metallic = 0.6
+	m.roughness = 0.6
+	sm.material = m
+	mi.mesh = sm
+	mi.scale = size
+	mi.position = pos
 	att.add_child(mi)
 	_armor_parts.append(att)
 
@@ -2053,30 +2070,30 @@ func _refresh_gear() -> void:
 	for a in _armor_parts:
 		a.queue_free()
 	_armor_parts.clear()
-	var metal := func(id: String) -> Color: return Color(0.8, 0.48, 0.25) if id.begins_with("copper") else (Color(0.25, 0.24, 0.26) if id == "chief_helmet" else Color(0.7, 0.72, 0.76))
+	var metal := func(id: String) -> Color: return Color(0.8, 0.48, 0.25) if id.begins_with("copper") else (Color(0.25, 0.24, 0.26) if id == "chief_helmet" else Color(0.55, 0.56, 0.59))
 	if gear.head != "":
 		var c: Color = metal.call(gear.head)
-		_bone_part("head", Vector3(0.3, 0.16, 0.32), c, Vector3(0, 0.2, 0.0))
-		_bone_part("head", Vector3(0.34, 0.03, 0.36), c.darkened(0.15), Vector3(0, 0.12, 0.0))
+		_bone_part("head", Vector3(0.27, 0.32, 0.31), c, Vector3(0, 0.14, 0.02), true)
+		_bone_part("head", Vector3(0.3, 0.04, 0.35), c.darkened(0.2), Vector3(0, 0.145, 0.025))
 		if gear.head == "chief_helmet":   # Hörner
 			for sx in [-1, 1]:
-				_bone_part("head", Vector3(0.05, 0.18, 0.05), Color(0.9, 0.85, 0.7), Vector3(sx * 0.18, 0.3, 0.0))
+				_bone_part("head", Vector3(0.05, 0.18, 0.05), Color(0.9, 0.85, 0.7), Vector3(sx * 0.15, 0.27, 0.0))
 	for n in get_children():
 		if n.has_meta("hat"):
 			n.visible = gear.head == "" and model_key == "boy"   # Helm statt Mütze; eigene Figuren ohne
 	if gear.chest != "":
 		var c: Color = metal.call(gear.chest)
-		_bone_part("spine03", Vector3(0.36, 0.34, 0.26), c, Vector3(0, 0.08, 0.02))
-		for sx in [-1, 1]:   # Schulterstücke
-			_bone_part("spine03", Vector3(0.13, 0.07, 0.2), c.darkened(0.15), Vector3(sx * 0.2, 0.24, 0.0))
+		_bone_part("spine03", Vector3(0.42, 0.52, 0.29), c, Vector3(0, -0.01, 0.0))
+		for side in ["L", "R"]:   # Schulterstücke
+			_bone_part("upperarm01." + side, Vector3(0.17, 0.2, 0.18), c.darkened(0.15), Vector3(0, 0.03, 0))
 	if gear.legs != "":
 		var c: Color = metal.call(gear.legs)
 		for side in ["L", "R"]:
-			_bone_part("upperleg01." + side, Vector3(0.15, 0.3, 0.16), c, Vector3(0, 0.15, 0))
+			_bone_part("upperleg01." + side, Vector3(0.22, 0.44, 0.23), c, Vector3(0, 0.2, 0))
 	if gear.feet != "":
 		var c: Color = metal.call(gear.feet).darkened(0.25)
 		for side in ["L", "R"]:
-			_bone_part("foot." + side, Vector3(0.12, 0.16, 0.13), c, Vector3(0, 0.03, 0))
+			_bone_part("lowerleg01." + side, Vector3(0.17, 0.42, 0.18), c, Vector3(0, 0.22, 0))
 	# Schwert in der rechten Hand (dasselbe Modell wie beim Spieler)
 	if tool_holder:
 		var old := tool_holder.get_node_or_null("Sword")
@@ -2769,7 +2786,13 @@ func remote_die() -> void:
 
 ## Sehne und Pfeil folgen der rechten Hand.
 func _bow_string() -> void:
-	bow_string.position.z = -0.07 - pose.draw * 0.3
+	var nock := Vector3(0, 0, -0.08 - pose.draw * 0.29)
+	for i in 2:
+		var tip := Vector3(0, 0.27 if i == 0 else -0.27, -0.08)
+		var half: Node3D = bow_string.get_child(i)
+		half.position = (tip + nock) / 2.0
+		var d := (tip - nock) * (1.0 if i == 0 else -1.0)   # stets nach oben gerichtet
+		half.basis = Basis(Quaternion(Vector3.UP, d.normalized())).scaled_local(Vector3(1, d.length(), 1))
 	bow_arrow.position.z = 0.16 - pose.draw * 0.3
 
 

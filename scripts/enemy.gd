@@ -2400,7 +2400,7 @@ func _give_axe(m: Node3D) -> void:
 	var hold := Node3D.new()
 	hold.position = Vector3(0, 0.075, 0)
 	hold.basis = AnimUtil.grip(sk, "hand.R", 15.0)
-	hold.add_child(AnimUtil.item_model("axe", Vector3(0.06, 0.3, 0), 0.0, -PI / 2, 0.85))
+	hold.add_child(AnimUtil.item_model("axe", Vector3(0, 0.3, 0), 0.0, -PI / 2, 0.85))
 	ba.add_child(hold)
 
 
