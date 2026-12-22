@@ -1514,6 +1514,8 @@ func net_apply(kind: String, a: Array) -> void:
 				p.make_burning()
 		"bslam":
 			EnemyScript.slam_fx(a[0])
+		"bfx":
+			EnemyScript.special_fx(a[0], a[1], a[2], a[3])
 		"rstart":   # Forschung ist wieder gemeinsam: Start [id, Restzeit]
 			start_research(a[0], true)
 			if a.size() > 1 and Game.research_active == a[0]:

@@ -2,7 +2,7 @@ extends RefCounted
 ## Hilfsfunktionen für die Animationen der Figuren-Modelle (aus Blender).
 
 const LOOPING := ["idle", "walk", "run", "sprint", "graze", "hop", "strafe_l", "strafe_r"]
-const ACTIONS := ["attack", "attack2", "attack3", "cast", "cast2", "shoot_l", "shoot_r", "rage", "dead", "dead2", "death"]   # laufen zu Ende, bevor Gehen/Stehen übernimmt
+const ACTIONS := ["attack", "attack2", "attack3", "cast", "cast2", "shoot_l", "shoot_r", "rage", "sp_leap", "sp_quake", "sp_rain", "sp_dash", "sp_whirl", "sp_boulder", "dead", "dead2", "death"]   # laufen zu Ende, bevor Gehen/Stehen übernimmt
 const Motion := preload("res://scripts/motion.gd")
 
 

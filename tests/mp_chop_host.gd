@@ -42,7 +42,7 @@ func _ready() -> void:
 		p.attack_cd = 0.0
 		p.stamina = 999.0
 		p._attack()
-		await get_tree().create_timer(0.15).timeout
+		await get_tree().create_timer(0.3).timeout
 	print("TEST host chop tree hp=", tree.hp, " ray=", p.ray.get_collider(), " xp ", xp0, "/", lv0, " -> ", Game.xp, "/", Game.level, " pool=", Game.group_xp_pool)
 	await get_tree().create_timer(25.0).timeout
 	print("TEST host after guest chop xp=", Game.xp, " level=", Game.level)

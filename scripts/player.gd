@@ -4,7 +4,9 @@ extends CharacterBody3D
 ## Linksklick: Axt schwingen oder Bauplan setzen, X gedrückt halten: Bauwerk abreißen,
 ## Tab: Inventar, F: Baumenü.
 
-var swing_n := 0   # zählt Schläge (Mehrspieler: Mitspieler sehen das Ausholen)
+var swing_n := 0   # zählt Schläge und andere Handgriffe (Mehrspieler: Mitspieler sehen sie)
+var act := ""      # letzter Handgriff ("" = je nach Werkzeug), Namen siehe remote_player.gd SWINGS
+var act_len := 0.45
 var _overloaded := false   # zu schwer beladen (Meldung nur beim Wechsel)
 const SPEED := 4.0          # Gehen (etwas langsamer als früher: 5)
 const SPRINT := 6.8        # Sprinten (früher 8,5)
@@ -252,11 +254,13 @@ func _hand_axe_stone(root: Node3D) -> void:
 		return
 	root.find_child("Tool", true, false).visible = false
 	root.get_node("GripL").free()
-	root.position = TOOL_POS
-	root.rotation = TOOL_ROT
-	root.set_meta("rest", [TOOL_POS, TOOL_ROT])
+	root.position = Vector3(0.22, -0.2, -0.46)
+	root.rotation = Vector3(-0.75, 0.25, 0.1)   # Spitze nach vorn oben
+	root.set_meta("rest", [root.position, root.rotation])
+	root.set_meta("strike", "stone")
 	var st: Node3D = load(P).instantiate()
-	st.position.y = 0.05   # Spitze ragt aus der Faust
+	# breite Seite in Fingerrichtung (wie ein Messerheft), der runde Rücken steckt in der Faust, Spitze ragt nach vorn heraus
+	st.transform = Transform3D(Basis(Vector3.UP, PI / 2).scaled(Vector3.ONE * 1.15), Vector3(0, 0.055, -0.005))
 	root.add_child(st)
 
 
@@ -314,16 +318,14 @@ func _cast(item: String, quiet := false) -> void:
 	attack_cd = sp.cd
 	cooldown_max = sp.cd
 	Game.use_wand(item, maxi(1, roundi(Game.spell_mana(sid) / 4.0)))   # Zauber zehren vom Mana im Stab (kein eigenes Mana mehr)
-	var fwd := -cam.global_transform.basis.z
-	var from := cam.global_position + fwd * 1.2
-	var s := Area3D.new()
-	s.set_script(preload("res://scripts/spell.gd"))
-	get_tree().current_scene.add_child(s)
-	s.setup(from, fwd * sp.speed, sid, Game.spell_damage(sid, item), rank)   # Stab-Grundschaden + Zauber-Zusatzschaden
-	var w: Node3D = tools[item]
-	var tw := create_tween()
-	tw.tween_property(w, "rotation:x", 0.2, 0.06)
-	tw.tween_property(w, "rotation:x", -0.2, 0.2)
+	_show_act("cast", 0.4)
+	_swing_view(tools[item], func():   # der Zauber löst sich, wenn der Stab nach vorn stößt
+		var fwd := -cam.global_transform.basis.z
+		var s := Area3D.new()
+		s.set_script(preload("res://scripts/spell.gd"))
+		get_tree().current_scene.add_child(s)
+		s.setup(cam.global_position + fwd * 1.2, fwd * sp.speed, sid, Game.spell_damage(sid, item), rank)   # Stab-Grundschaden + Zauber-Zusatzschaden
+	, "cast", 0.4)
 
 
 func _rod_model() -> Node3D:
@@ -456,19 +458,63 @@ var punching := false   # Faustschlag: nur dann kommt die leere Hand ins Bild
 const STRIKES := {   # [Dauer-Anteil, Versatz, Drehung dazu]
 	"two": [[0.22, Vector3(0.04, 0.2, 0.08), Vector3(0.9, -0.1, 0.1)], [0.2, Vector3(-0.12, 0.0, -0.1), Vector3(-1.35, 0.1, 0.35)], [0.12, Vector3(-0.12, -0.02, -0.1), Vector3(-1.4, 0.1, 0.35)], [0.46, Vector3.ZERO, Vector3.ZERO]],
 	"one": [[0.2, Vector3(0.05, 0.14, 0.06), Vector3(0.5, -0.4, -0.5)], [0.22, Vector3(-0.26, -0.04, -0.08), Vector3(-1.2, 0.5, 0.7)], [0.1, Vector3(-0.3, -0.08, -0.06), Vector3(-1.3, 0.6, 0.8)], [0.48, Vector3.ZERO, Vector3.ZERO]],
+	"stone": [[0.22, Vector3(0.02, 0.2, 0.12), Vector3(0.95, 0.0, 0.0)], [0.2, Vector3(-0.14, 0.02, -0.2), Vector3(-0.75, 0.1, 0.1)], [0.1, Vector3(-0.14, 0.0, -0.18), Vector3(-0.8, 0.1, 0.1)], [0.48, Vector3.ZERO, Vector3.ZERO]],
+	"dig": [[0.16, Vector3(0.0, 0.1, 0.1), Vector3(-0.9, 0.0, 0.3)], [0.14, Vector3(-0.06, -0.06, -0.16), Vector3(-1.5, 0.0, 0.3)], [0.3, Vector3(-0.04, 0.08, 0.0), Vector3(-0.9, 0.5, 0.3)], [0.4, Vector3.ZERO, Vector3.ZERO]],
+	"cast": [[0.2, Vector3(0.02, 0.1, 0.1), Vector3(0.45, 0.0, 0.0)], [0.22, Vector3(-0.08, 0.03, -0.16), Vector3(-0.7, 0.0, 0.1)], [0.14, Vector3(-0.08, 0.02, -0.14), Vector3(-0.75, 0.0, 0.1)], [0.44, Vector3.ZERO, Vector3.ZERO]],
 }
 var _view_tw: Tween
 
 
+## Handgriff, den die Mitspieler sehen sollen.
+func _show_act(what: String, secs: float) -> void:
+	swing_n += 1
+	act = what
+	act_len = secs
+
+
+## Was die Figur gerade dauerhaft tut, für die Mitspieler: [Name, Wert].
+func stance() -> Array:
+	if manning != null and not on_bow_tower():
+		return ["man", 0.0]
+	if draw_t >= 0.0:
+		return ["draw", draw_frac()]
+	if blocking:
+		return ["guard", 0.0]
+	if not fishing.is_empty() and is_instance_valid(fishing.node):
+		return ["fish", Vector2(fishing.node.global_position.x - global_position.x, fishing.node.global_position.z - global_position.z).length()]
+	if demolish_k > 0.0 or _rep_t >= 0.0:
+		return ["work", 0.0]
+	if ak.visible and Input.is_action_pressed("attack") and not Game.ui_open:
+		return ["aim", 0.0]
+	return ["", 0.0]
+
+
 ## Schlag in der Ich-Ansicht: ausholen, durchziehen, zurück. Die Hände folgen dem Griff.
-func _swing_view(n: Node3D) -> void:
+## hit läuft genau in dem Augenblick, in dem das Werkzeug aufkommt.
+func _swing_view(n: Node3D, hit := Callable(), key := "", secs := attack_cd) -> void:
 	var rest: Array = n.get_meta("rest")
 	if _view_tw:
 		_view_tw.kill()
 	_view_tw = create_tween()
-	for k in STRIKES["two" if n.has_node("GripL") else "one"]:
-		_view_tw.tween_property(n, "position", rest[0] + k[1], attack_cd * k[0])
-		_view_tw.parallel().tween_property(n, "rotation", rest[1] + k[2], attack_cd * k[0])
+	var ks: Array = STRIKES[key if key != "" else n.get_meta("strike", "two" if n.has_node("GripL") else "one")]
+	for i in ks.size():
+		var k: Array = ks[i]
+		var ez := Tween.EASE_IN if i == 1 else Tween.EASE_OUT   # der Schlag wird schneller, bis er trifft
+		_view_tw.tween_property(n, "position", rest[0] + k[1], secs * k[0]).set_trans(Tween.TRANS_QUAD).set_ease(ez)
+		_view_tw.parallel().tween_property(n, "rotation", rest[1] + k[2], secs * k[0]).set_trans(Tween.TRANS_QUAD).set_ease(ez)
+		if i == 1 and hit.is_valid():
+			_view_tw.tween_callback(hit)
+
+
+## Leere Hand greift oder schlägt kurz nach vorn.
+func _punch() -> void:
+	if not hand.visible:
+		return
+	var pt := create_tween()
+	punching = true
+	pt.tween_property(hand, "position", Vector3(0.08, -0.16, -0.62), 0.09).from(Vector3(0.28, -0.4, -0.25))
+	pt.tween_property(hand, "position", Vector3(0.28, -0.45, -0.2), 0.2)
+	pt.tween_callback(func(): punching = false)
 
 
 func _on_hotbar_changed() -> void:
@@ -747,17 +793,13 @@ func _attack() -> void:
 	if tool_node == null and hand.visible and attack_cd <= 0:
 		# leere Hand: nur ausholen (macht keinen Schaden)
 		attack_cd = 0.35
-		var pt := create_tween()
-		punching = true
-		pt.tween_property(hand, "position", Vector3(0.08, -0.16, -0.62), 0.09).from(Vector3(0.28, -0.4, -0.25))
-		pt.tween_property(hand, "position", Vector3(0.28, -0.45, -0.2), 0.2)
-		pt.tween_callback(func(): punching = false)
+		_show_act("punch", 0.35)
+		_punch()
 		_try_grass()
 		return
 	if tool_node == null or attack_cd > 0 or stamina < SWING_COST or blocking:
 		return
 	attack_cd = 0.45 / (1.0 + Game.ts("atk_speed"))
-	swing_n += 1   # Mehrspieler: andere sehen den Schlag
 	var looked: Node = ray.get_collider() if _hit_distance() <= 2.8 else null
 	if looked and looked.has_method("chop") and not item.ends_with("sword"):
 		# Abbauen: wer geübt ist, schlägt schneller zu
@@ -768,8 +810,13 @@ func _attack() -> void:
 		cost /= 1.0 + Game.ts("wood_speed" if looked.item == "wood" else "mine_speed")
 	_use_stamina(cost)
 	Sfx.play("swing", global_position + Vector3.UP, -8.0)
-	_swing_view(tool_node)
-	if _hit_distance() > 2.8:
+	_show_act("", attack_cd)
+	_swing_view(tool_node, _strike.bind(item))
+
+
+## Das Werkzeug kommt auf: erst jetzt splittert Holz, bricht Stein, trifft es den Gegner.
+func _strike(item: String) -> void:
+	if Game.selected_item() != item or hp <= 0.0 or downed > 0.0 or _hit_distance() > 2.8:
 		return
 	var n: Node = ray.get_collider()
 	while n and not (n.has_method("take_damage") or n.has_method("chop")):
@@ -845,6 +892,8 @@ func _plant(seed: String) -> void:
 	if attack_cd > 0:
 		return
 	attack_cd = 0.35
+	_show_act("pick" if seed == "sapling" else "sow", 0.7)
+	_punch()
 	var p := _ground_point()
 	if seed == "sapling":
 		if p != Vector3.INF and world.plant_sapling(p):
@@ -872,16 +921,15 @@ func _try_till() -> bool:
 		Game.notify("Fields only near water or a farmhouse")
 		attack_cd = 0.4
 		return true
-	if world.till(p):
-		world.net_send("till", [p])
-	else:
+	if not world.can_till(floori(p.x), floori(p.z)):
 		return false
-	attack_cd = 0.4
-	_use_stamina(SWING_COST * 0.5)
-	Game.use_tool("hoe")
-	var tw := create_tween()
-	tw.tween_property(tools["hoe"], "rotation:x", -1.1, 0.1)
-	tw.tween_property(tools["hoe"], "rotation:x", 0.2, 0.25)
+	attack_cd = 0.6
+	_show_act("hoe", attack_cd)
+	_swing_view(tools["hoe"], func():   # die Erde bricht auf, wenn das Blatt einschlägt
+		if Game.selected_item() == "hoe" and hp > 0.0 and world.till(p):
+			world.net_send("till", [p])
+			_use_stamina(SWING_COST * 0.5)
+			Game.use_tool("hoe"))
 	return true
 
 
@@ -917,15 +965,21 @@ func _try_dig() -> bool:
 	var n: Node = ray.get_collider()
 	if n == null or not (n.get_parent() is MeshInstance3D and n.get_parent().get_parent() and n.get_parent().get_parent().name == "Terrain"):
 		return false
-	var p := _soil_point(true)
 	attack_cd = DIG_TIME / (1.0 + Game.ts("dig_speed"))
-	var tw := create_tween()
-	tw.tween_property(tools["shovel"], "rotation:x", -1.0, attack_cd * 0.2)
-	tw.tween_property(tools["shovel"], "rotation:x", 0.2, attack_cd * 0.6)
+	_show_act("shovel", attack_cd)
+	var p := _soil_point(true)
+	_swing_view(tools["shovel"], func():
+		if Game.selected_item() == "shovel" and hp > 0.0:
+			_dig_now(p), "dig")
+	return true
+
+
+## Der Spaten sticht ein: jetzt löst sich der Erdblock.
+func _dig_now(p: Vector3) -> void:
 	var why: String = world.dig(floori(p.x), floori(p.z))
 	if why != "":
 		Game.notify(why)
-		return true
+		return
 	_use_stamina(SWING_COST * 0.5)
 	var dug_items := {"dirt": 1}
 	Game.use_tool("shovel")
@@ -937,7 +991,6 @@ func _try_dig() -> bool:
 		dug_items[sid] = 1
 	world.drop_items(p + Vector3.UP * 0.3, dug_items)
 	preload("res://scripts/fx.gd").mine_hit(world, p, "dirt")
-	return true
 
 
 ## Erdklumpen auf den angeschauten Boden legen: das Feld steigt um eine Stufe (kostet 1 Erde).
@@ -949,6 +1002,8 @@ func _try_raise() -> bool:
 		return false
 	var p := _soil_point(false)
 	attack_cd = 0.4
+	_show_act("place", 0.4)
+	_punch()
 	var why: String = world.raise_ground(floori(p.x), floori(p.z))
 	if why != "":
 		Game.notify(why)
@@ -1078,7 +1133,7 @@ func _fire_xbow() -> void:
 	xbow_loaded = false
 	xbow_load = 0.0
 	xbow_kick = 1.0
-	swing_n += 1   # Schatten und Mitspieler: Figur legt an und schießt
+	_show_act("shot", 0.3)
 	attack_cd = 0.25
 	var fletched := shaft in ["feather_arrow", "silver_arrow"]
 	Game.remove_items({shaft: 1})
@@ -1150,8 +1205,15 @@ func _throw_stone() -> void:
 		return
 	attack_cd = 0.7
 	cooldown_max = 0.7
-	swing_n += 1
 	_use_stamina(SWING_COST)
+	_show_act("throw", 0.5)
+	_swing_view(tools["cobble"], _let_go, "one", 0.5)
+
+
+## Der Wurfstein verlässt die Hand.
+func _let_go() -> void:
+	if Game.count("cobble") <= 0:
+		return
 	Sfx.play("swing", global_position + Vector3.UP, -5.0)
 	var fwd := -cam.global_transform.basis.z
 	var from := cam.global_position + fwd * 0.5
@@ -1164,10 +1226,6 @@ func _throw_stone() -> void:
 	p.drop_bonus = STONE_DROP
 	p.xp_skill = "archery"
 	p.setup(from, from + (fwd + Vector3.UP * 0.12 * maxf(0.0, 1.0 + fwd.y)) * 50.0, 15.0, STONE_DAMAGE, Color(0.45, 0.44, 0.43), 0.11, false, true)
-	var t: Node3D = tools["cobble"]
-	var tw := create_tween()
-	tw.tween_property(t, "rotation:x", -1.0, 0.08)
-	tw.tween_property(t, "rotation:x", 0.2, 0.3)
 	Game.remove_items({"cobble": 1})
 
 
@@ -1272,7 +1330,7 @@ func _release_bow() -> void:
 		return
 	var fletched := shaft in ["feather_arrow", "silver_arrow"]
 	attack_cd = BOW_COOLDOWN
-	swing_n += 1
+	_show_act("shot", 0.3)
 	cooldown_max = BOW_COOLDOWN
 	_use_stamina(BOW_COST * maxf(0.2, 1.0 - Game.ts("bow_stam")))
 	Game.remove_items({shaft: 1})
@@ -1330,6 +1388,8 @@ func _place() -> void:
 			return
 		if hid == "platform":
 			hc -= world.high.DECK
+		_show_act("place", 0.4)
+		_punch()
 		world.build_fx(hid, hc)
 		Game.add_stat("built")
 		Game.add_xp("crafting", 1.5)
@@ -1342,6 +1402,8 @@ func _place() -> void:
 	if not held:   # ohne Halt: bricht gleich zusammen
 		_no_hold(ghost_cell)
 		return
+	_show_act("place", 0.4)
+	_punch()
 	world.build_fx(id, ghost_cell)
 	Game.add_stat("built")
 	Game.add_xp("crafting", 1.5)   # Bauen
@@ -1446,6 +1508,8 @@ func _place_line() -> void:
 		Game.add_xp("crafting", 0.5)
 		n += 1
 	if n > 0:
+		_show_act("place", 0.4)
+		_punch()
 		Sfx.play("place", ghost.global_position, -4.0)
 	_cancel_line()
 
@@ -1500,6 +1564,8 @@ func _place_beam() -> void:
 				return
 		for c in post.cells:
 			world.place_structure(post.id, c, 0)
+			_show_act("place", 0.4)
+			_punch()
 			world.build_fx(post.id, c)
 		plan = world.beam_plan(line_start, beam_end, global_position)
 		if plan.why != "":   # Mauer steht doch anders als gedacht: Mauer bleibt, Balken nicht
@@ -2080,6 +2146,7 @@ func _eat(item: String) -> void:
 		Game.notify("You are full")
 		return
 	attack_cd = 0.6
+	_show_act("eat", 0.8)
 	var heal: float = Game.EDIBLE[item] * (1.0 + Game.ts("food_hp"))
 	var food: float = Game.NUTRITION.get(item, 5.0) * (1.0 + Game.ts("food_eff"))
 	food_heal = minf(Game.hp_max(), food_heal + heal)
@@ -2709,6 +2776,7 @@ func _use_bucket(item: String) -> bool:
 
 func _bucket_done(full: String, text: String, snd: String) -> void:
 	attack_cd = 0.5
+	_show_act("pour", 0.8)
 	Game.swap_item(full, "bucket")
 	Game.notify(text)
 	Sfx.play(snd, global_position, -6.0)
@@ -2716,6 +2784,7 @@ func _bucket_done(full: String, text: String, snd: String) -> void:
 
 func _bucket_fill(to: String, snd: String) -> void:
 	attack_cd = 0.5
+	_show_act("dip", 0.8)
 	Game.swap_item("bucket", to)
 	Game.notify("Bucket filled")
 	Sfx.play(snd, global_position, -6.0)
@@ -2754,6 +2823,7 @@ func _drink() -> bool:
 	attack_cd = 0.5
 	if Game.thirst >= 99.0:
 		return false
+	_show_act("eat", 0.8)
 	Game.thirst = minf(100.0, Game.thirst + 35.0)
 	Sfx.play("drink", global_position, -4.0)
 	preload("res://scripts/fx.gd").burst(world, global_position + Vector3.UP * 0.3 - global_transform.basis.z * 0.8, Color(0.6, 0.8, 1.0), 8, 1.5, 0.05)
@@ -2775,17 +2845,24 @@ func _cast_rod() -> void:
 	if world.season_amount(p.x, p.z, world.BIOME_SNOW) > 0.5:
 		Game.notify("The water is frozen – nothing bites here")
 		return
+	var bob := _bobber()
+	world.add_child(bob)
+	bob.global_position = p
+	bob.visible = false
+	var wait := randf_range(5.0, 11.0) / (1.0 + Game.ts("fish_speed")) / (1.35 if Game.selected_item() == "fine_rod" else 1.0)
+	fishing = {"node": bob, "t": wait, "from": global_position, "y": p.y}
+	_show_act("cast", 0.5)
+	_swing_view(tools[Game.selected_item()], func():
+		if is_instance_valid(bob):
+			bob.visible = true
+			Sfx.play("plop", p, -4.0), "cast", 0.5)
+
+
+func _bobber() -> Node3D:
 	var bob := Node3D.new()
 	bob.add_child(_box(Vector3(0.12, 0.08, 0.12), Color(0.9, 0.15, 0.1), Vector3(0, 0.02, 0)))
 	bob.add_child(_box(Vector3(0.08, 0.06, 0.08), Color(0.95, 0.95, 0.95), Vector3(0, 0.08, 0)))
-	world.add_child(bob)
-	bob.global_position = p
-	Sfx.play("plop", p, -4.0)
-	var wait := randf_range(5.0, 11.0) / (1.0 + Game.ts("fish_speed")) / (1.35 if Game.selected_item() == "fine_rod" else 1.0)
-	fishing = {"node": bob, "t": wait, "from": global_position, "y": p.y}
-	var tw := create_tween()
-	tw.tween_property(tools[Game.selected_item()], "rotation:x", -0.9, 0.12)
-	tw.tween_property(tools[Game.selected_item()], "rotation:x", 0.2, 0.3)
+	return bob
 
 
 func _stop_fishing() -> void:

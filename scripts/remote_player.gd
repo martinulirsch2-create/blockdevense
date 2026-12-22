@@ -10,7 +10,6 @@ const TOOLS := {
 	"shovel": ["shovel", Vector3(0, 0.42, 0), 0.0, 1.0, Color.WHITE],
 	"axe": ["axe", Vector3(0.06, 0.12, 0), 0.0, 0.62, Color(0.84, 0.66, 0.5)],
 	"iron_axe": ["axe", Vector3(0.06, 0.12, 0), 0.0, 0.62, Color.WHITE],
-	"hand_axe": ["axe", Vector3(0.06, 0.12, 0), 0.0, 0.62, Color(0.75, 0.73, 0.68)],
 	"wood_axe": ["axe", Vector3(0.06, 0.12, 0), 0.0, 0.62, Color(0.9, 0.7, 0.5)],
 	"wood_pickaxe": ["pickaxe", Vector3(-0.38, 0.07, 0), 0.76, 0.6, Color(0.9, 0.7, 0.5)],
 	"pickaxe": ["pickaxe", Vector3(-0.38, 0.07, 0), 0.76, 0.6, Color(0.8, 0.7, 0.6)],
@@ -20,6 +19,24 @@ const TOOLS := {
 	"silver_sword": ["sword", Vector3(-0.44, 0.08, 0), PI / 4, 0.6, Color(1.15, 1.2, 1.3)],
 }
 
+## Handgriff -> [Bewegung aus work_pose.gd ("" = einfacher Armhieb), Startphase, Endphase, Anteil bis zum Treffer (Phase 1)].
+## Die Anteile passen zu player.gd STRIKES: Mitspieler sehen den Treffer im selben Augenblick wie der, der zuschlägt.
+const SWINGS := {
+	"chop": ["chop", 0.6, 1.2, 0.42], "mine": ["mine", 0.6, 1.2, 0.42], "stone": ["stone", 0.6, 1.3, 0.42],
+	"hoe": ["hoe", 0.62, 1.35, 0.42], "shovel": ["shovel", 0.72, 1.66, 0.3], "punch": ["punch", 0.6, 1.4, 0.3],
+	"cast": ["cast", 0.6, 1.4, 0.42], "throw": ["throw", 0.6, 1.4, 0.42], "place": ["place", 0.6, 1.4, 0.35],
+	"eat": ["eat", 0.6, 1.4, 0.4], "dip": ["dip", 0.5, 1.5, 0.45], "pour": ["pour", 0.5, 1.5, 0.45],
+	"sow": ["sow", 0.65, 1.4, 0.4], "pick": ["pick", 0.72, 1.5, 0.35], "": ["", 0.0, 0.0, 0.42],
+}
+## Dauerhaltung -> [Bewegung, Phase von, Phase bis, Sekunden je Durchgang]
+const STANCES := {"guard": ["guard", 0.0, 0.0, 1.0], "fish": ["angle", 0.12, 0.88, 4.0], "man": ["crank", 0.0, 1.0, 2.0], "work": ["hammer", 0.0, 1.0, 0.6]}
+const BUCKETS := ["bucket", "water_bucket", "pitch_bucket_full"]
+
+var stance := ""         # was er gerade dauerhaft tut (player.gd stance())
+var _st_t := 0.0
+var _bob: Node3D         # Schwimmer seiner Angel
+var _bucket: Node3D      # hängt immer senkrecht in der Faust
+var _tilt := 0.0         # Eimer gekippt (schöpfen, ausgießen)
 var peer_id := 0
 var model: Node3D
 var anim: AnimationPlayer
@@ -100,6 +117,7 @@ func _make_figure() -> void:
 	anim = AnimUtil.setup(model, "worker")
 	var sk: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
 	pose = WorkPose.new()
+	pose.fade = 9.0   # kurze Schläge: die Haltung muss bis zum Treffer stehen
 	sk.add_child(pose)
 	var att := BoneAttachment3D.new()
 	att.bone_name = "wrist.R"
@@ -145,7 +163,7 @@ func set_class(c: String) -> void:
 
 
 ## Neuer Zustand vom Mitspieler.
-func apply(pos: Vector3, rot: float, held: String, swings: int, life: float) -> void:
+func apply(pos: Vector3, rot: float, held: String, swings: int, life: float, act := "", act_len := 0.45, st := ["", 0.0], look := 0.0) -> void:
 	if not _seen:
 		_seen = true
 		global_position = pos
@@ -158,7 +176,9 @@ func apply(pos: Vector3, rot: float, held: String, swings: int, life: float) -> 
 		_show_item()
 	if swings != swing_n:
 		swing_n = swings
-		_swing()
+		_swing(act, act_len)
+	_set_stance(str(st[0]), float(st[1]))
+	pose.look = clampf(look, -1.2, 1.2)
 	if not is_equal_approx(life, hp):
 		hp = life
 	if hitbox:
@@ -190,10 +210,90 @@ func _show_item() -> void:
 		bow_hand.add_child(AnimUtil.bow_model())
 	elif item == "crossbow":
 		bow_hand.add_child(AnimUtil.crossbow_model(0.45))
+	else:
+		_same_tool()
 
 
-## Schlag oder Schuss mit dem, was die Figur gerade hält.
-func _swing() -> void:
+## Alles andere (Faustkeil, Eimer, Angel, Stäbe, Stein, AK): dasselbe Modell wie in der Ich-Ansicht, am selben Griff.
+func _same_tool() -> void:
+	_bucket = null
+	var p: Node = _view_player()
+	if p == null:
+		return
+	var src: Node3D = p.ak if item == "ak47" else p.tools.get(item)
+	if src == null:
+		return
+	var t: Node3D = src.duplicate()
+	t.visible = true
+	for mi in t.find_children("*", "MeshInstance3D", true, false):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	if item == "ak47":   # Modell zeigt nach -Z, die Figur nach +Z
+		t.transform = Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO) * Transform3D(Basis.IDENTITY, -(t.get_node("GripL") as Node3D).position)
+		bow_hand.add_child(t)
+		return
+	t.transform = (t.get_node("GripR") as Node3D).transform.affine_inverse()
+	hand.add_child(t)
+	if item in BUCKETS:
+		_bucket = t
+
+
+## Spieler, von dem die Werkzeugmodelle kommen (der eigene hat alle, auch wenn er sie nicht besitzt).
+func _view_player() -> Node:
+	var w := Net._world()
+	return w.player if w else null
+
+
+func _set_stance(s: String, val: float) -> void:
+	if s == "draw":   # Bogen: genau so weit gespannt wie bei ihm
+		if _tw:
+			_tw.kill()
+		pose.act = ""
+		pose.aim = 1.0
+		pose.draw = val
+	if s == stance:
+		return
+	if stance in ["draw", "aim"] and not (_tw and _tw.is_running()):
+		pose.aim = 0.0
+	if s == "aim":
+		pose.aim = 1.0
+		pose.draw = 0.3
+	stance = s
+	_st_t = 0.0
+	if is_instance_valid(_bob):
+		_bob.queue_free()
+	var w := Net._world()
+	if s == "fish" and w:
+		var at := target_pos + Vector3(sin(target_rot), 0, cos(target_rot)) * val
+		at.y = w.water_level(at.x, at.z)
+		if at.y > -1000.0:
+			_bob = w.player._bobber()
+			w.add_child(_bob)
+			_bob.global_position = at
+	if not (_tw and _tw.is_running()) and not STANCES.has(s):
+		pose.act = ""
+
+
+## Dauerhaltung zeigen, solange kein einzelner Handgriff läuft.
+func _stance_tick(delta: float) -> void:
+	pose.upper = speed > 0.8   # im Gehen arbeiten nur Arme und Rumpf, die Beine laufen
+	if STANCES.has(stance) and not (_tw and _tw.is_running()):
+		var d: Array = STANCES[stance]
+		_st_t += delta
+		pose.act = d[0]
+		pose.phase = lerpf(d[1], d[2], pingpong(_st_t / d[3], 1.0) if stance == "fish" else fposmod(_st_t / d[3], 1.0))
+	if is_instance_valid(_bucket):
+		_bucket.global_basis = Basis(Vector3.UP, rotation.y + PI) * Basis(Vector3.RIGHT, _tilt)
+		var g: Node3D = _bucket.get_node("GripR")
+		_bucket.global_position = hand.global_position - _bucket.global_basis * g.position
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(_bob):
+		_bob.queue_free()
+
+
+## Handgriff, Schlag oder Schuss: act wie bei player.gd _show_act, secs = Dauer beim Mitspieler.
+func _swing(act := "", secs := 0.45) -> void:
 	if _tw:
 		_tw.kill()
 	_tw = create_tween()
@@ -201,22 +301,31 @@ func _swing() -> void:
 	pose.swing = 0.0
 	pose.act = ""
 	pose.aim = 0.0
-	if item in ["bow", "crossbow"]:   # anlegen, spannen, loslassen, kurz so stehen bleiben
+	if item in ["bow", "crossbow"] and act in ["", "shot"]:   # anlegen, spannen, loslassen, kurz so stehen bleiben
 		pose.aim = 1.0
-		tw.tween_property(pose, "draw", 1.0 if item == "bow" else 0.3, 0.3).from(0.0)
-		tw.tween_property(pose, "draw", 0.0, 0.06)
-		tw.tween_interval(0.9)
+		if item == "crossbow":
+			pose.draw = 0.3
+		tw.tween_property(pose, "draw", 0.0, 0.06)   # gespannt hat er schon (Haltung "draw")
+		tw.tween_interval(0.5)
 		tw.tween_callback(func(): pose.aim = 0.0)
 		return
-	if "axe" in item:   # Axt und Spitzhacke: beidhändig ausholen und zuschlagen (Phase 1 = Treffer)
-		pose.act = "mine" if "pickaxe" in item else "chop"
-		tw.tween_property(pose, "phase", 1.0, 0.26).from(0.6)
-		tw.tween_property(pose, "phase", 1.2, 0.3)
+	if act == "" and "axe" in item:   # Axt und Spitzhacke: beidhändig, der Faustkeil in einer Faust
+		act = "stone" if item == "hand_axe" else ("mine" if "pickaxe" in item else "chop")
+	elif act == "" and item in ["hoe", "shovel"]:
+		act = item
+	var s: Array = SWINGS.get(act, SWINGS[""])
+	var hit: float = secs * s[3]
+	if s[0] != "":
+		pose.act = s[0]
+		tw.tween_property(pose, "phase", 1.0, hit).from(s[1])
+		tw.tween_property(pose, "phase", s[2], secs - hit)
+		if act in ["dip", "pour"]:
+			tw.parallel().tween_property(self, "_tilt", 0.0, secs - hit).from(-1.9 if act == "pour" else -0.9)
 		tw.tween_callback(func(): pose.act = "")
 		return
-	tw.tween_property(pose, "swing", 1.0, 0.12)
-	tw.tween_property(pose, "swing", -0.4, 0.14)
-	tw.tween_property(pose, "swing", 0.0, 0.2)
+	tw.tween_property(pose, "swing", 1.0, hit * 0.5)
+	tw.tween_property(pose, "swing", -0.4, hit * 0.5)
+	tw.tween_property(pose, "swing", 0.0, secs - hit)
 
 
 func _process(delta: float) -> void:
@@ -234,6 +343,7 @@ func _process(delta: float) -> void:
 		if w:
 			w.track(self, 1.0, 0.7)   # Fußspuren im Schnee
 	_walk_anim()
+	_stance_tick(delta)
 
 
 func _walk_anim() -> void:

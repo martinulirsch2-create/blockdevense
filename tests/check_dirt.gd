@@ -42,7 +42,7 @@ func _ready() -> void:
 			var nr: Vector3 = p.ray.get_collision_normal()
 			p.stamina = 100.0
 			if what == "dig":
-				p._try_dig()
+				p._dig_now(p._soil_point(true))
 			else:
 				p._try_raise()
 			var ch := _diff(before)

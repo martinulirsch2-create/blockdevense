@@ -58,5 +58,5 @@ func _check() -> void:
 		p.attack_cd = 0.0
 		p.stamina = 999.0
 		p._attack()
-		await get_tree().create_timer(0.15).timeout
+		await get_tree().create_timer(0.3).timeout
 	print("TEST join chop tree hp=", tree.hp, " xp ", xp0, " -> ", Game.xp)

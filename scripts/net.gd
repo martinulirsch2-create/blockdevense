@@ -587,11 +587,12 @@ func _send_state(delta: float) -> void:
 	if w == null or w.player == null or (not hosting and Game.load_pending):
 		return
 	var p: Node3D = w.player
-	player_state.rpc(p.global_position, p.rotation.y + PI, Game.selected_item(), p.swing_n, p.hp, Game.player_class)
+	var held := Game.selected_item() if Game.count(Game.selected_item()) > 0 else ""
+	player_state.rpc(p.global_position, p.rotation.y + PI, held, p.swing_n, p.hp, Game.player_class, p.act, p.act_len, p.stance(), p.cam.rotation.x)
 
 
 @rpc("any_peer", "unreliable_ordered")
-func player_state(pos: Vector3, rot: float, held: String, swings: int, life: float, cls := "") -> void:
+func player_state(pos: Vector3, rot: float, held: String, swings: int, life: float, cls := "", act := "", act_len := 0.45, stance := ["", 0.0], look := 0.0) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	var w := _world()
 	if w == null or id == multiplayer.get_unique_id():
@@ -603,7 +604,7 @@ func player_state(pos: Vector3, rot: float, held: String, swings: int, life: flo
 		w.add_child(r)
 		r.setup(id)
 		remotes[id] = r
-	r.apply(pos, rot, held, swings, life)
+	r.apply(pos, rot, held, swings, life, act, act_len, stance, look)
 	r.set_class(cls)
 
 

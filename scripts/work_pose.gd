@@ -12,6 +12,9 @@ var bend := 0.0   # Oberkörper nach vorn beugen (Hacken, Ernten)
 var aim := 0.0    # Schütze: beide Arme nach vorn (Bogen halten / Geschütz greifen)
 var draw := 0.0   # Schütze: rechte Hand zieht die Sehne zurück bzw. kurbelt
 var wave := 0.0   # Winken: linker Arm hoch, Unterarm schwingt (0 = aus, 1 = voll)
+var look := 0.0    # Blick nach oben (+) oder unten (-), Bogenmaß: der Kopf geht mit
+var upper := false # nur Oberkörper: die Beine laufen weiter
+var fade := 4.0    # so schnell blendet die Arbeitshaltung ein (je Sekunde)
 var act := ""        # Name der Arbeit aus ACTS, "" = keine
 var phase := 0.0
 var tool: Node3D     # Werkzeughalter an der rechten Hand (wird während der Arbeit in den Griff gedreht)
@@ -109,6 +112,48 @@ const ACTS := {
 	"carve": {"feet": [0.08, -0.08], "wide": 0.05, "keys": [
 		[0.0, {"hip": Vector3(0, -0.03, 0), "hips": [2, 0, 0], "chest": [12, 4, 0], "head": [16, -2, 0], "rh": Vector3(0.0, -0.44, 0.66), "lh": Vector3(0.12, -0.52, 0.46), "tool": [-60, 10, -90]}],
 		[0.55, {"hip": Vector3(0, -0.03, 0), "hips": [2, 0, 0], "chest": [11, -4, 0], "head": [16, 2, 0], "rh": Vector3(-0.12, -0.46, 0.46), "lh": Vector3(0.12, -0.52, 0.5), "tool": [-60, 10, -90]}]]},
+	# Faustkeil: ein Arm holt über die Schulter aus und schlägt die Spitze von oben in den Stein
+	"stone": {"feet": [0.14, -0.12], "wide": 0.05, "keys": [
+		[0.0, {"hip": Vector3(0, -0.1, 0.06), "hips": [8, 6, 0], "chest": [18, 14, 0], "head": [-8, -12, 0], "rh": Vector3(-0.08, -0.3, 0.84), "lh": Vector3(0.36, -0.72, 0.25), "tool": [0, -25, -90], "ease": "out"}],
+		[0.12, {"hip": Vector3(0, -0.1, 0.06), "hips": [8, 6, 0], "chest": [19, 15, 0], "head": [-8, -12, 0], "rh": Vector3(-0.08, -0.33, 0.84), "lh": Vector3(0.36, -0.72, 0.25), "tool": [0, -30, -90]}],
+		[0.6, {"hip": Vector3(0, -0.03, -0.03), "hips": [-2, -8, 0], "chest": [-6, -20, 0], "head": [4, 20, 0], "rh": Vector3(-0.4, 0.42, 0.3), "lh": Vector3(0.3, -0.5, 0.4), "tool": [0, 95, -90]}],
+		[0.72, {"hip": Vector3(0, -0.03, -0.03), "hips": [-2, -8, 0], "chest": [-7, -21, 0], "head": [4, 20, 0], "rh": Vector3(-0.4, 0.44, 0.26), "lh": Vector3(0.3, -0.5, 0.4), "tool": [0, 100, -90], "ease": "in"}]]},
+	# leere Faust stößt vor
+	"punch": {"feet": [0.14, -0.12], "wide": 0.05, "keys": [
+		[0.0, {"hip": Vector3(0, -0.05, 0.05), "hips": [2, 10, 0], "chest": [6, 24, 0], "head": [0, -26, 0], "rh": Vector3(-0.05, -0.08, 0.96), "lh": Vector3(0.28, -0.3, 0.4), "tool": [0, 0, 0], "ease": "out"}],
+		[0.5, {"hip": Vector3(0, -0.04, 0), "hips": [0, -4, 0], "chest": [2, -10, 0], "head": [0, 12, 0], "rh": Vector3(-0.34, -0.34, 0.25), "lh": Vector3(0.2, -0.24, 0.5), "tool": [0, 0, 0]}],
+		[0.7, {"hip": Vector3(0, -0.04, 0), "hips": [0, -4, 0], "chest": [2, -12, 0], "head": [0, 14, 0], "rh": Vector3(-0.34, -0.32, 0.2), "lh": Vector3(0.2, -0.24, 0.5), "tool": [0, 0, 0], "ease": "in"}]]},
+	# Zauberstab oder Angel: über die Schulter heben, nach vorn stoßen
+	"cast": {"feet": [0.14, -0.12], "wide": 0.05, "keys": [
+		[0.0, {"hip": Vector3(0, -0.06, 0.06), "hips": [4, 8, 0], "chest": [10, 16, 0], "head": [-4, -18, 0], "rh": Vector3(-0.12, -0.02, 0.9), "lh": Vector3(0.42, -0.4, 0.3), "tool": [0, 30, -90], "ease": "out"}],
+		[0.5, {"hip": Vector3(0, -0.03, -0.03), "hips": [-2, -6, 0], "chest": [-6, -14, 0], "head": [4, 16, 0], "rh": Vector3(-0.4, 0.22, 0.36), "lh": Vector3(0.34, -0.2, 0.6), "tool": [0, 100, -90]}],
+		[0.7, {"hip": Vector3(0, -0.03, -0.03), "hips": [-2, -6, 0], "chest": [-7, -15, 0], "head": [4, 16, 0], "rh": Vector3(-0.4, 0.25, 0.3), "lh": Vector3(0.34, -0.2, 0.6), "tool": [0, 110, -90], "ease": "in"}]]},
+	# Stein werfen: weit hinter die Schulter, dann durchziehen
+	"throw": {"feet": [0.14, -0.12], "wide": 0.05, "keys": [
+		[0.0, {"hip": Vector3(0, -0.08, 0.08), "hips": [6, 12, 0], "chest": [14, 26, 0], "head": [-6, -28, 0], "rh": Vector3(-0.1, 0.16, 0.9), "lh": Vector3(0.4, -0.6, 0.1), "tool": [0, 40, -90], "ease": "out"}],
+		[0.25, {"hip": Vector3(0, -0.08, 0.08), "hips": [8, 14, 0], "chest": [20, 30, 0], "head": [-8, -28, 0], "rh": Vector3(0.06, -0.5, 0.7), "lh": Vector3(0.42, -0.62, 0.0), "tool": [0, -30, -90]}],
+		[0.6, {"hip": Vector3(0, -0.05, -0.06), "hips": [-4, -14, 0], "chest": [-10, -34, 0], "head": [4, 44, 0], "rh": Vector3(-0.66, 0.34, -0.1), "lh": Vector3(0.2, 0.0, 0.8), "tool": [0, 120, -90]}],
+		[0.72, {"hip": Vector3(0, -0.05, -0.06), "hips": [-4, -15, 0], "chest": [-11, -36, 0], "head": [4, 46, 0], "rh": Vector3(-0.66, 0.36, -0.16), "lh": Vector3(0.2, 0.0, 0.8), "tool": [0, 125, -90], "ease": "in"}]]},
+	# etwas mit beiden Händen absetzen
+	"place": {"feet": [0.14, -0.12], "wide": 0.05, "keys": [
+		[0.0, {"hip": Vector3(0, -0.16, 0.05), "hips": [10, 0, 0], "chest": [20, 0, 0], "head": [-8, 0, 0], "rh": Vector3(-0.16, -0.48, 0.78), "lh": Vector3(0.16, -0.48, 0.78), "tool": [0, 0, 0]}],
+		[0.5, {"hip": Vector3(0, -0.03, 0), "hips": [0, 0, 0], "chest": [2, 0, 0], "head": [4, 0, 0], "rh": Vector3(-0.18, -0.42, 0.42), "lh": Vector3(0.18, -0.42, 0.42), "tool": [0, 40, 0]}]]},
+	# Hand zum Mund
+	"eat": {"feet": [0.14, -0.12], "wide": 0.05, "keys": [
+		[0.0, {"hip": Vector3(0, -0.02, 0), "hips": [0, 0, 0], "chest": [0, 0, 0], "head": [-8, 0, 0], "rh": Vector3(-0.05, 0.16, 0.36), "lh": Vector3(0.36, -0.72, 0.25), "tool": [60, 40, 0]}],
+		[0.5, {"hip": Vector3(0, -0.02, 0), "hips": [0, 0, 0], "chest": [4, 0, 0], "head": [8, 0, 0], "rh": Vector3(-0.24, -0.4, 0.45), "lh": Vector3(0.36, -0.72, 0.25), "tool": [40, 10, 0]}]]},
+	# Eimer eintauchen und hochheben
+	"dip": {"feet": [0.14, -0.12], "wide": 0.05, "keys": [
+		[0.0, {"hip": Vector3(0, -0.34, -0.06), "hips": [24, 0, 0], "chest": [30, 6, 0], "head": [-18, 0, 0], "rh": Vector3(-0.14, -0.72, 0.66), "lh": Vector3(0.3, -0.6, 0.4), "tool": [-90, 0, 180]}],
+		[0.5, {"hip": Vector3(0, -0.05, 0), "hips": [2, 0, 0], "chest": [4, 0, 0], "head": [6, 0, 0], "rh": Vector3(-0.3, -0.6, 0.4), "lh": Vector3(0.36, -0.72, 0.25), "tool": [-90, 0, 180]}]]},
+	# Eimer anheben und nach vorn auskippen, die linke Hand hilft am Boden
+	"pour": {"feet": [0.14, -0.12], "wide": 0.05, "keys": [
+		[0.0, {"hip": Vector3(0, -0.06, 0.04), "hips": [4, 0, 0], "chest": [12, 0, 0], "head": [6, 0, 0], "rh": Vector3(-0.12, -0.12, 0.72), "lh": Vector3(0.1, -0.44, 0.6), "tool": [-90, 0, 180]}],
+		[0.5, {"hip": Vector3(0, -0.05, 0), "hips": [2, 0, 0], "chest": [4, 0, 0], "head": [6, 0, 0], "rh": Vector3(-0.3, -0.6, 0.4), "lh": Vector3(0.36, -0.72, 0.25), "tool": [-90, 0, 180]}]]},
+	# Blocken: Klinge schräg vor dem Körper
+	"guard": {"feet": [0.14, -0.12], "wide": 0.05, "keys": [
+		[0.0, {"hip": Vector3(0, -0.1, -0.04), "hips": [2, -8, 0], "chest": [6, -10, 0], "head": [-2, 16, 0], "rh": Vector3(-0.24, -0.34, 0.6), "lh": Vector3(0.18, -0.2, 0.55), "tool": [-86, 48, 0]}],
+		[0.5, {"hip": Vector3(0, -0.1, -0.04), "hips": [2, -8, 0], "chest": [6, -10, 0], "head": [-2, 16, 0], "rh": Vector3(-0.24, -0.34, 0.6), "lh": Vector3(0.18, -0.2, 0.55), "tool": [-86, 48, 0]}]]},
 	# Schaufeln (Köhler): einstechen, heben, nach links werfen
 	"shovel": {"feet": [0.18, -0.14], "wide": 0.08, "grip": 0.34, "keys": [
 		[0.0, {"hip": Vector3(0, -0.2, 0.04), "hips": [16, -2, 0], "chest": [22, -6, 0], "head": [-8, 4, 0], "rh": Vector3(-0.26, -0.5, 0.36), "tool": [-8, -38, 90], "ease": "out"}],
@@ -131,7 +176,7 @@ func _process_modification_with_delta(delta: float) -> void:
 		on = false
 	elif on:
 		_cur = todo
-	_w = move_toward(_w, 1.0 if on else 0.0, delta * 4.0)
+	_w = move_toward(_w, 1.0 if on else 0.0, delta * fade)
 	if _w > 0.0:
 		_act_pose(sk, ACTS[_cur], smoothstep(0.0, 1.0, _w))
 	elif _cur != "":
@@ -140,9 +185,15 @@ func _process_modification_with_delta(delta: float) -> void:
 			tool.transform = _tool_rest
 		if bow:
 			bow.transform = _bow_rest
+	if absf(look) > 0.02:
+		if not _ids.has("head"):
+			_ids["head"] = sk.find_bone("head")
+			_ids["neck"] = sk.find_bone("neck")
+		_turn(sk, "neck", Vector3.RIGHT, -look * 0.35)
+		_turn(sk, "head", Vector3.RIGHT, -look * 0.35)
 	if _w > 0.5 or (absf(swing) < 0.01 and bend < 0.01 and wave < 0.01):
 		return
-	if _ids.is_empty():
+	if not _ids.has("spine03"):
 		for b in ["upperarm01.R", "lowerarm01.R", "spine03", "upperarm01.L", "lowerarm01.L"]:
 			_ids[b] = sk.find_bone(b)
 	if wave > 0.01:
@@ -311,6 +362,8 @@ func _act_pose(sk: Skeleton3D, a: Dictionary, w: float) -> void:
 	_hand("L", pos["up.L"], lgoal, tot)
 	# in Knochendrehungen umrechnen und einblenden
 	for k in tot:
+		if upper and k.left(2) in ["th", "sh", "fo"]:
+			continue
 		var i: int = b[k]
 		var par := sk.get_bone_parent(i)
 		var pk := ""
@@ -326,7 +379,7 @@ func _act_pose(sk: Skeleton3D, a: Dictionary, w: float) -> void:
 		var rest_q := sk.get_bone_rest(i).basis.orthonormalized().get_rotation_quaternion()
 		var q1 := (rest_q * Quaternion((gb.inverse() * rel * gb).orthonormalized())).normalized()
 		sk.set_bone_pose_rotation(i, sk.get_bone_pose_rotation(i).slerp(q1, w))
-	var off: Vector3 = p.hip * _r.leg
+	var off: Vector3 = p.hip * _r.leg * (0.2 if upper else 1.0)
 	var hp := sk.get_bone_parent(b.hips)
 	if hp >= 0:
 		off = sk.get_bone_global_rest(hp).basis.orthonormalized().inverse() * off

@@ -48,7 +48,7 @@ func _ready() -> void:
 			sh.item = v[0]
 			sh._show_item()
 			sh._swing()
-			await get_tree().create_timer(0.15).timeout
+			await get_tree().create_timer(0.09).timeout
 			var ok: bool = sh.pose.act == v[1] and (sh.pose.aim == 1.0) == (v[0] == "bow") and (absf(sh.pose.swing) > 0.1) == (v[0] == "iron_sword")
 			await get_tree().create_timer(1.5).timeout
 			ok = ok and sh.pose.act == "" and sh.pose.aim == 0.0 and absf(sh.pose.swing) < 0.01

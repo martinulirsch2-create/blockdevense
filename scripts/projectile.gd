@@ -69,7 +69,7 @@ func setup(from: Vector3, to: Vector3, speed: float, dmg: float, col: Color, rad
 	if heavy:
 		var shown: Node3D = Look.rock(radius)
 		var by_player: bool = source != null and is_instance_valid(source) and source.is_in_group("player")
-		if radius >= 0.12 and not by_player and ResourceLoader.exists(BALL_MODEL):   # Kanone/Katapult: dein Kanonenkugel-Modell (nicht die AK47)
+		if radius >= 0.12 and radius < 0.4 and not by_player and ResourceLoader.exists(BALL_MODEL):   # Kanone/Katapult: dein Kanonenkugel-Modell (nicht die AK47; ab 0,4 der Felsbrocken des Trolls)
 			shown = load(BALL_MODEL).instantiate()
 			shown.scale = Vector3.ONE * radius * 2.0 / BALL_SIZE
 		add_child(shown)

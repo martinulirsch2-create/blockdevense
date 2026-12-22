@@ -418,6 +418,9 @@ static func _humanoid(lib: AnimationLibrary, r: Dictionary, kind: String) -> voi
 				lib.remove_animation(clip)
 			var length: float = keys[-1][0]
 			_bake(lib, r, clip, length, func(t: float) -> Dictionary: return _style_pose(keys, t * length), false)
+	for clip: String in SPECIAL_FOR.get(r.key, []):
+		var ks: Array = SPECIALS[clip]
+		_bake(lib, r, clip, ks[-1][0], func(t: float) -> Dictionary: return _style_pose(ks, t * float(ks[-1][0])), false)
 	if kind == "archer":
 		# Bogenschuss: seitlich hinstellen, Bogenarm zum Ziel, Sehne bis ans Kinn ziehen, bei 0,72 s loslassen (enemy.gd _shoot_arrow)
 		_bake(lib, r, "attack", 1.3, func(t: float) -> Dictionary:
@@ -562,6 +565,48 @@ const STYLES := {
 			[1.05, _STAND]],
 		_SLAM],
 }
+
+
+## Sonderangriffe der Bosse und des Trolls (enemy.gd _special): Name -> Schlüsselbilder.
+const SPECIALS := {
+	"sp_leap": [[0.0, _STAND],   # tief in die Hocke, abspringen, in der Luft über den Kopf ausholen, mit der Waffe in den Boden krachen
+		[0.4, {"hips": [18, 0, 0], "hp": Vector3(0, -0.34, -0.06), "chest": [26, 0, 0], "head": [-22, 0, 0], "lL": [50, 4, 96, 0], "lR": [34, -4, 96, 0], "aL": [-30, 30, 40], "aR": [-30, 30, 40], "wR": 0}],
+		[0.55, {"hips": [-6, 0, 0], "hp": Vector3(0, 0.04, 0.04), "chest": [-8, 0, 0], "head": [4, 0, 0], "lL": [10, 0, 10, 20], "lR": [-16, 0, 14, 30], "aL": [120, 24, 40], "aR": [140, 20, 50], "wR": 0}],
+		[1.0, {"hips": [-4, 0, 0], "hp": Vector3(0, 0.0, 0), "chest": [-18, 0, 0], "head": [14, 0, 0], "lL": [62, 6, 84, 10], "lR": [-6, 0, 70, 30], "aL": [150, 20, 60], "aR": [170, 12, 60], "wR": 0}],
+		[1.2, {"hips": [26, 0, 0], "hp": Vector3(0, -0.36, 0.1), "chest": [36, 0, 0], "head": [-34, 0, 0], "lL": [62, 6, 98, 0], "lR": [10, -4, 104, -20], "aL": [40, 30, 30], "aR": [70, 4, 8], "wR": 62}],
+		[1.55, {"hips": [26, 0, 0], "hp": Vector3(0, -0.38, 0.1), "chest": [38, 0, 0], "head": [-34, 0, 0], "lL": [62, 6, 100, 0], "lR": [10, -4, 106, -20], "aL": [34, 32, 30], "aR": [66, 4, 8], "wR": 62}],
+		[2.0, _STAND]],
+	"sp_quake": [[0.0, _STAND],   # langsam aufrichten, beide Fäuste mit der Waffe hoch über den Kopf, dann alles in die Erde rammen
+		[0.7, {"hips": [-8, 0, 0], "hp": Vector3(0, 0.02, -0.06), "chest": [-20, 0, 0], "head": [18, 0, 0], "lL": [16, 6, 16, 0], "lR": [-10, -6, 14, 0], "aL": [172, -8, 40], "aR": [172, -8, 40], "wR": 0}],
+		[0.85, {"hips": [-9, 0, 0], "hp": Vector3(0, 0.03, -0.07), "chest": [-22, 0, 0], "head": [20, 0, 0], "lL": [16, 6, 16, 0], "lR": [-10, -6, 14, 0], "aL": [176, -8, 44], "aR": [176, -8, 44], "wR": 0}],
+		[1.0, {"hips": [26, 0, 0], "hp": Vector3(0, -0.3, 0.14), "chest": [36, 0, 0], "head": [-30, 0, 0], "lL": [54, 8, 84, 0], "lR": [-6, -8, 74, -16], "aL": [66, -10, 8], "aR": [70, -8, 6], "wR": 64}],
+		[1.5, {"hips": [27, 0, 0], "hp": Vector3(0, -0.32, 0.14), "chest": [38, 0, 0], "head": [-26, 0, 0], "lL": [54, 8, 86, 0], "lR": [-6, -8, 76, -16], "aL": [62, -10, 8], "aR": [66, -8, 6], "wR": 64}],
+		[2.1, _STAND]],
+	"sp_rain": [[0.0, _STAND],   # Waffe zum Himmel recken und brüllen, dann den Arm nach unten reißen: das Feuer fällt
+		[0.45, {"hips": [-6, 0, 0], "hp": Vector3(0, 0.02, -0.04), "chest": [-22, 0, 0], "head": [-20, 0, 0], "lL": [14, 8, 14, 0], "lR": [-8, -8, 12, 0], "aL": [130, 50, 30], "aR": [172, 10, 10], "wR": 10}],
+		[1.05, {"hips": [-7, 4, 0], "hp": Vector3(0, 0.02, -0.04), "chest": [-26, 6, 0], "head": [-24, -6, 0], "lL": [14, 8, 14, 0], "lR": [-8, -8, 12, 0], "aL": [136, 56, 26], "aR": [176, 6, 6], "wR": 10}],
+		[1.3, {"hips": [10, 0, 0], "hp": Vector3(0, -0.1, 0.1), "chest": [18, 8, 0], "head": [-12, -8, 0], "lL": [34, 4, 40, 0], "lR": [-20, -4, 16, -8], "aL": [20, 60, 30], "aR": [60, 10, 10], "wR": 60}],
+		[1.5, {"hips": [10, 0, 0], "hp": Vector3(0, -0.1, 0.1), "chest": [18, 8, 0], "head": [-12, -8, 0], "lL": [34, 4, 40, 0], "lR": [-20, -4, 16, -8], "aL": [20, 60, 30], "aR": [56, 10, 10], "wR": 60}],
+		[1.9, _STAND]],
+	"sp_dash": [[0.0, _STAND],   # Klinge an die Schulter, tief geduckt lauern, dann mit gestrecktem Arm durch den Gegner stoßen
+		[0.5, {"hips": [16, -30, 0], "hp": Vector3(0, -0.26, -0.14), "chest": [18, -36, 0], "head": [-22, 62, 0], "lL": [52, 6, 84, 0], "lR": [-14, -10, 70, -20], "aL": [70, 6, 40], "aR": [-20, 40, 120], "wR": 60}],
+		[0.62, {"hips": [24, 10, 0], "hp": Vector3(0, -0.2, 0.2), "chest": [22, 26, 0], "head": [-34, -34, 0], "lL": [66, 0, 60, 0], "lR": [-46, 0, 20, -30], "aL": [-40, 24, 20], "aR": [86, 0, 2], "wR": 78}],
+		[0.95, {"hips": [24, 14, 0], "hp": Vector3(0, -0.22, 0.2), "chest": [22, 30, 0], "head": [-34, -40, 0], "lL": [66, 0, 62, 0], "lR": [-46, 0, 22, -30], "aL": [-44, 24, 20], "aR": [86, -4, 2], "wR": 78}],
+		[1.15, {"hips": [10, 20, 0], "hp": Vector3(0, -0.16, 0.1), "chest": [14, 30, 0], "head": [-14, -40, 0], "lL": [40, 0, 50, 0], "lR": [-26, 0, 22, -14], "aL": [-10, 30, 30], "aR": [40, -20, 20], "wR": 40}],
+		[1.5, _STAND]],
+	"sp_whirl": [[0.0, _STAND],   # drei volle Drehungen mit ausgestreckter Klinge
+		[0.4, {"hips": [4, -60, 0], "hp": Vector3(0, -0.12, 0), "chest": [10, -40, 0], "head": [-6, 80, 0], "lL": [22, 10, 34, 0], "lR": [-14, -10, 28, 0], "aL": [30, 84, 14], "aR": [74, 60, 2], "wR": 76}],
+		[1.6, {"hips": [4, 1040, 0], "hp": Vector3(0, -0.12, 0), "chest": [8, 20, 0], "head": [-6, -10, 0], "lL": [22, 10, 34, 0], "lR": [-14, -10, 28, 0], "aL": [30, 84, 14], "aR": [74, 60, 2], "wR": 76}],
+		[2.0, {"hips": [0, 1080, 0], "hp": Vector3.ZERO, "chest": [3, 0, 0], "head": [0, 0, 0], "lL": [6, 0, 12, 0], "lR": [-6, 0, 10, 0], "aL": [10, 12, 20], "aR": [12, 12, 25], "wR": 0}]],
+	"sp_boulder": [[0.0, _STAND],   # mit der freien Hand einen Felsbrocken aus dem Boden reißen, über den Kopf stemmen und schleudern
+		[0.4, {"hips": [34, 20, 0], "hp": Vector3(0, -0.36, 0), "chest": [44, 30, 0], "head": [-40, -20, 0], "lL": [56, 8, 100, 0], "lR": [20, -8, 100, -16], "aL": [66, 10, 6], "aR": [-20, 40, 40], "wR": 30}],
+		[0.6, {"hips": [34, 20, 0], "hp": Vector3(0, -0.36, 0), "chest": [44, 30, 0], "head": [-40, -20, 0], "lL": [56, 8, 100, 0], "lR": [20, -8, 100, -16], "aL": [66, 10, 6], "aR": [-20, 40, 40], "wR": 30}],
+		[0.95, {"hips": [-6, 20, 0], "hp": Vector3(0, 0, -0.1), "chest": [-20, 36, 0], "head": [14, -48, 0], "lL": [18, 6, 24, 0], "lR": [-14, -6, 20, 0], "aL": [178, 14, 30], "aR": [20, 40, 40], "wR": 20}],
+		[1.1, {"hips": [14, -14, 0], "hp": Vector3(0, -0.1, 0.18), "chest": [26, -34, 0], "head": [-22, 40, 0], "lL": [40, 0, 46, 0], "lR": [-26, 0, 12, -14], "aL": [76, -6, 4], "aR": [-10, 40, 40], "wR": 30}],
+		[1.3, {"hips": [16, -18, 0], "hp": Vector3(0, -0.12, 0.18), "chest": [28, -40, 0], "head": [-22, 44, 0], "lL": [40, 0, 48, 0], "lR": [-26, 0, 14, -14], "aL": [20, -20, 10], "aR": [-10, 40, 40], "wR": 30}],
+		[1.8, _STAND]],
+}
+const SPECIAL_FOR := {"orc_chief": ["sp_leap", "sp_quake", "sp_rain"], "dark_knight": ["sp_dash", "sp_whirl"], "troll": ["sp_boulder"]}
 
 
 static func _style_pose(keys: Array, s: float) -> Dictionary:

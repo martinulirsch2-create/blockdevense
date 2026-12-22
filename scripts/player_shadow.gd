@@ -67,6 +67,10 @@ func _shadow_only(n: Node) -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 
 
+func _view_player() -> Node:
+	return player
+
+
 func _process(delta: float) -> void:
 	var held := Game.selected_item() if Game.count(Game.selected_item()) > 0 else ""
 	if held != item:

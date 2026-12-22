@@ -784,6 +784,305 @@ func _slam() -> void:
 				p.shake = maxf(p.shake, 0.8)
 
 
+# ---------------------------------------------------------------- Sonderangriffe
+## Art -> [Clip (motion.gd SPECIALS), kleinste und größte Entfernung zum Ziel]
+const SPECIALS := {
+	"chief": [["sp_leap", 5.0, 13.0], ["sp_quake", 0.0, 7.0]],
+	"king": [["sp_rain", 4.0, 18.0], ["sp_quake", 0.0, 9.0], ["sp_leap", 6.0, 14.0]],
+	"dark_knight": [["sp_dash", 4.0, 11.0], ["sp_whirl", 0.0, 5.0]],
+	"troll": [["sp_boulder", 6.0, 18.0]],
+}
+var _busy := false          # führt gerade einen Sonderangriff aus
+var special_t := 5.0
+var _last_special := ""
+
+
+## Ist einer fällig und passt die Entfernung? Dann ausführen. Gibt true zurück, wenn er losgeht.
+func _special_tick(delta: float) -> bool:
+	special_t -= delta
+	if special_t > 0.0 or slowed > 0.0 or (guard and not alerted) or not is_on_floor():
+		return false
+	special_t = 0.5
+	var w := get_parent()
+	if not w.has_method("players") or anim == null:
+		return false
+	var p: Node3D = null
+	for q in w.players():
+		if is_instance_valid(q) and (p == null or q.global_position.distance_to(global_position) < p.global_position.distance_to(global_position)):
+			p = q
+	if p == null or absf(p.global_position.y - global_position.y) > 3.0:
+		return false
+	var d := p.global_position.distance_to(global_position)
+	var can: Array = SPECIALS[kind].filter(func(s): return d >= s[1] and d <= s[2] and anim.has_animation(s[0]))
+	if can.size() > 1:   # nicht zweimal dasselbe hintereinander
+		can = can.filter(func(s): return s[0] != _last_special)
+	if can.is_empty() or not _clear(global_position + Vector3.UP * 1.2, p.global_position + Vector3.UP * 1.2):
+		return false
+	var clip: String = can.pick_random()[0]
+	if clip in ["sp_leap", "sp_rain"] and not _clear(global_position + Vector3.UP, global_position + Vector3.UP * 9.0):
+		return false   # Decke darüber
+	_last_special = clip
+	special_t = 13.0 if kind == "troll" else [0.0, 9.0, 7.0, 5.5][boss_phase]
+	_special(clip, p)
+	return true
+
+
+func _clear(a: Vector3, b: Vector3) -> bool:
+	var no: Array[RID] = [get_rid()]
+	for q in get_parent().players():
+		no.append(q.get_rid())
+	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, 1, no)).is_empty()
+
+
+func _face(at: Vector3) -> void:
+	var to := at - global_position
+	if Vector2(to.x, to.z).length() > 0.1:
+		rotation.y = atan2(to.x, to.z)
+
+
+## Wartet und meldet, ob er danach noch weitermachen kann.
+func _wait(secs: float) -> bool:
+	await get_tree().create_timer(secs, false).timeout
+	return hp > 0 and is_inside_tree()
+
+
+func _special(clip: String, p: Node3D) -> void:
+	_busy = true
+	velocity = Vector3.ZERO
+	_face(p.global_position)
+	if anim:
+		anim.speed_scale = 1.0
+	AnimUtil.once(anim, clip)
+	act_n += 1
+	act_anim = clip
+	Sfx.play("roar", global_position + Vector3.UP * 2.0, 0.0, 0.1, 0.5)
+	match clip:
+		"sp_leap": await _sp_leap(p)
+		"sp_quake": await _sp_quake()
+		"sp_rain": await _sp_rain()
+		"sp_dash": await _sp_dash(p)
+		"sp_whirl": await _sp_whirl(p)
+		"sp_boulder": await _sp_boulder(p)
+	if is_inside_tree():
+		_busy = false
+		attack_cd = maxf(attack_cd, 0.6)
+		if anim and enraged:
+			anim.speed_scale = 1.2
+
+
+## Wirkung zeigen, auch bei den Mitspielern.
+func _fx(what: String, at: Vector3, r: float, secs: float) -> void:
+	special_fx(what, at, r, secs)
+	if get_parent().has_method("net_send"):
+		get_parent().net_send("bfx", [what, at, r, secs])
+
+
+## Alle Spieler treffen, die zwischen r0 und r1 um at stehen; wer hoch genug springt, dem macht eine Bodenwelle nichts.
+func _hurt_ring(at: Vector3, r0: float, r1: float, dmg: float, jump := false) -> void:
+	for p in get_parent().players():
+		if not is_instance_valid(p) or not p.has_method("take_damage"):
+			continue
+		var d := Vector2(p.global_position.x - at.x, p.global_position.z - at.z).length()
+		if d < r0 or d > r1 or absf(p.global_position.y - at.y) > 3.0:
+			continue
+		if jump and p.global_position.y - get_parent().ground_y(p.global_position.x, p.global_position.z) > 0.45 and p.global_position.y > at.y + 0.45:
+			continue
+		p.take_damage(dmg, at)
+		if "knock" in p:
+			p.knock *= 1.6
+
+
+## Sprung: der Kreis am Boden zeigt, wo er landet.
+func _sp_leap(p: Node3D) -> void:
+	var from := global_position
+	var to := p.global_position
+	to.y = get_parent().ground_y(to.x, to.z) if from.y < to.y + 6.0 and absf(get_parent().ground_y(to.x, to.z) - to.y) < 1.5 else to.y
+	_fx("mark", to, 3.6, 1.2)
+	if not await _wait(0.5):
+		return
+	var t := 0.0
+	while t < 0.68:
+		await get_tree().physics_frame
+		if hp <= 0 or not is_inside_tree():
+			return
+		t += get_physics_process_delta_time()
+		var k := clampf(t / 0.68, 0.0, 1.0)
+		global_position = from.lerp(to, k) + Vector3.UP * sin(k * PI) * 4.0
+	_fx("slam", to, 3.6, 0.0)
+	_hurt_ring(to, 0.0, 3.6, damage)
+	await _wait(0.8)
+
+
+## Beben: drei Wellen laufen nach außen, man kann über sie springen.
+func _sp_quake() -> void:
+	if not await _wait(1.0):
+		return
+	var at := global_position
+	_fx("slam", at, 2.5, 0.0)
+	_hurt_ring(at, 0.0, 2.5, damage * 0.8)
+	for i in 3:
+		_fx("wave", at, 4.5 + i * 2.5, 0.0)
+		_hurt_ring(at, 2.5 + i * 2.5, 5.0 + i * 2.5, damage * 0.55, true)
+		if not await _wait(0.35):
+			return
+
+
+## Feuerregen: Kreise um die Spieler, kurz darauf fällt dort Feuer.
+func _sp_rain() -> void:
+	var spots: Array[Vector3] = []
+	for p in get_parent().players():
+		spots.append(p.global_position)
+		for i in 3:
+			var o := Vector2.from_angle(randf() * TAU) * randf_range(2.5, 6.0)
+			spots.append(p.global_position + Vector3(o.x, 0, o.y))
+	for i in spots.size():
+		var g: float = get_parent().ground_y(spots[i].x, spots[i].z)
+		if absf(g - spots[i].y) < 3.0:
+			spots[i].y = g
+		_fx("mark", spots[i], 2.0, 1.45)
+	if not await _wait(1.1):
+		return
+	for s in spots:
+		_fx("fire", s, 2.0, 0.35)
+	if not await _wait(0.35):
+		return
+	for s in spots:
+		_hurt_ring(s, 0.0, 2.0, damage * 0.6)
+	await _wait(0.4)
+
+
+## Bewegt sich um step, bleibt aber an Wänden und Abgründen stehen.
+func _glide(step: Vector3) -> void:
+	if not test_move(global_transform.translated(Vector3.UP * 0.4), step):
+		global_position += step
+		var g: float = get_parent().ground_y(global_position.x, global_position.z)
+		if absf(g - global_position.y) < 1.2:
+			global_position.y = g
+
+
+## Sturmstich: gerade Linie, 9 m weit.
+func _sp_dash(p: Node3D) -> void:
+	if not await _wait(0.35):
+		return
+	_face(p.global_position)   # bis hierher zielt er nach
+	if not await _wait(0.2):
+		return
+	var dir := global_basis.z.normalized()
+	Sfx.play("swing", global_position + Vector3.UP, 0.0, 0.1)
+	var hit := []
+	var t := 0.0
+	while t < 0.4:
+		await get_tree().physics_frame
+		if hp <= 0 or not is_inside_tree():
+			return
+		var dt := get_physics_process_delta_time()
+		t += dt
+		_glide(dir * 22.0 * dt)
+		for q in get_parent().players():
+			if q not in hit and q.global_position.distance_to(global_position + dir * 0.8) < 1.9:
+				hit.append(q)
+				q.take_damage(damage * 1.2, global_position)
+	await _wait(0.45)
+
+
+## Wirbel: dreht sich dreimal und kommt dabei auf den Spieler zu.
+func _sp_whirl(p: Node3D) -> void:
+	if not await _wait(0.4):
+		return
+	var t := 0.0
+	var beat := 0.0
+	while t < 1.2:
+		await get_tree().physics_frame
+		if hp <= 0 or not is_inside_tree():
+			return
+		var dt := get_physics_process_delta_time()
+		t += dt
+		beat -= dt
+		if is_instance_valid(p):
+			var to := p.global_position - global_position
+			to.y = 0.0
+			if to.length() > 1.4:
+				_glide(to.normalized() * 4.2 * dt)
+		if beat <= 0.0:
+			beat = 0.4
+			Sfx.play("swing", global_position + Vector3.UP, -2.0, 0.15)
+			_hurt_ring(global_position, 0.0, 2.9, damage * 0.35)
+	await _wait(0.4)
+
+
+## Troll: reißt einen Felsbrocken aus dem Boden und schleudert ihn.
+func _sp_boulder(p: Node3D) -> void:
+	if not await _wait(0.6):
+		return
+	_fx("slam", global_position + global_basis.z * 1.2, 0.8, 0.0)
+	if not await _wait(0.47) or not is_instance_valid(p):
+		return
+	_face(p.global_position)
+	var from := global_position + Vector3.UP * 3.0 + global_basis.z * 1.0
+	var aim := p.global_position + Vector3.UP * 0.9
+	var b := Area3D.new()
+	b.set_script(preload("res://scripts/projectile.gd"))
+	b.source = self
+	get_parent().add_child(b)
+	b.fall = 9.0
+	var fly := from.distance_to(aim) / 17.0
+	b.setup(from, aim + Vector3.UP * 0.5 * 9.0 * fly * fly, 17.0, damage * 1.1, Color(0.42, 0.4, 0.38), 0.42, false, true)
+	await _wait(0.5)
+
+
+## Bilder zu den Sonderangriffen (läuft bei allen): mark = Warnkreis, slam = Aufprall, wave = Bodenwelle, fire = fallendes Feuer.
+static func special_fx(what: String, at: Vector3, r: float, secs: float) -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null or tree.current_scene == null:
+		return
+	var sc := tree.current_scene
+	match what:
+		"mark", "wave":
+			var ring := MeshInstance3D.new()
+			var tm := TorusMesh.new()
+			tm.inner_radius = 0.93
+			tm.outer_radius = 1.0
+			tm.rings = 48
+			tm.ring_segments = 6
+			var m := StandardMaterial3D.new()
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			m.albedo_color = Color(1.0, 0.25, 0.08, 0.85) if what == "mark" else Color(0.62, 0.5, 0.34, 0.8)
+			m.no_depth_test = what == "mark"   # sonst verdeckt hohes Gras die Warnung
+			tm.material = m
+			ring.mesh = tm
+			ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			sc.add_child(ring)
+			ring.global_position = at + Vector3.UP * 0.18
+			var tw := ring.create_tween()
+			if what == "mark":   # zieht sich zu, bis es einschlägt
+				tw.tween_property(ring, "scale", Vector3(r, 1.0, r), secs).from(Vector3(r * 1.5, 1.0, r * 1.5))
+			else:
+				tw.tween_property(ring, "scale", Vector3(r, 5.0, r), 0.35).from(Vector3(r - 2.5, 5.0, r - 2.5))
+				tw.parallel().tween_property(m, "albedo_color:a", 0.0, 0.35)
+				for i in 14:
+					var a := TAU * i / 14.0
+					FxLib.burst(sc, at + Vector3(cos(a) * r, 0.2, sin(a) * r), Color(0.45, 0.35, 0.25), 6, 3.0, 0.12)
+			tw.tween_callback(ring.queue_free)
+		"slam":
+			Sfx.play("explosion", at, -2.0, 0.1)
+			for i in 10:
+				var a := TAU * i / 10.0
+				FxLib.burst(sc, at + Vector3(cos(a) * r * 0.6, 0.3, sin(a) * r * 0.6), Color(0.45, 0.35, 0.25), 10, 4.0, 0.13)
+		"fire":
+			var Look := preload("res://scripts/shot_look.gd")
+			var orb: MeshInstance3D = Look._mesh(Look._ball(), Look.orb_mat("fire", 0.0, 0.4))
+			orb.scale = Vector3.ONE * 1.1
+			sc.add_child(orb)
+			orb.global_position = at + Vector3(2.5, 14.0, 0)
+			var tw := orb.create_tween()
+			tw.tween_property(orb, "global_position", at + Vector3.UP * 0.4, secs).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			tw.tween_callback(func():
+				Sfx.play("explosion", at, -5.0, 0.15)
+				FxLib.burst(sc, at + Vector3.UP * 0.4, Color(1.0, 0.45, 0.1), 26, 5.0, 0.14)
+				orb.queue_free())
+
+
 ## Bodenwelle beim Stampfen (auch beim Mitspieler zu sehen).
 static func slam_fx(at: Vector3) -> void:
 	var tree := Engine.get_main_loop() as SceneTree
@@ -939,8 +1238,12 @@ func _physics_process(delta: float) -> void:
 		hp = 0.001
 		take_damage(1.0, true)
 		return
+	if _busy:   # mitten im Sonderangriff: der bewegt ihn selbst
+		return
 	if boss_phase >= 2 and hp > 0:
 		_boss_tick(delta)
+	if hp > 0 and SPECIALS.has(kind) and _special_tick(delta):
+		return
 	var near := _near_player() if guard and not alerted else player
 	if guard and not alerted and is_instance_valid(near) and global_position.distance_squared_to(near.global_position) > SLEEP_DIST * SLEEP_DIST:
 		if not _asleep and anim:   # Wächter weit weg und unbemerkt: ruhen, auch die Animation (spart viel Rechenzeit)
