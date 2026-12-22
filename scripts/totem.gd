@@ -12,7 +12,7 @@ const HEIGHT := 1.323 * K + FOOT
 const EMBER := Color(1.0, 0.42, 0.1)
 const SPIRIT := Color(0.35, 1.0, 0.45)
 ## Alles, was man für den Marktplatz braucht (früher brachte das der Händler mit)
-const MARKET_PLANS := ["worker_stall", "hut", "well", "storage", "personal_chest", "food_storage", "fishing_rod", "cooked_fish", "cooked_meat", "copper_bar", "iron_bar"]
+const MARKET_PLANS := ["market_post", "worker_stall", "hut", "well", "storage", "personal_chest", "food_storage", "fishing_rod", "cooked_fish", "cooked_meat", "copper_bar", "iron_bar"]
 ## Die ersten Game.INTRO_TOTEM Aufträge sind die Einleitung, danach gibt es Erfahrung.
 const QUESTS := [
 	{
@@ -37,7 +37,7 @@ const QUESTS := [
 		"intro": "You are alone. I can hear it. Bring me 8 wood and 6 stone, and I will show you a place where the living gather and trade.",
 		"need": {"wood": 8, "stone": 6},
 		"reward": {"blueprint": MARKET_PLANS},
-		"thanks": "A market! Raise a trader's stall – one day later he will come and sell you workers. Around it lies the market square: only huts and a well built inside it let your village grow. And a growing village draws more traders.",
+		"thanks": "A market! Plant the market post where you want the square. Raise a trader's stall inside it – one day later he will come and sell you workers. Only huts and a well inside the square let your village grow. And a growing village draws more traders.",
 	},
 	{
 		"intro": "They will have claws. You have nothing. 6 wood and 2 sticks.",
@@ -95,6 +95,7 @@ var t := 0.0
 var vision_t := 0.0         # > 0: das Totem offenbart gerade etwas
 var _tick := 0.0
 var _whisper_t := 20.0
+var pile: MultiMeshInstance3D   # der Wellenlohn vor dem Holzstoß
 
 
 func _ready() -> void:
@@ -128,6 +129,7 @@ func _ready() -> void:
 	eye_light.omni_range = 7.0
 	eye_light.position = Vector3(0, 0.74 * HEIGHT, 1.5)
 	add_child(eye_light)
+	_make_pile()
 
 
 ## Leuchtpunkt, der immer zur Kamera schaut.
@@ -143,8 +145,43 @@ func _glow(size: float, c: Color, tex: Texture2D = null) -> Sprite3D:
 	return s
 
 
+## Goldhaufen: flache Münzen, zur Mitte hin höher geschichtet.
+func _make_pile() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.05
+	cm.bottom_radius = 0.05
+	cm.height = 0.012
+	cm.radial_segments = 12
+	cm.rings = 0
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(1.0, 0.76, 0.22)
+	m.metallic = 0.7
+	m.roughness = 0.32
+	m.emission_enabled = true   # auch nachts gut zu sehen
+	m.emission = Color(0.5, 0.3, 0.05)
+	cm.material = m
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = cm
+	mm.instance_count = 220
+	for i in mm.instance_count:
+		var r := 0.42 * sqrt(rng.randf())
+		var a := rng.randf() * TAU
+		var top := 0.26 * (1.0 - r / 0.42)
+		var b := Basis.from_euler(Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.5, 0.5)))
+		mm.set_instance_transform(i, Transform3D(b, Vector3(cos(a) * r, 0.012 + top * rng.randf_range(0.7, 1.0), sin(a) * r)))
+	pile = MultiMeshInstance3D.new()
+	pile.multimesh = mm
+	pile.position = Vector3(0.3, 0, 2.05)
+	pile.visible = false
+	add_child(pile)
+
+
 func _process(delta: float) -> void:
 	super(delta)
+	pile.visible = world.totem_gold > 0
 	t += delta
 	vision_t = maxf(0.0, vision_t - delta)
 	var wave: bool = world.wave_alive > 0 or world.is_night
@@ -193,12 +230,17 @@ func _skip_known() -> void:
 func get_prompt() -> String:
 	if not is_alive():
 		return ""
+	if world.totem_gold > 0:
+		return "[E] Take the gold: %d" % world.totem_gold
 	if talked and stage < quests.size() and Game.has_items(quests[stage].need):
 		return "[E] Offer: %s" % Game.cost_text(quests[stage].need)
 	return "[E] Listen to the totem"
 
 
 func interact(p: Node) -> void:
+	if is_alive() and world.totem_gold > 0:   # erst der Lohn der Nacht, dann erlischt das Feuer
+		world.take_totem_gold()
+		return
 	var was := stage
 	var first := not talked
 	super(p)

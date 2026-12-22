@@ -60,8 +60,9 @@ func _ready() -> void:
 	# Markt
 	main.hour = 12.0
 	main.is_night = false
+	main.place_structure("market_post", main.find_spot("market_post", Vector2(-15, 7)), 0)
 	var c: Vector3i = main.find_spot("worker_stall", Vector2(-18, 4))
-	print("TEST resource ohne Markt: ", main.stall_block("resource_stall", c), " kann=", main.can_place("worker_stall", c, Vector3.ZERO))
+	print("TEST resource weit weg: ", main.stall_block("resource_stall", c + Vector3i(60, 0, 0)), " kann=", main.can_place("worker_stall", c, Vector3.ZERO))
 	main.place_structure("worker_stall", c, 1)
 	main._market_tick()
 	print("TEST haendler sofort=", main.has_node("Haendler"), " wartet=", main.stall_wait(main.stall("worker_stall")), " prompt=", main.stall("worker_stall").get_prompt())
@@ -139,6 +140,7 @@ func _ready() -> void:
 	await get_tree().create_timer(2.0).timeout
 	print("TEST heilt=", tot.hp - h1)
 	main.remove_structure(main.stall("worker_stall"))
+	main.remove_structure(main.stall("market_post"))
 	await get_tree().process_frame
 	main._market_tick()
 	print("TEST ohne Stand: haendler=", main.has_node("Haendler"), " markt=", main.market_center() != Vector3.INF)

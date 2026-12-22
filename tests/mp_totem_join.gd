@@ -24,9 +24,20 @@ func _check() -> void:
 	print("TEST join stand=", w.stall("worker_stall") != null, " wartet=", w.stall_wait(w.stall("worker_stall")) if w.stall("worker_stall") else -1.0)
 	var tot = w.get_node("Camp/Totem")
 	var seen := false
+	var taken := false
+	var paid := false
+	var g0 := 0
 	for i in 200:
 		await get_tree().create_timer(0.2).timeout
 		seen = seen or tot.vision_t > 0.0
+		if w.totem_gold > 0 and not taken:
+			taken = true
+			g0 = Game.money
+			print("TEST join sieht Gold=", w.totem_gold, " haendler=", w.has_node("Haendler"), " briefe=", Game.letters.size())
+			tot.interact(w.player)
+		if taken and Game.money > g0 and not paid:
+			paid = true
+			print("TEST join kasse+=", Game.money - g0, " bereit=", w.totem_gold, " aus=", w.fire_out)
 		if w.game_over:
 			break
 	print("TEST join vision=", seen, " stage=", tot.stage, " brot=", "bread" in Game.blueprints, " haendler=", w.has_node("Haendler"), " hp=", tot.hp, " verloren=", w.game_over)

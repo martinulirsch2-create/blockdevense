@@ -567,6 +567,20 @@ func _exit_tree() -> void:
 		_bf_body.free()
 
 
+## Schlag in Blickrichtung: trifft er einen Schmetterling, gibt es einen kleinen Blutspritzer und er ist weg.
+func swat(from: Vector3, dir: Vector3, reach := 2.8) -> bool:
+	for b in butterflies:
+		var to: Vector3 = b.n.global_position - from
+		var along := to.dot(dir)
+		if along > 0.0 and along < reach and (to - dir * along).length() < 0.32:
+			preload("res://scripts/fx.gd").burst(world, b.n.global_position, Color(0.5, 0.02, 0.03), 9, 1.3, 0.022)
+			Sfx.play("hit", b.n.global_position, -14.0)
+			b.n.queue_free()
+			butterflies.erase(b)
+			return true
+	return false
+
+
 ## Schmetterlinge: tagsüber bei trockenem Wetter in der Nähe der Kamera über Gras.
 func _update_butterflies(cam: Camera3D, delta: float) -> void:
 	var at := cam.global_position

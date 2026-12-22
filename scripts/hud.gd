@@ -66,10 +66,6 @@ var msg_panel: PanelContainer
 var msg: Label
 var msg_timer := 0.0
 var feed: VBoxContainer
-var banner: Label
-var banner_timer := 0.0
-var alert: Label
-var alert_timer := 0.0
 var hotbar_slots: Array[PanelContainer] = []
 var hotbar_box: HBoxContainer
 var inv_hotbar_spot: VBoxContainer   # hier sitzt die Hotbar, solange das Inventar offen ist
@@ -160,22 +156,8 @@ func _ready() -> void:
 	_place(status, Control.PRESET_CENTER_TOP, -250, 76, 250, 126)   # unter den Kompass-Markierungen
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
-	banner = _label("", 38)
-	banner.add_theme_font_override("font", UiStyle.title_font())
-	banner.add_theme_constant_override("outline_size", 6)
-	banner.add_theme_color_override("font_outline_color", Color(0.15, 0.08, 0.03))
-	_place(banner, Control.PRESET_CENTER_TOP, -450, 130, 450, 230)
-	banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	banner.add_theme_color_override("font_color", Color(1, 0.85, 0.5))
-
-	alert = _label("", 22)
-	_place(alert, Control.PRESET_CENTER_TOP, -400, 100, 400, 132)
-	alert.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	alert.add_theme_color_override("font_color", Color(1, 0.35, 0.3))
-	alert.modulate.a = 0.0
-
 	bad_feed = VBoxContainer.new()   # schlechte Meldungen: kurz am linken Bildschirmrand
-	_place(bad_feed, Control.PRESET_CENTER_LEFT, 16, -280, 456, -60)
+	_place(bad_feed, Control.PRESET_CENTER_LEFT, 16, -230, 456, -10)
 	bad_feed.alignment = BoxContainer.ALIGNMENT_END
 	bad_feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bad_feed)
@@ -2007,7 +1989,7 @@ func _build_worker_rows() -> void:
 	workers_hint.text = ""
 	var workers := get_tree().get_nodes_in_group("workers")
 	if workers.is_empty():
-		_label("You have no workers yet. Build the worker trader's stall – he arrives one day later.", 17, workers_list)
+		_label("You have no workers yet. Set up a market square and build the worker trader's stall on it – he arrives one day later.", 17, workers_list)
 	var hz: Node = get_parent().heating   # Heizen: Zustand und Einstellung
 	var hr := HBoxContainer.new()
 	hr.add_theme_constant_override("separation", 10)
@@ -3759,7 +3741,7 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 ## (tests/make_icons.tscn rendert sie nach assets/icons).
 const MODEL_ICONS := ["bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
 	"hut", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
-	"worker_stall", "resource_stall", "palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
+	"market_post", "worker_stall", "resource_stall", "palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
 	"stone_block", "plank", "stone_brick", "bread", "baked_potato", "food_storage", "ammo_box", "gate", "stone", "iron", "copper_bar", "iron_ore", "copper_ore", "torch", "mushroom", "wood", "silver_ore", "silver_bar", "silver_sword", "silver_arrow", "spikes", "wand_arcane", "wand_fire", "wand_frost", "altar", "hide", "pitch", "magic_table", "charcoal_kiln", "foundry", "coal", "cobble", "stone_tip", "anvil"]
 static var _model_icon_cache := {}
 
@@ -4590,12 +4572,10 @@ var news_label: Label
 var bad_feed: VBoxContainer
 
 
-## Randmeldungen, die trotzdem ins Protokoll gehören (alles andere dort ist Kleinkram: Aufsammeln, "Missing: ...").
-const NEWS_KEEP := ["coming from the", "got away.", "still alive", "at the wall", "crate empty", "storm is coming", "Winter is coming", "freezing cold",
-	"approaches", "marked on the map", "is knocked down", "left the game", "Inventory lies", "inventory is lost", "talent point", "worn out"]
-## Große Ansagen, die man nicht nachlesen muss.
-const NEWS_SKIP := ["Chest looted", "Plundered", "The door is open", "Night falls", " dawns", "Save loaded", "Playing with", "Everything unlocked",
-	"equipped:", "You woke up", "helped you up", "has dropped", "now waits at the campfire"]
+## Nur was hier passt, steht in der Zeitung (Z): Angriffe, Verluste, Händler, Funde, Wetterwarnungen. Alles andere blitzt nur links auf.
+const NEWS := ["comes at midnight", "bell tolls", "repelled", "still alive", "under attack", "has fallen", "leaves the camp", "wants to leave",
+	"camp is now a", "stall is gone", "found! On the map", "takes revenge", "scout of the", "Warriors of the", "warriors are coming", "defeated",
+	"freezing!", " full! ", "crate empty", "Winter is coming", "storm is coming", "A scholar has come", "moves into the castle", "left the game"]
 
 
 func _in_text(text: String, parts: Array) -> bool:
@@ -4607,7 +4587,7 @@ func _log_news(text: String) -> void:
 		if news_log[i][1] == text.replace("\n", " "):
 			news_log.remove_at(i)
 	news_log.append([Game.clock_text.get_slice("\n", 0).rsplit("·")[-1].strip_edges(), text.replace("\n", " ")])
-	while news_log.size() > 12:
+	while news_log.size() > 8:
 		news_log.pop_front()
 	if news_panel and news_panel.visible:
 		_fill_news()
@@ -4668,18 +4648,9 @@ func _fill_news() -> void:
 
 
 func _on_notify(text: String) -> void:
-	if _in_text(text, NEWS_KEEP):
-		_log_news(text)
-	if _is_bad(text):   # schlechte Meldung: kurz links am Rand, rötlich
-		var b := _label(text, 17, bad_feed)
-		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		b.add_theme_color_override("font_color", Color(1.0, 0.55, 0.45))
-		var tb := create_tween()
-		tb.tween_interval(1.8)
-		tb.tween_property(b, "modulate:a", 0.0, 0.5)
-		tb.tween_callback(b.queue_free)
-		while bad_feed.get_child_count() > 4:
-			bad_feed.get_child(0).free()
+	_note(text)
+	if _is_bad(text) and not text.begins_with("🏆"):   # schlechte Meldung: kurz links am Rand, rötlich
+		_left(text, 17, Color(1.0, 0.55, 0.45), 1.8)
 		return
 	var l := _label(text, 17, feed)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -4693,18 +4664,34 @@ func _on_notify(text: String) -> void:
 
 
 func _on_alert(text: String) -> void:
-	_log_news(text)
-	alert.text = text
-	alert.modulate.a = 1.0
-	alert_timer = 4.0
+	_note(text)
+	_left(text, 19, Color(1.0, 0.38, 0.32), 4.0)
+
+
+func _note(text: String) -> void:
+	if _in_text(text, NEWS):
+		_log_news(text)
 
 
 func _on_announce(text: String) -> void:
-	if not _in_text(text, NEWS_SKIP):
-		_log_news(text)
-	banner.text = text
-	banner.modulate.a = 1.0
-	banner_timer = 4.0
+	_note(text)
+	_left(text, 20, Color(1.0, 0.85, 0.5), 5.0)
+
+
+## Meldung am linken Rand (Ansagen, Warnungen, Fehlschläge); wichtige landen auch in der Zeitung.
+func _left(text: String, size: int, col: Color, secs: float) -> void:
+	for o in bad_feed.get_children():   # dieselbe Meldung nochmal: nur die neue zeigen
+		if o.text == text:
+			o.free()
+	var b := _label(text, size, bad_feed)
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	b.add_theme_color_override("font_color", col)
+	var tb := b.create_tween()
+	tb.tween_interval(secs)
+	tb.tween_property(b, "modulate:a", 0.0, 0.5)
+	tb.tween_callback(b.queue_free)
+	while bad_feed.get_child_count() > 6:
+		bad_feed.get_child(0).free()
 
 
 # ------------------------------------------------------------ Leben, Ausdauer, Treffer
@@ -5754,12 +5741,6 @@ func _process(delta: float) -> void:
 		msg_timer -= delta
 		if msg_timer <= 0:
 			msg_panel.hide()
-	if banner_timer > 0:
-		banner_timer -= delta
-		banner.modulate.a = clampf(banner_timer, 0.0, 1.0)
-	if alert_timer > 0:
-		alert_timer -= delta
-		alert.modulate.a = clampf(alert_timer, 0.0, 1.0) * (0.75 + 0.25 * sin(alert_timer * 12.0))
 
 
 

@@ -10,6 +10,7 @@ func _ready() -> void:
 	add_child(main)
 	await get_tree().process_frame
 	main.hour = 10.0
+	main.place_structure("market_post", main.find_spot("market_post", Vector2(-18, 8)), 0)
 	var c: Vector3i = main.find_spot("worker_stall", Vector2(-18, 4))
 	main.place_structure("worker_stall", c, 1)
 	print("TEST host ready")
@@ -25,6 +26,10 @@ func _ready() -> void:
 	main.stall("worker_stall").set_meta("built", main.clock() - 23.9)
 	main.net_send("meta", [c, "built", main.clock() - 23.9])
 	await get_tree().create_timer(12.0).timeout
+	main._set_totem_gold(55, false)   # der Gast holt den Lohn ab
+	var g0: int = Game.money
+	await get_tree().create_timer(5.0).timeout
+	print("TEST host gold kasse+=", Game.money - g0, " bereit=", main.totem_gold, " aus=", main.fire_out)
 	print("TEST host haendler=", main.has_node("Haendler"))
 	tot.take_damage(99999.0)
 	await get_tree().create_timer(4.0).timeout

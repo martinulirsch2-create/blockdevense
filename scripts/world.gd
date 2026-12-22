@@ -294,6 +294,10 @@ const OLD_MAN_QUESTS := [
 var heights := PackedInt32Array()
 var rng := RandomNumberGenerator.new()
 var fire_light: OmniLight3D
+var pyre: Node3D          # Holzstoß unter dem Totem
+var _fire_snd: AudioStreamPlayer3D
+var totem_gold := 0       # Lohn der besiegten Wellen, liegt am Totem bereit
+var fire_out := false     # Gold geholt: das Feuer bleibt bis zum nächsten Abend aus
 var player
 var t := 0.0
 const DAY_LENGTH := 1800.0  # Sekunden für einen ganzen Tag (24 Stunden) = 30 min (vorher 20)
@@ -732,7 +736,7 @@ func _update_daylight() -> void:
 	is_night = hour >= 20.0 or hour < 6.0
 	var camp_smoke := get_node_or_null("Camp/CampSmoke") as CPUParticles3D
 	if camp_smoke:
-		camp_smoke.visible = day > 0.4   # nachts sieht man ihn ohnehin kaum
+		camp_smoke.visible = day > 0.4 and pyre.level() > 0.1   # nachts sieht man ihn ohnehin kaum
 		var sm := (camp_smoke.mesh as QuadMesh).material as StandardMaterial3D
 		sm.albedo_color = Color(1, 1, 1).lerp(Color(0.12, 0.12, 0.15), 1.0 - day)
 	Game.clock_text = "%s · Day %d · %02d:%02d%s" % [SEASONS[season_index()], day_count, int(hour), int(fmod(hour, 1.0) * 60.0), "  ☾" if is_night else ""]
@@ -1436,6 +1440,13 @@ func net_apply(kind: String, a: Array) -> void:
 				Game.add_xp("combat", a[1])
 		"bp":
 			Game.unlock_blueprint(a[0])
+		"totemgold":   # [Lohn am Totem, Feuer aus]
+			totem_gold = a[0]
+			fire_out = a[1]
+		"totemtake":   # Mitspieler holt den Lohn ab
+			if Net.hosting:
+				net_quiet = false
+				take_totem_gold()
 		"totem":   # ein Mitspieler hat geopfert: alle sehen die Offenbarung
 			get_node("Camp/Totem").vision(a[0])
 		"camplvl":
@@ -1655,7 +1666,7 @@ func apply_snap(foes: Array, ws: Array) -> void:
 func save_data() -> Dictionary:
 	if game_over or player == null:
 		return {}
-	var d := {"version": 1, "rules": Game.rules.duplicate(), "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "wave_paid": wave_paid, "weather": weather,
+	var d := {"version": 1, "rules": Game.rules.duplicate(), "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "wave_paid": wave_paid, "totem_gold": totem_gold, "fire_out": fire_out, "weather": weather,
 		"dig_log": dig_log, "dug": dug, "washed": washed, "wear": wear, "house_paths": house_paths, "fog": fog, "game": Game.save_state(),
 		"player": {"pos": player.global_position, "rot": player.rotation.y, "hp": player.hp},
 		"merchant": has_node("Haendler"), "castles_won": castles_won, "trade_sold": trade_sold, "kills": kill_count, "camp_level": camp_level,
@@ -1943,6 +1954,9 @@ func _load_rest_inner(d: Dictionary) -> void:
 	Game.rules = Game.rules_from_save(d.get("rules", {}))   # Spielregeln der Welt (Mitspieler bekommen die des Hosts)
 	wave = d.get("wave", 0)
 	wave_paid = d.get("wave_paid", wave)   # ältere Stände: als bezahlt ansehen
+	totem_gold = int(d.get("totem_gold", 0))
+	fire_out = d.get("fire_out", false)
+	pyre.power = -1.0
 	Game.waves_done = maxi(Game.waves_done, wave)
 	weather = d.get("weather", "clear")
 	weather_k = 0.0 if weather == "clear" else 1.0
@@ -12082,7 +12096,9 @@ func _make_camp() -> void:
 	fire.name = "Campfire"
 	fire.set_meta("far_view", true)
 	camp.add_child(fire)
-	Sfx.loop(fire, "fire_loop", -6.0, 3.0)
+	pyre = fire
+	pyre.power = -1.0   # beim ersten Bild gleich auf den richtigen Stand
+	_fire_snd = Sfx.loop(fire, "fire_loop", -6.0, 3.0)
 	var fire_body := StaticBody3D.new()
 	var fcs := CollisionShape3D.new()
 	var cyl := CylinderShape3D.new()
@@ -12235,8 +12251,9 @@ func _win_castle(ci: int, pos: Vector3) -> void:
 	add_child(t)
 
 
-## Marktplatz: Kreis um den Stand des Arbeiterhändlers. Der erste Stand legt fest, wo der Markt liegt; Häuser und Brunnen
-## darin lassen das Dorf wachsen, und nur darin dürfen die Stände weiterer Händler stehen.
+## Marktplatz: Kreis um den Marktpfahl, den der Spieler setzt. Häuser und Brunnen darin lassen das Dorf wachsen,
+## und nur darin dürfen die Stände der Händler stehen.
+const MARKET := "market_post"
 const STALLS := {"worker_stall": "Haendler", "resource_stall": "Markthaendler"}   # Bauwerk -> Knotenname seines Händlers
 const MARKET_R := 16.0
 const STALL_WAIT := 24.0   # Spielstunden, bis der Händler kommt
@@ -12257,7 +12274,7 @@ func stall(id: String) -> Node:
 
 
 func market_center() -> Vector3:
-	var s := stall("worker_stall")
+	var s := stall(MARKET)
 	return s.global_position if s else Vector3.INF
 
 
@@ -12269,10 +12286,10 @@ func in_market(p: Vector3) -> bool:
 ## Warum der Stand hier nicht stehen darf ("" = darf).
 func stall_block(id: String, cell: Vector3i) -> String:
 	if stall(id):
-		return "This trader already has a stall."
-	if id != "worker_stall":
+		return "There is already a market square – tear down its post to move it." if id == MARKET else "This trader already has a stall."
+	if id != MARKET:
 		if market_center() == Vector3.INF:
-			return "First build the worker trader's stall – it is the centre of the market."
+			return "First set up a market square."
 		if not in_market(structure_center(id, cell)):
 			return "Traders only settle inside the market square."
 	return ""
@@ -12316,8 +12333,10 @@ func _trader_arrives(s: Node, quiet: bool) -> void:
 	if quiet:
 		return
 	preload("res://scripts/fx.gd").burst(self, m.position + Vector3.UP, Color(0.8, 0.65, 0.4), 40, 3.0, 0.08)
-	Game.announce("The worker trader has moved into his stall – he sells workers!
-Every worker needs a hut." if s.id == "worker_stall" else "The resource trader has moved into his stall – he buys your goods!")
+	if s.id == "worker_stall":
+		Game.letter("I have moved in", "Greetings!\n\nYour stall on the market square suits me well. From today on I sell strong farmhands and diligent maids – for good gold.\n\nEvery worker needs a bed, so build enough huts. Come and see me!", "The worker trader", Color(0.2, 0.3, 0.55))
+	else:
+		Game.letter("Fresh trade at your market", "Good day!\n\nI have unpacked my crates in the stall you built. Bring me wood, stone, ore and whatever else you can spare – I pay in gold.\n\nYour market is growing. Word gets around!", "The resource trader", Color(0.2, 0.42, 0.22))
 
 
 ## Rand des Marktplatzes: gestrichelter Kreis am Boden und acht Pfähle mit bunten Wimpeln.
@@ -12326,16 +12345,34 @@ func _draw_market(c: Vector3) -> void:
 	if old:
 		old.name = "Weg"
 		old.queue_free()
-	if c == Vector3.INF:
+	if c != Vector3.INF:
+		_market_ring(c).name = "Market"
+
+
+var _preview: Node3D
+var _preview_at := Vector3.INF
+
+
+## Rand des Marktplatzes schon beim Aussuchen des Platzes zeigen (INF = weg damit).
+func preview_market(c: Vector3) -> void:
+	if c == _preview_at:
 		return
+	_preview_at = c
+	if _preview:
+		_preview.queue_free()
+		_preview = null
+	if c != Vector3.INF:
+		_preview = _market_ring(c, 0.95)   # über den Grashalmen
+
+
+func _market_ring(c: Vector3, up := 0.03) -> Node3D:
 	var root := Node3D.new()
-	root.name = "Market"
 	add_child(root)
 	var n := 72
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	var bm := BoxMesh.new()
-	bm.size = Vector3(0.9, 0.012, 0.06)
+	bm.size = Vector3(0.9, 0.012 if up < 0.1 else 0.14, 0.06)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(1.0, 0.8, 0.45, 0.45)
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -12352,7 +12389,7 @@ func _draw_market(c: Vector3) -> void:
 		t.y = ground_y(x + t.x * 0.5, z + t.z * 0.5) - ground_y(x - t.x * 0.5, z - t.z * 0.5)   # am Hang mitkippen
 		t = t.normalized()
 		var side := t.cross(Vector3.UP).normalized()
-		mm.set_instance_transform(i, Transform3D(Basis(t, side.cross(t), side), Vector3(x, g + 0.03, z)))
+		mm.set_instance_transform(i, Transform3D(Basis(t, side.cross(t), side), Vector3(x, g + up, z)))
 	var ring := MultiMeshInstance3D.new()
 	ring.multimesh = mm
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -12373,6 +12410,7 @@ func _draw_market(c: Vector3) -> void:
 		flag.rotation.z = -PI / 2
 		flag.position = Vector3(0.4, 2.12, 0)
 		pole.add_child(flag)
+	return root
 
 
 ## Freier Bauplatz für id, möglichst nah an einer Stelle (keine Bäume, Steine, Bauten). Vector3i.MAX = keiner.
@@ -12409,6 +12447,11 @@ func _spawn_merchant(quiet := false) -> void:
 			mid = Vector2.ZERO
 			for h in huts:
 				mid += Vector2(h.global_position.x, h.global_position.z) / huts.size()
+		if market_center() == Vector3.INF:
+			var post := find_spot(MARKET, mid)
+			if post == Vector3i.MAX:
+				return
+			place_structure(MARKET, post, 0)
 		var cell := find_spot("worker_stall", mid)
 		if cell == Vector3i.MAX:
 			return   # kein Platz: der Spieler baut ihn selbst
@@ -12422,7 +12465,12 @@ func _spawn_merchant(quiet := false) -> void:
 
 ## Alte Spielstände: der Händler vom Lagerfeuer bekommt einen Marktstand, der Brunnen zieht vom festen Platz zu ihm um.
 func _old_market(merchant: bool, well: bool) -> void:
-	if merchant and stall("worker_stall") == null:
+	var ws := stall("worker_stall")
+	if ws and market_center() == Vector3.INF:   # eine Fassung lang war der Stand selbst die Mitte: Pfahl daneben
+		var post := find_spot(MARKET, Vector2(ws.global_position.x, ws.global_position.z))
+		if post != Vector3i.MAX:
+			place_structure(MARKET, post, 0)
+	if merchant and ws == null:
 		_spawn_merchant(true)
 	if not well:
 		return
@@ -13451,7 +13499,7 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false, 
 		return not bridge_span(cell).is_empty() and not structures.has(cell)
 	if id in PLOTS:   # Lager und Werkstätten: nur auf ihrem festen Platz, nur einmal
 		return cell == plot_cell(id) and not plot_built(id)
-	if id in STALLS and stall_block(id, cell) != "":
+	if (id in STALLS or id == MARKET) and stall_block(id, cell) != "":
 		return false
 	if id == "bracket" and bracket_dirs(cell).is_empty():
 		return false   # Dreieckträger: nur an Mauerwerk, das selbst bis zum Boden reicht
@@ -13944,6 +13992,33 @@ func make_visual(id: String, ghost := false) -> Node3D:
 				_fit_model(root, "res://assets/models/well_model.glb", Vector3(2.9, 4.0, 2.9))
 			else:
 				_model_parts(root, "res://assets/models/well.glb")
+		"market_post":   # Pfahl mit Querbalken, zwei Tüchern und Marktschild auf einem Steinsockel
+			root.add_child(_part_cyl(0.36, 0.44, 0.22, Color(0.46, 0.45, 0.43), Vector3(0, 0.11, 0)))
+			root.add_child(_part_cyl(0.26, 0.31, 0.16, Color(0.52, 0.51, 0.48), Vector3(0, 0.3, 0)))
+			var pst := SurfaceTool.new()
+			pst.begin(Mesh.PRIMITIVE_TRIANGLES)
+			high._bar(pst, Vector3(0, 0.2, 0), Vector3(0, 3.7, 0), 0.17, 0.17, high.WOOD)
+			high._bar(pst, Vector3(-0.85, 3.25, 0), Vector3(0.85, 3.25, 0), 0.11, 0.12, high.WOOD)
+			for x in [-1.0, 1.0]:
+				high._bar(pst, Vector3(0.07 * x, 2.72, 0), Vector3(0.5 * x, 3.2, 0), 0.07, 0.08, high.WOOD)
+			high._bar(pst, Vector3(-0.42, 1.95, 0.12), Vector3(0.42, 1.95, 0.12), 0.05, 0.34, high.WOOD * 1.25)
+			high.wood_part(root, pst, "Post")
+			for x in [-1.0, 1.0]:
+				var cloth: Color = Color(0.6, 0.12, 0.1) if x < 0.0 else Color(0.82, 0.6, 0.2)
+				root.add_child(_part_box(Vector3(0.36, 0.8, 0.02), cloth, Vector3(0.62 * x, 2.78, 0)))
+				var tip := MeshInstance3D.new()
+				var tm := PrismMesh.new()
+				tm.size = Vector3(0.36, 0.22, 0.02)
+				tip.mesh = tm
+				tip.material_override = _part_mat_plain(cloth)
+				tip.position = Vector3(0.62 * x, 2.27, 0)
+				tip.rotation.z = PI
+				root.add_child(tip)
+			for i in 3:   # drei Münzen auf dem Schild
+				var coin := _part_cyl(0.075, 0.075, 0.03, Color(0.9, 0.68, 0.2), Vector3((i - 1) * 0.22, 1.95, 0.155))
+				coin.rotation.x = PI / 2
+				root.add_child(coin)
+			root.add_child(_part_cyl(0.0, 0.14, 0.22, Color(0.9, 0.68, 0.2), Vector3(0, 3.81, 0)))
 		"worker_stall", "resource_stall":
 			_model_parts(root, "res://assets/models/market_stall.glb")
 			if id == "resource_stall":   # grünlicher Stoff, damit man die Stände auseinanderhält
@@ -15021,6 +15096,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			box.size = Vector3(2, 0.3, 2)
 		"well":
 			box.size = Vector3(2, 1.9, 2)
+		"market_post":
+			box.size = Vector3(0.6, 3.6, 0.6)
 		"worker_stall", "resource_stall":
 			box.size = Vector3(2.4, 1.9, 1.65)
 		"water_barrel":
@@ -15158,6 +15235,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		s.add_to_group("water_sources")
 		if id == "water_barrel":
 			s.set_meta("water", 4)
+	if id == MARKET:
+		s.add_to_group("stalls")
 	if id in STALLS:
 		s.add_to_group("stalls")
 		s.set_meta("built", clock())
@@ -16567,7 +16646,8 @@ func _process(delta: float) -> void:
 		_plot_tick = 0.5
 		_update_plot_markers()
 	if fire_light:
-		fire_light.light_energy = 5.0 + sin(t * 11.0) * 0.5 + sin(t * 23.0) * 0.3
+		_totem_fire_tick(delta)
+		fire_light.light_energy = (5.0 + sin(t * 11.0) * 0.5 + sin(t * 23.0) * 0.3) * pyre.level()
 	_advance_time(delta)
 	_update_weather(delta)
 	if int(t * 2.0) != int((t - delta) * 2.0):   # Musik passend zur Lage (halbe Sekunde reicht)
@@ -17142,12 +17222,50 @@ func _pay_wave() -> void:
 	if wave_paid < wave and not game_over:
 		wave_paid = wave
 		var gold := roundi((60 + wave * 3) * Game.rule("gold"))   # Wellenlohn (Tage sind 1,5x so lang: Lohn 1,5x): mit Abschüssen etwa 75–180 Gold je Nacht
-		if not Net.is_client():   # nur einmal auszahlen (vom Host) – in die gemeinsame Kasse, egal wie viele mitspielen
-			Game.add_money(gold)
+		_set_totem_gold(totem_gold + gold, false)   # liegt am Totem, bis es jemand holt (gemeinsame Kasse)
 		Game.waves_done = maxi(Game.waves_done, wave)
 		if wave_title == "":   # mitten in der Nacht geladen
 			wave_title = " + ".join(wave_themes(wave).map(func(id): return TROOPS[id].name))
-		announce_all("Night %d repelled! +%d gold\n%s" % [wave, gold, wave_title], "victory", -3.0)
+		announce_all("Night %d repelled! %s\nThe totem holds %d gold for you." % [wave, wave_title, gold], "victory", -3.0)
+
+
+## Wie stark das Totem gerade brennen soll: tagsüber gar nicht, ab der Dämmerung immer mehr, von Mitternacht an lodert es,
+## bis die Welle besiegt und das Gold geholt ist.
+func totem_fire() -> float:
+	if totem_gold > 0:
+		return 1.0
+	if hour >= 12.0:
+		return clampf((hour - 19.0) / 5.0, 0.0, 1.0)
+	return 0.0 if fire_out else 1.0 - smoothstep(6.0, 7.0, hour)
+
+
+func _totem_fire_tick(delta: float) -> void:
+	if hour >= 12.0 and hour < 19.0:
+		fire_out = false
+	var want := totem_fire()
+	if pyre.power != want:
+		pyre.set_power(want if pyre.power < 0.0 else move_toward(pyre.power, want, delta * 0.3))
+	if _fire_snd:
+		_fire_snd.volume_db = -6.0 + linear_to_db(maxf(pyre.level(), 0.0001))
+	var sp := get_node("Camp/CampSparks") as CPUParticles3D
+	sp.emitting = pyre.level() > 0.25
+
+
+func _set_totem_gold(n: int, out: bool) -> void:
+	totem_gold = n
+	fire_out = out
+	net_send("totemgold", [n, out])
+
+
+## Lohn abholen (E am Totem): nur der Host zahlt aus, sonst gäbe es ihn doppelt.
+func take_totem_gold() -> void:
+	if Net.is_client():
+		net_send("totemtake", [])
+	elif totem_gold > 0:
+		var n := totem_gold
+		_set_totem_gold(0, true)
+		Game.add_money(n)
+		Game.notify_all("+%d gold from the totem" % n)
 
 
 ## Fällt auch nur ein Bewohner, ist das Spiel verloren.

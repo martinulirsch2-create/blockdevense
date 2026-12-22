@@ -216,12 +216,14 @@ func view_grips() -> Array:
 	for t in tools.values() + [bow, xbow, ak]:
 		if t.visible:
 			n = t
+	var free: Array = _run_arm if _run_k > 0.01 else [null, null]   # freie Hände schwingen beim Sprinten mit
 	if n == null:
-		return [hand.get_node("GripR") if hand.visible and punching else null, null]
+		return [hand.get_node("GripR") if hand.visible and punching else free[0], free[1]]
 	var right: Node3D = n.get_node_or_null("GripR")
 	if n == bow and nocked and nocked.visible:
 		right = nocked.get_node("GripR")
-	return [right, n.get_node_or_null("Swing/GripPour" if busy == "pour" else "GripL")]
+	var left: Node3D = n.get_node_or_null("Swing/GripPour" if busy == "pour" else "GripL")
+	return [right if right else free[0], left if left else free[1]]
 
 
 ## Halter vor der Kamera: +Y = Stiel, Griff im Ursprung. kind: Modell aus Blender (HELD), look: Material des Kopfes.
@@ -258,12 +260,12 @@ func _hand_axe_stone(root: Node3D) -> void:
 	root.find_child("Tool", true, false).visible = false
 	root.get_node("GripL").free()
 	root.position = Vector3(0.22, -0.2, -0.46)
-	root.rotation = Vector3(-0.75, 0.25, 0.1)   # Spitze nach vorn oben
+	root.rotation = Vector3(-0.1, 0.3, 0.12)   # Faust wie am Stabgriff, so bleibt das Handgelenk gerade
 	root.set_meta("rest", [root.position, root.rotation])
 	root.set_meta("strike", "stone")
 	var st: Node3D = load(P).instantiate()
 	# breite Seite in Fingerrichtung (wie ein Messerheft), der runde Rücken steckt in der Faust, Spitze ragt nach vorn heraus
-	st.transform = Transform3D(Basis(Vector3.UP, PI / 2).scaled(Vector3.ONE * 1.15), Vector3(0, 0.055, -0.005))
+	st.transform = Transform3D(Basis(Vector3.RIGHT, -0.65), Vector3.ZERO) * Transform3D(Basis(Vector3.UP, PI / 2).scaled(Vector3.ONE * 1.15), Vector3(0, 0.055, -0.005))   # nur die Spitze kippt nach vorn
 	root.add_child(st)
 
 
@@ -526,7 +528,7 @@ func _on_hotbar_changed() -> void:
 	hand.visible = not holding and (manning == null or on_bow_tower())
 	if item != view_item:   # neues Werkzeug hebt sich von unten ins Bild
 		view_item = item
-		create_tween().tween_property(view, "position:y", 0.0, 0.18).from(-0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		create_tween().tween_property(self, "view_dip", 0.0, 0.18).from(-0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	# Nur Bauwerke haben eine Bauvorschau (Gegenstände wie Bogen nicht)
 	var bp := item if Game.BLUEPRINTS.has(item) and not Game.BLUEPRINTS[item].has("item") else ""
 	if bp != ghost_id:
@@ -789,7 +791,8 @@ func _attack() -> void:
 		attack_cd = 0.35
 		_show_act("punch", 0.35)
 		_punch()
-		_try_grass()
+		if not _swat():
+			_try_grass()
 		return
 	if tool_node == null or attack_cd > 0 or stamina < SWING_COST or blocking:
 		return
@@ -808,9 +811,13 @@ func _attack() -> void:
 	_swing_view(tool_node, _strike.bind(item))
 
 
+func _swat() -> bool:
+	return world.get_node("AmbientFx").swat(cam.global_position, -cam.global_transform.basis.z)
+
+
 ## Das Werkzeug kommt auf: erst jetzt splittert Holz, bricht Stein, trifft es den Gegner.
 func _strike(item: String) -> void:
-	if Game.selected_item() != item or hp <= 0.0 or downed > 0.0 or _hit_distance() > 2.8:
+	if Game.selected_item() != item or hp <= 0.0 or downed > 0.0 or _swat() or _hit_distance() > 2.8:
 		return
 	var n: Node = ray.get_collider()
 	while n and not (n.has_method("take_damage") or n.has_method("chop")):
@@ -1360,7 +1367,7 @@ func _place() -> void:
 		return
 	if not ghost_ok and not ghost_loose:
 		var why: String = world.high.block(ghost_id, ghost_hb.cell, ghost_hb.rot, global_position) if not ghost_hb.is_empty() else ("Platforms go on beams and brackets" if ghost_id == "platform" else (world.high.NEED_DECK if world.bare_beam(ghost_cell + Vector3i.DOWN) else ""))
-		if ghost_id in world.STALLS:
+		if ghost_id in world.STALLS or ghost_id == world.MARKET:
 			why = world.stall_block(ghost_id, ghost_cell)
 		if why != "":
 			Game.notify(why)
@@ -2514,6 +2521,7 @@ func _physics_process(delta: float) -> void:
 	var dir := Vector2.ZERO if Game.ui_open else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	_block_tick(delta)
 	var sprinting := Input.is_action_pressed("sprint") and dir != Vector2.ZERO and not exhausted and not blocking
+	running = sprinting
 	if sprinting:
 		_use_stamina(SPRINT_COST * delta * maxf(0.2, 1.0 - Game.ts("sprint_cost")) * Game.cls("sprint"))
 		if stamina <= 0:
@@ -3020,8 +3028,57 @@ func _block_tick(delta: float) -> void:
 		_regen_stamina(delta)   # zusätzlich zur normalen Erholung
 
 
+var view_dip := 0.0    # Werkzeugwechsel: kommt von unten ins Bild
+var running := false   # sprintet gerade
+var _sw_t := 0.0
+var _step := 0.0       # Schrittphase
+var _walk_k := 0.0
+var _run_k := 0.0
+var _lag := Vector2.ZERO
+var _last_look := Vector2.ZERO
+var _run_arm: Array[Node3D] = []   # Ziele der freien Hände beim Sprinten [rechts, links]
+
+
+## Hände und Werkzeug leben: atmen im Stehen, wippen beim Gehen, hängen beim Umsehen leicht nach. Beim Sprinten pumpen die Arme.
+func _view_sway(delta: float) -> void:
+	_sw_t += delta
+	var flat := Vector2(velocity.x, velocity.z).length() if is_on_floor() else 0.0
+	_walk_k = move_toward(_walk_k, clampf(flat / SPEED, 0.0, 1.0), delta * 4.0)
+	var pump := running and flat > 2.0 and attack_cd <= 0.0 and draw_t < 0.0 and busy == "" and not punching
+	_run_k = move_toward(_run_k, 1.0 if pump else 0.0, delta * 4.0)
+	_step = fposmod(_step + delta * TAU * lerpf(1.1, 1.65, _run_k), TAU)   # Takt der Schrittgeräusche
+	var look := Vector2(cam.rotation.x, rotation.y)
+	var turn := Vector2(look.x - _last_look.x, wrapf(look.y - _last_look.y, -PI, PI)) / maxf(delta, 0.001)
+	_last_look = look
+	_lag = _lag.lerp((turn * 0.014).limit_length(0.07), minf(1.0, delta * 9.0))
+	var s := sin(_step)
+	var c2 := cos(_step * 2.0)
+	var idle := 1.0 - 0.7 * _walk_k
+	var at := Vector3(sin(_sw_t * 0.9) * 0.004, sin(_sw_t * 1.7) * 0.007, 0) * idle
+	var rot := Vector3(sin(_sw_t * 1.7 + 0.6) * 0.012, sin(_sw_t * 0.8) * 0.01, sin(_sw_t * 1.1) * 0.014) * idle
+	at += Vector3(s * 0.013, c2 * 0.009, 0) * _walk_k * (1.0 - _run_k)
+	rot += Vector3(c2 * 0.012, s * 0.014, s * 0.025) * _walk_k * (1.0 - _run_k)
+	at += Vector3(s * 0.02, c2 * 0.016 - 0.03, s * 0.08) * _run_k
+	rot += Vector3(s * 0.09 - 0.05, s * 0.03, s * 0.04) * _run_k
+	rot += Vector3(-_lag.x, -_lag.y, 0)
+	var calm := 0.15 if draw_t >= 0.0 else 1.0   # beim Zielen ruhig
+	view.position = at * calm + Vector3(0, view_dip, 0)
+	view.rotation = rot * calm
+	if _run_arm.is_empty():
+		for i in 2:
+			_run_arm.append(Node3D.new())
+			cam.add_child(_run_arm[i])
+	for i in 2:   # gegengleich vor und zurück, vorn oben im Bild, hinten unten am Körper
+		var side := 1.0 if i == 0 else -1.0
+		var f := 0.5 + 0.5 * s * side
+		_run_arm[i].position = Vector3(side * lerpf(0.36, 0.2, f), lerpf(-0.6, -0.2, f) - (1.0 - _run_k) * 0.5, lerpf(-0.08, -0.52, f))
+		_run_arm[i].basis = Basis(Vector3.RIGHT, lerpf(-0.9, 0.55, f)) * Basis(Vector3.UP, side * 0.35 * f) * FRONT
+
+
 func _process(delta: float) -> void:
 	_bucket_swing(delta)
+	_view_sway(delta)
+	world.preview_market(world.structure_center(ghost_id, ghost_cell) if ghost and ghost.visible and ghost_id == world.MARKET else Vector3.INF)
 	# Kamerawackeln bei Treffern
 	if shake > 0:
 		shake = maxf(0.0, shake - delta)

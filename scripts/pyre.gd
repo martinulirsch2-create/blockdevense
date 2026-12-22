@@ -4,6 +4,9 @@ extends Node3D
 const R := 1.45   # Halbmesser des Stoßes
 var flame_mat := ShaderMaterial.new()
 var log_mat := ShaderMaterial.new()
+var power := 0.0    # 0 = aus (nur kaltes Holz), 1 = lodert (world.gd totem_fire)
+var spirit := 0.0   # grünes Geisterfeuer der Offenbarung, lodert auch am Tag
+var _fl: Array = []
 var _rng := RandomNumberGenerator.new()
 
 
@@ -45,12 +48,33 @@ func _ready() -> void:
 	mi.material_override = log_mat
 	mi.set_meta("far_view", true)
 	add_child(mi)
-	add_child(_flames(46, 1.15, R * 0.95, 0.7, 0.35, Vector2(1.05, 1.75), 1.5))
-	add_child(_flames(16, 1.3, 0.8, 0.5, 0.95, Vector2(1.3, 2.3), 1.9))   # die großen Zungen am Stamm hoch
+	_fl.append(_flames(46, 1.15, R * 0.95, 0.7, 0.35, Vector2(1.05, 1.75), 1.5))
+	_fl.append(_flames(16, 1.3, 0.8, 0.5, 0.95, Vector2(1.3, 2.3), 1.9))
+	for f in _fl:
+		add_child(f)
+	_show()   # die großen Zungen am Stamm hoch
+
+
+func level() -> float:
+	return maxf(power, spirit)
+
+
+func set_power(k: float) -> void:
+	power = k
+	_show()
+
+
+func _show() -> void:
+	flame_mat.set_shader_parameter("power", level())
+	log_mat.set_shader_parameter("power", level())
+	for f in _fl:
+		f.visible = level() > 0.02
 
 
 ## Grünes Geisterfeuer 0..1.
 func set_spirit(k: float) -> void:
+	spirit = k
+	_show()
 	flame_mat.set_shader_parameter("spirit", k)
 	log_mat.set_shader_parameter("spirit", k)
 

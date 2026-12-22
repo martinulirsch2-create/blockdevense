@@ -343,7 +343,8 @@ const BLUEPRINTS := {
 	"fur_boots": {"name": "Fur Boots", "cat": "Armor", "cost": {"hide": 4}, "item": "fur_boots", "bench": true},
 	"fur_helmet": {"name": "Fur Cap", "cat": "Armor", "cost": {"hide": 3}, "item": "fur_helmet", "bench": true},
 	"fur_legs": {"name": "Fur Trousers", "cat": "Armor", "cost": {"hide": 6}, "item": "fur_legs", "bench": true},
-	"worker_stall": {"name": "Worker Trader's Stall", "cat": "Settlement", "cost": {"wood": 24, "stick": 8}, "hp": 500.0, "color": Color(0.55, 0.38, 0.2)},   # Mitte des Marktplatzes
+	"market_post": {"name": "Market Square", "cat": "Settlement", "cost": {"wood": 12, "stick": 4}, "hp": 500.0, "color": Color(0.5, 0.36, 0.2)},   # Mitte des Marktplatzes
+	"worker_stall": {"name": "Worker Trader's Stall", "cat": "Settlement", "cost": {"wood": 24, "stick": 8}, "hp": 500.0, "color": Color(0.55, 0.38, 0.2)},   # nur auf dem Marktplatz
 	"resource_stall": {"name": "Resource Trader's Stall", "cat": "Settlement", "cost": {"wood": 24, "plank": 12, "nail": 8}, "hp": 500.0, "color": Color(0.4, 0.5, 0.25)},   # ab Siedlung, nur auf dem Marktplatz
 	"well": {"name": "Well", "cat": "Settlement", "cost": {"stone": 8, "stone_brick": 8, "wood": 4, "plank": 4}, "hp": 400.0, "color": Color(0.5, 0.5, 0.52)},
 	"water_barrel": {"name": "Water Barrel", "cat": "Settlement", "hidden": true, "cost": {"wood": 12}, "hp": 120.0, "color": Color(0.5, 0.34, 0.17)},
@@ -2017,6 +2018,8 @@ func load_state(d: Dictionary) -> void:
 		quests.clear()
 	if "hand_axe" not in blueprints:
 		blueprints.append("hand_axe")
+	if "worker_stall" in blueprints and "market_post" not in blueprints:   # früher war der Stand selbst die Marktmitte
+		blueprints.append("market_post")
 	xp_unlocked = d.get("xp_unlocked", false)
 	check_intro(true)
 	hunger = d.get("hunger", 100.0)
