@@ -2594,14 +2594,14 @@ func _paint_roads() -> void:
 							px.a = maxf(px.a, v)
 							soil_img.set_pixel(c.x + HALF, c.y + HALF, px)
 					t += 0.5
-		for dz in range(-5, 6):   # Rastplatz: runder, festgefahrener Platz
-			for dx in range(-5, 6):
+		for dz in range(-6, 7):   # Rastplatz: runder, festgefahrener Platz
+			for dx in range(-6, 7):
 				var d := Vector2(dx, dz).length()
-				if d > 5.0:
+				if d > 6.5:
 					continue
 				var c := Vector2i(floori(rt.rest.x) + dx, floori(rt.rest.y) + dz)
 				var px := soil_img.get_pixel(c.x + HALF, c.y + HALF)
-				px.b = maxf(px.b, clampf((5.0 - d) / 2.0, 0.0, 0.9))
+				px.b = maxf(px.b, clampf((6.5 - d) / 2.0, 0.0, 0.9))
 				px.a = maxf(px.a, px.b)
 				soil_img.set_pixel(c.x + HALF, c.y + HALF, px)
 	soil_tex.update(soil_img)
@@ -2728,50 +2728,67 @@ func _rest_place(rt: Dictionary) -> void:
 	var node := Node3D.new()
 	node.name = "Rest Stop"
 	add_child(node)
-	var f: Vector2 = rt.rest + side * 5.0
-	var fy := ground_y(f.x, f.y)
-	for k in 9:
-		var a := TAU * k / 9.0
-		var s := _part_box(Vector3(0.28, 0.2, 0.24), Color(0.5, 0.48, 0.45).darkened(0.15 * _hash01(k, 3, 7)), Vector3(f.x + cos(a) * 0.62, fy + 0.1, f.y + sin(a) * 0.62))
-		s.rotation.y = -a
-		node.add_child(s)
-	for k in 3:
-		var lg := _part_cyl(0.07, 0.07, 0.8, Color(0.3, 0.2, 0.11), Vector3(f.x, fy + 0.12, f.y))
-		lg.rotation = Vector3(PI / 2 - 0.25, TAU * k / 3.0, 0)
-		node.add_child(lg)
-	var ember := MeshInstance3D.new()   # Glut
-	var es := SphereMesh.new()
-	es.radius = 0.22
-	es.height = 0.18
-	ember.mesh = es
-	var em := StandardMaterial3D.new()
-	em.albedo_color = Color(0.2, 0.05, 0.02)
-	em.emission_enabled = true
-	em.emission = Color(1.0, 0.35, 0.08)
-	em.emission_energy_multiplier = 1.6
-	ember.material_override = em
-	ember.position = Vector3(f.x, fy + 0.05, f.y)
-	node.add_child(ember)
+	var f := _flat_spot(rt.rest, side * 4.2)
+	var fire := Node3D.new()   # dein Lagerfeuer aus dem Dorf
+	fire.position = Vector3(f.x, ground_y(f.x, f.y), f.y)
+	node.add_child(fire)
+	var logs: Node3D = load("res://assets/models/campfire.glb").instantiate()
+	logs.basis = _slope_basis(f, 0.0) * logs.basis
+	fire.add_child(logs)
+	_campfire_fx(fire)
+	_solid_box(fire, Vector3(1.2, 0.4, 1.2), Transform3D(Basis(), Vector3(0, 0.2, 0)))
+	Sfx.loop(fire, "fire_loop", -10.0, 4.0)
 	var lt := OmniLight3D.new()
-	lt.light_color = Color(1.0, 0.5, 0.2)
-	lt.light_energy = 0.6
-	lt.omni_range = 3.5
+	lt.light_color = Color(1.0, 0.55, 0.2)
+	lt.light_energy = 1.8
+	lt.omni_range = 10.0
 	lt.distance_fade_enabled = true
-	lt.distance_fade_begin = 30.0
-	lt.distance_fade_length = 10.0
-	lt.position = Vector3(f.x, fy + 0.5, f.y)
-	node.add_child(lt)
-	var c: Vector2 = rt.rest - side * 5.2
-	var cy := ground_y(c.x, c.y)
-	var wood := Color(0.5, 0.36, 0.2)
-	var crates := [[Vector3(0, 0.3, 0), 0.6, 0.2], [Vector3(0.7, 0.25, 0.25), 0.5, -0.3], [Vector3(0.2, 0.85, 0.05), 0.5, 0.5]]
-	for cr in crates:
-		var o: Vector3 = cr[0]
-		var w: Vector2 = c + dir * o.x + side * o.z
-		var b := _part_box(Vector3.ONE * cr[1], wood.darkened(0.1 * cr[1]), Vector3(w.x, cy + o.y, w.y))
-		b.rotation.y = cr[2] + atan2(dir.x, dir.y)
-		node.add_child(b)
+	lt.distance_fade_begin = 55.0
+	lt.distance_fade_length = 15.0
+	lt.position.y = 1.0
+	fire.add_child(lt)
+	var c := _flat_spot(rt.rest, side * -4.4)
+	side = (rt.rest - c).normalized()   # Kisten schauen zur Mitte
+	var goods := Node3D.new()   # Kisten und Truhe der Händler
+	goods.transform = Transform3D(_slope_basis(c, atan2(side.x, side.y)), Vector3(c.x, ground_y(c.x, c.y) - 0.03, c.y))
+	node.add_child(goods)
+	for g in [["ammo_box", Vector3(-0.55, 0, 0), 0.95, 0.12], ["ammo_box", Vector3(0.5, 0, -0.1), 0.95, -0.2], ["ammo_box", Vector3(-0.1, 0.45, -0.05), 0.85, 0.5],
+	 ["Truhe_lod", Vector3(1.75, 0, 0.15), 1.05, -0.35], ["ammo_box", Vector3(-1.75, 0, 0.35), 0.8, 0.7]]:
+		var bx := Node3D.new()
+		bx.transform = Transform3D(Basis(Vector3.UP, g[3]), g[1])
+		goods.add_child(bx)
+		_fit_model(bx, "res://assets/models/%s.glb" % g[0], Vector3(g[2], 1.0, g[2]))
+	_solid_box(goods, Vector3(4.4, 1.0, 1.0), Transform3D(Basis(), Vector3(0, 0.5, 0.05)))
 	far_cull(node, 110.0)
+
+
+## Ebenste Stelle auf dieser Seite des Rastplatzes.
+func _flat_spot(rest: Vector2, off: Vector2) -> Vector2:
+	var best := rest + off
+	var low := INF
+	for k in [0, 1, -1, 2, -2, 3, -3]:
+		var p := rest + off.rotated(k * 0.3)
+		var tilt := _slope_basis(p, 0.0).y.angle_to(Vector3.UP) + absf(k) * 0.02
+		if tilt < low:
+			low = tilt
+			best = p
+	return best
+
+
+## Drehung um yaw, dazu an den Hang geneigt.
+func _slope_basis(p: Vector2, yaw: float) -> Basis:
+	var n := Vector3(ground_y(p.x - 1.0, p.y) - ground_y(p.x + 1.0, p.y), 2.0, ground_y(p.x, p.y - 1.0) - ground_y(p.x, p.y + 1.0)).normalized()
+	return Basis(Quaternion(Vector3.UP, n)) * Basis(Vector3.UP, yaw)
+
+
+func _solid_box(root: Node3D, size: Vector3, at: Transform3D) -> void:
+	var sb := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	cs.shape = BoxShape3D.new()
+	cs.shape.size = size
+	sb.transform = at
+	sb.add_child(cs)
+	root.add_child(sb)
 
 
 ## Kommt an diesem Tag eine Karawane? Tag 1 nie, sonst mit 1/3, aber nie zwei Tage hintereinander.
@@ -9995,14 +10012,43 @@ func _pyramid_lod(lm: Dictionary) -> MeshInstance3D:
 
 
 ## Pyramide aus dem Modell (pyramid_game.glb, ~46 m breit, 25 m hoch, Tür auf +Z). Kollision aus dem groben "Col"-Netz.
-## Innen (Blöcke): Gang von der Tür bis zur Halle (15 x 15, 6 hoch, vier Säulen), links und rechts je eine Grabkammer.
+## Innen (pyramid_inside.glb): Gang von der Tür bis zur Halle (13 x 13, 6 hoch, vier Säulen), links und rechts je eine Grabkammer.
 const PYR_MODEL := "res://assets/models/pyramid_game.glb"
 const PYR_R := 30.0      # Halbmesser fürs Planen (Platz frei, Boden eben – auch unter den Ecken, 32 m vom Mittelpunkt)
 const PYR_DOOR := 21     # so weit vorn (Felder) liegt die Tür
 const PYR_HALL := 7      # Halle: -7..7
 
 
-func _pyramid_model(body: StaticBody3D, lm: Dictionary, put: Callable) -> void:
+## Kollision innen: Kästen von (x, y, z) bis (x, y, z), vorn = +Z; was nicht mittig liegt, gilt gespiegelt auch links.
+const PYR_WALLS := [
+	[-7.5, 6, -7.5, 7.5, 7, 7.5], [-7.5, 0, -7.5, 7.5, 6, -6.5], [1.5, 0, 6.5, 7.5, 6, 7.5], [-1.5, 4, 6.5, 1.5, 6, 7.5],   # Halle: Decke, hinten, vorn mit Tür
+	[6.5, 0, -7.5, 7.5, 6, -1.5], [6.5, 0, 1.5, 7.5, 6, 7.5], [6.5, 3, -1.5, 7.5, 6, 1.5],   # Seiten mit Durchgang
+	[3.5, 0, 3.5, 4.5, 6, 4.5], [3.5, 0, -4.5, 4.5, 6, -3.5],   # Säulen
+	[1.5, 0, 7.5, 2.5, 2, 20.5], [-2.5, 2, 7.5, 2.5, 3, 20.5],   # Gang
+	[7.5, 3, -3.5, 13.5, 4, 3.5], [12.5, 0, -3.5, 13.5, 3, 3.5], [7.5, 0, 2.5, 12.5, 3, 3.5], [7.5, 0, -3.5, 12.5, 3, -2.5],   # Grabkammern
+	[10.6, 0, -1.3, 11.8, 1.05, 1.3]]   # Sarkophage
+const PYR_LAMPS := [Vector3(1.2, 1.53, 17), Vector3(-1.2, 1.53, 12.5), Vector3(3.28, 2.53, 4), Vector3(-3.28, 2.53, 4), Vector3(3.28, 2.53, -4), Vector3(-3.28, 2.53, -4),
+	Vector3(12.2, 2.03, 0), Vector3(-12.2, 2.03, 0)]
+
+
+func _pyr_mat(gold: bool) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	if gold:
+		m.metallic = 0.75
+		m.roughness = 0.38
+		return m
+	m.albedo_texture = load("res://assets/ground/rock_c.webp")
+	m.albedo_color = Color(2.0, 1.75, 1.5)   # der Fels ist grau und dunkel
+	m.normal_enabled = true
+	m.normal_texture = load("res://assets/ground/rock_n.webp")
+	m.normal_scale = 0.7
+	m.roughness = 0.95
+	m.uv1_scale = Vector3.ONE * 0.45
+	return m
+
+
+func _pyramid_model(body: StaticBody3D, lm: Dictionary) -> void:
 	var c: Vector2i = lm.center
 	var fw: Vector2i = _desert_frame(lm)[0]
 	var sd: Vector2i = _desert_frame(lm)[1]
@@ -10019,37 +10065,32 @@ func _pyramid_model(body: StaticBody3D, lm: Dictionary, put: Callable) -> void:
 			mi.visible = false
 		else:
 			mi.visibility_range_end = 480.0
-	var H := PYR_HALL
-	# Halle: Wände, Decke, vier Säulen
-	for v in range(-H, H + 1):
-		for u in range(-H, H + 1):
-			put.call(u, v, 6, Tex.CUT_STONE, 0.8)
-			if absi(u) == H or absi(v) == H:
-				for y in 6:
-					var door := (v == H and absi(u) <= 1 and y < 4) or (absi(u) == H and absi(v) <= 1 and y < 3)
-					if not door:
-						put.call(u, v, y, Tex.CUT_STONE if (u + v + y) % 4 else Tex.CRACKED_BRICK, 0.9)
-	for s in [-4, 4]:
-		for t in [-4, 4]:
-			for y in 6:
-				put.call(s, t, y, Tex.CUT_STONE, 0.75)
-	# Gang zur Tür: 3 breit, 2 hoch (vorn liegt die erste Stufe nur 3 m hoch); darüber bleibt das Tor des Modells
-	for v in range(H + 1, PYR_DOOR):
-		for y in 2:
-			put.call(-2, v, y, Tex.CUT_STONE, 0.85)
-			put.call(2, v, y, Tex.CUT_STONE, 0.85)
-		for u in range(-2, 3):
-			put.call(u, v, 2, Tex.CUT_STONE, 0.8)
-	# Grabkammern seitlich: 5 x 5, 3 hoch
-	for side in [-1, 1]:
-		for k in range(H + 1, H + 7):
-			for w in range(-3, 4):
-				var u: int = side * k
-				put.call(u, w, 3, Tex.CUT_STONE, 0.8)
-				if k == H + 6 or absi(w) == 3:
-					for y in 3:
-						put.call(u, w, y, Tex.CRACKED_BRICK if (k + w + y) % 3 == 0 else Tex.CUT_STONE, 0.85)
+	var inside: Node3D = load("res://assets/models/pyramid_inside.glb").instantiate()   # tools/make_pyramid_inside.py
+	inside.position = Vector3(c.x + 0.5, lm.h, c.y + 0.5)
+	inside.rotation.y = root.rotation.y
+	body.add_child(inside)
+	for mi: MeshInstance3D in inside.find_children("*", "MeshInstance3D", true, false):
+		mi.material_override = _pyr_mat(mi.name.begins_with("Gold"))
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = 110.0
+	for r in PYR_WALLS:   # beide Seiten gleich: jeder Kasten auch gespiegelt
+		for m in ([1.0] if is_equal_approx(r[0], -r[3]) else [1.0, -1.0]):
+			var lo := Vector3(r[0], r[1], r[2])
+			var hi := Vector3(r[3], r[4], r[5])
+			var mid := (lo + hi) * 0.5
+			var cs := CollisionShape3D.new()
+			cs.shape = BoxShape3D.new()
+			cs.shape.size = hi - lo
+			cs.transform = inside.transform * Transform3D(Basis(), Vector3(mid.x * m, mid.y, mid.z))
+			body.add_child(cs)
+	for p in PYR_LAMPS:
+		var fl: Node3D = TorchFlame.new()
+		fl.size = 0.55
+		fl.with_light = false
+		fl.position = p
+		inside.add_child(fl)
 	# Öllichter: Gang, Halle, Kammern
+	var H := PYR_HALL
 	var lights := [Vector2(0, PYR_DOOR - 4), Vector2(0, H + 4), Vector2(0, -3), Vector2(0, 3), Vector2(-(H + 3), 0), Vector2(H + 3, 0)]
 	for l in lights:
 		var q: Vector2 = Vector2(c) + Vector2(0.5, 0.5) + Vector2(sd) * l.x + Vector2(fw) * l.y
@@ -10078,7 +10119,7 @@ func _desert_build(st: SurfaceTool, body: StaticBody3D, lm: Dictionary) -> void:
 		col.a = 1.0
 		_ruin_block(st, body, Vector3(q.x, h + y, q.y), col, tex)
 	if lm.kind == "pyramid" and ResourceLoader.exists(PYR_MODEL):
-		_pyramid_model(body, lm, put)
+		_pyramid_model(body, lm)
 	elif lm.kind == "pyramid":
 		for k in 8:
 			var hs := 7 - k

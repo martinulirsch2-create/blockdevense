@@ -1084,9 +1084,29 @@ func _map_refresh(world: Node) -> void:
 		for t in world.tree_cells:
 			world.map_trees[t] = true
 		world.map_dirty.assign(world.map_trees.keys())
+		map_wood.clear()
+		map_wood.resize(world.SIZE * world.SIZE)
+		map_drawn.clear()
+	if map_wood_w.is_empty():   # Gewichte um einen Baum: in der Mitte am dichtesten
+		for dz in range(-MAP_WOOD_R, MAP_WOOD_R + 1):
+			for dx in range(-MAP_WOOD_R, MAP_WOOD_R + 1):
+				var w := int(40.0 * (1.0 - Vector2(dx, dz).length_squared() / pow(MAP_WOOD_R + 0.5, 2)))
+				if w > 0:
+					map_wood_w[Vector2i(dx, dz)] = w
+	var n: int = world.SIZE
 	for t: Vector2i in world.map_dirty:
-		for d in MAP_CROWN:
-			redo[t + d] = true
+		var there: bool = world.map_trees.has(t)
+		if there == map_drawn.has(t):
+			continue
+		if there:
+			map_drawn[t] = true
+		else:
+			map_drawn.erase(t)
+		for d: Vector2i in map_wood_w:
+			var c := t + d + Vector2i(world.HALF, world.HALF)
+			if c.x >= 0 and c.y >= 0 and c.x < n and c.y < n:
+				map_wood[c.x + c.y * n] += map_wood_w[d] if there else -map_wood_w[d]
+				redo[t + d] = true
 	world.map_dirty.clear()
 	var wet: Dictionary = world.live_water.map_cells()
 	if not wet.is_empty() or not map_wet.is_empty():
@@ -1109,16 +1129,36 @@ func _map_refresh(world: Node) -> void:
 		if map_wet.has(c):
 			col = MAP_WATER if map_wet[c] else MAP_DRY
 		elif not world.stream_cells.has(c):
-			if world.map_trees.has(c):
-				col = col.darkened(0.48)
-			elif MAP_CROWN.any(func(d): return world.map_trees.has(c - d)):
-				col = col.darkened(0.28)
+			col = _map_tree_col(world, c, map_wood[x + z * n], col)
 		map_img.set_pixel(x, z, col)
 	if map_tex == null:
 		map_tex = ImageTexture.create_from_image(map_img)
 	else:
 		map_tex.update(map_img)
 	map_ground_key = []   # große Karte neu malen, falls sie offen ist
+
+
+const MAP_WOOD_R := 7      # so weit (Felder) wirkt ein Baum auf die Walddichte
+const MAP_WOOD_MIN := 62   # ab dieser Dichte ist es Wald: ein Baum allein bringt höchstens 40
+var map_wood := PackedInt32Array()   # Walddichte je Feld
+var map_wood_w := {}
+var map_drawn := {}                  # Bäume, die schon in map_wood stecken
+
+
+## Farbe eines Feldes mit Bäumen: einzelne Kronen, dichte Gruppen als geschlossenes Kronendach mit dunklem Rand.
+func _map_tree_col(world: Node, c: Vector2i, dens: int, col: Color) -> Color:
+	var wood := dens + int(14.0 * world._hash01(floori(c.x / 2.0), 5, floori(c.y / 2.0))) - 7 - MAP_WOOD_MIN   # Rand etwas ausgefranst
+	var green := col.lerp(Color(0.13, 0.3, 0.12), 0.8)   # Schnee und Sand scheinen leicht durch
+	for d in MAP_CROWN:
+		if world.map_trees.has(c - d):   # Krone: oben links im Licht, unten rechts im Schatten
+			return green.lightened(0.1 - 0.05 * (d.x + d.y)) if d.x + d.y < 2 else green.darkened(0.28)
+	if wood < 0:
+		return col
+	if wood < 9:
+		return green.darkened(0.22)
+	var g := Vector2i(floori(c.x / 4.0), floori(c.y / 4.0))   # dazwischen gedachte Kronen: ein Dach ohne Lücken
+	var o := c - g * 4 - Vector2i(int(world._hash01(g.x, 1, g.y) * 4.0), int(world._hash01(g.x, 2, g.y) * 4.0))
+	return green.lightened(0.05) if o.x + o.y < 0 else green.darkened(clampf(0.04 * (o.x + o.y), 0.0, 0.2))
 
 
 const MAP_CROWN: Array[Vector2i] = [Vector2i(0, 0), Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, 1),
@@ -1683,9 +1723,19 @@ const MATE_COLORS := [Color(0.35, 0.75, 1.0), Color(1.0, 0.55, 0.25), Color(0.75
 func _map_label(v: Control, at: Vector2, off: Vector2, text: String, _align: int, _w: float, size: int, col: Color) -> void:
 	if map_mouse.distance_to(at) > 16.0:
 		return
+	_map_text(v, at, off, text, size, col)
+
+
+## Name rechts neben dem Zeichen; passt er dort nicht mehr auf die Karte, klappt er nach links.
+func _map_text(v: Control, at: Vector2, off: Vector2, text: String, size: int, col: Color) -> void:
 	var font := ThemeDB.fallback_font
-	v.draw_string_outline(font, at + off, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 4, Color(0, 0, 0, 0.85))
-	v.draw_string(font, at + off, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var p := at + off
+	if p.x + w > MAP_PX - 4.0:
+		p.x = at.x - absf(off.x) - w
+	p = Vector2(maxf(p.x, 4.0), clampf(p.y, size + 3.0, MAP_PX - 6.0))
+	v.draw_string_outline(font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 4, Color(0, 0, 0, 0.85))
+	v.draw_string(font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
 
 
 ## Untergrund der Karte. Die Bäche sind über tausend Stücke: bei jeder Mausbewegung neu gemalt ruckelte die Karte stark.
@@ -1813,8 +1863,7 @@ func _draw_map() -> void:
 			v.draw_texture_rect(ic, Rect2(sp - Vector2(ss, ss) * 0.5, Vector2(ss, ss)), false, Color(1, 1, 1, 1.0 if hov else 0.6))
 		if hov:   # Name nur beim Drüberfahren
 			var nw := get_tree().get_nodes_in_group("workers").filter(func(w): return (w.job in WorkerScript.PROD and w._prod_site() == s) or (w.job == "ballista" and (w.manning == s or w._assigned_gun() == s))).size()
-			v.draw_string_outline(font, sp + Vector2(ss * 0.6 + 2, 5), "%s (%d)" % [Game.BLUEPRINTS[s.id].name, nw], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.8))
-			v.draw_string(font, sp + Vector2(ss * 0.6 + 2, 5), "%s (%d)" % [Game.BLUEPRINTS[s.id].name, nw], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 0.92, 0.75))
+			_map_text(v, sp, Vector2(ss * 0.6 + 2, 5), "%s (%d)" % [Game.BLUEPRINTS[s.id].name, nw], 13, Color(1, 0.92, 0.75))
 	# Einsatzkreise und Höhlenzuweisungen
 	for w in get_tree().get_nodes_in_group("workers"):
 		var sel: bool = w == map_sel
