@@ -159,6 +159,7 @@ var recent_food: Array = []   # die letzten Mahlzeiten (Abwechslung macht froh)
 var _extras := {}
 var _extras_t := 0.0
 var drink_check := 0.0
+var ditch_check := 0.0    # bis dahin keinen Graben versuchen (kam nicht hin)
 var _at_home := false   # hat gerade abgeliefert: jetzt essen und trinken
 var mood := 70.0         # Zufriedenheit 0..100 (Behausung, Essen, Wasser, Wetter)
 var _mood_t := 0.0
@@ -547,7 +548,7 @@ func activity() -> String:
 		if errand.get("kind") == "eat":
 			return "goes to eat"
 		if errand.get("kind") == "drink":
-			return "goes to drink" + (" (well)" if errand.to is Node else " (lake)")
+			return "goes to drink" + (" (well)" if errand.to is Node else (" (stream)" if errand.has("ditch") else " (lake)"))
 		if errand.get("kind") == "ammo":
 			return "refills ammo crate"
 		return "fetches %s" % Game.item_name(errand.id)
@@ -787,7 +788,7 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= gravity * delta
 	var slow := 0.4 if sleeping > 0 else 1.0   # im Schlaf kaum Hunger und Durst
 	hunger = maxf(0.0, hunger - HUNGER_RATE * delta * slow)
-	thirst = maxf(0.0, thirst - THIRST_RATE * delta * slow)
+	thirst = maxf(0.0, thirst - THIRST_RATE * delta * (minf(slow, 0.4) if _on_watch() else slow))   # Schütze im Dienst: teilt sich sein Wasser ein
 	_mood_t -= delta
 	if _mood_t <= 0.0:
 		_mood_t = 1.0
@@ -917,6 +918,10 @@ func _physics_process(delta: float) -> void:
 			elif delivering and _drop_store():   # Ablage unerreichbar: eine Weile meiden
 				ignore[_drop_store().get_instance_id()] = clock + 120.0
 			elif not errand.is_empty():
+				if errand.get("kind") == "drink":   # kommt nicht ans Wasser: nicht gleich wieder versuchen
+					drink_check = clock + 30.0
+					if errand.has("ditch"):
+						ditch_check = clock + 180.0
 				errand = {}
 	else:
 		stuck_t = maxf(0.0, stuck_t - delta)
@@ -1815,7 +1820,7 @@ func _wear_tool() -> void:
 	gear.tool = ""
 	_refresh_gear()
 	_drop_target.call_deferred()   # erst nach diesem Arbeitsschritt: der Aufrufer benutzt target noch (sonst Absturz "chop in base Nil")
-	Game.alert_all("%s: %s broke – %s" % [worker_name, Game.item_name(broken), "I'll wait at the campfire for a new tool." if _spare_tool().is_empty() else "I'll get a new one from the storage."])
+	Game.notify_all("%s: %s worn out – %s" % [worker_name, Game.item_name(broken), "I'll wait at the campfire for a new tool." if _spare_tool().is_empty() else "I'll get a new one from the storage."])
 
 
 ## Passendes Werkzeug aus der Ausrüstung (Axt fürs Holz, Spitzhacke für Stein), sonst "".
@@ -2437,6 +2442,8 @@ func _sleep(delta: float) -> bool:
 		global_position = mt.exit_pos()
 		target = null
 	_drop_target()
+	if job == "ballista" and _want_water():   # nach der Schicht erst trinken
+		return false
 	moving = false
 	no_way = false
 	_sleep_walk += delta
@@ -2497,9 +2504,15 @@ func _wake() -> void:
 	_update_label()
 
 
-## Durstig? Zum Brunnen oder Wasserfass, sonst an den See.
+## Schützen verlassen ihren Posten nicht zum Trinken: sie trinken nach der Schicht, bevor sie schlafen gehen.
+func _on_watch() -> bool:
+	var w := get_parent()
+	return job == "ballista" and w != null and "hour" in w and (w.hour < 9.5 or w.hour >= 16.5)
+
+
+## Durstig? Zum Brunnen oder Wasserfass, sonst an einen Graben oder Bach in der Nähe, sonst an den See.
 func _want_water() -> bool:
-	if thirst >= _need_at() or not errand.is_empty() or clock < drink_check:
+	if thirst >= (90.0 if job == "ballista" else _need_at()) or not errand.is_empty() or clock < drink_check or _on_watch():
 		return false
 	drink_check = clock + 5.0
 	var best: Node = null
@@ -2513,10 +2526,15 @@ func _want_water() -> bool:
 		if d < bd:
 			bd = d
 			best = s
+	var w := get_parent()
+	# Graben: nur wenn er deutlich näher ist als ein Brunnen (Brunnenwasser ist besser)
+	var ditch: Vector3 = w.ditch_spot(global_position, minf(45.0, bd - 15.0)) if clock > ditch_check else Vector3.INF
+	if ditch != Vector3.INF:
+		errand = {"kind": "drink", "to": ditch, "id": "water", "n": 1, "stage": 0, "ditch": true}
+		return true
 	if best:
 		errand = {"kind": "drink", "to": best, "id": "water", "n": 1, "stage": 0}
 		return true
-	var w := get_parent()
 	var spot: Dictionary = w.fishing_spot(w.nearest_explored_lake(global_position), global_position, self)
 	if spot.is_empty():
 		return false

@@ -776,7 +776,11 @@ func _war(i: int) -> void:
 	if w.hour < 9.0 or w.hour > MARCH_LAST or not _party[i].is_empty() or w.wave_near:   # Reste der Nachtwelle am Lager: warten
 		return
 	if c.scout < 2 and w.day_count >= c.scout_day:
+		for k in camps.size():   # nie zwei Kundschafter zugleich, auch nicht am selben Tag
+			if k != i and (camps[k].get("spied", -1) == w.day_count or _party[k].any(func(e): return is_instance_valid(e) and e.base_kind == "rival_scout")):
+				return
 		c.scout = 1
+		c.spied = w.day_count
 		var s = _march(i, "scout", 0)
 		s.killed.connect(func(_e):
 			c.scout = 0   # er kommt nicht zurück: das Lager wartet und schickt später den nächsten

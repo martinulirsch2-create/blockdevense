@@ -4568,7 +4568,7 @@ var bad_feed: VBoxContainer
 
 ## Randmeldungen, die trotzdem ins Protokoll gehören (alles andere dort ist Kleinkram: Aufsammeln, "Missing: ...").
 const NEWS_KEEP := ["coming from the", "got away.", "still alive", "at the wall", "crate empty", "storm is coming", "Winter is coming", "freezing cold",
-	"approaches", "marked on the map", "is knocked down", "left the game", "Inventory lies", "inventory is lost", "talent point"]
+	"approaches", "marked on the map", "is knocked down", "left the game", "Inventory lies", "inventory is lost", "talent point", "worn out"]
 ## Große Ansagen, die man nicht nachlesen muss.
 const NEWS_SKIP := ["Chest looted", "Plundered", "The door is open", "Night falls", " dawns", "Save loaded", "Playing with", "Everything unlocked",
 	"equipped:", "You woke up", "helped you up", "has dropped", "now waits at the campfire"]

@@ -7999,6 +7999,31 @@ func _swim_fish(delta: float) -> void:
 var fish_taken := {}   # Zelle -> Angler, damit nicht zwei auf einem Platz stehen
 
 
+## Trockener Stehplatz am nächsten fließenden Wasser (gegrabener Graben, umgeleiteter Bach) bis r Blöcke, sonst Vector3.INF.
+func ditch_spot(from: Vector3, r: float) -> Vector3:
+	if not live_water.running:
+		return Vector3.INF
+	var o := Vector2i(floori(from.x), floori(from.z))
+	for k in range(0, ceili(r)):   # Ringe von innen nach außen
+		var best := Vector3.INF
+		for z in range(-k, k + 1):
+			for x in range(-k, k + 1, 1 if absi(z) == k else maxi(1, 2 * k)):
+				var c := o + Vector2i(x, z)
+				if maxi(absi(c.x), absi(c.y)) >= HALF - 2 or live_water.depth(c) < 0.05:
+					continue
+				var top: float = live_water.g[live_water._idx(c)] + live_water.depth(c)
+				for q: Vector2i in [c + Vector2i(1, 0), c + Vector2i(-1, 0), c + Vector2i(0, 1), c + Vector2i(0, -1)]:
+					var h := h_at(q.x, q.y)
+					if live_water.depth(q) > 0.02 or absf(h - top) > 2.0 or farmland.has(q) or structures.has(Vector3i(q.x, h, q.y)):
+						continue
+					var p := Vector3(q.x + 0.5, h, q.y + 0.5)
+					if p.distance_squared_to(from) < best.distance_squared_to(from):
+						best = p
+		if best != Vector3.INF:
+			return best
+	return Vector3.INF
+
+
 ## Ein Platz am Ufer (Land direkt neben Wasser) für einen Angler, möglichst nahe an from.
 ## Gibt {"pos": Stehplatz, "water": Punkt auf dem Wasser} oder {} zurück.
 func fishing_spot(lake: int, from: Vector3, who: Node = null) -> Dictionary:

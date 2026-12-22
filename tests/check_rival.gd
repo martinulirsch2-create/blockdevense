@@ -144,6 +144,7 @@ func _part_war() -> void:
 	main.player.hp = 1.0e6
 	for i in 2:
 		rv.camps[i].merge({"age": 6.0, "men": 4, "army": 5}, true)
+	main.day_count = maxi(main.day_count, rv.WAR_DAY)   # vorher ziehen die Lager nicht los
 	rv.camps[1].scout_day = 99
 	Engine.time_scale = 5.0
 	var near := 999.0
