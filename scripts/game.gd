@@ -469,7 +469,8 @@ const WORKSHOP_TREE := [
 	{"hub": "copper", "icon": "foundry", "branches": [["smelt_fast1", "smelt_fast2"], ["iron_tools", "tools", "whetstone"], ["iron_weapons", "iron_armor", "warcraft"]]},
 	{"hub": "farming", "icon": "farmhouse", "branches": [["medicine", "scouting"]]},
 	{"hub": "beams", "icon": "beam", "branches": [["railings", "stairways"], ["brackets", "hoardings", "stone_piles"], ["rope_bridges"], ["wall_steps", "round_tower"]]},   # Bauen in der Höhe
-	{"hub": "staff_hazel", "icon": "wand_arcane", "branches": [["staff_copper", "staff_opal"]]},
+	# ausgeblendet: Stäbe gibt es nur noch im Skilltree (TreeData.STAFFS)
+	# {"hub": "staff_hazel", "icon": "wand_arcane", "branches": [["staff_copper", "staff_opal"]]},
 ]
 ## Gebäude -> Verbesserungen, die es schneller machen (je +15 %)
 const WORKSHOP_SPEED := {"sawmill": ["saw_fast1", "saw_fast2"], "charcoal_kiln": ["saw_fast1", "saw_fast2"], "stonemason": ["mason_fast1", "mason_fast2"],
@@ -1269,7 +1270,7 @@ func learn_node(id: String) -> bool:
 				elements[e] = int(elements[e]) - int(c[e])
 	talent_points -= _node_points(n)
 	if TreeData.STAFFS.has(n.stat):   # erst nach dem Bezahlen: ein bekannter Bauplan kostet nichts
-		unlock_blueprint(TreeData.STAFFS[n.stat][0])
+		unlock_blueprint(TreeData.STAFFS[n.stat][0], false)   # jeder lernt seine Stäbe selbst
 	tree[id] = true
 	_tstat.clear()
 	tree_changed.emit()
