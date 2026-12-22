@@ -6,6 +6,8 @@ const Piles := preload("res://scripts/piles.gd")
 const UI_PARCHMENT := preload("res://assets/ui/ov_parchment.png")
 const UI_COMPASS := preload("res://assets/ui/ov_compass.png")
 const UI_LEFT := [preload("res://assets/ui/ov_left_ohne.png"), preload("res://assets/ui/ov_left_mit.png")]   # Regal, Lebenskugel, Thermometer: ohne/mit Erfahrungsflasche
+const LIQUIDS := preload("res://assets/models/HUD_Voll.png")   # gemaltes Wasser und Erfahrung: Kugelbauch Mitte (634|933, 447), Halbmesser 130
+const UI_ORB := preload("res://assets/ui/orb.png")              # gemaltes Blut (Halbmesser 76) und Runenring (90 bis 117), Mitte (127.5, 128)
 const UI_SLOT := preload("res://assets/ui/ov_slot.png")
 const UI_SLOT_SEL := preload("res://assets/ui/ov_slot_sel.png")
 const UI_BREAD := preload("res://assets/ui/needs3_bread.png")   # nur die Brote
@@ -5009,9 +5011,9 @@ func _draw_needs() -> void:
 	if Game.thirst < 25.0:
 		needs.draw_circle(_flask_c(0), 44.0, warn)
 	_draw_orb()
-	_flask(_flask_c(0), Game.thirst, Color(0.16, 0.45, 0.8))
+	_flask(_flask_c(0), Game.thirst, 634.0)
 	if Game.xp_unlocked:
-		_flask(_flask_c(1), _xp_shown, Color(0.3, 0.68, 0.16))
+		_flask(_flask_c(1), _xp_shown, 933.0)
 	var tf := clampf((Game.body_temp - 30.0) / 7.0, 0.0, 1.0)
 	var tc := Color(0.9, 0.25, 0.15).lerp(Color(0.35, 0.6, 1.0), 1.0 - tf)
 	needs.draw_circle(Vector2(30.2, 246), 12.0, tc)
@@ -5057,7 +5059,7 @@ func _draw_needs() -> void:
 
 
 ## Flüssigkeit in einer Flasche mit Mitte c: Kugelbauch bis pct Prozent des Volumens, der Spiegel schwappt leicht.
-func _flask(c: Vector2, pct: float, col: Color) -> void:
+func _flask(c: Vector2, pct: float, src_x: float) -> void:
 	if pct <= 0.0:
 		return
 	const R := 32.0
@@ -5069,9 +5071,8 @@ func _flask(c: Vector2, pct: float, col: Color) -> void:
 	if h < 0.01:
 		return
 	if h > 0.985:   # voll: bis in den Hals
-		needs.draw_circle(c, R, col)
-		needs.draw_rect(Rect2(c + Vector2(-11, -40), Vector2(22, 14)), col)
-		return
+		needs.draw_texture_rect_region(LIQUIDS, Rect2(c + Vector2(-11, -40), Vector2(22, 14)), Rect2(src_x - 45, 440, 90, 40))
+		y = -R * 0.985
 	var a0 := asin(clampf(y / R, -1.0, 1.0))
 	var pts := PackedVector2Array()
 	for i in 33:
@@ -5079,8 +5080,18 @@ func _flask(c: Vector2, pct: float, col: Color) -> void:
 	var tilt := Vector2(0, sin(time * 2.6) * minf(0.8, cos(a0) * (PI - 2.0 * a0) * 0.6))   # fast leer oder voll nur wenig, sonst überschneidet sich die Fläche
 	pts[0] += tilt
 	pts[32] -= tilt
-	needs.draw_colored_polygon(pts, col)
-	needs.draw_line(pts[32], pts[0], col.lightened(0.45), 2.0)
+	needs.draw_colored_polygon(pts, Color(0.06, 0.36, 0.66) if src_x < 800.0 else Color(0.1, 0.62, 0.14))   # das Bild ist oben stellenweise durchsichtig
+	_painted(pts, LIQUIDS, c, Vector2(src_x, 447), 126.0 / R)
+	if h <= 0.985:   # heller Flüssigkeitsspiegel
+		needs.draw_line(pts[32], pts[0], Color(1, 1, 1, 0.4), 1.5)
+
+
+## Fläche mit einem Stück aus einem gemalten Bild füllen: Mitte c liegt auf src, k Bildpixel je Pixel.
+func _painted(pts: PackedVector2Array, tex: Texture2D, c: Vector2, src: Vector2, k: float) -> void:
+	var uv := PackedVector2Array()
+	for q in pts:
+		uv.append((src + (q - c) * k) / tex.get_size())
+	needs.draw_colored_polygon(pts, Color.WHITE, uv, tex)
 
 
 ## Aufsteigende "+XP"-Zahlen über der grünen Flasche (kleine Gewinne werden kurz gesammelt).
@@ -5521,8 +5532,15 @@ func _draw_orb() -> void:
 	var st := clampf(Game.player_stamina / (Game.STAMINA_MAX * (1.0 + Game.ts("stam_max"))), 0.0, 1.0)
 	needs.draw_circle(ORB_C, 70.0, Color(0.05, 0.05, 0.07, 0.85))
 	if st > 0.0:
-		var blue := Color(0.2, 0.5, 0.95) if st > 0.25 else Color(0.2, 0.5, 0.95).lerp(Color(1, 0.4, 0.2), 0.4 + 0.3 * sin(time * 7.0))
-		needs.draw_arc(ORB_C, 61.0, -PI / 2, -PI / 2 + TAU * st, 96, blue, 13)
+		var glow := Color.WHITE if st > 0.25 else Color.WHITE.lerp(Color(1.6, 0.7, 0.5), 0.4 + 0.3 * sin(time * 7.0))
+		var n := ceili(64 * st)
+		for i in n:   # Runenring, Stück für Stück bis zum Rest der Ausdauer
+			var d0 := Vector2.from_angle(-PI / 2 + TAU * st * i / n)
+			var d1 := Vector2.from_angle(-PI / 2 + TAU * st * (i + 1) / n)
+			var uv := PackedVector2Array()
+			for q in [d0 * 91.0, d1 * 91.0, d1 * 116.0, d0 * 116.0]:
+				uv.append((Vector2(127.5, 128) + q) / UI_ORB.get_size())
+			needs.draw_primitive(PackedVector2Array([ORB_C + d0 * 54.0, ORB_C + d1 * 54.0, ORB_C + d1 * 68.0, ORB_C + d0 * 68.0]), PackedColorArray([glow, glow, glow, glow]), uv, UI_ORB)
 	needs.draw_circle(ORB_C, R, Color(0.1, 0.02, 0.02))
 	if hp > 0.0:
 		var circle := PackedVector2Array()
@@ -5535,7 +5553,7 @@ func _draw_orb() -> void:
 			blood.append(Vector2(ORB_C.x + x, level + (sin(time * 3.0 + x * 0.12) * 1.2 if hp < 0.999 else -3.0)))
 		for poly in Geometry2D.intersect_polygons(circle, blood):
 			if _area(poly) > 1.0:   # winzige Reste lassen sich nicht zeichnen
-				needs.draw_colored_polygon(poly, Color(0.72, 0.07, 0.06))
+				_painted(poly, UI_ORB, ORB_C, Vector2(127.5, 128), 74.0 / R)
 	if Game.player_hp < 30:
 		needs.draw_circle(ORB_C, R, Color(1, 0.2, 0.12, 0.12 + 0.12 * sin(time * 8.0)))
 
