@@ -1,13 +1,11 @@
 extends Node
 ## Höhe der Modell-Oberfläche (Modell-Meter, Breite 26) an den Plätzen für Schützen, Geschütze, Wächter.
 func _ready() -> void:
-	var img := Image.create(16, 16, false, Image.FORMAT_RGB8)
-	add_child(preload("res://scripts/castle_model.gd").make(26.0, ImageTexture.create_from_image(img), 26.0, 4.0))
+	add_child(preload("res://scripts/castle_model.gd").make(26.0))
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	var sp := get_viewport().find_world_3d().direct_space_state
-	var spots := [Vector2(-6, 5.0), Vector2(6, 5.0), Vector2(-10.8, 1), Vector2(10.6, 1), Vector2(10.6, -6), Vector2(3, -10.6),
-		Vector2(-9, 5), Vector2(9, 5), Vector2(9, -10), Vector2(-5.5, -9.5), Vector2(5.5, 2.0), Vector2(-4.5, -9), Vector2(-4.5, -3)]
+	var spots := [Vector2(-5, 5.5), Vector2(5, 5.5), Vector2(-1.5, 5.5), Vector2(1.5, 5.5), Vector2(-7, 5.5), Vector2(7, 5.5), Vector2(3.3, 5.5), Vector2(10, 3.5), Vector2(10, 2.3), Vector2(10, 1), Vector2(10, -0.8), Vector2(10, -2.5), Vector2(10, -4.2), Vector2(10, -6), Vector2(10, -7.7), Vector2(3, -10), Vector2(0, -10), Vector2(-3, -10), Vector2(-4.5, -10), Vector2(7, -10), Vector2(-9, 2.5), Vector2(-9, 0), Vector2(-5.5, -9.5), Vector2(5.5, 2), Vector2(-4.5, -9), Vector2(-4.5, -3), Vector2(0, 0.6), Vector2(5, 0.6), Vector2(0, 5.4), Vector2(0, 4), Vector2(0, 3)]
 	for s in spots:
 		var h := sp.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(s.x, 30, s.y), Vector3(s.x, -5, s.y)))
 		print("TEST spot ", s, " top=", snappedf(h.position.y, 0.01) if h else -99.0)

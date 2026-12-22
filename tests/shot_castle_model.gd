@@ -13,11 +13,7 @@ func _ready() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation = Vector3(-0.9, 0.6, 0)
 	add_child(sun)
-	var img := Image.create(16 * 26, 16, false, Image.FORMAT_RGB8)
-	for x in 16 * 26:
-		for y in 16:
-			img.set_pixel(x, y, Color(0.5, 0.5, 0.52) if (x % 16 == 0 or y % 8 == 0) else Color(0.75, 0.74, 0.7))
-	add_child(preload("res://scripts/castle_model.gd").make(SIZE, ImageTexture.create_from_image(img), 26.0, 4.0))
+	add_child(preload("res://scripts/castle_model.gd").make(SIZE))
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	var space := get_world_3d().direct_space_state

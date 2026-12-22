@@ -332,21 +332,24 @@ const QUARRY_RIM := 0.016   # Höhe der Außenkante über dem Modell-Ursprung (M
 const QUARRY_PIT := -0.2    # Grubenboden (Modellmaß)
 const QUARRY_FLAT := 26.0   # so weit ringsum ist das Gelände eingeebnet
 var quarries: Array = []    # {center: Vector2i, h: int}
-## Umriss des Modells, aus dem Modell gemessen (Felder -20..19): # = tief absenken (Grube), + = knapp darunter,
+## Umriss des Modells, gemessen von tools/make_quarry.py (Felder -20..19): # = tief absenken (Grube), + = knapp darunter,
 ## o = vom Modell bedeckt, Gelände bleibt eben; Ziffer = so viele Felder außerhalb.
 const QUARRY_MASK := [
-	".........6666666666666666666666.........",
-	".......66555555555555555555555566.......",
-	".....665544444444444444444444445566.....",
-	"....66544433333333333333333333444566....",
-	"...6654433222222222222222222223344566...",
-	"...6544322111111111111111111112234456...",
-	"..654432111oooooooooooooooooo111234456..",
-	"..6543211ooo++++++++++++++++ooo1123456..",
-	".6544321oo+++##############+++oo1234456.",
-	".6543211o++##################++o1123456.",
-	".654321oo+####################+oo123456.",
-	"6544321o++####################++o1234456",
+	"..........66666666666666666666..........",
+	"........665555555555555555555566........",
+	"......6655444444444444444444445566......",
+	".....6654443333333333333333334445566....",
+	"....665443322222222222222222233444566...",
+	"...6654432211111111111111111122334456...",
+	"...654432111oooooooooooooooo1112234456..",
+	"..65443211ooo++++++++++++++ooo11123456..",
+	"..6543211oo+++############+++ooo1234456.",
+	"..654321oo++################+++o1123456.",
+	"..654321o++###################+oo123456.",
+	".6544321o+####################++o123456.",
+	".6543211o+#####################+o123456.",
+	".654321oo+#####################+o123456.",
+	"6544321o++#####################+o1234456",
 	"6543211o+######################+o1123456",
 	"654321oo+######################+oo123456",
 	"654321o++######################++o123456",
@@ -354,27 +357,24 @@ const QUARRY_MASK := [
 	"654321o+########################+o123456",
 	"654321o+########################+o123456",
 	"654321o+########################+o123456",
-	"654321o+########################+o123445",
-	"544321o+########################+o112345",
-	"543211o+########################+oo12345",
-	"54321oo+########################++o12345",
-	"54321o++########################++o12345",
-	"54321o++########################+oo12345",
-	"54321oo+########################+o112345",
-	"543211o+########################+o123445",
-	"544321o++######################++o123456",
-	"654321oo+######################+oo123456",
-	"6543211o+######################+o1123456",
-	"6544321o+++##################+++o1234456",
-	".654321ooo++#####++++++####+++ooo123456.",
-	".65432111oo+++++++oooo++++++ooo11123456.",
-	".654432211ooooooooo11oooooooo1112234456.",
-	"..6544332111o1111111111111111122334456..",
-	"..665444322111222222222222222233444566..",
-	"...6655443322233333333333333334445566...",
-	".....665444333444444444444444445566.....",
-	"......665544444555555555555555566.......",
-	"........66555556666666666666666.........",
+	"544321o+########################+o123456",
+	"543211o+########################+o123456",
+	"54321oo+########################+o123456",
+	"54321oo+########################+o123456",
+	"543211o+########################+o123456",
+	"544321o+#######################++o123456",
+	"654321o+#######################+oo123456",
+	"654321o+++####################++o1123456",
+	"654321ooo+##################+++oo1234456",
+	"65432111o+++###++++++++++#+++ooo1123456.",
+	"65443221ooo+++++oooooooo+++ooo111234456.",
+	".654432111ooooooo111111ooooo1112234456..",
+	".6654432211111111122221111111223344566..",
+	"..66544332222222223333222222233444566...",
+	"...665444333333333444433333334445566....",
+	"....665544444444444554444444445566......",
+	"......66555555555556655555555566........",
+	"........66666666666..666666666..........",
 ]
 
 
@@ -10997,7 +10997,7 @@ const ROYAL_INNER := ["dwarf", "dwarf", "troll", "troll", "wraith", "cultist", "
 const ROYAL_HALL := ["troll", "wraith", "chief", "troll", "king"]
 
 
-## Kleinere Burgen (nicht die Königsburg): Burg-Modell des Spielers statt Blöcken (scripts/castle_model.gd).
+## Alle Burgen, auch die Königsburg: Burg-Modell statt Blöcken (scripts/castle_model.gd).
 const USE_CASTLE_MODEL := true
 const CastleModel := preload("res://scripts/castle_model.gd")
 
@@ -11115,7 +11115,7 @@ func _make_caves() -> void:
 			for sx in [-1, 1]:
 				for sz in [-1, 1]:
 					tower.call(sx * KH, kcz + sz * KH, 1, KT + st.turrets)
-		if USE_CASTLE_MODEL and not royal:
+		if USE_CASTLE_MODEL:
 			_castle_from_model(ci, cave, st, tier, k, wpos)
 			continue
 		var blocks := {}
@@ -11247,36 +11247,57 @@ func _castle_from_model(ci: int, cave: Dictionary, st: Dictionary, tier: int, k:
 	var dz := R - CastleModel.FRONT_Z * s           # Torseite liegt wie bei der Block-Burg bei z = R
 	var cm := func(x: float, y: float, z: float) -> Vector3:   # Modell-Meter -> Welt
 		return wpos.call(x * s, y * s, z * s + dz)
-	var bm := _block_material()
-	var model: Node3D = CastleModel.make(CastleModel.BASE * s, bm.get_shader_parameter("atlas"), float(TILES), float(st.tex))
+	var royal: bool = cave.get("style", "") == "royal"
+	var model: Node3D = CastleModel.make(CastleModel.BASE * s)
 	model.name = "Burg%d" % (ci + 1)
 	model.position = wpos.call(0.0, -0.05, dz)
 	model.rotation.y = -k * PI / 2.0
 	add_child(model)
 	var YY := CastleModel.YARD_Y
 	# Licht: Feuerschalen vor dem Tor, Fackeln im Hof, am Haupthaus
-	for x in [-2.6, 2.6]:
+	for x in [-3.2, 3.2]:
 		_torch_light(cm.call(x, 0.2, 8.0))
 	for p in [Vector2(-4, 0), Vector2(6, 0)]:
 		_torch_light(cm.call(p.x, YY + 2.5, p.y))
 	_torch_light(cm.call(-5.5, YY + 3.0, -7.0), Color(1, 0.55, 0.25), 7.0)
 	# Truhen: Schatz vor dem Haupthaus, Vorräte im Hof
-	var treasure: Vector3 = cm.call(-5.5, YY, -9.5)
+	var treasure: Vector3 = cm.call(-5.2, YY, -8.6)
 	var stock: Vector3 = cm.call(5.5, YY, 2.0)
 	_make_chest(treasure, _pool_loot("royal", treasure), cave.blueprint)
+	if royal:   # Banner auf dem Dachfirst des Haupthauses und den vorderen Türmen
+		for bp in [Vector3(-9.0, 12.0, -7.0), Vector3(-10.0, 11.0, 6.3), Vector3(10.7, 11.0, 6.3)]:
+			var base: Vector3 = cm.call(bp.x, bp.y - 0.4, bp.z)
+			add_child(_mesh_box(Vector3(0.15, 4.0, 0.15), _part_mat_plain(Color(0.3, 0.22, 0.12)), base + Vector3(0, 2.0, 0)))
+			add_child(_mesh_box(Vector3(0.08, 1.4, 2.0), _part_mat_plain(Color(0.6, 0.08, 0.08)), base + Vector3(0, 3.2, 1.0)))
+			add_child(_mesh_box(Vector3(0.1, 0.5, 0.5), _glow_mat(Color(1, 0.8, 0.2)), base + Vector3(0, 3.3, 1.0)))
 	_make_chest(stock, _pool_loot("supply", stock, 2), "")
 	# Wächter im Hof
-	for kind in CASTLE_YARD[tier]:   # freier Hof (ohne Treppenpodest und Kisten)
+	for kind in ROYAL_YARD if royal else CASTLE_YARD[tier]:   # freier Hof (ohne Treppenpodest und Kisten)
 		_guard_at(kind, cm.call(rng.randf_range(-4.0, 4.0), YY + 0.3, rng.randf_range(-2.0, 1.0)))   # nicht auf der Tortreppe (z > 1,5)
-	# Schützen auf den Wehrgängen (Höhen am Modell gemessen, tests/probe_castle_spots.gd): vorn 5,6 m,
-	# hinten 5,3 m, rechts 6,0 m; links steht das Haupthaus (kein Wehrgang)
-	for p in [Vector3(-6, 5.56, 5.0), Vector3(6, 5.56, 5.0), Vector3(10.5, 6.0, 1.0), Vector3(10.5, 6.0, -6.0),
-			Vector3(3, 5.3, -10.5), Vector3(-3, 5.3, -10.5)]:
-		_guard_at("orc_archer" if p.z > -5 else "cultist", cm.call(p.x, p.y + 0.3, p.z), true)
+	if royal:
+		for n in ROYAL_INNER.size():
+			_guard_at(ROYAL_INNER[n], cm.call(-4.5 + n * 9.0 / (ROYAL_INNER.size() - 1), YY + 0.3, -3.5))
+	# Schützen auf dem Wehrgang (ringsum 5,4 m, am Modell gemessen: tests/probe_castle_spots.gd); hinten links steht das Haupthaus
+	var WY := CastleModel.WALL_Y
+	var posts := [Vector2(-5, 5.5), Vector2(5, 5.5), Vector2(10, 1.0), Vector2(10, -6.0), Vector2(3, -10), Vector2(-3, -10)]
+	if royal:
+		posts += [Vector2(-1.5, 5.5), Vector2(1.5, 5.5), Vector2(10, 3.5), Vector2(10, -2.5), Vector2(0, -10), Vector2(-9, 2.5)]
+	for p in posts:
+		_guard_at("orc_archer" if p.y > -5 else "cultist", cm.call(p.x, WY + 0.3, p.y), true)
 	# Geschütze auf den Wehrgängen (nicht auf den Kegeldächern der Türme)
-	var guns := [[-7.5, 5.56, 5.0, "ballista"], [7.5, 5.56, 5.0, "ballista"]]
-	if cave.get("style", "stone") != "keep":
-		guns.append([5.5, 5.3, -10.5, "cannon" if cave.get("style", "") == "fortress" else "ballista"])
+	var guns := [[-7.0, WY, 5.5, "ballista"], [7.0, WY, 5.5, "ballista"]]
+	if royal:   # 17 wie bei der Block-Burg: die Nummern der Lagergeschütze in alten Spielständen bleiben gleich
+		for x in [-3.3, 3.3]:
+			guns.append([x, WY, 5.5, "cannon"])
+		for z in [2.3, -0.8, -4.2, -7.7]:
+			guns.append([10.0, WY, z, "ballista" if z in [2.3, -4.2] else "cannon"])
+		for x in [-4.5, -1.5, 1.5, 4.7, 7.0]:
+			guns.append([x, WY, -10.0, "cannon" if x in [-1.5, 4.7] else "ballista"])
+		guns.append([-9.0, WY, 0.0, "cannon"])
+		for x in [-5.0, 0.0, 5.0]:   # Katapulte im Hof schießen über die Mauer
+			guns.append([x, YY, 0.6, "catapult"])
+	elif cave.get("style", "stone") != "keep":
+		guns.append([5.5, WY, -10.0, "cannon" if cave.get("style", "") == "fortress" else "ballista"])
 	for g in guns:
 		var gun := StaticBody3D.new()
 		gun.set_script(CastleGunScript)
@@ -11291,9 +11312,9 @@ func _castle_from_model(ci: int, cave: Dictionary, st: Dictionary, tier: int, k:
 		far_cull(gun, 140.0)
 		castle_guns.append(gun)
 	# Vor dem Haupthaus: der Letzte ist der Burgherr
-	var hall: Array = CASTLE_HALL[tier]
+	var hall: Array = ROYAL_HALL if royal else CASTLE_HALL[tier]
 	for n in hall.size():
-		var g = _guard_at(hall[n], cm.call(-4.5, YY + 0.3, -9.0 + n * 6.0 / maxf(1, hall.size() - 1)))
+		var g = _guard_at(hall[n], cm.call(-4.5, YY + 0.3, -7.4 + n * 4.4 / maxf(1, hall.size() - 1)))
 		if n == hall.size() - 1:
 			g.set_meta("castle", ci)   # Burgherr: fällt er, ist die Burg erobert
 			g.make_castle_boss()

@@ -20,7 +20,7 @@ func _ready() -> void:
 		return (p.y - hit.position.y) if hit else 99.0
 	for ci in main.caves.size():
 		var cave: Dictionary = main.caves[ci]
-		if cave.get("style", "") == "royal" or not main.has_method("castle_style"):
+		if not main.has_method("castle_style"):
 			continue
 		var model := main.get_node_or_null("Burg%d" % (ci + 1))
 		if model == null or not model.name.begins_with("Burg") or model is StaticBody3D:
@@ -29,7 +29,7 @@ func _ready() -> void:
 		var bad := []
 		var n := 0
 		for e in get_tree().get_nodes_in_group("enemies"):
-			if Vector2(e.global_position.x, e.global_position.z).distance_to(c) < 22.0:
+			if Vector2(e.global_position.x, e.global_position.z).distance_to(c) < main.castle_style(cave).r + 8.0:
 				n += 1
 				var g: float = down.call(e.home if e.get("home") != null else e.global_position)
 				if absf(g) > 0.8:
