@@ -6,6 +6,8 @@ const AnimUtil := preload("res://scripts/anim_util.gd")
 const WorkPose := preload("res://scripts/work_pose.gd")
 ## Werkzeug -> [Modell, Griffpunkt, Neigung, Größe, Einfärbung]
 const TOOLS := {
+	"hoe": ["hoe", Vector3(0, 0.24, 0), -0.15, 1.1, Color.WHITE],
+	"shovel": ["shovel", Vector3(0, 0.42, 0), 0.0, 1.0, Color.WHITE],
 	"axe": ["axe", Vector3(0.06, 0.12, 0), 0.0, 0.62, Color(0.84, 0.66, 0.5)],
 	"iron_axe": ["axe", Vector3(0.06, 0.12, 0), 0.0, 0.62, Color.WHITE],
 	"hand_axe": ["axe", Vector3(0.06, 0.12, 0), 0.0, 0.62, Color(0.75, 0.73, 0.68)],
@@ -183,7 +185,7 @@ func _show_item() -> void:
 		c.queue_free()
 	if TOOLS.has(item):
 		var t: Array = TOOLS[item]
-		hand.add_child(AnimUtil.item_model(t[0], t[1], t[2], -PI / 2 if t[0] == "axe" else PI / 2, t[3], t[4]))   # Axt: Schneide nach vorn
+		hand.add_child(AnimUtil.item_model(t[0], t[1], t[2], -PI / 2 if t[0] == "axe" else (0.0 if t[0] == "shovel" else PI / 2), t[3], t[4]))   # Axt: Schneide nach vorn
 	elif item == "bow":
 		bow_hand.add_child(AnimUtil.bow_model())
 	elif item == "crossbow":

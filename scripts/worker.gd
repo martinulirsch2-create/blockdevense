@@ -1622,8 +1622,7 @@ func _make_tools() -> void:
 	var stone := Color(0.5, 0.5, 0.52)
 	tools["wood"] = _item_tool("axe", Vector3(0.06, 0.12, 0), 0.0, 0.74)
 	tools["stone"] = _item_tool("pickaxe", Vector3(-0.38, 0.07, 0), 0.76, 0.6)
-	# Hacke: langer Stiel, flaches Blatt quer nach vorn
-	tools["farm"] = _tool([[Vector3(0.035, 1.0, 0.035), wood, Vector3(0, 0.3, 0)], [Vector3(0.16, 0.03, 0.16), stone, Vector3(0, 0.78, 0.09)], [Vector3(0.03, 0.05, 0.05), stone.darkened(0.2), Vector3(0, 0.79, 0.02)]])
+	tools["farm"] = _item_tool("hoe", Vector3(0.03, 0.14, 0), -0.1, 1.3)
 	tools["ballista"] = Node3D.new()
 	tool_holder.add_child(tools["ballista"])
 	# Angel: langer Stock schräg nach vorn, Schnur hängt herab
@@ -1641,7 +1640,7 @@ func _make_tools() -> void:
 	tools["craft"] = _tool([[Vector3(0.03, 0.36, 0.03), wood, Vector3(0, 0.1, 0)], [Vector3(0.06, 0.07, 0.15), iron, Vector3(0, 0.27, 0)]])
 	tools["saw"] = _tool([[Vector3(0.03, 0.12, 0.12), wood, Vector3(0, 0, 0)], [Vector3(0.008, 0.5, 0.1), iron.lightened(0.25), Vector3(0, 0.3, 0.01)]])
 	tools["fletch"] = _tool([[Vector3(0.025, 0.11, 0.03), wood, Vector3(0, 0, 0)], [Vector3(0.007, 0.13, 0.025), iron.lightened(0.25), Vector3(0, 0.12, 0)]])
-	tools["coal"] = _tool([[Vector3(0.032, 0.95, 0.032), wood, Vector3(0, 0.25, 0)], [Vector3(0.2, 0.26, 0.02), iron.darkened(0.15), Vector3(0, 0.83, 0.0)]])
+	tools["coal"] = _item_tool("shovel", Vector3(0, 0.22, 0), 0.0, 1.1)
 	# Bogen in der linken Hand (nur am Bogenturm sichtbar)
 	var att_l := BoneAttachment3D.new()
 	att_l.bone_name = "wrist.L"
@@ -1740,7 +1739,7 @@ func _part(size: Vector3, col: Color, pos: Vector3) -> MeshInstance3D:
 ## Werkzeug aus assets/models/items an die Hand (Stiel entlang +Y, Kopf nach vorn).
 func _item_tool(item: String, grip: Vector3, tilt: float, size: float) -> Node3D:
 	var n := Node3D.new()
-	n.add_child(AnimUtil.item_model(item, grip, tilt, -PI / 2 if item == "axe" else PI / 2, size))   # Axt: Schneide nach vorn
+	n.add_child(AnimUtil.item_model(item, grip, tilt, -PI / 2 if item in ["axe", "hoe"] else (0.0 if item == "shovel" else PI / 2), size))   # Schneide nach vorn
 	tool_holder.add_child(n)
 	return n
 

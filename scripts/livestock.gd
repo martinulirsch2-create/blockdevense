@@ -309,12 +309,6 @@ func _show_herd() -> void:
 			add_child(body)
 			body.top_level = true
 			var an := AnimUtil.setup(body, "animal")
-			if k == "sheep":   # Kopf im Modell zur Seite gedreht: geradestellen (wie animal.gd)
-				var sk: Skeleton3D = body.find_children("*", "Skeleton3D", true, false)[0]
-				var fix := SkeletonModifier3D.new()
-				fix.set_script(preload("res://scripts/head_fix.gd"))
-				fix.turns = {"head": Animal.SHEEP_HEAD_TURN}
-				sk.add_child(fix)
 			body.position = _spot(k)
 			body.rotation.y = randf() * TAU
 			l.append({"node": body, "anim": an, "goal": body.position, "wait": randf() * 4.0, "home": not meadows.is_empty(), "young": 1.0 if _first or l.is_empty() else 0.5, "graze": false})

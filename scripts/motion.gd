@@ -23,11 +23,13 @@ const ROLES := {
 	"hand.R": ["hand.R"], "fl_paw.L": ["fl_paw.L"], "fl_paw.R": ["fl_paw.R"], "hl_paw.L": ["hl_paw.L"], "hl_paw.R": ["hl_paw.R"],
 }
 ## Arme, die im Modell schon etwas halten (Stab, Keule, Schild): behalten ihre Haltung und wippen nur leicht mit.
-const HOLD := {"cultist": ["L", "R"], "orc_chief": ["L"], "skeleton": ["L"], "troll": ["R"]}
+const HOLD := {}   # die neuen Figuren bekommen ihre Waffen in die Faust (enemy.gd ARMS)
 ## Diese Figuren passen schon genau so, wie sie sind: keine Bodenkorrektur
 const AS_IS := ["worker_lumber", "worker_stone", "orc"]
 ## Neue Figuren (tools/rig_figure.py): bringen Gehen, Rennen, Hieb und Sterben im Modell mit, nur der Rest wird berechnet.
-const OWN := ["player", "dwarf"]
+const OWN := ["player", "dwarf", "orc_archer", "orc_chief", "troll", "cultist", "witch", "skeleton", "skeleton_small", "dark_knight"]
+## Zauberer: so lange dauert ihr Zauber (Sekunden)
+const CASTS := {"cultist": 1.25, "witch": 1.25, "orc_chief": 1.3}
 
 
 ## Baut die neuen Animationen für das Modell (einmal pro Bibliothek) und gibt "humanoid",
@@ -89,6 +91,9 @@ static func _rig(ap: AnimationPlayer, sk: Skeleton3D) -> Dictionary:
 	var key: String = ap.get_node(ap.root_node).scene_file_path.get_file().get_basename()
 	r["hold"] = HOLD.get(key, [])
 	r["own"] = key in OWN
+	r["cast"] = CASTS.get(key, 0.0)
+	r["staff"] = key in ["cultist", "witch"]
+	r["key"] = key
 	r["soles"] = [] if key in AS_IS else _soles(r)
 	return r
 
@@ -232,6 +237,8 @@ static func _solve(r: Dictionary, p: Dictionary) -> Dictionary:
 				var straight := _arc(_dir(r, "fore." + sd), d_up)
 				var axis := (hang.inverse() * Vector3.RIGHT).normalized()
 				tot[r.b["fore." + sd]] = up * Basis(axis, deg_to_rad(-am[2])) * straight
+				if p.has("wrist." + sd) and r.b.has("hand." + sd):   # Handgelenk gleicht aus: Stab bleibt aufrecht
+					tot[r.b["hand." + sd]] = _rx(p["wrist." + sd]) * tot[r.b["fore." + sd]]
 				if sd in r.hold and p.has("strike." + sd) and r.b.has("hand." + sd):   # Keule steht quer in der Faust: Handgelenk schlägt mit durch
 					tot[r.b["hand." + sd]] = _rx(p["strike." + sd]) * tot[r.b["fore." + sd]]
 	for leg in ["fl_up.L", "fl_up.R", "hl_up.L", "hl_up.R"]:
@@ -358,10 +365,14 @@ static func _humanoid(lib: AnimationLibrary, r: Dictionary, kind: String) -> voi
 		var sway := sin(t * TAU + 0.6)
 		# Becken und Beine stehen fest (sonst rutschen die Füße seitlich, die Figur wirkt schwebend);
 		# geschaukelt wird nur der Oberkörper samt Kopf und Armen
-		return {"hips": [0, 0, 0], "hip_pos": Vector3.ZERO,
+		var p := {"hips": [0, 0, 0], "hip_pos": Vector3.ZERO,
 			"chest": [2.0 + 1.5 * b, 0, 2.2 * sway], "head": [-1.0 * b, 4.0 * sin(t * TAU), -0.8 * sway],
 			"leg.L": [2, 3, 6, 0], "leg.R": [-2, -2, 4, 0],
 			"arm.L": [4 + 2 * b, 10, 14 + 3 * b], "arm.R": [4 + 2 * b, 10, 14 + 3 * b]}
+		if r.staff:   # auf den Stab gestützt
+			p["arm.R"] = [12, 14, 34 + 2 * b]
+			p["wrist.R"] = 46.0 + 2 * b
+		return p
 	_bake(lib, r, "idle", 3.2, idle, true)
 	var gait := func(amp: float, arm_amp: float, lean: float, bob: float, stance: float, lift: float, dir: Vector2) -> Callable:
 		return func(t: float) -> Dictionary:
@@ -385,13 +396,37 @@ static func _humanoid(lib: AnimationLibrary, r: Dictionary, kind: String) -> voi
 			return p
 	_bake(lib, r, "walk", 1.05, gait.call(26.0, 24.0, 5.0, 0.035, 0.6, 50.0, Vector2(0, 1)), true)
 	_bake(lib, r, "run", 0.68, gait.call(40.0, 45.0, 14.0, 0.06, 0.42, 85.0, Vector2(0, 1)), true)
-	if not r.hold.is_empty() and lib.has_animation("cast"):   # zaubern: Stab heben, kurz halten, senken
-		_bake(lib, r, "cast", lib.get_animation("cast").length, func(t: float) -> Dictionary:
-			var k := smoothstep(0.0, 0.35, t) * (1.0 - smoothstep(0.7, 1.0, t))
-			return {"hip_pos": Vector3.ZERO, "chest": [2.0 - 8.0 * k, -6.0 * k, 0], "head": [-6.0 * k, 0, 0],
-				"leg.L": [2 + 6 * k, 3, 6 + 6 * k, 0], "leg.R": [-2 - 4 * k, -2, 4 + 4 * k, 0],
-				"arm.L": [4 + 140 * k, 10, 14], "arm.R": [4 + 60 * k, 12 + 8 * k, 14 + 20 * k]}, false)
+	if r.staff:   # Kultist und Hexe fuchteln mit dem Stab und stoßen ihn bei 0,62 s zum Ziel: da löst sich der Zauber (enemy.gd _cast)
+		for v in [["cast", 1.0], ["cast2", -1.0]]:
+			_bake(lib, r, v[0], r.cast, func(t: float) -> Dictionary: return _wave(t, v[1]), false)
+	elif r.cast > 0.0:   # Häuptling: Feuerkeule heben und nach vorn stoßen
+		_bake(lib, r, "cast", r.cast, func(t: float) -> Dictionary:
+			var up := smoothstep(0.0, 0.3, t) * (1.0 - smoothstep(0.62, 1.0, t))
+			var push := smoothstep(0.26, 0.4, t) * (1.0 - smoothstep(0.55, 0.9, t))
+			var arm := 4.0 + 100.0 * up - 14.0 * push
+			var bend := 14.0 + 50.0 * up - 44.0 * push
+			return {"hips": [3.0 * push, 0, 0], "hip_pos": Vector3(0, 0, 0.05 * push - 0.03 * up), "chest": [2.0 - 10.0 * up + 14.0 * push, -8.0 * up + 16.0 * push, 0], "head": [-6.0 * push, -4.0 * push, 0],
+				"leg.L": [2 + 14 * push, 3, 6 + 14 * push, 0], "leg.R": [-2 - 12 * push, -2, 4 + 6 * up, 0],
+				"arm.L": [4 + 80 * up, 12 + 10 * up, 14 + 40 * up - 30 * push], "arm.R": [arm, 12, bend],
+				"wrist.R": (arm + bend) * 0.55 * up}, false)
+	if STYLES.has(r.key):   # eigene Angriffe dieser Figur
+		var n := 0
+		for keys in STYLES[r.key]:
+			n += 1
+			var clip := "attack" if n == 1 else "attack%d" % n
+			if lib.has_animation(clip):
+				lib.remove_animation(clip)
+			var length: float = keys[-1][0]
+			_bake(lib, r, clip, length, func(t: float) -> Dictionary: return _style_pose(keys, t * length), false)
 	if kind == "archer":
+		# Bogenschuss: seitlich hinstellen, Bogenarm zum Ziel, Sehne bis ans Kinn ziehen, bei 0,72 s loslassen (enemy.gd _shoot_arrow)
+		_bake(lib, r, "attack", 1.3, func(t: float) -> Dictionary:
+			var aim := smoothstep(0.0, 0.22, t) * (1.0 - smoothstep(0.75, 1.0, t))
+			var draw := smoothstep(0.2, 0.5, t) * (1.0 - smoothstep(0.553, 0.575, t))
+			var let := smoothstep(0.553, 0.6, t) * (1.0 - smoothstep(0.75, 1.0, t))
+			return {"hips": [0, -30.0 * aim, 0], "hip_pos": Vector3(0, -0.02 * aim, 0), "chest": [2.0, -42.0 * aim, 0], "head": [0, 68.0 * aim, 0],
+				"leg.L": [2 + 12 * aim, 26 * aim, 6 + 4 * aim, 0], "leg.R": [-2 - 12 * aim, -20 * aim, 4 + 4 * aim, 0],
+				"arm.L": [4 + 82 * aim, 10 + 76 * aim, 14 - 10 * aim], "arm.R": [4 + 76 * aim - 74 * draw - 80 * let, 10 + 6 * aim + 66 * draw + 70 * let, 14 + 20 * aim + 106 * draw + 40 * let]}, false)
 		# Seitwärtsgehen (Blick zum Ziel): links = +X, rechts = -X
 		_bake(lib, r, "strafe_l", 0.9, gait.call(22.0, 0.0, 6.0, 0.03, 0.6, 40.0, Vector2(1, 0)), true)
 		_bake(lib, r, "strafe_r", 0.9, gait.call(22.0, 0.0, 6.0, 0.03, 0.6, 40.0, Vector2(-1, 0)), true)
@@ -403,7 +438,7 @@ static func _humanoid(lib: AnimationLibrary, r: Dictionary, kind: String) -> voi
 				_bake(lib, r, "_tmp", shot.length, func(t: float) -> Dictionary: return legs.call(fposmod(t * steps, 1.0)), false)
 				lib.add_animation(sd[0], _merge(shot, lib.get_animation("_tmp")))
 				lib.remove_animation("_tmp")
-	if kind.begins_with("melee") and arms:   # "melee_old" = alter, weiter Hieb (Skelette)
+	if kind.begins_with("melee") and arms and not STYLES.has(r.key):   # "melee_old" = alter, weiter Hieb (Skelette)
 		var old := kind == "melee_old"
 		_bake(lib, r, "attack2" if r.own else "attack", 1.0, func(t: float) -> Dictionary: return _swing_pose(t, old), false)
 
@@ -454,6 +489,115 @@ static func _swing_pose(t: float, old := false) -> Dictionary:
 		"leg.L": m.call("lL"), "leg.R": m.call("lR"), "arm.L": m.call("aL"), "arm.R": m.call("aR")}
 
 
+## Angriffe je Figur: [Sekunde, Pose], Treffer immer bei 0,47 s (enemy.gd _attack). Arm: [vor/hoch, seitlich, Ellbogen], wR = Handgelenk (Waffe nach vorn kippen).
+const _STAND := {"hips": [0, 0, 0], "hp": Vector3.ZERO, "chest": [3, 0, 0], "head": [0, 0, 0], "lL": [6, 0, 12, 0], "lR": [-6, 0, 10, 0], "aL": [10, 12, 20], "aR": [12, 12, 25], "wR": 0}
+const _SLAM := [[0.0, _STAND],   # Keule über den Kopf und mit dem ganzen Gewicht auf den Boden
+	[0.32, {"hips": [-6, -6, 0], "hp": Vector3(0, 0, -0.08), "chest": [-16, -14, 0], "head": [12, 10, 0], "lL": [22, 0, 30, 6], "lR": [-12, 0, 14, 0], "aL": [95, 25, 40], "aR": [168, 14, 50], "wR": 0}],
+	[0.47, {"hips": [22, 6, 0], "hp": Vector3(0, -0.2, 0.18), "chest": [30, 10, 0], "head": [-26, -8, 0], "lL": [46, 0, 62, 0], "lR": [-16, 0, 40, -14], "aL": [20, 40, 40], "aR": [72, 2, 8], "wR": 62}],
+	[0.72, {"hips": [24, 6, 0], "hp": Vector3(0, -0.22, 0.18), "chest": [32, 10, 0], "head": [-26, -8, 0], "lL": [46, 0, 64, 0], "lR": [-16, 0, 42, -14], "aL": [14, 42, 40], "aR": [66, 2, 8], "wR": 62}],
+	[1.3, _STAND]]
+const _THRUST := [[0.0, _STAND],   # Stich: Klinge an die Hüfte ziehen, mit Ausfallschritt gerade nach vorn
+	[0.3, {"hips": [0, -22, 0], "hp": Vector3(0, -0.06, -0.12), "chest": [2, -34, 0], "head": [0, 50, 0], "lL": [18, 0, 26, 0], "lR": [-10, -10, 26, 0], "aL": [62, 14, 55], "aR": [-38, 16, 112], "wR": 58}],
+	[0.47, {"hips": [6, 12, 0], "hp": Vector3(0, -0.14, 0.3), "chest": [12, 34, 0], "head": [-8, -38, 0], "lL": [48, 0, 56, 0], "lR": [-34, 0, 10, -20], "aL": [-10, 30, 40], "aR": [84, 2, 4], "wR": 74}],
+	[0.62, {"hips": [6, 12, 0], "hp": Vector3(0, -0.14, 0.3), "chest": [12, 32, 0], "head": [-8, -36, 0], "lL": [48, 0, 56, 0], "lR": [-34, 0, 10, -20], "aL": [-10, 30, 40], "aR": [82, 2, 6], "wR": 74}],
+	[1.05, _STAND]]
+const _STAFF := [[0.0, {"hips": [0, 0, 0], "hp": Vector3.ZERO, "chest": [3, 0, 0], "head": [0, 0, 0], "lL": [2, 3, 6, 0], "lR": [-2, -2, 4, 0], "aL": [4, 10, 14], "aR": [12, 14, 34], "wR": 46}],   # Stab hochreißen und den Kopf des Stabs nach vorn schlagen
+	[0.3, {"hips": [-2, -14, 0], "hp": Vector3(0, -0.02, -0.06), "chest": [-10, -24, 0], "head": [6, 32, 0], "lL": [18, 0, 22, 0], "lR": [-10, 0, 14, 0], "aL": [60, 24, 50], "aR": [112, 16, 56], "wR": 140}],
+	[0.47, {"hips": [6, 8, 0], "hp": Vector3(0, -0.1, 0.16), "chest": [16, 18, 0], "head": [-12, -20, 0], "lL": [36, 0, 42, 0], "lR": [-24, 0, 12, -12], "aL": [10, 40, 40], "aR": [70, 6, 14], "wR": 166}],
+	[0.62, {"hips": [6, 8, 0], "hp": Vector3(0, -0.1, 0.16), "chest": [16, 20, 0], "head": [-12, -20, 0], "lL": [36, 0, 42, 0], "lR": [-24, 0, 12, -12], "aL": [10, 40, 40], "aR": [64, 6, 16], "wR": 166}],
+	[1.1, {"hips": [0, 0, 0], "hp": Vector3.ZERO, "chest": [3, 0, 0], "head": [0, 0, 0], "lL": [2, 3, 6, 0], "lR": [-2, -2, 4, 0], "aL": [4, 10, 14], "aR": [12, 14, 34], "wR": 46}]]
+const STYLES := {
+	"cultist": [_STAFF],
+	"witch": [_STAFF],
+	"skeleton": [
+		[[0.0, _STAND],   # Schnitt von rechts oben nach links unten, Schild voran
+			[0.3, {"hips": [0, -16, 0], "hp": Vector3(0, -0.03, -0.06), "chest": [-6, -30, -4], "head": [2, 40, 0], "lL": [18, 0, 22, 0], "lR": [-12, 0, 16, 0], "aL": [58, 8, 62], "aR": [140, 58, 60], "wR": 0}],
+			[0.47, {"hips": [4, 10, 0], "hp": Vector3(0, -0.09, 0.14), "chest": [14, 22, 6], "head": [-6, -22, 0], "lL": [34, 0, 38, 0], "lR": [-24, 0, 10, -10], "aL": [30, 20, 70], "aR": [62, 4, 6], "wR": 48}],
+			[0.62, {"hips": [4, 18, 0], "hp": Vector3(0, -0.09, 0.14), "chest": [16, 40, 8], "head": [-8, -44, 0], "lL": [34, 0, 38, 0], "lR": [-24, 0, 10, -10], "aL": [16, 26, 70], "aR": [22, -34, 24], "wR": 40}],
+			[1.1, _STAND]],
+		_THRUST],
+	"skeleton_small": [
+		[[0.0, _STAND],   # geduckt, zwei schnelle Hiebe hin und her
+			[0.2, {"hips": [12, -14, 0], "hp": Vector3(0, -0.12, 0), "chest": [16, -36, 0], "head": [-16, 44, 0], "lL": [30, 0, 50, 0], "lR": [0, 0, 50, 0], "aL": [40, 40, 60], "aR": [70, 80, 40], "wR": 40}],
+			[0.33, {"hips": [14, 10, 0], "hp": Vector3(0, -0.14, 0.12), "chest": [18, 40, 0], "head": [-18, -46, 0], "lL": [40, 0, 56, 0], "lR": [-10, 0, 40, -8], "aL": [0, 60, 50], "aR": [62, -30, 24], "wR": 60}],
+			[0.47, {"hips": [14, -4, 0], "hp": Vector3(0, -0.14, 0.2), "chest": [18, -8, 0], "head": [-18, 8, 0], "lL": [44, 0, 56, 0], "lR": [-14, 0, 40, -8], "aL": [20, 60, 50], "aR": [70, 30, 4], "wR": 64}],
+			[0.58, {"hips": [12, -14, 0], "hp": Vector3(0, -0.12, 0.16), "chest": [14, -36, 0], "head": [-14, 40, 0], "lL": [40, 0, 50, 0], "lR": [-12, 0, 40, -8], "aL": [40, 40, 60], "aR": [66, 78, 14], "wR": 60}],
+			[0.95, _STAND]],
+		[[0.0, _STAND],   # springt an und reißt mit beiden Krallen nach unten
+			[0.26, {"hips": [-4, 0, 0], "hp": Vector3(0, -0.2, -0.08), "chest": [-10, 0, 0], "head": [10, 0, 0], "lL": [36, 0, 70, 0], "lR": [30, 0, 66, 0], "aL": [150, 40, 60], "aR": [150, 40, 60], "wR": 0}],
+			[0.47, {"hips": [20, 0, 0], "hp": Vector3(0, 0.0, 0.3), "chest": [26, 0, 0], "head": [-30, 0, 0], "lL": [44, 0, 40, 0], "lR": [-30, 0, 24, -20], "aL": [66, 6, 14], "aR": [66, 6, 14], "wR": 50}],
+			[0.6, {"hips": [24, 0, 0], "hp": Vector3(0, -0.12, 0.26), "chest": [30, 0, 0], "head": [-34, 0, 0], "lL": [44, 0, 56, 0], "lR": [-26, 0, 34, -14], "aL": [14, 10, 20], "aR": [14, 10, 20], "wR": 40}],
+			[1.0, _STAND]]],
+	"troll": [
+		[[0.0, _STAND],   # Rundschlag: Keule weit nach rechts hinten, dann waagrecht durch alles hindurch
+			[0.3, {"hips": [2, -26, 0], "hp": Vector3(0, -0.06, -0.04), "chest": [6, -52, 6], "head": [-4, 60, 0], "lL": [16, 10, 24, 0], "lR": [-12, -14, 26, 0], "aL": [30, 40, 50], "aR": [58, 84, 16], "wR": 58}],
+			[0.47, {"hips": [6, 6, 0], "hp": Vector3(0, -0.1, 0.12), "chest": [16, 8, -4], "head": [-14, -8, 0], "lL": [30, 6, 36, 0], "lR": [-20, -8, 18, -8], "aL": [0, 60, 40], "aR": [72, 26, 2], "wR": 74}],
+			[0.66, {"hips": [6, 30, 0], "hp": Vector3(0, -0.1, 0.12), "chest": [16, 62, -8], "head": [-12, -60, 0], "lL": [30, 0, 36, 0], "lR": [-22, 0, 20, -12], "aL": [-20, 50, 40], "aR": [66, -30, 20], "wR": 70}],
+			[1.3, _STAND]],
+		_SLAM],
+	"orc_chief": [
+		[[0.0, _STAND],   # Aufwärtsschlag von rechts unten nach links oben
+			[0.3, {"hips": [10, -26, 0], "hp": Vector3(0, -0.16, -0.06), "chest": [22, -44, 10], "head": [-20, 54, 0], "lL": [34, 0, 52, 0], "lR": [-6, -10, 46, 0], "aL": [40, 30, 60], "aR": [-46, 34, 10], "wR": 36}],
+			[0.47, {"hips": [2, 10, 0], "hp": Vector3(0, -0.06, 0.14), "chest": [6, 20, -4], "head": [-4, -20, 0], "lL": [30, 0, 34, 0], "lR": [-24, 0, 12, -12], "aL": [-6, 44, 40], "aR": [74, 14, 6], "wR": 66}],
+			[0.64, {"hips": [-6, 22, 0], "hp": Vector3(0, 0, 0.12), "chest": [-14, 44, -10], "head": [8, -44, 0], "lL": [22, 0, 20, 0], "lR": [-24, 0, 8, -16], "aL": [-24, 40, 30], "aR": [146, -26, 24], "wR": 30}],
+			[1.25, _STAND]],
+		_SLAM],
+	"dark_knight": [
+		[[0.0, _STAND],   # beidhändiger Hieb von links oben nach rechts unten
+			[0.3, {"hips": [0, 18, 0], "hp": Vector3(0, -0.03, -0.06), "chest": [-8, 40, 4], "head": [2, -48, 0], "lL": [14, 0, 18, 0], "lR": [-10, 0, 16, 0], "aL": [120, 20, 70], "aR": [128, -38, 74], "wR": 0}],
+			[0.47, {"hips": [6, -4, 0], "hp": Vector3(0, -0.12, 0.18), "chest": [18, -8, 0], "head": [-12, 10, 0], "lL": [40, 0, 46, 0], "lR": [-28, 0, 10, -14], "aL": [66, -26, 14], "aR": [70, 8, 4], "wR": 56}],
+			[0.64, {"hips": [8, -24, 0], "hp": Vector3(0, -0.13, 0.18), "chest": [20, -44, 0], "head": [-14, 52, 0], "lL": [40, 0, 48, 0], "lR": [-28, 0, 12, -14], "aL": [40, -20, 30], "aR": [24, 46, 8], "wR": 44}],
+			[1.15, _STAND]],
+		_THRUST,
+		[[0.0, _STAND],   # Wirbel: einmal um die eigene Achse, die Klinge waagrecht ausgestreckt
+			[0.28, {"hips": [4, -50, 0], "hp": Vector3(0, -0.14, 0), "chest": [8, -44, 0], "head": [-6, 84, 0], "lL": [20, 10, 40, 0], "lR": [-8, -10, 42, 0], "aL": [40, 60, 40], "aR": [70, 70, 10], "wR": 72}],
+			[0.47, {"hips": [4, 20, 0], "hp": Vector3(0, -0.12, 0.1), "chest": [10, 10, 0], "head": [-6, -20, 0], "lL": [26, 8, 34, 0], "lR": [-18, -8, 24, 0], "aL": [30, 76, 20], "aR": [76, 48, 2], "wR": 76}],
+			[0.8, {"hips": [4, 330, 0], "hp": Vector3(0, -0.12, 0.1), "chest": [10, 26, 0], "head": [-6, 0, 0], "lL": [24, 8, 34, 0], "lR": [-16, -8, 24, 0], "aL": [30, 80, 20], "aR": [74, 40, 2], "wR": 74}],
+			[1.2, {"hips": [0, 360, 0], "hp": Vector3.ZERO, "chest": [3, 0, 0], "head": [0, 0, 0], "lL": [6, 0, 12, 0], "lR": [-6, 0, 10, 0], "aL": [10, 12, 20], "aR": [12, 12, 25], "wR": 0}]]],
+	"dwarf": [
+		[[0.0, _STAND],   # wie beim Bäumefällen: Axt waagrecht von rechts
+			[0.3, {"hips": [4, -22, 0], "hp": Vector3(0, -0.08, 0), "chest": [8, -52, 0], "head": [-6, 62, 0], "lL": [18, 8, 30, 0], "lR": [-10, -12, 28, 0], "aL": [72, -40, 50], "aR": [62, 74, 30], "wR": 44}],
+			[0.47, {"hips": [8, 8, 0], "hp": Vector3(0, -0.12, 0.12), "chest": [16, 16, 0], "head": [-14, -16, 0], "lL": [34, 4, 42, 0], "lR": [-20, -6, 16, -8], "aL": [70, 0, 20], "aR": [70, 12, 4], "wR": 66}],
+			[0.6, {"hips": [8, 22, 0], "hp": Vector3(0, -0.12, 0.12), "chest": [16, 50, 0], "head": [-12, -52, 0], "lL": [34, 0, 42, 0], "lR": [-20, 0, 18, -10], "aL": [30, 40, 30], "aR": [60, -30, 22], "wR": 60}],
+			[1.05, _STAND]],
+		_SLAM],
+}
+
+
+static func _style_pose(keys: Array, s: float) -> Dictionary:
+	var i := 0
+	while i < keys.size() - 2 and s > keys[i + 1][0]:
+		i += 1
+	var a: Dictionary = keys[i][1]
+	var b: Dictionary = keys[i + 1][1]
+	var w := clampf((s - keys[i][0]) / (keys[i + 1][0] - keys[i][0]), 0.0, 1.0)
+	w = w * w if is_equal_approx(keys[i + 1][0], 0.47) else (1.0 - (1.0 - w) * (1.0 - w) if is_equal_approx(keys[i][0], 0.47) else w * w * (3.0 - 2.0 * w))   # der Schlag beschleunigt und läuft aus
+	var o := {}
+	for k in a:
+		if a[k] is Array:
+			o[k] = []
+			for j in a[k].size():
+				o[k].append(lerpf(a[k][j], b[k][j], w))
+		else:
+			o[k] = lerp(a[k], b[k], w)
+	return {"hips": o.hips, "hip_pos": o.hp, "chest": o.chest, "head": o.head, "leg.L": o.lL, "leg.R": o.lR, "arm.L": o.aL, "arm.R": o.aR, "wrist.R": float(o.wR)}
+
+
+## Stab über dem Kopf kreisen lassen (dir: Richtung), dabei wiegt der ganze Körper mit, dann zum Ziel stoßen.
+static func _wave(t: float, dir: float) -> Dictionary:
+	var up := smoothstep(0.0, 0.16, t) * (1.0 - smoothstep(0.7, 1.0, t))
+	var push := smoothstep(0.4, 0.49, t) * (1.0 - smoothstep(0.62, 0.92, t))
+	var stir := smoothstep(0.04, 0.16, t) * (1.0 - smoothstep(0.38, 0.48, t))
+	var a := t * TAU * 4.2 * dir
+	var arm := 12.0 + 100.0 * up - 24.0 * push + 26.0 * stir * cos(a)
+	var bend := 34.0 + 8.0 * up - 36.0 * push + 14.0 * stir * sin(a)
+	return {"hips": [4.0 * push, 8.0 * stir * sin(a), 0], "hip_pos": Vector3(0.03 * stir * sin(a), -0.03 * up, 0.08 * push - 0.04 * stir),
+		"chest": [2.0 - 8.0 * up + 18.0 * push + 6.0 * stir * cos(a), 16.0 * stir * sin(a) - 10.0 * up + 24.0 * push, 5.0 * stir * cos(a)], "head": [-8.0 * push + 6.0 * stir, -10.0 * stir * sin(a) - 12.0 * push, 0],
+		"leg.L": [2 + 24 * push, 3, 6 + 26 * push, 0], "leg.R": [-2 - 18 * push, -2, 4 + 8 * up, 0],
+		"arm.L": [4 + 70 * up - 20 * push, 12 + 34 * up, 14 + 50 * up - 30 * push + 16 * stir * sin(a)],
+		"arm.R": [arm, 14.0 + 10.0 * up + 30.0 * stir * sin(a), bend], "wrist.R": (arm + bend) + (30.0 * stir * cos(a) + 34.0 * push) * up}
+
+
 # ------------------------------------------------------------------ Zweite Todesart
 ## Knochennamen aus Mixamo (Ork): nur für den Sturz, seine übrigen Bewegungen bringt er selbst mit.
 const MIXAMO := {"hips": "Hips", "back1": "Spine", "back2": "Spine1", "chest": "Spine2", "neck": "Neck", "head": "Head",
@@ -483,7 +627,18 @@ static func add_fall(ap: AnimationPlayer) -> void:
 	if spine.normalized().y > 0.6:
 		_bake(lib, r, "dead2", 1.5, _fall_back, false)
 	else:
-		_bake(lib, r, "dead2", 1.4, _fall_quad, false)
+		for sd in ["L", "R"]:   # Hase: andere Knochennamen
+			for n in [["fl_up.", "fl."], ["hl_up.", "thigh."]]:
+				if not r.b.has(n[0] + sd) and sk.find_bone(n[1] + sd) >= 0:
+					r.b[n[0] + sd] = sk.find_bone(n[1] + sd)
+			r.b.erase("thigh." + sd)
+			r.b.erase("foot." + sd)
+		_side_data(ap, r)
+		for n in ["dead", "death"]:
+			if lib.has_animation(n):
+				lib.remove_animation(n)
+		_bake(lib, r, "dead", 1.1, func(t: float) -> Dictionary: return _fall_side(t, r), false)
+		_bake(lib, r, "dead2", 1.5, func(t: float) -> Dictionary: return _fall_quad(t, r), false)
 
 
 ## Zweibeiner: getroffen, Arme fliegen hoch, stürzt nach hinten auf den Rücken und bleibt liegen.
@@ -502,17 +657,50 @@ static func _fall_back(t: float) -> Dictionary:
 		"arm.L": [70.0 * fling * (1.0 - rest) - 6.0 * rest, 20.0 + 50.0 * fling, 30.0], "arm.R": [60.0 * fling * (1.0 - rest) - 6.0 * rest, 20.0 + 35.0 * fling, 24.0]}
 
 
-## Vierbeiner: bäumt sich auf und kippt nach hinten auf den Rücken, die Beine werden schlaff.
-static func _fall_quad(t: float) -> Dictionary:
-	var up := smoothstep(0.0, 0.32, t)
-	var over := clampf((t - 0.28) / 0.34, 0.0, 1.0)
-	over *= over
-	var limp := smoothstep(0.6, 1.0, t)
-	var p := {"hips": [-60.0 * up - 115.0 * over, 0, 24.0 * limp], "hip_pos": Vector3(0, 0, -0.5 * over), "lie": 0.95 - 0.6 * over, "chest": [0, 0, 0],
-		"head": [-20.0 * up + 30.0 * limp, 18.0 * limp, 0], "neck": [-12.0 * up, 10.0 * limp, 0], "tail": [0, 0, 0]}
+## Für das Liegen auf der Seite: halbe Breite des Rumpfs und wie weit jedes Bein kippen muss, bis der Fuß am Boden liegt.
+static func _side_data(ap: AnimationPlayer, r: Dictionary) -> void:
+	var hip: Vector3 = r.sk.get_bone_global_rest(r.b.hips).origin
+	var w := 0.0
+	for mi in ap.get_node(ap.root_node).find_children("*", "MeshInstance3D", true, false):
+		for v in mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+			if v.y > hip.y * 0.8 and v.y < hip.y * 1.15 and absf(v.z - hip.z) < hip.y * 0.5:
+				w = maxf(w, absf(v.x))
+	r["lie"] = 1.0 - (hip.y - w * 0.92) / r.leg
+	r["tilt"] = {}
 	for leg in ["fl_up.L", "fl_up.R", "hl_up.L", "hl_up.R"]:
+		if r.b.has(leg):
+			var at: Vector3 = r.sk.get_bone_global_rest(r.b[leg]).origin
+			r.tilt[leg] = -rad_to_deg(asin(clampf((w * 0.92 + at.x - 0.02) / at.y, -0.2, 0.9)))
+
+
+## Vierbeiner: knickt vorn ein und fällt auf die rechte Seite; Kopf und alle vier Beine liegen am Boden.
+static func _fall_side(t: float, r: Dictionary) -> Dictionary:
+	var knee := smoothstep(0.0, 0.3, t)
+	var over := clampf((t - 0.2) / 0.4, 0.0, 1.0)
+	over *= over
+	var limp := smoothstep(0.55, 0.9, t)
+	var p := {"hips": [8.0 * knee * (1.0 - over), 0, 90.0 * over], "hip_pos": Vector3(-0.7 * over, -0.25 * knee, 0), "lie": lerpf(0.8, r.lie, over), "chest": [0, 0, 0],
+		"neck": [14.0 * knee - 6.0 * limp, -24.0 * limp, 0], "head": [10.0 * knee, -8.0 * limp, 0], "tail": [0, 24.0 * limp, 0]}
+	for leg in r.tilt:
 		var front: bool = leg.begins_with("fl")
-		p[leg] = [(35.0 if front else 20.0) * up * (1.0 - 0.6 * limp), 0.0, (50.0 if front else -45.0) * up, 0.0]
+		p[leg] = [(-14.0 if front else 12.0) * knee * (1.0 - over) + (10.0 if front else -8.0) * limp, r.tilt[leg] * limp, (50.0 if front else -40.0) * knee * (1.0 - 0.6 * limp), 0.0]
+	return p
+
+
+## Vierbeiner, zweite Art: bäumt sich auf, kippt nach hinten auf den Rücken und rollt auf die Seite, die Beine sinken zu Boden.
+static func _fall_quad(t: float, r: Dictionary) -> Dictionary:
+	var up := smoothstep(0.0, 0.3, t)
+	var over := clampf((t - 0.24) / 0.3, 0.0, 1.0)
+	over *= over
+	var roll := smoothstep(0.55, 0.85, t)
+	var limp := smoothstep(0.65, 0.95, t)
+	var p := {"hips": [-60.0 * up - 118.0 * over, 0, 90.0 * roll], "hip_pos": Vector3(-0.3 * roll, 0, -0.5 * over), "lie": lerpf(lerpf(0.5, 0.16, over), r.lie, roll), "chest": [0, 0, 0],
+		"head": [-20.0 * up * (1.0 - roll), 6.0 * limp, 0], "neck": [-12.0 * up * (1.0 - roll), 16.0 * limp, 0], "tail": [0, 24.0 * limp, 0]}
+	for leg in r.tilt:
+		var front: bool = leg.begins_with("fl")
+		var other: String = leg.left(-1) + ("R" if leg.ends_with("L") else "L")   # liegt gespiegelt zu _fall_side
+		var bent := up if front else over   # die Hinterbeine tragen, bis das Tier kippt
+		p[leg] = [(35.0 if front else lerpf(-58.0, 20.0, over)) * up * (1.0 - 0.7 * limp), -0.75 * r.tilt[other] * limp, (50.0 if front else -45.0) * bent * (1.0 - 0.5 * limp), 0.0]
 	return p
 
 

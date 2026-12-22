@@ -271,11 +271,9 @@ func _make_body() -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
-func _hoe_model() -> Node3D:
-	var n := _tool_root("", "", 0.2)
-	n.add_child(_box(Vector3(0.035, 0.95, 0.035), Color(0.45, 0.3, 0.15), Vector3(0, 0.15, 0)))
-	n.add_child(_box(Vector3(0.05, 0.04, 0.12), Color(0.4, 0.4, 0.42), Vector3(0, 0.6, -0.05)))
-	n.add_child(_box(Vector3(0.16, 0.12, 0.025), Color(0.5, 0.5, 0.52), Vector3(0, 0.55, -0.11)))
+func _hoe_model() -> Node3D:   # rechte Hand mitten am Stiel, linke darunter; der Stiel ist geschwungen (Neigung), Blatt nach vorn
+	var n := _tool_root("", "", 0.19)
+	n.add_child(AnimUtil.item_model("hoe", Vector3(0, 0.3, 0), -0.19, PI / 2, 1.1, Color.WHITE, false))
 	return n
 
 
@@ -433,11 +431,9 @@ func _bucket_swing(delta: float) -> void:
 	sw.rotation = Vector3(_swing_v.y + step, 0, -_swing_v.x)
 
 
-func _shovel_model() -> Node3D:
-	var n := _tool_root("", "", 0.2)
-	n.add_child(_box(Vector3(0.035, 0.85, 0.035), Color(0.45, 0.3, 0.15), Vector3(0, 0.145, 0)))
-	n.add_child(_box(Vector3(0.14, 0.035, 0.035), Color(0.45, 0.3, 0.15), Vector3(0, -0.28, 0)))   # Griff
-	n.add_child(_box(Vector3(0.17, 0.22, 0.025), Color(0.55, 0.55, 0.58), Vector3(0, 0.66, -0.02)))   # Blatt
+func _shovel_model() -> Node3D:   # linke Hand unten über dem Quergriff
+	var n := _tool_root("", "", 0.3)
+	n.add_child(AnimUtil.item_model("shovel", Vector3(0, 0.42, 0), 0.0, 0.0, 1.0, Color.WHITE, false))
 	return n
 
 

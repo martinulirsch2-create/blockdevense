@@ -22,13 +22,13 @@ const STATS := {
 	# Biom-Wellen: Eiswolf (Schnee) und Wüstenskorpion (Wüste) – Modelle von Wolf und Spinne, umgefärbt und größer.
 	# base = verhält sich wie diese Art; tint = Färbung; shape = Maßstab je Achse (Skorpion flach und breit)
 	"ice_wolf": {"hp": 48.0, "speed": 6.4, "damage": 9.0, "height": 1.3, "radius": 0.45, "scale": 1.2, "scene": "res://assets/models/wolf.glb", "name": "Ice Wolf", "reach": 1.8,
-		"base": "wolf", "tint": Color(0.86, 0.9, 0.97), "tint_flat": true, "chill": true, "blood": Color(0.55, 0.75, 0.95)},
+		"base": "wolf", "tint": Color(0.86, 0.9, 0.97), "skin": "res://assets/models/wolf_ice.jpg", "chill": true, "blood": Color(0.55, 0.75, 0.95)},
 	"scorpion": {"hp": 75.0, "speed": 4.0, "damage": 10.0, "height": 1.1, "radius": 0.6, "scale": 1.35, "scene": "res://assets/models/spider.glb", "name": "Desert Scorpion", "reach": 2.1,
 		"base": "spider", "tint": Color(1.9, 1.35, 0.7), "shape": Vector3(1.15, 0.7, 1.35), "blood": Color(0.55, 0.45, 0.15)},
 	"spider": {"hp": 55.0, "speed": 4.2, "damage": 8.0, "height": 1.0, "radius": 0.5, "scale": 1.0, "scene": "res://assets/models/spider.glb", "name": "Giant Spider", "reach": 1.8, "blood": Color(0.35, 0.5, 0.1)},
 	"wraith": {"hp": 70.0, "speed": 3.4, "damage": 10.0, "height": 2.2, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/wraith.glb", "name": "Wraith", "reach": 1.9, "blood": Color(0.5, 0.95, 0.85)},
-	"king": {"hp": 6000.0, "speed": 2.0, "damage": 42.0, "height": 5.4, "radius": 1.2, "scale": 1.95, "scene": "res://assets/models/orc_chief.glb", "name": "Orc King", "reach": 3.6, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
-	"chief": {"hp": 1500.0, "speed": 1.8, "damage": 32.0, "height": 4.2, "radius": 1.0, "scale": 1.5, "scene": "res://assets/models/orc_chief.glb", "name": "Orc Chieftain", "reach": 3.0, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
+	"king": {"hp": 6000.0, "speed": 2.0, "damage": 42.0, "height": 5.4, "radius": 1.2, "scale": 2.18, "scene": "res://assets/models/orc_chief.glb", "name": "Orc King", "reach": 3.6, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
+	"chief": {"hp": 1500.0, "speed": 1.8, "damage": 32.0, "height": 4.2, "radius": 1.0, "scale": 1.68, "scene": "res://assets/models/orc_chief.glb", "name": "Orc Chieftain", "reach": 3.0, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
 	"dark_knight": {"hp": 1100.0, "speed": 2.7, "damage": 28.0, "height": 2.6, "radius": 0.6, "scale": 1.05, "scene": "res://assets/models/dark_knight.glb", "name": "Black Knight", "reach": 2.6, "heavy": true, "boss": true, "blood": Color(0.3, 0.02, 0.02)},
 	"ram": {"hp": 140.0, "speed": 2.4, "damage": 22.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Battering Ram", "ram": true, "reach": 2.7},
 	"ladder": {"hp": 70.0, "speed": 3.0, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Orc Ladder Carrier", "ladder": true},
@@ -186,18 +186,20 @@ func setup(k: String, the_player: Node3D) -> void:
 		add_child(engine)
 		engine.build(self, k, the_player.get_parent())
 	else:
-		model = load(s.scene).instantiate()
+		model = _scene(s.scene).instantiate()
 		model.scale = Vector3.ONE * s.scale * s.get("shape", Vector3.ONE)
 		add_child(model)
 		if s.has("tint"):
 			if s.get("rival", false):
 				preload("res://scripts/rival.gd").dress(model, s.tint)
 			else:
-				_tint(model, s.tint, s.get("tint_flat", false))
+				_tint(model, s.tint, s.get("skin", ""))
 		var own := _own_anims(model)   # Modell mit eigenen Animationen (Walking, Running, RunFast, Attack, Skill_01, Dead)
 		anim = null if s.get("still", false) else AnimUtil.setup(model, "" if own else ("archer" if k == "orc_archer" else ("melee_old" if k.begins_with("skeleton") else "melee")))   # sonst neu berechnete Bewegungen
 	if kind == "dwarf":
 		_give_axe(model)
+	if ARMS.has(String(s.get("scene", "")).get_file().get_basename()):
+		_arm(ARMS[String(s.scene).get_file().get_basename()])
 	if kind == "orc" and not s.get("ladder", false):   # Leiterträger ziehen sie erst, wenn die Leiter steht
 		_give_club(model)
 	if kind == "king" or s.has("crown"):
@@ -335,6 +337,21 @@ func _apply_cloak() -> void:
 
 
 ## Orkkönig: goldene Krone auf dem Kopf.
+static var _scenes := {}
+
+
+## Modell eines Gegners. Beim ersten Gegner laden alle übrigen im Hintergrund, sonst ruckelt es, wenn eine Art zum ersten Mal auftaucht.
+static func _scene(path: String) -> PackedScene:
+	if _scenes.is_empty():
+		for k in STATS:
+			var p: String = STATS[k].get("scene", "")
+			if p != "" and p != path:
+				ResourceLoader.load_threaded_request(p)
+	if not _scenes.has(path):
+		_scenes[path] = load(path) if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE else ResourceLoader.load_threaded_get(path)
+	return _scenes[path]
+
+
 func _give_crown(s: Dictionary) -> void:
 	var gold := StandardMaterial3D.new()
 	gold.albedo_color = Color(1.0, 0.78, 0.2)
@@ -347,7 +364,20 @@ func _give_crown(s: Dictionary) -> void:
 	if s.has("crown"):   # alter Mann mit Krone
 		crown.position = Vector3(0, s.crown, 0.07)
 		crown.scale = Vector3.ONE * 0.36
-	add_child(crown)
+	var sks := model.find_children("*", "Skeleton3D", true, false)
+	if s.has("crown") or sks.is_empty() or sks[0].find_bone("head") < 0:
+		add_child(crown)
+	else:   # am Kopf, sonst schwebt sie beim Bücken in der Luft
+		var ba := BoneAttachment3D.new()
+		ba.bone_name = "head"
+		sks[0].add_child(ba)
+		var at := (sks[0] as Skeleton3D).get_bone_global_rest(sks[0].find_bone("head"))
+		var n: Node3D = sks[0]
+		while n != self:
+			at = n.transform * at
+			n = n.get_parent()
+		crown.transform = at.affine_inverse() * Transform3D(Basis(), Vector3(at.origin.x, crown.position.y, at.origin.z + 0.05))
+		ba.add_child(crown)
 	var band := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 0.42
@@ -1347,17 +1377,19 @@ func _cast(target: Node3D) -> void:
 		_shoot_arrow(target)
 		return
 	Sfx.play("magic", global_position + Vector3.UP * 1.5, -4.0)
-	await get_tree().create_timer(0.35).timeout
+	await get_tree().create_timer(0.62).timeout   # der Stab stößt zum Ziel (motion.gd _wave)
 	if hp <= 0 or not is_instance_valid(target):
 		return
 	if randi() % 7 == 0:
 		_special_volley(target)
 		return
-	var from := global_position + Vector3.UP * 1.4 + global_transform.basis.z * 0.6
+	var from := _staff_tip() if _weapon else global_position + Vector3.UP * 1.4 + global_transform.basis.z * 0.6
 	var to := target.global_position + Vector3.UP * 1.1
 	if not _clear_shot(from, to, target):
 		return
-	_orb(from, to, Color(0.35, 1.0, 0.3) if kind == "witch" else Color(0.65, 0.15, 1.0))
+	var col := Color(0.35, 1.0, 0.3) if kind == "witch" else Color(0.65, 0.15, 1.0)
+	FxLib.burst(get_parent(), from, col, 10, 1.6, 0.05)
+	_orb(from, to, col)
 
 
 ## Freie Schussbahn? (Gelände, Mauern, Zinnen auf Ebene 1; das Ziel selbst zählt nicht als Hindernis)
@@ -1630,14 +1662,14 @@ func _attack(target: Node) -> void:
 
 
 ## Umfärben (Eiswolf weiß, Skorpion sandfarben): Farbe mit der Textur multipliziert, Werte über 1 hellen auf.
-func _tint(root: Node, c: Color, flat := false) -> void:
+func _tint(root: Node, c: Color, skin := "") -> void:
 	for mi in root.find_children("*", "MeshInstance3D", true, false):
 		for si in mi.mesh.get_surface_count():
 			var m = mi.get_active_material(si)
 			if m is BaseMaterial3D:
 				m = m.duplicate()
-				if flat:   # dunkle Textur lässt sich nicht aufhellen: einfarbig, Form kommt aus Normalen und Licht
-					m.albedo_texture = null
+				if skin != "":   # dunkle Textur lässt sich nicht aufhellen: eigenes Fell
+					m.albedo_texture = load(skin)
 					m.albedo_color = c
 				else:
 					m.albedo_color = Color(m.albedo_color.r * c.r, m.albedo_color.g * c.g, m.albedo_color.b * c.b, m.albedo_color.a)
@@ -1800,10 +1832,10 @@ func snap() -> Array:
 
 ## Augen der Kreiswächter im Kopfknochen: [rechtes Auge, linkes Auge, Halbmesser]
 const CIRCLE_EYES := {
-	"skeleton": [Vector3(-0.03, 0.213, 0.15), Vector3(0.054, 0.203, 0.15), 0.02],
-	"wraith": [Vector3(-0.063, 0.21, 0.148), Vector3(0.12, 0.213, 0.15), 0.02],
-	"cultist": [Vector3(-0.053, 0.277, 0.125), Vector3(0.036, 0.275, 0.142), 0.013],
-	"troll": [Vector3(-0.055, 0.253, 0.132), Vector3(0.023, 0.249, 0.128), 0.014],
+	"skeleton": [Vector3(-0.04, 0.083, 0.09), Vector3(0.046, 0.083, 0.09), 0.018],
+	"wraith": [Vector3(-0.042, 0.197, 0.115), Vector3(0.04, 0.197, 0.115), 0.018],
+	"cultist": [Vector3(-0.036, 0.09, 0.105), Vector3(0.041, 0.09, 0.105), 0.013],
+	"troll": [Vector3(-0.06, 0.25, 0.35), Vector3(0.066, 0.25, 0.35), 0.018],
 }
 
 
@@ -1964,9 +1996,9 @@ func _loop(n: String, sp := 1.0) -> void:
 		for ap in [anim, anim2]:
 			AnimUtil.loop(ap, "carry", sp if n == "walk" else 0.15)
 	else:
-		if n == "walk" and anim and anim.has_animation("sprint"):   # eigenes Modell: Schrittweite passend zum echten Tempo
+		if n == "walk" and anim and anim.has_meta("stride"):   # eigenes Modell: Schrittweite passend zum echten Tempo
 			var v: float = sp * 2.6 / anim.get_meta("stride", 1.0)   # m/s (so rechnet der Aufrufer: walk_speed / 2.6), kurze Beine: mehr Schritte
-			if enraged:
+			if enraged and anim.has_animation("sprint"):
 				n = "sprint"
 				sp = clampf(v / 5.5, 0.6, 1.3)   # RunFast macht etwa 5,5 m/s
 			elif v > 3.2:
@@ -1992,6 +2024,7 @@ func _own_anims(m: Node) -> bool:
 	var idle: Animation = lib.get_animation("walk").duplicate()
 	idle.length = 0.05
 	lib.add_animation("idle", idle)
+	ap.set_meta("stride", 1.0)
 	ap.set_meta("act_speed", {"attack": 2.0})   # 2.8 s Angriff -> 1.4 s, passt zur Angriffspause
 	return true
 
@@ -2016,9 +2049,46 @@ func _give_club(m: Node3D) -> void:
 	ba.add_child(club)
 
 
+## Waffen der neuen Figuren: [Knochen, Modell, Abstand Handgelenk–Faustmitte, Neigung (Grad, positiv = Spitze hoch), Größe]
+const ARMS := {
+	"orc_archer": [["hand.L", "bow", 0.095, 0.0, 0.8]],
+	"skeleton": [["hand.R", "sword", 0.09, -15.0, 0.62], ["forearm.L", "arm_schild", 0.14, 0.0, 0.85]],
+	"skeleton_small": [["hand.R", "sword", 0.10, -15.0, 0.62]],
+	"troll": [["hand.R", "arm_keule_troll", 0.2, -25.0, 1.15]],
+	"orc_chief": [["hand.R", "arm_keule_feuer", 0.13, -18.0, 0.95]],
+	"cultist": [["hand.R", "arm_stab", 0.09, 82.0, 0.86]],
+	"dark_knight": [["hand.R", "arm_schwert_dunkel", 0.115, -25.0, 1.1]],
+	"witch": [["hand.R", "arm_stab_hexe", 0.085, 82.0, 0.86]],
+}
+var _weapon: Node3D
+
+
+func _arm(list: Array) -> void:
+	var sk: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
+	anim.set_meta("stride", sk.get_bone_global_rest(sk.find_bone("hips")).origin.y * model.scale.y / 0.98)
+	for w in list:
+		var ba := BoneAttachment3D.new()
+		ba.bone_name = w[0]
+		sk.add_child(ba)
+		_weapon = Node3D.new()
+		_weapon.position = Vector3(0, w[2], 0)
+		if w[1] == "arm_schild":   # am Unterarm, nach außen und etwas nach vorn
+			_weapon.basis = sk.get_bone_global_rest(sk.find_bone(w[0])).basis.orthonormalized().inverse() * Basis(Vector3.UP, deg_to_rad(65.0))
+		else:
+			_weapon.basis = AnimUtil.grip(sk, w[0], w[3])
+		match w[1]:
+			"bow": _weapon.add_child(AnimUtil.item_model("bow", Vector3(0, 0.3, 0), 1.05, PI / 2, w[4]))
+			"sword": _weapon.add_child(AnimUtil.item_model("sword", Vector3(-0.44, 0.08, 0), PI / 4, PI / 2, w[4], Color(0.72, 0.62, 0.52)))
+			_:
+				_weapon.add_child(AnimUtil.item_model(w[1], Vector3.ZERO, 0.0, 0.0, w[4]))
+				for mi in _weapon.find_children("*", "MeshInstance3D", true, false):
+					for i in mi.mesh.get_surface_count():   # Godot vergisst beim ersten Material die Farbe der Ecken
+						mi.mesh.surface_get_material(i).vertex_color_use_as_albedo = true
+		ba.add_child(_weapon)
+
+
 ## Axt des Zwergs in der rechten Faust: Stiel nach vorn, Schneide nach unten (bei hängendem Arm).
 func _give_axe(m: Node3D) -> void:
-	anim.set_meta("act_speed", {"attack": 2.0})
 	anim.set_meta("stride", 0.7)
 	var sk: Skeleton3D = m.find_children("*", "Skeleton3D", true, false)[0]
 	var ba := BoneAttachment3D.new()
@@ -2357,8 +2427,10 @@ func _fire(target: Node3D) -> void:
 		fb.setup(tip, aim + side, 15.0, damage * (0.8 if n == 1 else 0.5))
 
 
-## Spitze des Feuerstabs (linke Hand, Stab zeigt nach oben vorn).
+## Spitze von Feuerkeule oder Zauberstab in der rechten Faust.
 func _staff_tip() -> Vector3:
+	if _weapon:
+		return _weapon.to_global(Vector3(0, 0.95 if base_kind == "chief" or kind in ["chief", "king"] else 0.75, 0))
 	var skels := model.find_children("*", "Skeleton3D", true, false)
 	if not skels.is_empty():
 		var sk: Skeleton3D = skels[0]

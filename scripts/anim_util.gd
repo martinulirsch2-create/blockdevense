@@ -2,7 +2,7 @@ extends RefCounted
 ## Hilfsfunktionen für die Animationen der Figuren-Modelle (aus Blender).
 
 const LOOPING := ["idle", "walk", "run", "sprint", "graze", "hop", "strafe_l", "strafe_r"]
-const ACTIONS := ["attack", "attack2", "cast", "shoot_l", "shoot_r", "rage", "dead", "dead2", "death"]   # laufen zu Ende, bevor Gehen/Stehen übernimmt
+const ACTIONS := ["attack", "attack2", "attack3", "cast", "cast2", "shoot_l", "shoot_r", "rage", "dead", "dead2", "death"]   # laufen zu Ende, bevor Gehen/Stehen übernimmt
 const Motion := preload("res://scripts/motion.gd")
 
 
@@ -47,8 +47,8 @@ static func loop(ap: AnimationPlayer, anim: String, speed := 1.0) -> void:
 
 static func once(ap: AnimationPlayer, anim: String) -> void:
 	if ap and ap.has_animation(anim):
-		if anim == "attack" and ap.has_animation("attack2") and randf() < 0.5:   # zweiter Hieb zur Abwechslung
-			anim = "attack2"
+		if anim in ["attack", "cast"]:   # verschiedene Hiebe und Zauber zur Abwechslung
+			anim = [anim, anim + "2", anim + "3"].filter(ap.has_animation).pick_random()
 		if anim in ["dead", "death"] and ap.has_animation("dead2") and randf() < 0.5:   # zweite Todesart: nach hinten umfallen
 			anim = "dead2"
 		ap.play(anim, 0.1)
@@ -58,8 +58,13 @@ static func once(ap: AnimationPlayer, anim: String) -> void:
 ## Werkzeug-/Waffenmodell (assets/models/items) so hinstellen, dass die Griffstelle `grip`
 ## im Ursprung liegt: erst um `tilt` (Z-Achse) aufrichten, dann um `yaw` (Y-Achse) drehen.
 ## `tint` färbt das Modell ein (z. B. dunkler für Steinwerkzeuge).
+static var _items := {}   # Godot vergisst eine Szene, sobald sie eingesetzt ist: ohne das lädt jeder Bogenschütze den Bogen neu (67 ms)
+
+
 static func item_model(name: String, grip: Vector3, tilt: float, yaw: float, size: float, tint := Color.WHITE, shadows := true) -> Node3D:
-	var m: Node3D = load("res://assets/models/items/%s.glb" % name).instantiate()
+	if not _items.has(name):
+		_items[name] = load("res://assets/models/items/%s.glb" % name)
+	var m: Node3D = _items[name].instantiate()
 	var b := Basis(Vector3.UP, yaw) * Basis(Vector3.BACK, tilt) * Basis.from_scale(Vector3.ONE * size)
 	m.transform = Transform3D(b, -(b * grip))
 	for mi in m.find_children("*", "MeshInstance3D", true, false):

@@ -5,7 +5,26 @@ import bpy, sys, math, numpy as np
 from mathutils import Vector, Matrix, Quaternion
 a = sys.argv[sys.argv.index("--") + 1:]; quelle, name, ziel = a[:3]; bild = a[3] if len(a) > 3 else ""
 # Gelenke in Metern (links = +X, y wird aus der Körpermitte bestimmt)
+# n: Knochennamen, faust: Grad je Fingerglied, kb: halbe Breite, bis zu der alles über dem Kopfgelenk zum Kopf gehört,
+# starr: [(Knochen, Bedingung(x, y, z))] für Köcher, Bart, Umhang
+FEIND = ("chest", "upperarm", "forearm", "hand", "thigh", "shin"); GANG = {"Walking": "walk", "Running": "run", "Dead": "dead"}   # Angriffe rechnet scripts/motion.gd je Figur (STYLES)
 FIG = {
+ "orc_archer": dict(n=FEIND, hips=.95, back=(1.04, 1.13, 1.23), neck=1.42, head=1.49, top=1.75, clav=(.035, 1.37), sh=(.20, 1.35), el=(.325, 1.14), wr=(.465, .94), tip=(.51, .765), th=(.11, .90), kn=(.20, .47), an=(.30, .10),
+    faust=60, clips=GANG, starr=[("chest", lambda x, y, z: (y > .105) & (z > 1.0) & (x < .02))]),
+ "troll": dict(n=FEIND, hips=1.13, back=(1.35, 1.58, 1.80), neck=2.0, head=2.08, top=2.5, clav=(.06, 2.05), sh=(.43, 2.05), el=(.73, 1.56), wr=(.935, 1.15), tip=(.98, .74), th=(.27, 1.05), kn=(.41, .56), an=(.53, .23),
+    faust=40, clips=GANG, kb=.26, starr=[("chest", lambda x, y, z: (y > .10) & (z > 1.9))]),
+ "cultist": dict(n=FEIND, hips=1.0, back=(1.10, 1.21, 1.32), neck=1.54, head=1.61, top=1.88, clav=(.035, 1.49), sh=(.19, 1.47), el=(.34, 1.25), wr=(.45, 1.055), tip=(.495, .885), th=(.11, .95), kn=(.195, .50), an=(.30, .11),
+    faust=70, clips=GANG, starr=[("head", lambda x, y, z: (y < -.095) & (z > 1.47) & (abs(x) < .10))]),
+ "witch": dict(n=FEIND, hips=.98, back=(1.06, 1.16, 1.27), neck=1.45, head=1.52, top=1.85, clav=(.03, 1.42), sh=(.165, 1.41), el=(.345, 1.15), wr=(.46, .97), tip=(.52, .82), th=(.09, .93), kn=(.105, .47), an=(.115, .11),
+    faust=70, clips=GANG, kb=.4),
+ "skeleton": dict(n=FEIND, hips=.98, back=(1.06, 1.15, 1.26), neck=1.49, head=1.55, top=1.78, clav=(.03, 1.45), sh=(.195, 1.44), el=(.35, 1.13), wr=(.467, .93), tip=(.51, .76), th=(.13, .93), kn=(.205, .555), an=(.32, .12),
+    faust=75, clips=GANG, starr=[("head", lambda x, y, z: (z > 1.525) & (abs(x) < .13))]),
+ "skeleton_small": dict(n=FEIND, hips=1.05, back=(1.15, 1.25, 1.36), neck=1.49, head=1.56, top=1.78, clav=(.03, 1.50), sh=(.215, 1.48), el=(.315, 1.24), wr=(.455, .99), tip=(.50, .79), th=(.17, 1.0), kn=(.245, .565), an=(.315, .115),
+    faust=60, clips=GANG),
+ "dark_knight": dict(n=FEIND, hips=1.2, back=(1.32, 1.45, 1.58), neck=1.80, head=1.87, top=2.25, clav=(.045, 1.72), sh=(.275, 1.70), el=(.40, 1.41), wr=(.525, 1.175), tip=(.54, .945), th=(.15, 1.10), kn=(.285, .63), an=(.385, .14),
+    faust=65, clips=GANG, kb=.2, starr=[("head", lambda x, y, z: (y > .13) & (z > 1.78) & (abs(x) < .22))]),
+ "orc_chief": dict(n=FEIND, hips=1.18, back=(1.36, 1.58, 1.80), neck=2.05, head=2.15, top=2.5, clav=(.06, 2.05), sh=(.42, 2.03), el=(.60, 1.70), wr=(.80, 1.33), tip=(.83, 1.05), th=(.24, 1.08), kn=(.36, .74), an=(.49, .20),
+    faust=45, clips=GANG, kb=.2),
  "player": dict(n=("spine03", "upperarm01", "lowerarm01", "wrist", "upperleg01", "lowerleg01"), hips=.98, back=(1.07, 1.17, 1.28), neck=1.49, head=1.57, top=1.8,
     clav=(.03, 1.44), sh=(.185, 1.43), el=(.31, 1.19), wr=(.435, .985), tip=(.50, .83), th=(.10, .93), kn=(.195, .52), an=(.27, .10), faust=75,
     clips={"Walking": "walk", "Running": "run", "Dead": "dead"}),
@@ -58,8 +77,9 @@ los = np.where(s < .01)[0]
 if len(los): W[los] = 0; W[los, abst(P[los]).argmin(1)] = 1
 W /= W.sum(1, keepdims=True); L = P[:, 0] > 0; I = {b: i for i, b in enumerate(B)}
 # Bart, Haar und Helm über dem Kopfgelenk gehören zum Kopf; Finger nur unterhalb des Handgelenks
-kopf = P[:, 2] > FIG["head"] + .03; arm = np.abs(P[:, 0]) > FIG["sh"][0] * .8
+kopf = P[:, 2] > FIG["head"] + .03; arm = np.abs(P[:, 0]) > FIG.get("kb", FIG["sh"][0] * .8)
 m = kopf & ~arm; W[m] = 0; W[m, I["head"]] = 1
+for b, f in FIG.get("starr", ()): m = f(*P.T); W[m] = 0; W[m, I[b]] = 1
 e = np.empty(len(me.edges) * 2, np.int64); me.edges.foreach_get("vertices", e); e = e.reshape(-1, 2)
 _, wo = np.unique(np.round(P / 1e-5).astype(np.int64), axis=0, return_inverse=True); wo = wo.ravel(); nw = wo.max() + 1
 def glatt(W, n, maske=None):   # Ecken an derselben Stelle (UV-Nähte) bleiben zusammen

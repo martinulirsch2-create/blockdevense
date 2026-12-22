@@ -31,12 +31,12 @@ func _ready() -> void:
 	seed(7)
 	for k in ["orc", "orc_archer", "cultist", "skeleton", "skeleton_small", "troll", "wolf", "rat", "spider", "scorpion", "wraith", "chief", "dark_knight", "witch", "r0_warrior"]:
 		var how := {}
-		for i in 6:
+		for i in 8:
 			var e: Node3D = main._spawn_enemy(k, pl.global_position + Vector3(9 + i, 1, 6))
 			e._death_fx()
 			how["nach hinten" if e.anim and e.anim.current_animation == "dead2" else "bisher"] = true
 			await get_tree().process_frame
-			if i < 5:
+			if i < 7:
 				e.queue_free()
 		print("TEST tod ", k, " ", "OK" if how.size() == 2 or k in ["spider", "scorpion"] else "FEHLER", " ", how.keys())
 	pl.hp = 100.0

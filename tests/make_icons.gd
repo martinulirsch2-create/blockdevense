@@ -5,6 +5,8 @@ extends Node
 const SIZE := 128
 ## id -> [Modell, Material (wie in der Hand, scripts/tool_look.gd), Drehung]
 const ICONS := {
+	"hoe": ["hoe", ""],
+	"shovel": ["shovel", ""],
 	"hand_axe": ["hand_axe_stone", "", PI / 2],
 	"wood_axe": ["axe", "wood"],
 	"wood_pickaxe": ["pickaxe", "wood", -PI / 4],
