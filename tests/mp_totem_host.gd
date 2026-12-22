@@ -18,7 +18,7 @@ func _ready() -> void:
 		await get_tree().create_timer(0.3).timeout
 	await get_tree().create_timer(6.0).timeout
 	var tot = main.get_node("Camp/Totem")
-	tot.take_damage(400.0)
+	tot.hp = 100.0
 	tot.interact(main.player)
 	Game.add_item("wood", 10)
 	tot.interact(main.player)
@@ -31,7 +31,11 @@ func _ready() -> void:
 	await get_tree().create_timer(5.0).timeout
 	print("TEST host gold kasse+=", Game.money - g0, " bereit=", main.totem_gold, " aus=", main.fire_out)
 	print("TEST host haendler=", main.has_node("Haendler"))
-	tot.take_damage(99999.0)
+	main.hour = 20.0   # der Gast bittet um einen Segen
+	await get_tree().create_timer(6.0).timeout
+	print("TEST host opfer=", main.pact, " stunde=", snappedf(main.hour, 0.1))
+	tot.hp = 5.0
+	tot.take_damage(20.0)
 	await get_tree().create_timer(4.0).timeout
 	print("TEST DONE")
 	get_tree().quit()

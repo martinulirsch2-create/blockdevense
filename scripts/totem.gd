@@ -87,6 +87,15 @@ const QUESTS := [
 	},
 ]
 
+## Opfer für die Nacht (ab 16 Uhr, eines je Nacht): Segen oder Fluch. Wirkung: ballista.gd, player.gd, world.gd.
+const PACTS := {
+	"iron": {"name": "Blessing of Iron", "text": "Your turrets and siege weapons deal 30 % more damage tonight.", "need": {"iron": 4}},
+	"blood": {"name": "Blessing of Blood", "text": "You heal three times as fast tonight, and so does the totem.", "need": {"meat": 4}},
+	"mist": {"name": "Blessing of Mist", "text": "A quarter of tonight's attackers lose their way.", "need": {"wood": 20, "hide": 3}},
+	"greed": {"name": "Curse of Greed", "text": "Half as many attackers again. The totem's gold for this night doubles.", "need": {}},
+}
+const REGEN := 0.15   # 9 Leben pro Minute: von fast tot bis heil knapp ein Tag und eine Nacht (55 Minuten)
+
 var girth := 1.35   # Halbmesser: Gegner schlagen vom Rand aus zu (enemy.gd)
 var world: Node
 var eyes: Array = []        # leuchtende Augen
@@ -103,7 +112,7 @@ func _ready() -> void:
 	quests = QUESTS
 	max_hp = HP
 	hp = HP
-	regen = 0.15   # 9 Leben pro Minute: von fast tot bis heil knapp ein Tag und eine Nacht (55 Minuten)
+	regen = REGEN
 	done_text = "I have shown you everything. Search the ruins and caves – others have died there with their secrets."
 	super()
 	var model: Node3D = load("res://assets/models/totem.glb").instantiate()
@@ -180,7 +189,9 @@ func _make_pile() -> void:
 
 
 func _process(delta: float) -> void:
+	regen = REGEN * (3.0 if world.pact == "blood" else 1.0)
 	super(delta)
+	_soak = minf(BURST, _soak + delta * MAX_DPS)
 	pile.visible = world.totem_gold > 0
 	t += delta
 	vision_t = maxf(0.0, vision_t - delta)
@@ -234,6 +245,8 @@ func get_prompt() -> String:
 		return "[E] Take the gold: %d" % world.totem_gold
 	if talked and stage < quests.size() and Game.has_items(quests[stage].need):
 		return "[E] Offer: %s" % Game.cost_text(quests[stage].need)
+	if world.pact_open() and (talked or stage >= quests.size()):
+		return "[E] Make an offering for the night"
 	return "[E] Listen to the totem"
 
 
@@ -241,9 +254,16 @@ func interact(p: Node) -> void:
 	if is_alive() and world.totem_gold > 0:   # erst der Lohn der Nacht, dann erlischt das Feuer
 		world.take_totem_gold()
 		return
+	if world.pact_open() and (stage >= quests.size() or talked and not Game.has_items(quests[stage].need)):
+		p.hud.open_pact(self)
+		return
+	listen(p)
+
+
+func listen(p: Node) -> void:
 	var was := stage
 	var first := not talked
-	super(p)
+	super.interact(p)
 	if stage > was:
 		var bp = quests[was].reward.blueprint
 		var ids: Array = bp if bp is Array else [bp]
@@ -252,6 +272,31 @@ func interact(p: Node) -> void:
 	elif first and talked:   # es erwacht: Augen flammen auf, Flüstern
 		vision_t = 1.6
 		Sfx.play("whisper", global_position + Vector3.UP * 3.0, 0.0)
+
+
+## Das Opfer ist angenommen: Augen flammen auf, Funken, Ansage (bei jedem Spieler selbst).
+func bless(id: String) -> void:
+	var curse := id == "greed"
+	vision_t = 2.0
+	var at := global_position
+	Sfx.play("whisper", at + Vector3.UP * 3.0, 2.0)
+	Sfx.play("roar" if curse else "fire_whoosh", at + Vector3.UP * 2.0, 0.0)
+	FxLib.burst(world, at + Vector3.UP * 0.8, Color(1.0, 0.15, 0.08) if curse else SPIRIT, 60, 5.0, 0.1)
+	Game.announce("%s\n%s" % [PACTS[id].name, PACTS[id].text])
+
+
+## Knorriges, verzaubertes Holz: mehr als MAX_DPS Schaden je Sekunde dringt nicht durch, egal wie viele zuschlagen.
+## So bleiben nach einem Durchbruch gut 30 Sekunden zum Eingreifen (vorher 7 bis 15, gemessen mit tests/check_nights.gd).
+const MAX_DPS := 15.0
+const BURST := 45.0   # ein einzelner schwerer Hieb zählt noch ganz
+var _soak := BURST
+
+
+func take_damage(amount: float) -> void:
+	amount = minf(amount, _soak)
+	_soak -= amount
+	if amount > 0.0:
+		super(amount)
 
 
 ## Die Offenbarung: das Feuer schlägt grün hoch, Runen steigen um den Stamm auf, ringsum wird es dunkel,

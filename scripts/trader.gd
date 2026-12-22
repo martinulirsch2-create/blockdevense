@@ -4,13 +4,17 @@ extends StaticBody3D
 
 const AnimUtil := preload("res://scripts/anim_util.gd")
 ## Grundpreis in Gold pro Stück
-const BASE := {"wood": 0.6, "stone": 0.6, "dirt": 0.3, "stick": 0.3, "pebble": 0.3, "iron": 6.0, "iron_ore": 2.5, "copper_ore": 3.0,
+const PRICES := {"wood": 0.6, "stone": 0.6, "dirt": 0.3, "stick": 0.3, "pebble": 0.3, "iron": 6.0, "iron_ore": 2.5, "copper_ore": 3.0,
 	"copper_bar": 8.0, "wheat": 1.0, "potato": 1.0, "carrot": 1.0, "fish": 1.5, "meat": 1.5, "hide": 3.0, "egg": 1.2, "wool": 4.0,
 	"pitch": 5.0, "sapling": 0.5, "arrow": 0.5, "stone_ball": 0.8, "nail": 1.8,
 	"silver_ore": 7.0, "silver_bar": 20.0}
+var BASE: Dictionary = PRICES   # das HUD liest dieses Feld (Waffenhändler und Karawane: eigene Ware)
 const DROP := 0.99      # jedes verkaufte Stück senkt den Preis dieser Ware um 1 %
 const FLOOR := 0.15     # tiefer als 15 % des Grundpreises geht es nicht
 
+var title := "Resource Trader"
+var model := "res://assets/models/trader.glb"
+var color := Color(0.7, 1.0, 0.6)
 var hud: Node
 var stall := false   # steht in einem Marktstand (Bauwerk): ohne eigenen Tresen und Hitbox
 
@@ -21,17 +25,24 @@ func _ready() -> void:
 		add_child(_box(Vector3(1.8, 0.9, 0.6), wood, Vector3(0, 0.45, 0.5)))   # Tresen
 	for i in 0 if stall else 3:   # Kisten mit Waren
 		add_child(_box(Vector3(0.45, 0.4, 0.45), wood.darkened(0.1 * i), Vector3(-1.4 + i * 0.05, 0.2 + i * 0.4, -0.3)))
-	var figure: Node3D = load("res://assets/models/trader.glb").instantiate()
+	var figure: Node3D = load(model).instantiate()
 	figure.position = Vector3(0, 0, -0.2)
 	add_child(figure)
 	AnimUtil.setup(figure)
+	if stall:   # Laterne unterm Dach: sonst steht er im Dunkeln
+		var lamp := OmniLight3D.new()
+		lamp.light_color = Color(1.0, 0.75, 0.4)
+		lamp.light_energy = 1.6
+		lamp.omni_range = 4.5
+		lamp.position = Vector3(0.7, 1.9, 0.75)
+		add_child(lamp)
 	var label := Label3D.new()
-	label.text = "Resource Trader"
+	label.text = title
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.font_size = 48
 	label.pixel_size = 0.004
 	label.outline_size = 10
-	label.modulate = Color(0.7, 1.0, 0.6)
+	label.modulate = color
 	label.position.y = 2.95 if stall else 2.4
 	add_child(label)
 	var cs := CollisionShape3D.new()

@@ -868,6 +868,8 @@ func close_menus() -> void:
 		rtree_panel.close()
 	if altar_panel:
 		altar_panel.hide()
+	if pact_panel:
+		pact_panel.hide()
 	if prod_panel:
 		prod_panel.hide()
 	Game.set_ui_open(false)
@@ -2980,6 +2982,59 @@ var trade_list: VBoxContainer
 var trade_npc: Node
 
 
+var pact_panel: PanelContainer
+
+
+## Opfer fürs Totem: drei Segen und ein Fluch, einer je Nacht.
+func open_pact(tot: Node) -> void:
+	close_menus()
+	if pact_panel:
+		pact_panel.queue_free()
+	pact_panel = _panel(720, 370)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	pact_panel.add_child(v)
+	var title := _label("An offering for the night", 24, v)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_color_override("font_color", Color(0.6, 1.0, 0.65))
+	var sub := _label("One each night. It lasts until morning.", 15, v)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.modulate.a = 0.7
+	for id in tot.PACTS:
+		var pc: Dictionary = tot.PACTS[id]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 14)
+		v.add_child(row)
+		var tx := VBoxContainer.new()
+		tx.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tx.add_theme_constant_override("separation", 0)
+		row.add_child(tx)
+		_label(pc.name, 19, tx).add_theme_color_override("font_color", Color(1.0, 0.5, 0.4) if id == "greed" else Color(1.0, 0.85, 0.45))
+		_label(pc.text, 15, tx).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var b := Button.new()
+		b.text = Game.cost_text(pc.need) if not pc.need.is_empty() else "Accept"
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(190, 44)
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		b.disabled = not Game.has_items(pc.need)
+		b.tooltip_text = "You do not have enough" if b.disabled else ""
+		b.pressed.connect(func():
+			close_menus()
+			get_parent().ask_pact(id))
+		row.add_child(b)
+	var li := Button.new()
+	li.text = "Just listen to the totem"
+	li.focus_mode = Control.FOCUS_NONE
+	li.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	li.pressed.connect(func():
+		close_menus()
+		tot.listen(get_parent().player))
+	v.add_child(li)
+	move_child(pact_panel, -1)
+	pact_panel.show()
+	Game.set_ui_open(true)
+
+
 func open_trade(t: Node) -> void:
 	close_menus()
 	trade_npc = t
@@ -3741,7 +3796,7 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 ## (tests/make_icons.tscn rendert sie nach assets/icons).
 const MODEL_ICONS := ["bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
 	"hut", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
-	"market_post", "worker_stall", "resource_stall", "palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
+	"market_post", "worker_stall", "resource_stall", "arms_stall", "palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
 	"stone_block", "plank", "stone_brick", "bread", "baked_potato", "food_storage", "ammo_box", "gate", "stone", "iron", "copper_bar", "iron_ore", "copper_ore", "torch", "mushroom", "wood", "silver_ore", "silver_bar", "silver_sword", "silver_arrow", "spikes", "wand_arcane", "wand_fire", "wand_frost", "altar", "hide", "pitch", "magic_table", "charcoal_kiln", "foundry", "coal", "cobble", "stone_tip", "anvil"]
 static var _model_icon_cache := {}
 
@@ -5178,6 +5233,11 @@ func _active_effects() -> Array:
 	var now := Time.get_ticks_msec() / 1000.0
 	if p.has_method("_near_campfire") and p._near_campfire():
 		out.append(["fire", "+%d ♥/min" % roundi(p.heal_per_min()), -1.0, Color(1, 0.85, 0.6)])   # Lagerfeuer zuerst = ganz links
+	elif p.has_method("_near_heat") and p._near_heat():
+		out.append(["fire", "Warm", -1.0, Color(1, 0.85, 0.6)])
+	var pact: String = get_parent().pact if "pact" in get_parent() else ""
+	if pact != "":   # Segen oder Fluch dieser Nacht
+		out.append(["curse" if pact == "greed" else "bless", get_parent().get_node("Camp/Totem").PACTS[pact].name, -1.0, Color(1, 0.55, 0.45) if pact == "greed" else Color(0.65, 1, 0.7)])
 	if p.dash_cd > 0.0:   # Sprint-Stoß lädt nach
 		out.append(["dash", "Dash %.1fs" % p.dash_cd, clampf(p.dash_cd / p.dash_time(), 0.0, 1.0), Color(1, 0.93, 0.7)])
 	var b = p.get_node_or_null("Burning")
@@ -5252,6 +5312,12 @@ func _effect_icon(kind: String, c: Vector2) -> void:
 			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-9, 6), c + Vector2(-8, -3), c + Vector2(-5, -9 - flick2), c + Vector2(-2, -2), c + Vector2(0, -17 - flick), c + Vector2(3, -4), c + Vector2(6, -10 + flick2), c + Vector2(8, -2), c + Vector2(9, 6)]), Color(0.95, 0.35, 0.05))
 			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-6, 6), c + Vector2(-3, -3), c + Vector2(0, -10 - flick), c + Vector2(3, -3), c + Vector2(6, 6)]), Color(1, 0.65, 0.15))
 			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-3, 6), c + Vector2(0, -4 - flick2 * 0.5), c + Vector2(3, 6)]), Color(1, 0.95, 0.6))
+		"bless", "curse":   # Geisterflamme mit zwei Augen: grün = Segen, rot = Fluch
+			var gc := Color(0.25, 0.85, 0.35) if kind == "bless" else Color(0.9, 0.16, 0.1)
+			effects.draw_circle(c, 17, Color(gc, 0.14))
+			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-10, 9), c + Vector2(-10, -2), c + Vector2(-6, -9 - flick2), c + Vector2(-2, -4), c + Vector2(1, -17 - flick), c + Vector2(4, -5), c + Vector2(8, -10 + flick2), c + Vector2(10, 0), c + Vector2(9, 9), c + Vector2(0, 14)]), gc.darkened(0.15))
+			for sx in [-1.0, 1.0]:
+				effects.draw_colored_polygon(PackedVector2Array([c + Vector2(sx * 2, 4), c + Vector2(sx * 7, -1), c + Vector2(sx * 7, 4)]), Color(1, 0.97, 0.8))
 		"burn":   # Flammen am eigenen Körper
 			effects.draw_circle(c, 15, Color(1, 0.4, 0.05, 0.12))
 			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-11, 10), c + Vector2(-9, -2), c + Vector2(-5, -10 - flick2), c + Vector2(-2, -1), c + Vector2(1, -16 - flick), c + Vector2(4, -3), c + Vector2(8, -11 + flick2), c + Vector2(11, 10)]), Color(0.95, 0.3, 0.04))
@@ -5438,6 +5504,7 @@ var _boss_shown: Node = null
 
 
 func _draw_boss_bar() -> void:
+	_draw_totem_bar()
 	var pl = get_parent().get("player")
 	# Nur Bosse auf derselben Ebene wie der Spieler (Höhlentroll unter der Erde nicht von oben),
 	# Burg-Häuptlinge erst, wenn man ihnen nahe kommt oder sie einen jagen.
@@ -5470,6 +5537,47 @@ func _draw_boss_bar() -> void:
 	_boss_lag = maxf(frac, move_toward(_boss_lag, frac, get_process_delta_time() * 0.35))
 	var w := boss_bar.size.x
 	var bar := Rect2(24, 18, w - 48, 16)
+	_life_bar(bar, frac, _boss_lag, Color(0.85, 0.12, 0.08))
+	# Name in der Schrift des HUD, darunter klein die Phase
+	var font := UiStyle.body_font()
+	var txt: String = b.get_meta("boss_name", b.STATS[b.kind].name)
+	var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x
+	boss_bar.draw_string_outline(font, Vector2((w - tw) / 2, 12), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, 5, Color(0, 0, 0, 0.9))
+	boss_bar.draw_string(font, Vector2((w - tw) / 2, 12), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 0.85, 0.6))
+	if b.boss_phase > 1:
+		var ph := "Phase %d" % b.boss_phase
+		var pw := font.get_string_size(ph, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+		boss_bar.draw_string_outline(font, Vector2((w - pw) / 2, bar.end.y + 18), ph, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 4, Color(0, 0, 0, 0.9))
+		boss_bar.draw_string(font, Vector2((w - pw) / 2, bar.end.y + 18), ph, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 0.55, 0.4))
+
+
+var _tot_hp := -1.0
+var _tot_until := 0.0   # bis dahin ist der Balken zu sehen
+var _tot_lag := 1.0
+
+
+## Lebensbalken des Totems: sobald es getroffen wird, und nachts, solange es angeschlagen ist (unter dem Balken des Bosses).
+func _draw_totem_bar() -> void:
+	var tot = get_parent().get_node_or_null("Camp/Totem")
+	if tot == null:
+		return
+	if tot.hp < _tot_hp - 0.01:
+		_tot_until = time + 10.0
+	_tot_hp = tot.hp
+	var frac := clampf(tot.hp / tot.max_hp, 0.0, 1.0)
+	_tot_lag = maxf(frac, move_toward(_tot_lag, frac, get_process_delta_time() * 0.35))
+	if tot.hp <= 0.0 or time > _tot_until and not (get_parent().is_night and frac < 0.99):
+		return
+	var bar := Rect2(70, 80 if _boss_shown and is_instance_valid(_boss_shown) else 22, boss_bar.size.x - 140, 12)
+	_life_bar(bar, frac, _tot_lag, Color(1.0, 0.5, 0.12))
+	var f := UiStyle.body_font()
+	var s := "Totem  %d / %d" % [ceili(tot.hp), tot.max_hp]
+	var at := Vector2(bar.get_center().x - f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x / 2, bar.position.y - 8)
+	boss_bar.draw_string_outline(f, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0, 0, 0, 0.85))
+	boss_bar.draw_string(f, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 0.85, 0.6))
+
+
+func _life_bar(bar: Rect2, frac: float, lag: float, blood: Color) -> void:
 	var dark := Color(0.06, 0.03, 0.02, 0.92)
 	# Rahmen: dunkles Eisen mit Messingkante, an den Enden spitze Zierkappen
 	boss_bar.draw_rect(bar.grow(4), dark)
@@ -5483,13 +5591,13 @@ func _draw_boss_bar() -> void:
 		boss_bar.draw_polyline(capl, BRASS, 1.5)
 		boss_bar.draw_circle(Vector2(x - side * 5, cy), 2.5, BRASS)
 	# nachlaufender Schaden, dann das Blut mit Verlauf und Glanz
-	boss_bar.draw_rect(Rect2(bar.position, Vector2(bar.size.x * _boss_lag, bar.size.y)), Color(0.95, 0.75, 0.45, 0.75))
+	boss_bar.draw_rect(Rect2(bar.position, Vector2(bar.size.x * lag, bar.size.y)), Color(0.95, 0.75, 0.45, 0.75))
 	var fw := bar.size.x * frac
 	if fw > 0.5:
 		var steps := 12
 		for i in steps:
 			var t := float(i) / steps
-			var col := Color(0.45, 0.03, 0.03).lerp(Color(0.85, 0.12, 0.08), sin(t * PI))
+			var col := blood.darkened(0.5).lerp(blood, sin(t * PI))
 			boss_bar.draw_rect(Rect2(bar.position.x, bar.position.y + bar.size.y * t, fw, bar.size.y / steps + 0.5), col)
 		boss_bar.draw_rect(Rect2(bar.position.x, bar.position.y + 2, fw, 2), Color(1, 0.55, 0.45, 0.45))
 		if frac < 0.3:   # wenig Leben: pulsiert
@@ -5499,17 +5607,6 @@ func _draw_boss_bar() -> void:
 		boss_bar.draw_line(Vector2(mx, bar.position.y), Vector2(mx, bar.end.y), Color(0, 0, 0, 0.45), 1.0)
 	boss_bar.draw_rect(bar.grow(4), BRASS.darkened(0.25), false, 2.0)
 	boss_bar.draw_rect(bar.grow(1), Color(0, 0, 0, 0.6), false, 1.0)
-	# Name in der Schrift des HUD, darunter klein die Phase
-	var font := UiStyle.body_font()
-	var txt: String = b.get_meta("boss_name", b.STATS[b.kind].name)
-	var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x
-	boss_bar.draw_string_outline(font, Vector2((w - tw) / 2, 12), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, 5, Color(0, 0, 0, 0.9))
-	boss_bar.draw_string(font, Vector2((w - tw) / 2, 12), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 0.85, 0.6))
-	if b.boss_phase > 1:
-		var ph := "Phase %d" % b.boss_phase
-		var pw := font.get_string_size(ph, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
-		boss_bar.draw_string_outline(font, Vector2((w - pw) / 2, bar.end.y + 18), ph, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 4, Color(0, 0, 0, 0.9))
-		boss_bar.draw_string(font, Vector2((w - pw) / 2, bar.end.y + 18), ph, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 0.55, 0.4))
 
 
 func _on_player_hit(amount: float) -> void:

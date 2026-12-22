@@ -26,8 +26,10 @@ func _check() -> void:
 	var seen := false
 	var taken := false
 	var paid := false
+	var asked := false
+	var blessed := false
 	var g0 := 0
-	for i in 200:
+	for i in 260:
 		await get_tree().create_timer(0.2).timeout
 		seen = seen or tot.vision_t > 0.0
 		if w.totem_gold > 0 and not taken:
@@ -38,6 +40,14 @@ func _check() -> void:
 		if taken and Game.money > g0 and not paid:
 			paid = true
 			print("TEST join kasse+=", Game.money - g0, " bereit=", w.totem_gold, " aus=", w.fire_out)
+		if paid and w.pact == "" and w.hour >= 16.0 and not asked:
+			asked = true
+			Game.add_item("meat", 5)
+			w.ask_pact("blood")
+			w.ask_pact("blood")   # doppelt geklickt: nur einmal bezahlt
+		if asked and w.pact != "" and not blessed:
+			blessed = true
+			print("TEST join segen=", w.pact, " fleisch=", Game.count("meat"), " heilung=", w.player.heal_per_min())
 		if w.game_over:
 			break
 	print("TEST join vision=", seen, " stage=", tot.stage, " brot=", "bread" in Game.blueprints, " haendler=", w.has_node("Haendler"), " hp=", tot.hp, " verloren=", w.game_over)

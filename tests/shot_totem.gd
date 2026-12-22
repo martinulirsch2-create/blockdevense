@@ -144,6 +144,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	main._market_tick()
 	print("TEST ohne Stand: haendler=", main.has_node("Haendler"), " markt=", main.market_center() != Vector3.INF)
+	tot.hp = 1.0
 	tot.take_damage(99999)
 	print("TEST niederlage=", main.game_over)
 	print("TEST DONE")

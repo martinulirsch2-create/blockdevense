@@ -267,6 +267,7 @@ func _ready() -> void:
 	Game.unlock_blueprint("workbench")
 	var w0 := Game.count("wood")
 	print("TEST alerts=", alerts, " sticks_bp=", "sticks" in Game.blueprints, " craft sticks='", Game.craft("sticks", true), "' wood_used=", w0 - Game.count("wood"), " saplings_in_hotbar=", "sapling" in Game.hotbar)
+	boy.hp = 1.0   # höchstens 45 Schaden auf einmal
 	boy.take_damage(5000)
 	print("TEST game_over_after_boy=", main.game_over)
 	print("TEST DONE")

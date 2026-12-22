@@ -346,6 +346,7 @@ const BLUEPRINTS := {
 	"market_post": {"name": "Market Square", "cat": "Settlement", "cost": {"wood": 12, "stick": 4}, "hp": 500.0, "color": Color(0.5, 0.36, 0.2)},   # Mitte des Marktplatzes
 	"worker_stall": {"name": "Worker Trader's Stall", "cat": "Settlement", "cost": {"wood": 24, "stick": 8}, "hp": 500.0, "color": Color(0.55, 0.38, 0.2)},   # nur auf dem Marktplatz
 	"resource_stall": {"name": "Resource Trader's Stall", "cat": "Settlement", "cost": {"wood": 24, "plank": 12, "nail": 8}, "hp": 500.0, "color": Color(0.4, 0.5, 0.25)},   # ab Siedlung, nur auf dem Marktplatz
+	"arms_stall": {"name": "Arms Dealer's Stall", "cat": "Settlement", "cost": {"plank": 20, "beam": 4, "iron": 6, "nail": 12}, "hp": 500.0, "color": Color(0.5, 0.25, 0.2)},   # ab Dorf, nur auf dem Marktplatz
 	"well": {"name": "Well", "cat": "Settlement", "cost": {"stone": 8, "stone_brick": 8, "wood": 4, "plank": 4}, "hp": 400.0, "color": Color(0.5, 0.5, 0.52)},
 	"water_barrel": {"name": "Water Barrel", "cat": "Settlement", "hidden": true, "cost": {"wood": 12}, "hp": 120.0, "color": Color(0.5, 0.34, 0.17)},
 	"bucket": {"name": "Bucket", "cat": "Tool", "cost": {"wood": 8, "iron": 2}, "item": "bucket", "anvil": true},
@@ -631,7 +632,7 @@ var research_points := 0
 
 ## Wert eines Gegenstands in Gold: Händlerpreis, sonst Summe seiner Baukosten, sonst 1.
 func item_value(id: String) -> float:
-	var base: Dictionary = preload("res://scripts/trader.gd").BASE
+	var base: Dictionary = preload("res://scripts/trader.gd").PRICES
 	if id == "gold":
 		return 1.0
 	if base.has(id):

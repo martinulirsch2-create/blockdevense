@@ -2682,7 +2682,7 @@ func air_temp() -> float:
 	if world.is_night:
 		t -= 10.0   # nachts generell deutlich kälter
 	t -= {"rain": 3.0, "storm": 6.0}.get(world.weather, 0.0)
-	if _near_campfire():
+	if _near_heat():
 		t += 25.0
 	return t
 
@@ -2702,8 +2702,8 @@ func _body_temp(delta: float) -> void:
 		cool_rate = rate
 		Game.body_temp = maxf(Game.body_temp - rate * delta, plateau)
 	elif Game.body_temp < 37.0:
-		Game.body_temp = minf(Game.body_temp + (0.3 if _near_campfire() else 0.05) * delta, maxf(plateau, Game.body_temp) if cold > 0.0 else 37.0)
-	var hot := air - HOT_AIR if not _near_campfire() else 0.0
+		Game.body_temp = minf(Game.body_temp + (0.3 if _near_heat() else 0.05) * delta, maxf(plateau, Game.body_temp) if cold > 0.0 else 37.0)
+	var hot := air - HOT_AIR if not _near_heat() else 0.0
 	heat_rate = 0.0
 	if hot > 0.0:   # Hitze: steigt bis 37 + halbe Überhitze (Kleidung macht es schlimmer)
 		var top := minf(37.0 + hot * 0.5 + w * 0.15, 42.0)
@@ -2935,12 +2935,29 @@ func _use_stamina(amount: float) -> void:
 ## Leben je Minute (Lagerfeuer 5, sonst 1; Medizin, Ring und Lebenskraft obendrauf). Anzeige im HUD nutzt denselben Wert.
 func heal_per_min() -> float:
 	var fire_k := 5.0 if _near_campfire() else 1.0
-	return fire_k * (1.3 if Game.has_research("medicine") else 1.0) * (1.0 + Game.ring_bonus("regen")) * (1.0 + Game.ts("hp_regen")) 
+	return fire_k * (3.0 if world and world.pact == "blood" else 1.0) * (1.3 if Game.has_research("medicine") else 1.0) * (1.0 + Game.ring_bonus("regen")) * (1.0 + Game.ts("hp_regen")) 
 
 
+## Nur wenn es brennt: am Tag ist das Totem kalt.
 func _near_campfire() -> bool:
 	var f = world.get_node_or_null("Camp/Campfire") if world else null
-	return f != null and global_position.distance_to(f.global_position) < 8.0
+	return f != null and f.level() > 0.1 and global_position.distance_to(f.global_position) < 8.0
+
+
+var _heat_at := -10000   # ms der letzten Suche
+var _heat_near := false
+
+
+## Wärmequelle in der Nähe: brennendes Totem, Ofen, Schmiede oder brennende Feuerschale (bis 5 m, einmal je Sekunde gesucht).
+func _near_heat() -> bool:
+	if _near_campfire():
+		return true
+	var now := Time.get_ticks_msec()
+	if now - _heat_at > 1000:
+		_heat_at = now
+		_heat_near = get_tree().get_nodes_in_group("structures").any(func(s):
+			return (s.id in ["oven", "forge"] or s.id == "brazier" and s.is_lit()) and s.global_position.distance_to(global_position) < 5.0)
+	return _heat_near
 
 
 ## Wer ins Lagerfeuer tritt, verbrennt sich (alle halbe Sekunde ein paar Leben).
@@ -2949,7 +2966,7 @@ var _fire_t := 0.0
 
 func _fire_tick(delta: float) -> void:
 	var f = world.get_node_or_null("Camp/Campfire") if world else null
-	if f == null:
+	if f == null or f.level() <= 0.1:
 		return
 	var d := Vector2(global_position.x - f.global_position.x, global_position.z - f.global_position.z).length()
 	var dy: float = global_position.y - f.global_position.y
