@@ -8,24 +8,21 @@ func _ready() -> void:
 	var main: Node3D = load("res://main.tscn").instantiate()
 	add_child(main)
 	await get_tree().process_frame
-	var boy = main.get_node("Camp/Boy")
-	var old = main.get_node("Camp/OldMan")
+	var boy = main.get_node("Camp/Totem")   # das Totem hat die Lagerfiguren abgelöst
 	var player = main.player
 	print("TEST load_ms=", Time.get_ticks_msec())
 	boy.hp = 1.0e6   # Bewohner sollen den langen Test überleben (am Ende wird das Spielende geprüft)
-	old.hp = 1.0e6
 	Game.announced.connect(func(t): if "verloren" in t: print("TEST LOST ", t))
 	print("TEST anim boy=", boy.get_child(0) != null, " enemies_at_start=", get_tree().get_nodes_in_group("enemies").size())
-	# Junge: Axt
+	# Faustkeil von Hand, dann Gaben für das Totem
+	Game.add_item("stick", 2)
+	Game.add_item("pebble", 3)
+	print("TEST craft hand_axe='", Game.craft("hand_axe", false), "' axe=", Game.has_axe, " hotbar=", Game.hotbar)
+	boy.stage = 4
 	boy.interact(player)
-	Game.add_item("stick", 3)
-	Game.add_item("pebble", 2)
+	Game.add_item("wood", 6)
+	Game.add_item("stick", 2)
 	boy.interact(player)
-	print("TEST axe=", Game.has_axe, " hotbar=", Game.hotbar)
-	# Alter Mann: Holzblock
-	old.interact(player)
-	Game.add_item("wood", 5)
-	old.interact(player)
 	print("TEST blueprints=", Game.blueprints)
 	# Baum fällen
 	for c in main.get_children():
@@ -270,7 +267,7 @@ func _ready() -> void:
 	Game.unlock_blueprint("workbench")
 	var w0 := Game.count("wood")
 	print("TEST alerts=", alerts, " sticks_bp=", "sticks" in Game.blueprints, " craft sticks='", Game.craft("sticks", true), "' wood_used=", w0 - Game.count("wood"), " saplings_in_hotbar=", "sapling" in Game.hotbar)
-	boy.take_damage(500)
+	boy.take_damage(5000)
 	print("TEST game_over_after_boy=", main.game_over)
 	print("TEST DONE")
 	get_tree().quit()   # sonst lädt das Spielende die Szene neu und der Test beginnt von vorn

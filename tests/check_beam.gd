@@ -133,7 +133,7 @@ func _ready() -> void:
 	main.place_structure("beam", old[0][0], rot)
 	print("TEST rebuilt same=", main.structures[old[0][0]].cells == old[0] and main.structures[old[0][0]].position == old[1])
 	# Name vor Wolke
-	var boy = main.get_node("Camp/Boy")
+	var boy = main.get_node("Camp/Totem")
 	p.global_position = boy.global_position + Vector3(0, -0.9, 3.0)
 	p.look_at(Vector3(boy.global_position.x, p.global_position.y, boy.global_position.z))
 	p.cam.look_at(boy.label.global_position)

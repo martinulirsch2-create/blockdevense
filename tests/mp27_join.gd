@@ -40,8 +40,7 @@ func _check() -> void:
 	print("TEST join poison messages=", _has("poisoned"), " (soll >0) hp ", hp0, " -> ", snappedf(w.player.hp, 0.1))
 	Game.choose_class("gelehrter")
 	var tp: int = Game.talent_points
-	Game.npc_progress["Boy"] = [Game.INTRO_BOY, false]
-	Game.npc_progress["Old Man"] = [Game.INTRO_OLD_MAN, false]
+	Game.npc_progress["Totem"] = [Game.INTRO_TOTEM, false]
 	Game.check_intro()
 	w.find_children("*", "", true, false).filter(func(n): return n.has_method("share_intro_unlock"))[0].share_intro_unlock()
 	print("TEST join intro complete=", _has("Introduction complete"), " (soll 1) scholar +", Game.talent_points - tp)

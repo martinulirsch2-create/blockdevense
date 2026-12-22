@@ -539,7 +539,7 @@ func _on_hotbar_changed() -> void:
 		_hb_key = []
 		if bp != "" and world:
 			ghost = world.make_visual(bp, true)
-			if bp in Game.HOUSE_BEDS:
+			if bp in Game.HOUSE_BEDS or bp in world.STALLS:
 				ghost.add_child(_door_arrow(world.BIG.get(bp, 2) / 2.0))
 			world.add_child(ghost)
 			ghost.visible = false
@@ -1360,6 +1360,8 @@ func _place() -> void:
 		return
 	if not ghost_ok and not ghost_loose:
 		var why: String = world.high.block(ghost_id, ghost_hb.cell, ghost_hb.rot, global_position) if not ghost_hb.is_empty() else ("Platforms go on beams and brackets" if ghost_id == "platform" else (world.high.NEED_DECK if world.bare_beam(ghost_cell + Vector3i.DOWN) else ""))
+		if ghost_id in world.STALLS:
+			why = world.stall_block(ghost_id, ghost_cell)
 		if why != "":
 			Game.notify(why)
 		return
@@ -1393,6 +1395,8 @@ func _place() -> void:
 	var held := ghost_ok
 	Game.remove_items(cost)
 	world.place_structure(id, ghost_cell, 0 if id in world.PLOTS else (snap_rot if id in ["bracket", "wall_step"] else (build_rot | 4 if id == "round_tower" and build_diag else build_rot)))
+	if (id in Game.HOUSE_BEDS or id == "well") and not world.in_market(world.structure_center(id, ghost_cell)):
+		Game.notify("Outside the market square – does not count for the village")
 	if not held:   # ohne Halt: bricht gleich zusammen
 		_no_hold(ghost_cell)
 		return

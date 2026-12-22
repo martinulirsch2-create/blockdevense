@@ -18,11 +18,11 @@ const OFFER_COUNT := 6
 const RESTOCK_TIME := 180.0   # alle 3 Minuten neue Arbeiter
 const COUNTER_Y := 0.88   # Höhe der Tischplatte (im Stand)
 
-## Kein Marktstand mehr: der Händler sitzt bei den anderen am Lagerfeuer, hat Leben wie sie,
-## und fällt er, ist das Spiel verloren (Stand bleibt hinter USE_STALL erhalten).
-const USE_STALL := false
+## true: er sitzt in seinem Marktstand (Bauwerk "worker_stall" des Spielers, world.gd _market_tick), nur der Stand ist angreifbar.
+## false: wie früher am Lagerfeuer, mit Leben, und fällt er, ist das Spiel verloren.
+const USE_STALL := true
 signal died(npc: Node)
-var npc_name := "Slave Trader"
+var npc_name := "Worker Trader"
 var max_hp := 100.0
 var hp := 100.0
 var name_label: Label3D
@@ -39,9 +39,7 @@ var hud: Node   # HUD des Spielers, der zuletzt den Laden geöffnet hat
 func _ready() -> void:
 	var dz := 0.0 if USE_STALL else 0.6   # ohne Stand: Hocker und Figur in die Mitte des Körpers
 	if USE_STALL:
-		# Stand: Modell mit Theke vorn, Regalen, Bretterwänden und gestreiftem Dach (Schild "Arbeiter zu verkaufen")
-		add_child(load("res://assets/models/market_stall.glb").instantiate())
-		# Laterne am Pfosten
+		# Laterne am Pfosten (den Stand selbst stellt das Bauwerk)
 		add_child(_box(Vector3(0.14, 0.2, 0.14), Color(1.0, 0.75, 0.35), Vector3(1.1, 1.75, 0.75)))
 		lantern = OmniLight3D.new()
 		lantern.light_color = Color(1.0, 0.75, 0.4)
@@ -65,7 +63,7 @@ func _ready() -> void:
 		_cut_below(model, COUNTER_Y)   # was im Tresen steckt (Schoß, Beine), wegschneiden
 	AnimUtil.setup(model)
 	var label := Label3D.new()
-	label.text = "Slave Trader"
+	label.text = npc_name
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.font_size = 48
 	label.pixel_size = 0.004
@@ -79,6 +77,7 @@ func _ready() -> void:
 	box.size = Vector3(2.4, 1.9, 1.65) if USE_STALL else Vector3(0.9, 1.7, 0.9)
 	cs.shape = box
 	cs.position = Vector3(0, 0.95, 0.1) if USE_STALL else Vector3(0, 0.85, 0)
+	cs.disabled = USE_STALL   # das Bauwerk hat die Hitbox
 	add_child(cs)
 	for i in _offer_count():
 		offers.append(make_offer(i == 0))   # immer ein günstiger Lehrling dabei
@@ -145,7 +144,7 @@ func _free_name() -> String:
 
 
 func get_prompt() -> String:
-	return "[E] Buy workers from the slave trader"
+	return "[E] Buy workers"
 
 
 func is_alive() -> bool:
@@ -178,7 +177,7 @@ func take_damage(amount: float, _from := Vector3.INF) -> void:
 func interact(p: Node) -> void:
 	if not is_alive():
 		return
-	Game.say("Slave trader: Greetings! Strong farmhands and diligent maids, freshly recruited – and a few fine blueprints. All for good gold.")
+	Game.say("Worker trader: Greetings! Strong farmhands and diligent maids, freshly recruited. All for good gold.")
 	hud = p.hud
 	p.hud.open_shop(self)
 

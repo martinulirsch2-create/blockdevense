@@ -2579,7 +2579,7 @@ func _drink_errand(delta: float) -> void:
 	else:
 		errand = {}
 		return
-	if not _go(spot, 0.7 if to is Vector3 else 1.4, delta):
+	if not _go(spot, 0.7 if to is Vector3 else (2.1 if to.id == "well" else 1.4), delta):
 		return
 	if not errand.has("t"):   # angekommen: zum Wasser drehen und trinken
 		errand.t = 0.0

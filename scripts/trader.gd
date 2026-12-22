@@ -12,12 +12,14 @@ const DROP := 0.99      # jedes verkaufte Stück senkt den Preis dieser Ware um 
 const FLOOR := 0.15     # tiefer als 15 % des Grundpreises geht es nicht
 
 var hud: Node
+var stall := false   # steht in einem Marktstand (Bauwerk): ohne eigenen Tresen und Hitbox
 
 
 func _ready() -> void:
 	var wood := Color(0.45, 0.3, 0.15)
-	add_child(_box(Vector3(1.8, 0.9, 0.6), wood, Vector3(0, 0.45, 0.5)))   # Tresen
-	for i in 3:   # Kisten mit Waren
+	if not stall:
+		add_child(_box(Vector3(1.8, 0.9, 0.6), wood, Vector3(0, 0.45, 0.5)))   # Tresen
+	for i in 0 if stall else 3:   # Kisten mit Waren
 		add_child(_box(Vector3(0.45, 0.4, 0.45), wood.darkened(0.1 * i), Vector3(-1.4 + i * 0.05, 0.2 + i * 0.4, -0.3)))
 	var figure: Node3D = load("res://assets/models/trader.glb").instantiate()
 	figure.position = Vector3(0, 0, -0.2)
@@ -30,13 +32,14 @@ func _ready() -> void:
 	label.pixel_size = 0.004
 	label.outline_size = 10
 	label.modulate = Color(0.7, 1.0, 0.6)
-	label.position.y = 2.4
+	label.position.y = 2.95 if stall else 2.4
 	add_child(label)
 	var cs := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = Vector3(1.9, 1.8, 1.4)
 	cs.shape = box
 	cs.position = Vector3(0, 0.9, 0.2)
+	cs.disabled = stall
 	add_child(cs)
 
 

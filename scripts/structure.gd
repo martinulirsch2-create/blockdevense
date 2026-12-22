@@ -141,6 +141,12 @@ func get_prompt() -> String:
 		return "[E] Open %s  (%d %% full)" % [Game.BLUEPRINTS[id].name.get_slice(" (", 0), int(inv.fill() * 100.0)]
 	if id == "oven":
 		return "[E] Cook / smelt at the oven"
+	if id in get_parent().STALLS and hp >= max_hp - 0.5:
+		var tr: Node = get_parent().stall_trader(self)
+		if tr:
+			return tr.get_prompt()
+		var left: float = get_parent().stall_wait(self)
+		return "The trader arrives in %d:%02d hours" % [int(left), int(fmod(left, 1.0) * 60.0)]
 	if id == "well":
 		return "[E] Fill bucket with water" if _fill_bucket_wanted() else "[E] Drink water"
 	if id in Game.HOUSE_BEDS:
@@ -351,6 +357,11 @@ func interact(p: Node) -> void:
 	if id in WorkerScript.RECIPES or id == "farmhouse":   # Fenster: Produktionsart und Inventar, beim Bauernhof das Vieh
 		if p.get("hud"):
 			p.hud.open_building(self)
+		return
+	if id in get_parent().STALLS and hp >= max_hp - 0.5:
+		var tr: Node = get_parent().stall_trader(self)
+		if tr:
+			tr.interact(p)
 		return
 	if id == "well":
 		if _fill_bucket_wanted():

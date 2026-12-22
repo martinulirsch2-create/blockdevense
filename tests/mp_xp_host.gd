@@ -16,8 +16,7 @@ func _ready() -> void:
 		t += 0.5
 	await get_tree().create_timer(30.0).timeout   # Mitspieler lädt noch die Welt
 	# Einleitung beim Host geschafft (wie npc.gd nach dem letzten Auftrag)
-	Game.npc_progress["Boy"] = [Game.INTRO_BOY, false]
-	Game.npc_progress["Old Man"] = [Game.INTRO_OLD_MAN, false]
+	Game.npc_progress["Totem"] = [Game.INTRO_TOTEM, false]
 	Game.check_intro()
 	var npc: Node = null
 	for n in get_tree().get_nodes_in_group("inhabitants"):

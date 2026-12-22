@@ -344,13 +344,10 @@ static func cheat_items() -> void:
 	Game.mana = Game.mana_max()
 	for id in ["bread", "cooked_meat"]:
 		Game.add_item(id, 20)
-	# Einleitung als durchgespielt (Junge und alter Mann) und Stufe 100 mit den Talentpunkten dafür
-	if Game.intro_stage("Boy") < Game.INTRO_BOY:
-		Game.npc_progress["Boy"] = [Game.INTRO_BOY, false]
-		Game.set_quest("Boy", {})
-	if Game.intro_stage("Old Man") < Game.INTRO_OLD_MAN:
-		Game.npc_progress["Old Man"] = [Game.INTRO_OLD_MAN, false]
-		Game.set_quest("Old Man", {})
+	# Einleitung als durchgespielt (Totem) und Stufe 100 mit den Talentpunkten dafür
+	if Game.intro_stage() < Game.INTRO_TOTEM:
+		Game.npc_progress["Totem"] = [Game.INTRO_TOTEM, false]
+		Game.set_quest("Totem", {})
 	Game.check_intro(true)
 	for r in Game.MAGIC_RESEARCH:   # auch die ganze Magie-Forschung
 		Game.learn_magic_research(r, true)

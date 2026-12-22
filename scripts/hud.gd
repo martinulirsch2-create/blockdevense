@@ -1321,7 +1321,7 @@ func _map_worker_buttons() -> void:
 
 func _map_update_info() -> void:
 	if map_sel == null or not is_instance_valid(map_sel):
-		map_info.text = "Buy workers from the slave trader at the camp."
+		map_info.text = "Buy workers from the worker trader on the market square."
 		return
 	var a: Dictionary = map_sel.area
 	var where := "free around the camp"
@@ -1800,6 +1800,11 @@ func _draw_map() -> void:
 	var zone: float = world.SAFE_ZONE * k
 	v.draw_rect(Rect2(camp - Vector2(zone, zone), Vector2(zone, zone) * 2), Color(1, 0.9, 0.4, 0.8), false, 1.0)
 	_sym_camp(v, camp)
+	var mc: Vector3 = world.market_center()
+	if mc != Vector3.INF:   # Marktplatz
+		var mp := _world_to_map(Vector2(mc.x, mc.z))
+		v.draw_arc(mp, world.MARKET_R * k, 0, TAU, 40, Color(1.0, 0.75, 0.35, 0.8), 1.0)
+		_map_label(v, mp, Vector2(6, 4), "Market", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.85, 0.55))
 	for s in get_tree().get_nodes_in_group("storages"):
 		_sym_storage(v, _world_to_map(Vector2(s.global_position.x, s.global_position.z)))
 	# Ruinen, Burgen, Lager, Dungeons, Wahrzeichen ..., sobald entdeckt; Erledigtes ist ausgegraut
@@ -2002,7 +2007,7 @@ func _build_worker_rows() -> void:
 	workers_hint.text = ""
 	var workers := get_tree().get_nodes_in_group("workers")
 	if workers.is_empty():
-		_label("You have no workers yet. The slave trader at the camp sells some.", 17, workers_list)
+		_label("You have no workers yet. Build the worker trader's stall – he arrives one day later.", 17, workers_list)
 	var hz: Node = get_parent().heating   # Heizen: Zustand und Einstellung
 	var hr := HBoxContainer.new()
 	hr.add_theme_constant_override("separation", 10)
@@ -3461,7 +3466,7 @@ func open_shop(m: Node) -> void:
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override("separation", 8)
 		shop_panel.add_child(v)
-		var title := _label("Slave Trader – Workers & Blueprints", 24, v)
+		var title := _label("Worker Trader", 24, v)
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
 		shop_list = VBoxContainer.new()
@@ -3754,7 +3759,7 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 ## (tests/make_icons.tscn rendert sie nach assets/icons).
 const MODEL_ICONS := ["bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
 	"hut", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
-	"palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
+	"worker_stall", "resource_stall", "palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
 	"stone_block", "plank", "stone_brick", "bread", "baked_potato", "food_storage", "ammo_box", "gate", "stone", "iron", "copper_bar", "iron_ore", "copper_ore", "torch", "mushroom", "wood", "silver_ore", "silver_bar", "silver_sword", "silver_arrow", "spikes", "wand_arcane", "wand_fire", "wand_frost", "altar", "hide", "pitch", "magic_table", "charcoal_kiln", "foundry", "coal", "cobble", "stone_tip", "anvil"]
 static var _model_icon_cache := {}
 
@@ -4526,12 +4531,11 @@ func _refresh() -> void:
 	Piles.sync()
 	gold.text = _gold_text()
 	var q := []
-	if not Game.xp_unlocked:   # Fortschritt der Einleitung, je Bewohner
-		var b := Game.intro_stage("Boy")
-		var o := Game.intro_stage("Old Man")
+	if not Game.xp_unlocked:   # Fortschritt der Einleitung, am Totem
 		q.append("Introduction")
-		q.append("%s Boy %d / %d" % ["✔" if b >= Game.INTRO_BOY else "•", b, Game.INTRO_BOY])
-		q.append("%s Old Man %d / %d" % ["✔" if o >= Game.INTRO_OLD_MAN else "•", o, Game.INTRO_OLD_MAN])
+		if not Game.has_axe:
+			q.append("• Craft a hand axe (F)")
+		q.append("• Offerings to the totem %d / %d" % [Game.intro_stage(), Game.INTRO_TOTEM])
 		q.append("")
 	for giver in Game.quests:
 		var need: Dictionary = Game.quests[giver]
@@ -6370,7 +6374,7 @@ func _book_class_page() -> void:
 	lines.append(["Level %d  ·  %d / %d experience (%d %%)" % [Game.level, Game.xp, Game.xp_need(Game.level), 100.0 * Game.xp / Game.xp_need(Game.level)], 13, 1.0])
 	lines.append(["Free talent points: %d" % Game.talent_points, 13, 1.0])
 	if not Game.xp_unlocked:
-		lines.append(["You only gain experience once you have completed the introduction: all of the boy's quests and the old man's first three.", 12, 1.0])
+		lines.append(["You only gain experience once you have completed the introduction: the totem's first %d offerings." % Game.INTRO_TOTEM, 12, 1.0])
 	lines.append(["", 6, 1.0])
 	lines.append(["How to read the tree: crafting starts at the bottom. Above it branch resources (left), body & combat (middle) and supply & hunting (right). Every talent needs the one below it and a minimum level.", 11, 0.8])
 	lines.append(["Everything gives experience: felling trees, mining, harvesting, cooking, fighting.", 11, 0.8])

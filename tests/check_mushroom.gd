@@ -16,8 +16,8 @@ func _ready() -> void:
 	p._eat("mushroom")
 	await get_tree().create_timer(6.5).timeout
 	print("TEST hp nach pilz ", p.hp, " (vorher 90)")
-	main.place_structure("well", main.plot_cell("well"), 3)
-	var well = main.structures[main.plot_cell("well")]
+	main.place_structure("well", Vector3i(9, main.h_at(9, 1), 1), 3)
+	var well = main.structures[Vector3i(9, main.h_at(9, 1), 1)]
 	Game.add_item("bucket", 1)
 	Game.thirst = 100.0
 	print("TEST prompt ", well.get_prompt())

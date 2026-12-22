@@ -1190,6 +1190,8 @@ func _pick_target_raw() -> Node3D:
 	for n in get_tree().get_nodes_in_group("inhabitants") + get_tree().get_nodes_in_group("workers"):
 		if n.is_alive() and n.get("sleeping") != 1:   # in der Hütte Schlafende sieht er nicht
 			var d := global_position.distance_to(n.global_position)
+			if d > 9.0 and n.is_in_group("workers"):   # alle wollen zum Totem, Arbeiter nur, wenn sie im Weg sind
+				d += 1000.0
 			if n == _tgt:
 				d *= 0.7   # bisheriges Ziel bevorzugen
 			if d < best_d:
@@ -1289,7 +1291,7 @@ func _physics_process(delta: float) -> void:
 		_update_cloak(delta, target)
 		if cloak_t > 0.0:
 			walk_speed *= 1.3   # unsichtbar schleicht er sich schneller heran
-	var reach: float = STATS[kind].get("reach", 1.6) if target else 1.0
+	var reach: float = STATS[kind].get("reach", 1.6) + _girth(target) if target else 1.0
 	var ranged: bool = STATS[kind].get("ranged", false)
 	if ranged and target:
 		reach = STATS[kind].get("range", CAST_RANGE) - 2.0   # Abstand halten und zaubern/schießen
@@ -1936,6 +1938,11 @@ func _voice(chance := 0.5) -> void:
 		Sfx.play(VOICE[base_kind], global_position + Vector3.UP, -4.0, 0.12, 0.6)
 
 
+## Halbmesser dicker Ziele (Totem): man steht an seinem Rand, nicht in der Mitte.
+static func _girth(target: Node) -> float:
+	return target.girth if "girth" in target else 0.0
+
+
 func _attack(target: Node) -> void:
 	if STATS[kind].get("ram", false):
 		_ram_hit(target)
@@ -1947,7 +1954,7 @@ func _attack(target: Node) -> void:
 	Sfx.play("swing", global_position + Vector3.UP, -10.0, 0.15)
 	await get_tree().create_timer(0.47).timeout   # Treffer, wenn die Waffe unten ist (nach dem Ausholen)
 	if hp > 0 and is_instance_valid(target) and target.is_inside_tree() and is_inside_tree() and target.has_method("take_damage"):
-		if target.global_position.distance_to(global_position) < 3.6:   # auch Schützen auf Geschützen
+		if target.global_position.distance_to(global_position) < 3.6 + _girth(target) * 2.0:   # auch Schützen auf Geschützen
 			Sfx.play("hit_wood" if target.is_in_group("structures") else "hit", target.global_position + Vector3.UP, -6.0, 0.1, 0.15)
 			if target.is_in_group("player"):
 				target.take_damage(damage, global_position)
@@ -2527,7 +2534,7 @@ func _ram_hit(target: Node) -> void:
 			player.shake = maxf(player.shake, 0.35)
 		_break_ram(tip)
 	else:
-		if target.has_method("take_damage") and target.global_position.distance_to(global_position) < 4.0:
+		if target.has_method("take_damage") and target.global_position.distance_to(global_position) < 4.0 + _girth(target):
 			if target.is_in_group("player"):
 				target.take_damage(damage, global_position)
 			else:

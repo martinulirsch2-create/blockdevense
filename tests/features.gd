@@ -26,10 +26,11 @@ func _ready() -> void:
 	for n in get_tree().get_nodes_in_group("inhabitants"):
 		n.hp = 1e6
 	# Lagerstufe 2: 2 Hütten, Brunnen, 3 Arbeiter
-	main.place_structure("well", main.plot_cell("well"), 0)
-	main.place_structure("hut", Vector3i(-3, main.h_at(-3, 4), 4), 1)
-	main.place_structure("hut", Vector3i(-6, main.h_at(-6, 4), 4), 1)
-	main.place_structure("hut", Vector3i(-9, main.h_at(-9, 4), 4), 1)
+	main.place_structure("well", Vector3i(9, main.h_at(9, 1), 1), 0)
+	main._spawn_merchant(true)   # Marktplatz
+	for q in 3:
+		main.place_structure("hut", main.find_spot("hut", Vector2(main.market_center().x, main.market_center().z)), 1)
+	main.place_structure("well", main.find_spot("well", Vector2(main.market_center().x, main.market_center().z)), 1)
 	var ws := []
 	for nm in ["Anna", "Bodo", "Carl"]:
 		ws.append(main.spawn_worker(nm, {}, true))
@@ -98,11 +99,12 @@ func _ready() -> void:
 	print("TEST after boss: music=", Sfx.mood, " kills=", main.kill_count)
 	# Gelehrter und Forschung
 	print("TEST scholar before quest: exists=", main.get_node_or_null("Camp/Gelehrter") != null)
-	var om = main.get_node("Camp/OldMan")
-	om.stage = 5   # Auftrag nach der zweiten Welle (Kupferbrustpanzer)
+	var om = main.get_node("Camp/Totem")
+	om.stage = 7
 	om.talked = false
 	Game.waves_done = 2
-	Game.add_item("copper_bar", 4)
+	Game.add_item("stone", 30)
+	Game.add_item("iron", 6)
 	Game.add_item("hide", 4)
 	om.interact(main.player)
 	om.interact(main.player)

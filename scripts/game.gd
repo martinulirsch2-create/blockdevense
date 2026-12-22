@@ -343,6 +343,8 @@ const BLUEPRINTS := {
 	"fur_boots": {"name": "Fur Boots", "cat": "Armor", "cost": {"hide": 4}, "item": "fur_boots", "bench": true},
 	"fur_helmet": {"name": "Fur Cap", "cat": "Armor", "cost": {"hide": 3}, "item": "fur_helmet", "bench": true},
 	"fur_legs": {"name": "Fur Trousers", "cat": "Armor", "cost": {"hide": 6}, "item": "fur_legs", "bench": true},
+	"worker_stall": {"name": "Worker Trader's Stall", "cat": "Settlement", "cost": {"wood": 24, "stick": 8}, "hp": 500.0, "color": Color(0.55, 0.38, 0.2)},   # Mitte des Marktplatzes
+	"resource_stall": {"name": "Resource Trader's Stall", "cat": "Settlement", "cost": {"wood": 24, "plank": 12, "nail": 8}, "hp": 500.0, "color": Color(0.4, 0.5, 0.25)},   # ab Siedlung, nur auf dem Marktplatz
 	"well": {"name": "Well", "cat": "Settlement", "cost": {"stone": 8, "stone_brick": 8, "wood": 4, "plank": 4}, "hp": 400.0, "color": Color(0.5, 0.5, 0.52)},
 	"water_barrel": {"name": "Water Barrel", "cat": "Settlement", "hidden": true, "cost": {"wood": 12}, "hp": 120.0, "color": Color(0.5, 0.34, 0.17)},
 	"bucket": {"name": "Bucket", "cat": "Tool", "cost": {"wood": 8, "iron": 2}, "item": "bucket", "anvil": true},
@@ -1302,18 +1304,17 @@ const CLASSES := {
 		"start": {"wand_arcane": 1, "bread": 3}},
 }
 var player_class := ""   # "" = noch nicht gewählt (Klassenauswahl erscheint)
-var xp_unlocked := false   # Erfahrung (und die grüne Flasche) erst nach der Einleitung von Junge und altem Mann
-const INTRO_BOY := 4       # = BOY_QUESTS.size() in world.gd
-const INTRO_OLD_MAN := 3   # wie world.gd
-const QUEST_VER := 2       # 2 = gekürzte Einleitung (alte Spielstände werden umgerechnet)
+var xp_unlocked := false   # Erfahrung (und die grüne Flasche) erst nach der Einleitung am Totem
+const INTRO_TOTEM := 7     # so viele Aufträge des Totems (totem.gd) gehören zur Einleitung
+const QUEST_VER := 3       # 2 = gekürzte Einleitung, 3 = Totem statt Junge und altem Mann (alte Spielstände werden umgerechnet)
 
 
-func intro_stage(npc: String) -> int:
-	return mini(int(npc_progress.get(npc, [0, false])[0]), INTRO_BOY if npc == "Boy" else INTRO_OLD_MAN)
+func intro_stage() -> int:
+	return mini(int(npc_progress.get("Totem", [0, false])[0]), INTRO_TOTEM)
 
 
 func intro_done() -> bool:
-	return int(npc_progress.get("Boy", [0, false])[0]) >= INTRO_BOY and int(npc_progress.get("Old Man", [0, false])[0]) >= INTRO_OLD_MAN
+	return intro_stage() >= INTRO_TOTEM
 
 
 ## Nach jedem erledigten Auftrag: ist die Einleitung geschafft, gibt es ab jetzt Erfahrung.
@@ -1596,6 +1597,7 @@ func reset() -> void:
 	has_axe = false
 	waves_done = 0
 	blueprints.clear()
+	blueprints.append("hand_axe")   # den Faustkeil kann man von Anfang an bauen
 	player_gear = {"head": "", "chest": "", "legs": "", "feet": "", "ring1": "", "ring2": ""}
 	quests.clear()
 	npc_progress.clear()
@@ -1750,6 +1752,8 @@ func add_item(id: String, amount: int = 1) -> void:
 		inventory_full.emit(id, amount)
 		return
 	inventory[id] = count(id) + amount
+	if id == "hand_axe":
+		has_axe = true   # der erste Faustkeil: das Spiel hat begonnen (Wellen usw.)
 	if id == "silver_ore":
 		unlock_blueprint("silver_bar", false)   # erstes Silbererz: Silberbarren in der Schmiede
 	if id == "silver_bar":
@@ -2007,8 +2011,12 @@ func load_state(d: Dictionary) -> void:
 		for b in BLUEPRINT_EXTRAS.farmhouse:   # Stall (Dez 2026): Eier braten, Wolle filzen
 			if b not in blueprints:
 				blueprints.append(b)
-	if int(d.get("quest_ver", 1)) < QUEST_VER:
+	if int(d.get("quest_ver", 1)) < 2:
 		_convert_quests()
+	if int(d.get("quest_ver", 1)) < 3:   # das Totem überspringt selbst, was schon bekannt ist (totem.gd)
+		quests.clear()
+	if "hand_axe" not in blueprints:
+		blueprints.append("hand_axe")
 	xp_unlocked = d.get("xp_unlocked", false)
 	check_intro(true)
 	hunger = d.get("hunger", 100.0)

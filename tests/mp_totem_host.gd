@@ -1,0 +1,32 @@
+extends Node
+## Mehrspieler: Totem-Leben, Offenbarung, Marktstand und Händler beim Mitspieler (mit mp_totem_join).
+
+func _ready() -> void:
+	get_tree().create_timer(170.0).timeout.connect(get_tree().quit)
+	Game.reset()
+	Net.my_name = "Host"
+	Net.host()
+	var main: Node3D = load("res://main.tscn").instantiate()
+	add_child(main)
+	await get_tree().process_frame
+	main.hour = 10.0
+	var c: Vector3i = main.find_spot("worker_stall", Vector2(-18, 4))
+	main.place_structure("worker_stall", c, 1)
+	print("TEST host ready")
+	while Net.remotes.is_empty():
+		await get_tree().create_timer(0.3).timeout
+	await get_tree().create_timer(6.0).timeout
+	var tot = main.get_node("Camp/Totem")
+	tot.take_damage(400.0)
+	tot.interact(main.player)
+	Game.add_item("wood", 10)
+	tot.interact(main.player)
+	print("TEST host stage=", tot.stage, " hp=", tot.hp)
+	main.stall("worker_stall").set_meta("built", main.clock() - 23.9)
+	main.net_send("meta", [c, "built", main.clock() - 23.9])
+	await get_tree().create_timer(12.0).timeout
+	print("TEST host haendler=", main.has_node("Haendler"))
+	tot.take_damage(99999.0)
+	await get_tree().create_timer(4.0).timeout
+	print("TEST DONE")
+	get_tree().quit()

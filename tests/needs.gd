@@ -25,7 +25,7 @@ func _ready() -> void:
 	Game.give_axe()
 	main._spawn_merchant(true)
 	print("TEST hut_bp=", "hut" in Game.blueprints)
-	main.place_structure("well", main.plot_cell("well"), 0)
+	main.place_structure("well", Vector3i(9, main.h_at(9, 1), 1), 0)
 	var hc := Vector3i(-3, main.h_at(-3, 4), 4)
 	main.place_structure("hut", hc, 1)
 	var hut = main.structures.get(hc)

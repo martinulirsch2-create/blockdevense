@@ -23,8 +23,7 @@ func _check() -> void:
 	var p = w.player
 	print("TEST join in world unlocked=", Game.xp_unlocked)
 	if not Game.xp_unlocked:   # Mitspieler schafft die Einleitung (wie npc.gd nach dem letzten Auftrag)
-		Game.npc_progress["Boy"] = [Game.INTRO_BOY, false]
-		Game.npc_progress["Old Man"] = [Game.INTRO_OLD_MAN, false]
+		Game.npc_progress["Totem"] = [Game.INTRO_TOTEM, false]
 		Game.check_intro()
 		for n in get_tree().get_nodes_in_group("inhabitants"):
 			if n.has_method("share_intro_unlock"):

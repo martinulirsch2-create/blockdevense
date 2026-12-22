@@ -11,7 +11,7 @@ const HALF := SIZE / 2
 const SPREAD := 1.45        # Bauwerke (Ruinen, Burgen, Lager, Höhlen, Dungeons) so viel weiter draußen
 const CAMP_H := 4           # Bodenhöhe am Lager
 const CAMP_FLAT := 9.0      # Radius der flachen Lagerfläche
-const SAFE_ZONE := 7       # Schutzzone ums Lager: Zellen -7..6 in x und z, dort darf nichts gebaut werden
+const SAFE_ZONE := 5       # Schutzzone ums Totem: Zellen -5..4 in x und z, dort darf nichts gebaut werden (früher 7)
 const TRICKLE_MIN := 70.0      # dazwischen kommen ständig ein paar Gegner
 const TRICKLE_MAX := 120.0
 const TRICKLE_CAP := 3
@@ -82,7 +82,7 @@ const CAMP_LEVELS := [
 	{"name": "Village", "need": {"hut": 6, "storage": 1, "food_storage": 1, "oven": 1, "workers": 6, "mood": 60}, "gold": 120},
 	{"name": "Castle Village", "need": {"hut": 9, "workbench": 1, "watchtower": 1, "workers": 9, "mood": 70}, "gold": 250},
 ]
-const CAMP_NEED_NAMES := {"hut": "Huts", "well": "Well", "workers": "Workers", "storage": "Material Storage",
+const CAMP_NEED_NAMES := {"hut": "Huts at the market", "well": "Well at the market", "workers": "Workers", "storage": "Material Storage",
 	"food_storage": "Food Storage", "oven": "Oven", "workbench": "Workbench", "watchtower": "Watchtower", "mood": "Ø happiness %"}
 var camp_level := 1
 var _camp_t := 0.0
@@ -95,7 +95,7 @@ func camp_progress() -> Array:
 	var need: Dictionary = CAMP_LEVELS[camp_level].need
 	var have := {}
 	for s in get_tree().get_nodes_in_group("structures"):
-		if s.hp > 0:
+		if s.hp > 0 and (not (s.id in Game.HOUSE_BEDS or s.id == "well") or in_market(s.global_position)):   # Häuser und Brunnen zählen nur auf dem Marktplatz
 			var sid: String = "hut" if s.id in Game.HOUSE_BEDS else s.id   # jede Wohnhaus-Stufe zählt als Hütte
 			have[sid] = have.get(sid, 0) + 1
 	var ws := get_tree().get_nodes_in_group("workers").filter(func(w): return w.is_alive())
@@ -124,7 +124,8 @@ func _check_camp_level(delta: float) -> void:
 	Game.announce_all("Your camp is now a %s! +%d gold
 The trader brings more and better workers.%s" % [CAMP_LEVELS[camp_level - 1].name, gold,
 		{2: "
-New: house – huts can be upgraded (E at the hut).", 3: "
+New: house – huts can be upgraded (E at the hut).
+New: resource trader's stall for your market.", 3: "
 New: longhouse for 4 workers."}.get(camp_level, "")])
 	Sfx.ui("levelup", 0.0)
 
@@ -136,6 +137,7 @@ func set_camp_level(lv: int) -> void:
 	if not Net.is_client():   # Häuser wachsen mit dem Lager: zuerst nur Hütten
 		if camp_level >= 2:   # ab Siedlung: Wohnhaus (Hütten ausbauen)
 			Game.unlock_blueprint("house")
+			Game.unlock_blueprint("resource_stall")   # weitere Händler: hier je Dorfstatus ergänzen
 		else:
 			Game.blueprints.erase("house")   # alter Spielstand: bekam es zu früh
 		if camp_level >= 3:   # ab Dorf: Langhaus für 4 Arbeiter
@@ -194,6 +196,8 @@ var clouds: Array[Node3D] = []
 var cloud_mat: StandardMaterial3D
 var cloud_shader: ShaderMaterial
 
+## Seit Dez 2026 ausgeblendet: das Totem (totem.gd) vergibt die Aufträge. true = Junge und alter Mann sitzen wieder am Feuer.
+const OLD_FIGURES := false
 ## Einleitung (gekürzt): Junge 4 Aufträge, alter Mann die ersten 3 (INTRO_OLD_MAN). Danach gibt es Erfahrung (Game.intro_done).
 const BOY_QUESTS := [
 	{
@@ -1432,6 +1436,8 @@ func net_apply(kind: String, a: Array) -> void:
 				Game.add_xp("combat", a[1])
 		"bp":
 			Game.unlock_blueprint(a[0])
+		"totem":   # ein Mitspieler hat geopfert: alle sehen die Offenbarung
+			get_node("Camp/Totem").vision(a[0])
 		"camplvl":
 			set_camp_level(a[0])
 		"gameover":
@@ -1693,6 +1699,8 @@ func save_data() -> Dictionary:
 			e.rot = s.get_meta("hb")
 		if s.has_meta("stones"):
 			e.stones = s.get_meta("stones")
+		if s.has_meta("built"):   # Marktstand: seit wann er steht
+			e.built = s.get_meta("built")
 		if s.repair_wait() > 0.0:
 			e.hurt = s.repair_wait()
 		if s.inv:
@@ -1972,8 +1980,6 @@ func _load_rest_inner(d: Dictionary) -> void:
 	var pf: Array = d.get("pitch_found", [])
 	for i in mini(pf.size(), pitch_spots.size()):
 		pitch_spots[i].found = pf[i]
-	if d.get("merchant", false):
-		_spawn_merchant(true)
 	trade_sold = d.get("trade_sold", {})
 	for cw in d.get("castles_won", []):
 		_win_castle(cw.i, cw.pos)
@@ -1999,8 +2005,12 @@ func _load_rest_inner(d: Dictionary) -> void:
 			if n.has_method("_update_label"):
 				n._update_label()
 	var sts: Array = d.get("structures", []).filter(func(e): return e.id != "platform") + d.get("structures", []).filter(func(e): return e.id == "platform")
+	var old_well := false
 	for e in sts:   # Boden zuletzt: er richtet sich nach seinem Balken
 		if e.id in ["pit_trap", "magic_table"]:   # Fallgrube und Magietisch gibt es nicht mehr
+			continue
+		if e.id == "well" and maxi(absi(e.cell.x), absi(e.cell.z)) < 7:   # alter Brunnen auf seinem festen Platz am Feuer: zieht unten auf den Markt um
+			old_well = true
 			continue
 		if e.id in PLOTS:   # Werkstätten aus älteren Spielständen auf ihren neuen festen Platz
 			e.cell = plot_cell(e.id)
@@ -2033,6 +2043,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 			s.inv.changed.emit()
 		if e.has("water"):
 			s.set_barrel(e.water)
+		if e.has("built"):
+			s.set_meta("built", e.built)
 		if e.has("stones"):
 			s.set_meta("stones", int(e.stones))
 			high.show_stones(s)
@@ -2048,6 +2060,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 				for c: Vector3i in b.cells:
 					if bare_beam(c):
 						place_structure("platform", c + high.DECK, 0, 0)
+	if not Net.is_client():
+		_old_market(d.get("merchant", false), old_well)
 	wild_picked = d.get("wild_picked", []).duplicate()
 	for wp in wild_picked:
 		var wc := _find_near("crops", wp)
@@ -2126,8 +2140,6 @@ func _advance_time(delta: float) -> void:
 		Game.announce("Day %d dawns" % day_count)
 		if not Net.is_client():
 			_day_report()
-		if day_count >= 2 and not has_node("Haendler") and not game_over:
-			_spawn_merchant()
 		if not game_over and Game.has_axe and get_tree().current_scene == self and not Net.is_client():
 			save_game(true)   # Morgens wird automatisch gespeichert (nicht in Tests)
 	_update_daylight()
@@ -3591,11 +3603,11 @@ func _nav_obstacles() -> void:
 	if rivals:   # Häuser und Palisaden der fremden Lager
 		for c in rivals.cells:
 			nav_obst[c] = true
-	for c in [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 0)]:   # Lagerfeuer
+	for c in [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 0), Vector2i(-2, -1), Vector2i(-2, 0), Vector2i(1, -1), Vector2i(1, 0), Vector2i(-1, -2), Vector2i(0, -2), Vector2i(-1, 1), Vector2i(0, 1)]:   # Totem mit Holzstoß
 		nav_obst[c] = true
 		nav_people.erase(c)
 	var merchant := get_node_or_null("Haendler")
-	if merchant:
+	if merchant and not MerchantScript.USE_STALL:
 		var mp: Vector3 = merchant.global_position
 		for dx in [-1, 0]:
 			for dz in [-1, 0]:
@@ -12066,7 +12078,7 @@ func _make_camp() -> void:
 	camp.position = Vector3(0, CAMP_H, 0)
 	add_child(camp)
 
-	var fire: Node3D = load("res://assets/models/campfire.glb").instantiate()
+	var fire: Node3D = preload("res://scripts/pyre.gd").new()   # Holzstoß unter dem Totem (früher campfire.glb)
 	fire.name = "Campfire"
 	fire.set_meta("far_view", true)
 	camp.add_child(fire)
@@ -12084,12 +12096,24 @@ func _make_camp() -> void:
 	fire_light = OmniLight3D.new()
 	fire_light.light_color = Color(1, 0.6, 0.25)
 	fire_light.light_energy = 2.5
-	fire_light.omni_range = 11
-	fire_light.position.y = 0.8
+	fire_light.omni_range = 16
+	fire_light.position.y = 1.7
 	camp.add_child(fire_light)
-	_campfire_fx(camp)
+	_campfire_fx(camp, false)
+	camp.get_node("CampSparks").position.y = 1.2
+	camp.get_node("CampSparks").emission_sphere_radius = 1.0
+	camp.get_node("CampSmoke").position.y = 3.0
 	# camp.add_child(_far_glow())   # ausgeblendet: Feuer wirkte aus der Ferne viel zu groß; es bleibt einfach wie es ist
 
+	fire_body.queue_free()   # das Totem steht darüber und hat die Hitbox
+	var totem := StaticBody3D.new()
+	totem.name = "Totem"
+	totem.set_script(preload("res://scripts/totem.gd"))
+	totem.world = self
+	camp.add_child(totem)
+	totem.died.connect(_on_inhabitant_died)   # fällt es, ist das Spiel verloren
+	if not OLD_FIGURES:
+		return
 	# Modelle schauen nach +Z und werden zum Feuer gedreht
 	var old_man = _make_npc(camp, "Old Man", "res://assets/models/elder.glb", 1.0, Vector3(0, 0, -2.2), Vector3(0.9, 1.4, 0.9), 1.6)   # sitzt auf einem Baumstumpf
 	old_man.quests = OLD_MAN_QUESTS
@@ -12211,28 +12235,201 @@ func _win_castle(ci: int, pos: Vector3) -> void:
 	add_child(t)
 
 
+## Marktplatz: Kreis um den Stand des Arbeiterhändlers. Der erste Stand legt fest, wo der Markt liegt; Häuser und Brunnen
+## darin lassen das Dorf wachsen, und nur darin dürfen die Stände weiterer Händler stehen.
+const STALLS := {"worker_stall": "Haendler", "resource_stall": "Markthaendler"}   # Bauwerk -> Knotenname seines Händlers
+const MARKET_R := 16.0
+const STALL_WAIT := 24.0   # Spielstunden, bis der Händler kommt
+var _market_t := 0.0
+var _market_at := Vector3.INF   # wo der Rand gezeichnet ist
+
+
+## Fortlaufende Spielstunden (day_count springt um 6 Uhr weiter, nicht um Mitternacht).
+func clock() -> float:
+	return (day_count - 1) * 24.0 + fposmod(hour - 6.0, 24.0)
+
+
+func stall(id: String) -> Node:
+	for s in get_tree().get_nodes_in_group("stalls"):
+		if s.id == id and s.hp > 0 and not s.is_queued_for_deletion():
+			return s
+	return null
+
+
+func market_center() -> Vector3:
+	var s := stall("worker_stall")
+	return s.global_position if s else Vector3.INF
+
+
+func in_market(p: Vector3) -> bool:
+	var c := market_center()
+	return c != Vector3.INF and Vector2(p.x - c.x, p.z - c.z).length() <= MARKET_R
+
+
+## Warum der Stand hier nicht stehen darf ("" = darf).
+func stall_block(id: String, cell: Vector3i) -> String:
+	if stall(id):
+		return "This trader already has a stall."
+	if id != "worker_stall":
+		if market_center() == Vector3.INF:
+			return "First build the worker trader's stall – it is the centre of the market."
+		if not in_market(structure_center(id, cell)):
+			return "Traders only settle inside the market square."
+	return ""
+
+
+func stall_wait(s: Node) -> float:
+	return maxf(0.0, float(s.get_meta("built", 0.0)) + STALL_WAIT - clock())
+
+
+func stall_trader(s: Node) -> Node:
+	return get_node_or_null(STALLS[s.id]) if not s.has_meta("rival") else null
+
+
+## Jede Sekunde, bei jedem Spieler selbst (Baustunde und Uhr sind überall gleich): Händler kommen und gehen, Rand zeichnen.
+func _market_tick(quiet := false) -> void:
+	for id in STALLS:
+		var s := stall(id)
+		var m := get_node_or_null(STALLS[id])
+		if s == null:
+			if m:   # Stand zerstört oder abgerissen
+				m.name = "Weg"
+				m.queue_free()
+				Game.announce("%s has left – the stall is gone." % Game.BLUEPRINTS[id].name.get_slice("'s", 0))
+		elif m == null and stall_wait(s) <= 0.0:
+			_trader_arrives(s, quiet or clock() - float(s.get_meta("built", 0.0)) > STALL_WAIT + 0.3)   # beim Laden still
+	var c := market_center()
+	if c != _market_at:
+		_market_at = c
+		_draw_market(c)
+
+
+func _trader_arrives(s: Node, quiet: bool) -> void:
+	var m := StaticBody3D.new()
+	m.name = STALLS[s.id]
+	m.set_script(MerchantScript if s.id == "worker_stall" else TraderScript)
+	if s.id == "resource_stall":
+		m.stall = true
+	m.position = s.position
+	m.rotation.y = s.rotation.y
+	add_child(m)
+	if quiet:
+		return
+	preload("res://scripts/fx.gd").burst(self, m.position + Vector3.UP, Color(0.8, 0.65, 0.4), 40, 3.0, 0.08)
+	Game.announce("The worker trader has moved into his stall – he sells workers!
+Every worker needs a hut." if s.id == "worker_stall" else "The resource trader has moved into his stall – he buys your goods!")
+
+
+## Rand des Marktplatzes: gestrichelter Kreis am Boden und acht Pfähle mit bunten Wimpeln.
+func _draw_market(c: Vector3) -> void:
+	var old := get_node_or_null("Market")
+	if old:
+		old.name = "Weg"
+		old.queue_free()
+	if c == Vector3.INF:
+		return
+	var root := Node3D.new()
+	root.name = "Market"
+	add_child(root)
+	var n := 72
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.9, 0.012, 0.06)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.8, 0.45, 0.45)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bm.material = mat
+	mm.mesh = bm
+	mm.instance_count = n
+	for i in n:
+		var a := TAU * i / n
+		var x := c.x + cos(a) * MARKET_R
+		var z := c.z + sin(a) * MARKET_R
+		var t := Vector3(-sin(a), 0, cos(a))
+		var g := ground_y(x, z)
+		t.y = ground_y(x + t.x * 0.5, z + t.z * 0.5) - ground_y(x - t.x * 0.5, z - t.z * 0.5)   # am Hang mitkippen
+		t = t.normalized()
+		var side := t.cross(Vector3.UP).normalized()
+		mm.set_instance_transform(i, Transform3D(Basis(t, side.cross(t), side), Vector3(x, g + 0.03, z)))
+	var ring := MultiMeshInstance3D.new()
+	ring.multimesh = mm
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(ring)
+	for i in 8:
+		var a := TAU * (i + 0.5) / 8
+		var pole := Node3D.new()
+		pole.position = Vector3(c.x + cos(a) * MARKET_R, 0, c.z + sin(a) * MARKET_R)
+		pole.position.y = ground_y(pole.position.x, pole.position.z)
+		pole.rotation.y = -a
+		root.add_child(pole)
+		pole.add_child(_part_cyl(0.035, 0.05, 2.4, Color(0.36, 0.25, 0.15), Vector3(0, 1.2, 0)))
+		var flag := MeshInstance3D.new()
+		var pm := PrismMesh.new()
+		pm.size = Vector3(0.42, 0.75, 0.02)
+		flag.mesh = pm
+		flag.material_override = _part_mat_plain([Color(0.62, 0.13, 0.1), Color(0.85, 0.62, 0.2), Color(0.2, 0.35, 0.22), Color(0.2, 0.28, 0.5)][i % 4])
+		flag.rotation.z = -PI / 2
+		flag.position = Vector3(0.4, 2.12, 0)
+		pole.add_child(flag)
+
+
+## Freier Bauplatz für id, möglichst nah an einer Stelle (keine Bäume, Steine, Bauten). Vector3i.MAX = keiner.
+func find_spot(id: String, near: Vector2, r_max := 30) -> Vector3i:
+	var offs := []
+	for x in range(-r_max, r_max + 1):
+		for z in range(-r_max, r_max + 1):
+			offs.append(Vector2i(x, z))
+	offs.sort_custom(func(p, q): return p.length_squared() < q.length_squared())
+	var size: int = BIG.get(id, 1)
+	var wild := get_tree().get_nodes_in_group("harvest_wood") + get_tree().get_nodes_in_group("harvest_stone")
+	for o: Vector2i in offs:
+		var cell := Vector3i(floori(near.x) + o.x, 0, floori(near.y) + o.y)
+		cell.y = anchor_height(id, cell)
+		if not can_place(id, cell, Vector3(0, -99, 0)):
+			continue
+		var m := structure_center(id, cell)
+		if wild.all(func(w): return Vector2(w.global_position.x - m.x, w.global_position.z - m.z).length() > size * 0.5 + 0.9):
+			return cell
+	return Vector3i.MAX
+
+
+## Alles freischalten, Tests und alte Spielstände: Stand gratis aufstellen, der Händler ist schon da.
 func _spawn_merchant(quiet := false) -> void:
 	if has_node("Haendler"):
 		return
-	var m := StaticBody3D.new()
-	m.name = "Haendler"
-	m.set_script(MerchantScript)
-	m.position = Vector3(-5.6, CAMP_H, -0.5) if MerchantScript.USE_STALL else Vector3(-1.2, CAMP_H, 2.0)   # ohne Stand: mit am Lagerfeuer
-	m.rotation.y = atan2(-m.position.x, -m.position.z)   # zum Lagerfeuer
-	add_child(m)
-	for w in get_tree().get_nodes_in_group("workers"):   # wer dort wartete, sucht sich einen anderen Platz
-		if _idle_blocked(w.idle_spot):
-			w.idle_spot = free_idle_spot()
-	if not MerchantScript.USE_STALL:
-		m.died.connect(_on_inhabitant_died)   # fällt er, ist das Spiel verloren
-	preload("res://scripts/fx.gd").burst(self, m.position + Vector3.UP, Color(0.8, 0.65, 0.4), 40, 3.0, 0.08)
-	Game.unlock_blueprint("storage")
-	for bp in ["personal_chest", "food_storage", "oven", "fishing_rod", "cooked_fish", "cooked_meat", "copper_bar", "iron_bar", "well", "hut"]:
+	for bp in preload("res://scripts/totem.gd").MARKET_PLANS:
 		Game.unlock_blueprint(bp)
-	if quiet:
+	var s := stall("worker_stall")
+	if s == null:
+		var mid := Vector2(-15, 4)
+		var huts := get_tree().get_nodes_in_group("huts")
+		if not huts.is_empty():   # mitten zwischen die Häuser, die schon stehen
+			mid = Vector2.ZERO
+			for h in huts:
+				mid += Vector2(h.global_position.x, h.global_position.z) / huts.size()
+		var cell := find_spot("worker_stall", mid)
+		if cell == Vector3i.MAX:
+			return   # kein Platz: der Spieler baut ihn selbst
+		var c := structure_center("worker_stall", cell)
+		place_structure("worker_stall", cell, posmod(roundi(atan2(-c.x, -c.z) / (PI / 2)), 4))   # Theke zum Totem
+		s = structures[cell]
+	s.set_meta("built", clock() - STALL_WAIT)
+	net_send("meta", [s.cells[0], "built", s.get_meta("built")])
+	_market_tick(quiet)
+
+
+## Alte Spielstände: der Händler vom Lagerfeuer bekommt einen Marktstand, der Brunnen zieht vom festen Platz zu ihm um.
+func _old_market(merchant: bool, well: bool) -> void:
+	if merchant and stall("worker_stall") == null:
+		_spawn_merchant(true)
+	if not well:
 		return
-	Game.announce("A slave trader has set up his stall at the camp – he sells workers!
-New blueprints: material storage, personal chest, food storage, oven, forge, fishing rod, well and hut")
+	var c := market_center()
+	var cell := find_spot("well", Vector2(c.x + 3, c.z + 3) if c != Vector3.INF else Vector2(9, 1))
+	if cell != Vector3i.MAX:
+		place_structure("well", cell, 0)
 
 
 func spawn_worker(wname: String, wstats: Dictionary, quiet := false) -> Node:
@@ -12561,14 +12758,17 @@ func _far_glow() -> MeshInstance3D:
 
 
 ## Lagerfeuer lebendiger: weiche, leuchtende Flammen, aufstiebende Funken und eine Rauchsäule.
-func _campfire_fx(camp: Node3D) -> void:
+func _campfire_fx(camp: Node3D, with_flame := true) -> void:
 	var flame: Node3D = TorchFlame.new()
 	flame.set_meta("far_view", true)   # Flammen, Funken, Rauch nicht in der Ferne ausblenden
 	flame.size = 2.4
 	flame.with_light = false
 	flame.tongues = true
 	flame.position.y = 0.12
-	camp.add_child(flame)
+	if with_flame:
+		camp.add_child(flame)
+	else:
+		flame.free()
 	var soft: Texture2D = TorchFlame.soft_dot()
 	# Funken: steigen hoch und tanzen im Wind
 	var sp := CPUParticles3D.new()
@@ -13251,6 +13451,8 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false, 
 		return not bridge_span(cell).is_empty() and not structures.has(cell)
 	if id in PLOTS:   # Lager und Werkstätten: nur auf ihrem festen Platz, nur einmal
 		return cell == plot_cell(id) and not plot_built(id)
+	if id in STALLS and stall_block(id, cell) != "":
+		return false
 	if id == "bracket" and bracket_dirs(cell).is_empty():
 		return false   # Dreieckträger: nur an Mauerwerk, das selbst bis zum Boden reicht
 	if id == "wall_step" and step_dirs(cell).is_empty():
@@ -13297,25 +13499,24 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false, 
 # ---------------------------------------------------------------- Feste Plätze im Lager
 ## Nur hier (und nur einmal) lassen sich Lager und Werkstätten bauen.
 ## cell = Ecke mit den kleinsten Koordinaten, size = Kantenlänge in Blöcken.
-## Anordnung: hinten (Norden) alle Lager nebeneinander, je 1 m Abstand: Munitionslager – Lebensmittellager –
-## Werkstofflager (je 2 x 2). Rechts (Osten) Werkbank, Ofen, Brunnen, Schmiede untereinander.
+## Anordnung (seit Dez 2026 enger ums Totem): hinten (Norden) alle Lager nebeneinander, je 1 m Abstand: Munitionslager – Lebensmittellager –
+## Werkstofflager (je 2 x 2). Rechts (Osten) Werkbank, Ofen, Schmiede, Amboss untereinander (Brunnen: frei baubar).
 ## rot = Drehung (×90°), alle schauen zum Feuer.
 const PLOTS := {
-	"ammo_depot": {"cell": Vector2i(-5, -7), "size": 2, "label": "Ammo Depot", "rot": 0},
-	"food_storage": {"cell": Vector2i(-2, -7), "size": 2, "label": "Food Storage", "rot": 0},
-	"storage": {"cell": Vector2i(1, -7), "size": 2, "label": "Material Storage", "rot": 0},
-	"personal_chest": {"cell": Vector2i(4, -6), "size": 1, "label": "Personal Chest", "rot": 0},   # rechts neben dem Werkstofflager
-	"workbench": {"cell": Vector2i(5, -3), "size": 1, "label": "Workbench", "rot": 3},
-	"oven": {"cell": Vector2i(5, -1), "size": 1, "label": "Oven", "rot": 3},
-	"well": {"cell": Vector2i(5, 1), "size": 1, "label": "Well", "rot": 3},
-	"forge": {"cell": Vector2i(5, 3), "size": 1, "label": "Forge", "rot": 3},
-	"anvil": {"cell": Vector2i(5, 5), "size": 1, "label": "Anvil", "rot": 3},
-	"research_table": {"cell": Vector2i(-6, -4), "size": 1, "label": "Research Table", "rot": 1},   # wieder da: Werkstättenbaum
+	"ammo_depot": {"cell": Vector2i(-4, -5), "size": 2, "label": "Ammo Depot", "rot": 0},
+	"food_storage": {"cell": Vector2i(-1, -5), "size": 2, "label": "Food Storage", "rot": 0},
+	"storage": {"cell": Vector2i(2, -5), "size": 2, "label": "Material Storage", "rot": 0},
+	"personal_chest": {"cell": Vector2i(4, -5), "size": 1, "label": "Personal Chest", "rot": 0},   # rechts neben dem Werkstofflager
+	"workbench": {"cell": Vector2i(4, -2), "size": 1, "label": "Workbench", "rot": 3},
+	"oven": {"cell": Vector2i(4, 0), "size": 1, "label": "Oven", "rot": 3},
+	"forge": {"cell": Vector2i(4, 2), "size": 1, "label": "Forge", "rot": 3},
+	"anvil": {"cell": Vector2i(4, 4), "size": 1, "label": "Anvil", "rot": 3},
+	"research_table": {"cell": Vector2i(-5, -2), "size": 1, "label": "Research Table", "rot": 1},   # wieder da: Werkstättenbaum
 	# "magic_table": {"cell": Vector2i(-6, -4), "size": 1, "label": "Magietisch", "rot": 1},   # entfernt: Grafik jetzt im Opferaltar   # links vom Feuer, über dem Altar
-	"altar": {"cell": Vector2i(-6, -1), "size": 1, "label": "Sacrificial Altar", "rot": 1},   # links vom Feuer
+	"altar": {"cell": Vector2i(-5, 0), "size": 1, "label": "Sacrificial Altar", "rot": 1},   # links vom Feuer
 }
 ## Frei baubare Bauwerke, die mehr als ein Feld groß sind (Kantenlänge).
-const BIG := {"round_tower": 3, "hut": 2, "house": 2, "big_house": 3}
+const BIG := {"round_tower": 3, "worker_stall": 3, "resource_stall": 3, "well": 2, "hut": 2, "house": 2, "big_house": 3}
 ## Rechteckige Produktionsgebäude: Felder in x und z (2 hoch). Drehen nur um 180°, die Fläche bleibt gleich.
 const RECT := {"farmhouse": Vector2i(5, 4), "sawmill": Vector2i(6, 5), "stonemason": Vector2i(4, 4), "arrow_workshop": Vector2i(5, 4), "charcoal_kiln": Vector2i(4, 4), "foundry": Vector2i(5, 4)}
 const PROD_H := {"farmhouse": 3.8, "sawmill": 4.4, "stonemason": 4.0, "arrow_workshop": 3.6, "charcoal_kiln": 2.6, "foundry": 4.6}   # höchstens so hoch (Steinmetz 4x4x4)
@@ -13740,9 +13941,15 @@ func make_visual(id: String, ghost := false) -> Node3D:
 		"well":
 			# Brunnen (Modell des Spielers, Brunnen.glb verkleinert; altes well.glb bleibt als Ersatz)
 			if ResourceLoader.exists("res://assets/models/well_model.glb"):
-				_fit_model(root, "res://assets/models/well_model.glb", Vector3(1.45, 2.0, 1.45))
+				_fit_model(root, "res://assets/models/well_model.glb", Vector3(2.9, 4.0, 2.9))
 			else:
 				_model_parts(root, "res://assets/models/well.glb")
+		"worker_stall", "resource_stall":
+			_model_parts(root, "res://assets/models/market_stall.glb")
+			if id == "resource_stall":   # grünlicher Stoff, damit man die Stände auseinanderhält
+				for mi in root.find_children("*", "MeshInstance3D", true, false):
+					mi.material_override.albedo_color = Color(0.72, 1.0, 0.68)
+					mi.set_meta("base", Color(0.72, 1.0, 0.68))
 		"water_barrel":
 			root.add_child(_part_cyl(0.3, 0.3, 0.85, col, Vector3(0, 0.425, 0)))
 			for y in [0.15, 0.7]:
@@ -14813,7 +15020,9 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		"food_storage":
 			box.size = Vector3(2, 0.3, 2)
 		"well":
-			box.size = Vector3(1, 1.0, 1)
+			box.size = Vector3(2, 1.9, 2)
+		"worker_stall", "resource_stall":
+			box.size = Vector3(2.4, 1.9, 1.65)
 		"water_barrel":
 			box.size = Vector3(0.7, 0.9, 0.7)
 		"watchtower":
@@ -14949,6 +15158,9 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		s.add_to_group("water_sources")
 		if id == "water_barrel":
 			s.set_meta("water", 4)
+	if id in STALLS:
+		s.add_to_group("stalls")
+		s.set_meta("built", clock())
 	if id == "watchtower":
 		s.add_to_group("watchtowers")
 	if id == "dirt_block":
@@ -16331,6 +16543,10 @@ func _process(delta: float) -> void:
 	_regen_tick(delta)
 	_walk_load(delta)
 	# alle paar Minuten still speichern (nur Host / allein, nicht in Tests)
+	_market_t -= delta
+	if _market_t <= 0.0 and not Game.load_pending:
+		_market_t = 1.0
+		_market_tick()
 	_check_camp_level(delta)
 	if Game.camp_name == "":
 		set_camp_level(camp_level)
@@ -16351,7 +16567,7 @@ func _process(delta: float) -> void:
 		_plot_tick = 0.5
 		_update_plot_markers()
 	if fire_light:
-		fire_light.light_energy = 2.3 + sin(t * 11.0) * 0.25 + sin(t * 23.0) * 0.15
+		fire_light.light_energy = 5.0 + sin(t * 11.0) * 0.5 + sin(t * 23.0) * 0.3
 	_advance_time(delta)
 	_update_weather(delta)
 	if int(t * 2.0) != int((t - delta) * 2.0):   # Musik passend zur Lage (halbe Sekunde reicht)
@@ -16952,7 +17168,7 @@ func end_stats() -> Dictionary:
 
 func _show_end(who: String, ws: Dictionary) -> void:
 	game_over = true
-	Game.announce("%s has fallen!\nThe camp is lost..." % who)
+	Game.announce("The %s has fallen!\nThe camp is lost..." % who)
 	if player and player.hud:
 		player.hud.show_end("The camp is lost", ws, _end_continue)
 		player.hud.add_end_row(Net.my_name if Net.active else "Du", Game.stats)

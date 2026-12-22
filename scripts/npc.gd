@@ -37,6 +37,7 @@ var hp := 100.0
 var label: Label3D
 
 
+var regen := 1.0 / 60.0   # Leben je Sekunde
 var last_alert := -10000   # ms, Drosselung der Angriffswarnung
 
 func _ready() -> void:
@@ -53,10 +54,9 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	# 1 Leben pro Minute, solange der Bewohner lebt
 	if is_alive() and hp < max_hp:
 		var before := ceili(hp)
-		hp = minf(max_hp, hp + delta / 60.0)
+		hp = minf(max_hp, hp + delta * regen)
 		if ceili(hp) != before:
 			_update_label()
 
@@ -166,8 +166,12 @@ func take_damage(amount: float) -> void:
 	if hp <= 0:
 		Game.say("%s has fallen!" % npc_name)
 		Game.set_quest(npc_name, {})
-		# umkippen
-		var tw := create_tween()
-		tw.tween_property(self, "rotation:x", -PI / 2, 0.6)
+		_fall()
 		collision_layer = 0
 		died.emit(self)
+
+
+## Umkippen.
+func _fall() -> void:
+	var tw := create_tween()
+	tw.tween_property(self, "rotation:x", -PI / 2, 0.6)
