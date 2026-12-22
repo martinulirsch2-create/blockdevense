@@ -2143,9 +2143,9 @@ func _day_report() -> void:
 func _plan_ruins() -> void:
 	# Ruinen: zufällige Richtungen (mit Abstand zueinander) und Entfernungen
 	ruins = [
-		{"r": rng.randf_range(_sp(75), _sp(95)), "blueprint": "torch", "guards": ["skeleton", "skeleton", "rat", "rat", "orc"]},
+		{"r": rng.randf_range(_sp(75), _sp(95)), "blueprint": "", "guards": ["skeleton", "skeleton", "rat", "rat", "orc"]},
 		{"r": rng.randf_range(_sp(105), _sp(125)), "blueprint": "", "guards": ["cultist", "cultist", "orc_archer", "skeleton", "orc", "spider", "wolf"]},
-		{"r": rng.randf_range(_sp(140), _sp(165)), "blueprint": "stone_block", "guards": ["dwarf", "witch", "skeleton", "wraith", "dwarf", "wraith", "troll"]},
+		{"r": rng.randf_range(_sp(140), _sp(165)), "blueprint": "", "guards": ["dwarf", "witch", "skeleton", "wraith", "dwarf", "wraith", "troll"]},
 	]
 	var a0 := rng.randf() * TAU
 	var order := [0, 1, 2]
@@ -2155,11 +2155,11 @@ func _plan_ruins() -> void:
 		r.angle = a0 + order[i] * TAU / 3.0 + rng.randf_range(-0.5, 0.5)
 		r.center = Vector2i(roundi(cos(r.angle) * r.r), roundi(sin(r.angle) * r.r))
 	# Höhlen: weit draußen, mit Abstand zu den Ruinen
-	# Burgen: Schatztruhe mit zwei Bauplänen, dazu eine Vorratstruhe
+	# Burgen: Schatztruhe und Vorratstruhe. Auf der Karte findet man nur noch die Baupläne für Katapult und Kanone.
 	var cave_loot := [
-		{"blueprint": "ballista,crossbow_tower"},
-		{"blueprint": "armor,catapult"},
-		{"blueprint": "iron_sword"},
+		{"blueprint": ""},
+		{"blueprint": "catapult"},
+		{"blueprint": "cannon"},
 	]
 	for c in cave_loot:
 		var spot := _free_spot(_sp(100.0), _sp(172.0), 40.0)
@@ -2184,13 +2184,13 @@ func _plan_ruins() -> void:
 		})
 	# Feindlager: je weiter draußen, desto mehr und stärkere Gegner
 	var camp_plan := [
-		{"ring": Vector2(60.0, 90.0), "blueprint": "watchtower",
+		{"ring": Vector2(60.0, 90.0), "blueprint": "",
 			"guards": ["orc", "orc", "orc", "orc_archer", "wolf", "wolf", "rat", "rat"]},
-		{"ring": Vector2(85.0, 125.0), "blueprint": "ballista",
+		{"ring": Vector2(85.0, 125.0), "blueprint": "",
 			"guards": ["orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "cultist"]},
-		{"ring": Vector2(115.0, 155.0), "blueprint": "iron_sword",
+		{"ring": Vector2(115.0, 155.0), "blueprint": "",
 			"guards": ["orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "dwarf", "cultist", "troll"]},
-		{"ring": Vector2(140.0, 175.0), "blueprint": "brazier",
+		{"ring": Vector2(140.0, 175.0), "blueprint": "",
 			"guards": ["orc", "orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "orc_archer", "wolf", "wolf", "wolf", "cultist", "troll", "troll"]},
 	]
 	for c in camp_plan:
@@ -3683,16 +3683,77 @@ func _nav_step(a: Vector2i, ha: int, b: Vector2i) -> int:
 ## Weg von from nach to (bis auf reach heran). Liefert Wegpunkte (Blockmitten in Standhöhe);
 ## ist das Ziel unerreichbar, führt der Weg so nah wie möglich heran.
 func find_path(from: Vector3, to: Vector3, reach := 1.2) -> Array:
+	return call("_plan_path", from, to, reach, false)   # ohne Pausen liefert die Suche sofort ihr Ergebnis (call: sonst verlangt GDScript hier await)
+
+
+## Dasselbe, aber auf mehrere Bilder verteilt: weite Wege (Höhle hinter einem fremden Dorf) hielten sonst das ganze Spiel an.
+## Immer nur eine Suche zugleich (way_busy); way_cost = reine Rechenzeit in ms.
+const SLICE_US := 4000   # so viel Rechenzeit je Bild
+var way_busy := false
+var way_cost := 0
+var _slice_from := 0
+
+
+func find_path_sliced(from: Vector3, to: Vector3, reach := 1.2) -> Array:
+	way_busy = true
+	way_cost = 0
+	_slice_from = Time.get_ticks_usec()
+	var out: Array = await _plan_path(from, to, reach, true)
+	way_cost += int((Time.get_ticks_usec() - _slice_from) / 1000.0)
+	way_busy = false
+	return out
+
+
+func _slice_over() -> bool:
+	return Time.get_ticks_usec() - _slice_from > SLICE_US
+
+
+## Pause bis zum nächsten Bild. Die Balken-Ansicht gilt nur für diese Suche, dazwischen planen andere.
+func _breathe() -> void:
+	way_cost += int((Time.get_ticks_usec() - _slice_from) / 1000.0)
+	var deck := nav_deck
+	if deck:
+		nav_deck = false
+		nav_cache.clear()
+	await get_tree().physics_frame
+	if deck:
+		nav_deck = true
+		nav_cache.clear()
+	_slice_from = Time.get_ticks_usec()
+
+
+func _plan_path(from: Vector3, to: Vector3, reach: float, slice: bool) -> Array:
 	_nav_obstacles()
 	nav_found = false
 	if _on_span(from) or _on_span(to):
 		nav_deck = true
 		nav_cache.clear()
-		var up := _find_path(from, to, reach)
+		var up: Array = await _find_path(from, to, reach, slice)
 		nav_deck = false
 		nav_cache.clear()
 		return up
-	return _find_path(from, to, reach)
+	return await _find_path(from, to, reach, slice)
+
+
+## Umkreis der fremden Lager, die noch stehen: Arbeiter machen einen Bogen darum (Feld -> true).
+var _rival_zone := {}
+var _rival_zone_n := -1
+
+
+func _rival_cells() -> Dictionary:
+	if rivals == null:
+		return _rival_zone
+	var alive: Array = rivals.camps.filter(func(c): return not c.dead)
+	if alive.size() != _rival_zone_n:
+		_rival_zone_n = alive.size()
+		_rival_zone.clear()
+		var r: int = ceili(rivals.SITE_R) + 10
+		for c in alive:
+			for dz in range(-r, r + 1):
+				for dx in range(-r, r + 1):
+					if dx * dx + dz * dz <= r * r:
+						_rival_zone[c.at + Vector2i(dx, dz)] = true
+	return _rival_zone
 
 
 ## Steht der Punkt auf einem Balken, Träger oder einer Hängebrücke hoch über dem Boden?
@@ -3704,7 +3765,7 @@ func _on_span(p: Vector3) -> bool:
 	return false
 
 
-func _find_path(from: Vector3, to: Vector3, reach: float) -> Array:
+func _find_path(from: Vector3, to: Vector3, reach: float, slice: bool) -> Array:
 	var start := Vector2i(floori(from.x), floori(from.z))
 	var goal2 := Vector2(to.x, to.z)
 	var sh := nav_h(start)
@@ -3734,10 +3795,15 @@ func _find_path(from: Vector3, to: Vector3, reach: float) -> Array:
 	var iters := 0
 	var stall := 0   # lange keine Annäherung: Ziel unerreichbar, der beste Punkt reicht
 	var asked := false
+	var foreign := _rival_cells()
+	if foreign.has(Vector2i(floori(to.x), floori(to.z))):   # will genau dorthin
+		foreign = {}
 	while not open_c.is_empty() and iters < 24000:
+		if slice and _slice_over():
+			await _breathe()
 		if stall >= 1500 and not asked:   # kommt nicht näher: ist das Ziel ringsum zu, oder führt nur ein weiter Umweg hin (Tor auf der anderen Seite)?
 			asked = true
-			if _sealed(to, reach, start):
+			if await _sealed(to, reach, start, slice):
 				break
 		iters += 1
 		# kleinster f-Wert aus dem Haufen
@@ -3766,7 +3832,7 @@ func _find_path(from: Vector3, to: Vector3, reach: float) -> Array:
 			if nh == NAV_BLOCK:
 				continue
 			var nk: int = (nb.x + HALF) + (nb.y + HALF) * SIZE
-			var cost: float = g[ck] + (1.414 if d.x != 0 and d.y != 0 else 1.0) + (0.4 if nh != ch else 0.0) + (2.0 if nh == h_at(nb.x, nb.y) and wet_at(nb) > 0.3 else 0.0)   # lieber über die Brücke als durchs Wasser
+			var cost: float = g[ck] + (1.414 if d.x != 0 and d.y != 0 else 1.0) + (0.4 if nh != ch else 0.0) + (2.0 if nh == h_at(nb.x, nb.y) and wet_at(nb) > 0.3 else 0.0) + (5.0 if foreign.has(nb) else 0.0)   # lieber über die Brücke als durchs Wasser, um fremde Lager herum
 			if cost < g.get(nk, INF):
 				g[nk] = cost
 				came[nk] = cur
@@ -3799,6 +3865,8 @@ func _find_path(from: Vector3, to: Vector3, reach: float) -> Array:
 		pts.append(Vector3(start.x + 0.5, sh, start.y + 0.5))
 		anchor = Vector2(start) + Vector2(0.5, 0.5)
 	while i < cells.size():
+		if slice and _slice_over():
+			await _breathe()
 		var j := i
 		while j + 1 < cells.size() and j - i < 24 and hts[key.call(cells[j + 1])] == ah and hts[key.call(cells[j])] == ah \
 				and _nav_clear(anchor, Vector2(cells[j + 1]) + Vector2(0.5, 0.5), ah, false):
@@ -3812,7 +3880,7 @@ func _find_path(from: Vector3, to: Vector3, reach: float) -> Array:
 
 
 ## Kommt von außen niemand an dieses Ziel heran? Sucht rückwärts vom Ziel aus; ein großes freies Gebiet gilt als offen.
-func _sealed(to: Vector3, reach: float, start: Vector2i) -> bool:
+func _sealed(to: Vector3, reach: float, start: Vector2i, slice := false) -> bool:
 	var todo: Array[Vector2i] = []
 	var seen := {}
 	var r := ceili(reach)
@@ -3827,6 +3895,8 @@ func _sealed(to: Vector3, reach: float, start: Vector2i) -> bool:
 	while i < todo.size():
 		if i > 5000:
 			return false
+		if slice and _slice_over():
+			await _breathe()
 		var cur := todo[i]
 		i += 1
 		if cur == start:
@@ -3866,10 +3936,11 @@ func _nav_clear(a: Vector2, b: Vector2, h: int, enemy: bool, half_w := 0.3) -> b
 var flee_frame := -1   # pro Physik-Bild plant nur ein Tier
 var _flee_ok := {}     # Feld -> frei (nur während einer Suche)
 const FLEE_R := 12
-const FLEE_MAX := 130   # so viele Felder höchstens (Rechenzeit)
+const FLEE_MAX := 200   # so viele Felder höchstens (Rechenzeit)
 
 
-func flee_path(from: Vector3, threat: Vector3) -> Array:
+## heading: bisherige Laufrichtung – beim Neuplanen nicht grundlos hin und her springen.
+func flee_path(from: Vector3, threat: Vector3, heading := Vector2.ZERO) -> Array:
 	flee_frame = Engine.get_physics_frames()
 	_nav_obstacles()
 	_flee_ok.clear()
@@ -3898,7 +3969,13 @@ func flee_path(from: Vector3, threat: Vector3) -> Array:
 			continue
 		done[cur] = true
 		var gc: float = g[cur]
-		var s := Vector2(cur.x + 0.5, cur.y + 0.5).distance_to(foe) - gc * 0.35
+		var s := Vector2(cur.x + 0.5, cur.y + 0.5).distance_to(foe) - gc * 0.35 + clampf(Vector2(cur - start).normalized().dot(heading), -1.0, 1.0) * 1.5
+		if s > best_s:   # Sackgasse (Ecke, Nische): nur, wenn es sonst nichts gibt
+			var out_n := 0
+			for k in 4:
+				var q: Vector2i = cur + NAV_DIRS[k]
+				out_n += 1 if _flee_free(q) and _nav_step(cur, hts[cur], q) != NAV_BLOCK else 0
+			s -= 4.0 if out_n < 2 else (1.0 if out_n == 2 else 0.0)
 		if s > best_s:
 			best_s = s
 			best = cur
@@ -3913,19 +3990,49 @@ func flee_path(from: Vector3, threat: Vector3) -> Array:
 				continue
 			var near := Vector2(nb.x + 0.5, nb.y + 0.5).distance_to(foe)
 			var cost: float = gc + (1.414 if d.x != 0 and d.y != 0 else 1.0) + (0.4 if nh != int(hts[cur]) else 0.0) + 12.0 / maxf(near * near, 0.5)
+			for k in 4:   # Abstand zu Bäumen, Mauern und Ufer halten, sonst bleibt es hängen
+				var q: Vector2i = nb + NAV_DIRS[k]
+				if nav_h(q) == NAV_BLOCK or not _flee_free(q):
+					cost += 0.5
 			if cost < float(g.get(nb, INF)):
 				g[nb] = cost
 				hts[nb] = nh
 				came[nb] = cur
 				open_c.append(nb)
-				open_f.append(cost)
+				open_f.append(cost - near * 0.6)   # zuerst vom Verfolger weg suchen: reicht viel weiter
 				_heap_up(open_c, open_f)
-	var out: Array = []
+	var cells: Array = []
 	var c := best
 	while c != start:
-		out.push_front(Vector3(c.x + 0.5, hts[c], c.y + 0.5))
+		cells.push_front(c)
 		c = came[c]
+	# glätten: gerade Strecken statt Zickzack von Feld zu Feld
+	var out: Array = []
+	var at := Vector2(from.x, from.z)
+	var i := 0
+	while i < cells.size():
+		var j := i
+		while j + 1 < cells.size() and hts[cells[j + 1]] == h0 and _flee_line(at, Vector2(cells[j + 1]) + Vector2(0.5, 0.5), h0):
+			j += 1
+		c = cells[j]
+		out.append(Vector3(c.x + 0.5, hts[c], c.y + 0.5))
+		at = Vector2(c) + Vector2(0.5, 0.5)
+		h0 = hts[c]
+		i = j + 1
 	return out
+
+
+## Gerade Linie für ein Tier frei (eben, kein Zaun, kein Wasser, mit etwas Breite)?
+func _flee_line(a: Vector2, b: Vector2, h: int) -> bool:
+	var side := (b - a).normalized().orthogonal() * 0.4
+	var n := ceili(a.distance_to(b) / 0.4)
+	for s in n + 1:
+		var p := a.lerp(b, float(s) / maxi(n, 1))
+		for o: Vector2 in [side, -side]:
+			var c := Vector2i((p + o).floor())
+			if nav_h(c) != h or not _flee_free(c):
+				return false
+	return true
 
 
 ## Für Tiere frei: kein Zaun, kein Tor, keine Spieße, kein offenes Wasser.
@@ -4184,6 +4291,8 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wi
 	var stall := 0   # Schritte ohne Annäherung: Ziel ist so nicht erreichbar, dann reicht der beste Punkt
 	while not open_c.is_empty() and iters < 9000 and stall < max_stall and _site_probes < SITE_PROBES:
 		iters += 1
+		if iters % 128 == 0 and Time.get_ticks_msec() - now > 60:   # Notbremse gegen Ruckler: der beste Punkt bis hierher reicht
+			break
 		var cur: Vector2i = open_c[0]
 		var last_c: Vector2i = open_c.pop_back()
 		var last_f: float = open_f.pop_back()
@@ -10484,7 +10593,7 @@ func _make_pitch_pits() -> void:
 		if k == far:
 			var out := mid.normalized()
 			var cp := mid + out * (PITCH_R + 1.2)
-			_make_chest(Vector3(floori(cp.x) + 0.5, ground_y(floori(cp.x) + 0.5, floori(cp.y) + 0.5), floori(cp.y) + 0.5), _pool_loot("pitch", Vector3(cp.x, 0, cp.y)), "pitch_nose")
+			_make_chest(Vector3(floori(cp.x) + 0.5, ground_y(floori(cp.x) + 0.5, floori(cp.y) + 0.5), floori(cp.y) + 0.5), _pool_loot("pitch", Vector3(cp.x, 0, cp.y)), "")
 			for g in ["cultist", "wraith", "orc"]:
 				var a := rng.randf() * TAU
 				var e = _spawn_enemy(g, Vector3(mid.x + cos(a) * 5.0, ps.h + 0.3, mid.y + sin(a) * 5.0))

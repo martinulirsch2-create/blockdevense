@@ -91,6 +91,8 @@ func _physics_process(delta: float) -> void:
 			flee_plan = 0.0   # frisch erschreckt: gleich einen Weg suchen
 		flee_t = 3.0
 		flee_from = player.global_position
+	elif player and flee_t > 0.0 and player.global_position.distance_to(global_position) < k.shy * 1.8:
+		flee_from = player.global_position   # verfolgt ihn noch: vor der jetzigen Stelle fliehen, nicht vor der alten
 	flee_t -= delta
 	var dir := Vector3.ZERO
 	var spd: float = k.walk
@@ -164,8 +166,8 @@ func _flee_dir(delta: float) -> Vector3:
 	flee_plan -= delta
 	var w := get_parent()
 	if flee_plan <= 0.0 and w.has_method("flee_path") and w.flee_frame != Engine.get_physics_frames():
-		flee_plan = randf_range(0.7, 1.0)   # versetzt: nicht alle Tiere im selben Bild
-		flee_way = w.flee_path(global_position, flee_from)
+		flee_plan = randf_range(0.5, 0.8)   # versetzt: nicht alle Tiere im selben Bild
+		flee_way = w.flee_path(global_position, flee_from, Vector2(velocity.x, velocity.z).normalized())
 	while not flee_way.is_empty() and Vector2(flee_way[0].x - global_position.x, flee_way[0].z - global_position.z).length() < 0.45:
 		flee_way.pop_front()
 	if flee_way.is_empty():

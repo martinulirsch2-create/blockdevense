@@ -126,7 +126,7 @@ func interact(_player: Node) -> void:
 		return
 	Net.send("harvest", [global_position])
 	harvest(false, Game.harvest_amount(randi_range(1, 2)) * (2 if randf() < Game.ts("farm_double") else 1))   # Talentbaum: doppelte Ernte
-	Game.add_xp("farming", 2.0)
+	Game.add_xp("farming", 2.0 * Game.HARVEST_XP)
 
 
 ## Gibt Ertrag; amount > 0 überschreibt die Menge (Bauern mit hohem Anbau-Wert).

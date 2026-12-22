@@ -1394,6 +1394,7 @@ func skill_frac(id: String) -> float:
 	return clampf(float(talents.get(id, 0)) / TALENT_MAX, 0.0, 1.0)
 
 
+const HARVEST_XP := 1.0 / 3.0   # Bäume, Steine und Felder ernten gibt nur noch ein Drittel
 const XP_RATE := 0.7   # 40 % schneller leveln (vorher 0.5)
 const LEARN_BY_DOING := false   # altes System (jede Fähigkeit levelt einzeln) – ausgeschaltet, nicht gelöscht
 
@@ -2341,14 +2342,14 @@ const HOUSE_BEDS := {"hut": 1, "house": 2, "big_house": 4}
 
 const BLUEPRINT_EXTRAS := {
 	"beam": ["platform"],
-	"workbench": ["sticks", "pebbles", "nails", "planks_hand", "stone_bricks_hand", "path", "fence", "bridge", "rope_bridge", "shovel", "dirt_block", "hoe", "fur_vest", "fur_boots", "fur_helmet", "fur_legs", "water_barrel", "bucket"],
+	"workbench": ["sticks", "pebbles", "nails", "planks_hand", "stone_bricks_hand", "path", "fence", "bridge", "rope_bridge", "shovel", "dirt_block", "hoe", "fur_vest", "fur_boots", "fur_helmet", "fur_legs", "water_barrel", "bucket", "torch"],   # Fackel, Wachturm und Armbrustgeschütz lagen früher in Truhen
 	"armor": ["iron_helmet", "iron_legs", "iron_boots", "forge", "anvil"],
 	"iron_axe": ["forge", "anvil"],
 	"iron_pickaxe": ["forge", "anvil"],
 	"iron_sword": ["forge", "anvil"],
 	"silver_sword": ["forge", "anvil"],
 	"copper_helmet": ["anvil"],
-	"palisade": ["gate", "archer_tower", "spikes"],
+	"palisade": ["gate", "archer_tower", "watchtower", "spikes"],
 	"pitch_nose": ["pitch_bucket"],
 	"oven": ["iron_bar", "mushroom_soup"],
 	"farmhouse": ["fried_egg", "felt"],
@@ -2357,7 +2358,7 @@ const BLUEPRINT_EXTRAS := {
 	"iron_bar": ["forge"],                 # wer Barren schmelzen darf, kann auch die Schmiede bauen (ohne Eisen)
 	"stone_block": ["stone_wall", "rampart", "ladder", "stone_gate"],
 	"ballista": ["arrows", "feather_arrows", "ammo_depot", "ammo_box", "wall_crossbow"],
-	"crossbow_tower": ["arrows", "feather_arrows", "ammo_depot", "ammo_box", "wall_crossbow"],
+	"crossbow_tower": ["ballista", "arrows", "feather_arrows", "ammo_depot", "ammo_box", "wall_crossbow"],
 	"archer_tower": ["arrows", "feather_arrows", "ammo_depot", "ammo_box"],
 	"catapult": ["stone_balls", "ammo_depot", "ammo_box"],
 	"cannon": ["stone_balls", "ammo_depot", "ammo_box"],

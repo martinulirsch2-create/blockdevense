@@ -801,9 +801,9 @@ func _attack() -> void:
 				n.remove_meta("hit_at")
 			if chopped and (n.item == "wood" or item.ends_with("pickaxe") or item == "hand_axe"):
 				if n.hp <= 0:   # Erfahrung erst, wenn der Baum fällt bzw. der Stein zerbricht
-					Game.add_xp(sk, 4.0)
+					Game.add_xp(sk, 4.0 * Game.HARVEST_XP)
 				elif n.endless and n.hits % n.every == 0 and n.hits > 0:   # Quellstein in der Höhle: je Brocken etwas
-					Game.add_xp(sk, 1.0)
+					Game.add_xp(sk, 1.0 * Game.HARVEST_XP)
 				Game.use_tool(item)
 	else:
 		Sfx.play("hit", ray.get_collision_point(), -2.0)

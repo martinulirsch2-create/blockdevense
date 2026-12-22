@@ -148,7 +148,7 @@ var _p_speed := 0.0
 var _p_gear := ""
 var _p_carry := ""
 var _p_bag := ""
-const HUNGER_RATE := 100.0 / 1800.0   # in 30 Minuten hungrig
+const HUNGER_RATE := 100.0 / 900.0   # in 15 Minuten hungrig (vorher 30: Bewohner essen jetzt doppelt so viel)
 const THIRST_RATE := 100.0 / 900.0    # in 15 Minuten durstig
 var bought := 0   # gekauft als Nummer n (0 = nicht gekauft, z. B. geschenkt)
 const DEFENDER_JOBS := ["ballista", "warrior"]   # schlafen tagsüber, wachen nachts
@@ -954,18 +954,14 @@ func _go(goal: Vector3, reach: float, delta: float, dy_tol := 2.5) -> bool:
 			_rev = world.nav_rev
 			path_t = minf(path_t, maxf(clock + randf() * (2.5 if way_ok and stuck_t < 0.5 else 0.3), plan_at + (0.7 if plan_ms < 40 else 3.0)))
 			ignore.clear()
-		if (path_goal.distance_to(goal) > 1.0 or clock > path_t) and Time.get_ticks_msec() >= world.way_ms:
-			var t0 := Time.get_ticks_msec()
-			path = world.find_path(global_position, goal, maxf(reach - 0.1, 0.9))   # 1,6 m: das Feld neben einem 2x2-Lager zählt als angekommen
-			way_ok = world.nav_found
-			path_goal = goal
-			plan_at = clock
-			var took := Time.get_ticks_msec() - t0
-			plan_ms = took
-			world.way_ms = t0 + took + took * 2   # nach einer langen Suche warten die anderen kurz
-			path_t = clock + (5.0 if took < 40 else 12.0) + randf() * 2.0
+		if not _planning and not world.way_busy and (path_goal.distance_to(goal) > 1.0 or clock > path_t) and Time.get_ticks_msec() >= world.way_ms:
+			_plan(goal, reach)   # kurze Wege sind sofort fertig, weite brauchen einige Bilder
 		while not path.is_empty() and _flat(path[0]) < (0.15 if _by_stairs() else 0.4) and global_position.y > path[0].y - 0.6:
 			path.pop_front()
+		if _planning and path.is_empty():   # überlegt noch
+			velocity.x = 0
+			velocity.z = 0
+			return false
 		if path.is_empty() and not way_ok and not _straight(goal):   # weiter geht es nicht: stehen bleiben statt gegen die Wand laufen
 			no_way = true
 			velocity.x = 0
@@ -976,6 +972,29 @@ func _go(goal: Vector3, reach: float, delta: float, dy_tol := 2.5) -> bool:
 			velocity.y = 8.2   # Steinbruch: über die unregelmäßigen Felsstufen springen
 	_steer(wp, delta)
 	return false
+
+
+var _planning := false   # seine Wegsuche läuft gerade (über mehrere Bilder)
+
+
+func _plan(goal: Vector3, reach: float) -> void:
+	var world := get_parent()
+	_planning = true
+	if path_goal.distance_to(goal) > 3.0:   # neues Ziel: dem alten Weg nicht weiter folgen
+		path.clear()
+	path_goal = goal
+	plan_at = clock
+	var from := global_position
+	var p: Array = await world.find_path_sliced(from, goal, maxf(reach - 0.1, 0.9))   # 1,6 m: das Feld neben einem 2x2-Lager zählt als angekommen
+	_planning = false
+	if from.distance_to(global_position) > 1.0:   # unterwegs weitergelaufen: nicht zum Anfang des neuen Weges zurück
+		while p.size() > 1 and _flat(p[1]) < Vector2(p[1].x - p[0].x, p[1].z - p[0].z).length():
+			p.pop_front()
+	path = p
+	way_ok = world.nav_found
+	plan_ms = world.way_cost
+	world.way_ms = Time.get_ticks_msec() + mini(plan_ms * 2, 30)   # die anderen warten kurz
+	path_t = clock + (5.0 if plan_ms < 40 else 12.0) + randf() * 2.0
 
 
 ## Sitzt in einem Graben fest (Wände höher als eine Stufe): hinausklettern, am liebsten zum Ziel hin.
