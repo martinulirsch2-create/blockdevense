@@ -57,6 +57,7 @@ func _ready() -> void:
 	cs.shape = box
 	cs.position.y = box.size.y / 2
 	add_child(cs)
+	preload("res://scripts/hit_body.gd").add(self, body, MODELS[kind])
 	goal = global_position
 
 

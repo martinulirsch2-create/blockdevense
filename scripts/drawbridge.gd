@@ -24,57 +24,124 @@ func _build() -> void:
 	deck = Node3D.new()
 	deck.position = HINGE
 	add_child(deck)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var iron := SurfaceTool.new()
 	iron.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var n := 13
-	for i in n:   # Bohlen quer, jede ein wenig anders
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var n := 12
+	for i in n:   # dicke Bohlen quer: gefast, verschieden lang, leicht verzogen und verschieden alt
 		var z := (i + 0.5) * LEN / n
-		_bar(st, Vector3(WIDE - 0.03 * (i % 3), 0.1, LEN / n - 0.02), Vector3(0.01 * (i % 2), 0.0, z))
-	for x in [-0.85, 0.0, 0.85]:
-		_bar(st, Vector3(0.16, 0.14, LEN), Vector3(x, -0.12, LEN / 2))
-	for z in [0.35, LEN - 0.3]:
-		_bar(iron, Vector3(WIDE + 0.03, 0.03, 0.12), Vector3(0, 0.06, z))
-	for x in [-1.0, 1.0]:
-		_bar(iron, Vector3(0.12, 0.12, 0.12), Vector3(x, 0.1, LEN - 0.3))
-	var m := ArrayMesh.new()
-	st.generate_normals()
-	st.generate_tangents()
-	iron.generate_normals()
-	st.commit(m)
-	iron.commit(m)
-	var wood := StandardMaterial3D.new()
-	wood.albedo_color = Color(0.42, 0.29, 0.18)
-	wood.roughness = 0.9
-	m.surface_set_material(0, wood)
+		var w := WIDE - rng.randf_range(0.0, 0.14)
+		var pl := MeshInstance3D.new()
+		pl.mesh = _plank(Vector3(w, 0.13, LEN / n - rng.randf_range(0.015, 0.035)), rng)
+		pl.position = Vector3(rng.randf_range(-0.04, 0.04), rng.randf_range(-0.012, 0.012), z)
+		pl.rotation = Vector3(rng.randf_range(-0.03, 0.03), rng.randf_range(-0.012, 0.012), rng.randf_range(-0.006, 0.006))
+		pl.material_override = _timber(rng.randi() % 4)
+		deck.add_child(pl)
+		for x in [-0.82, 0.82]:   # zwei Nägel je Bohle und Träger
+			for dz in [-0.07, 0.07]:
+				_stud(iron, Vector3(x + rng.randf_range(-0.02, 0.02), 0.075, z + dz), 0.024)
+	for x in [-0.82, 0.0, 0.82]:   # drei Tragbalken darunter
+		var be := MeshInstance3D.new()
+		be.mesh = _plank(Vector3(LEN - 0.06, 0.2, 0.19), rng)
+		be.rotation.y = PI / 2
+		be.position = Vector3(x, -0.16, LEN / 2)
+		be.material_override = _timber(3)
+		deck.add_child(be)
+	for z in [0.3, LEN - 0.28]:   # Eisenbänder um die Kanten, mit Nieten
+		_bar(iron, Vector3(WIDE + 0.05, 0.025, 0.11), Vector3(0, 0.08, z))
+		for x in [-1.0, 1.0]:
+			_bar(iron, Vector3(0.025, 0.2, 0.11), Vector3(x * (WIDE / 2 + 0.02), -0.01, z))
+		for i in 7:
+			_stud(iron, Vector3(-0.96 + i * 0.32, 0.095, z), 0.03)
+	for x in [-1.0, 1.0]:   # Ringe für die Ketten
+		var t := TorusMesh.new()
+		t.inner_radius = 0.055
+		t.outer_radius = 0.09
+		t.rings = 14
+		t.ring_segments = 6
+		iron.append_from(t, 0, Transform3D(Basis(Vector3.RIGHT, PI / 2), Vector3(x, 0.15, LEN - 0.28)))
+	var m := iron.commit()
 	var metal := StandardMaterial3D.new()
-	metal.albedo_color = Color(0.17, 0.17, 0.19)
-	metal.roughness = 0.6
-	metal.metallic = 0.6
-	m.surface_set_material(1, metal)
+	metal.albedo_color = Color(0.2, 0.19, 0.19)
+	metal.roughness = 0.62
+	metal.metallic = 0.7
+	m.surface_set_material(0, metal)
 	var mi := MeshInstance3D.new()
 	mi.mesh = m
 	deck.add_child(mi)
-	for x in [-1.0, 1.0]:
-		var c := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.028
-		cm.bottom_radius = 0.028
-		cm.height = 1.0
-		cm.radial_segments = 6
-		cm.rings = 1
-		cm.material = metal
-		c.mesh = cm
+	for x in [-1.0, 1.0]:   # echte Kette: jedes zweite Glied quer
+		var c := MultiMeshInstance3D.new()
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		var link := TorusMesh.new()
+		link.inner_radius = 0.026
+		link.outer_radius = 0.048
+		link.rings = 10
+		link.ring_segments = 5
+		link.material = metal
+		mm.mesh = link
+		mm.instance_count = 64
+		c.multimesh = mm
+		c.custom_aabb = AABB(Vector3(-2, -1, -1), Vector3(4, 5, 6))
 		add_child(c)
 		chains.append(c)
 	_pose()
 
 
-static func _bar(st: SurfaceTool, size: Vector3, at: Vector3) -> void:
-	var b := BoxMesh.new()
-	b.size = size
-	st.append_from(b, 0, Transform3D(Basis(), at))
+const GAP := 0.082   # Abstand der Kettenglieder
+static var _timbers := []
+
+
+## Vier Holzarten aus der Bohlentextur: heller, dunkler, verwittert, Balken.
+static func _timber(i: int) -> StandardMaterial3D:
+	if _timbers.is_empty():
+		for c in [Color(0.5, 0.52, 0.5), Color(0.4, 0.42, 0.41), Color(0.52, 0.58, 0.6), Color(0.32, 0.33, 0.32)]:
+			var m := StandardMaterial3D.new()
+			m.albedo_texture = preload("res://assets/textures/wood_planks.jpg")
+			m.albedo_color = c
+			m.roughness = 0.92
+			_timbers.append(m)
+	return _timbers[i]
+
+
+## Bohle entlang x mit gefasten Kanten; Maserung läuft längs, jede schneidet sich ein anderes Stück aus der Textur.
+static func _plank(size: Vector3, rng: RandomNumberGenerator) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var h := size / 2.0
+	var f := 0.018
+	var ring := [Vector2(-h.y + f, -h.z), Vector2(h.y - f, -h.z), Vector2(h.y, -h.z + f), Vector2(h.y, h.z - f), Vector2(h.y - f, h.z), Vector2(-h.y + f, h.z), Vector2(-h.y, h.z - f), Vector2(-h.y, -h.z + f)]
+	var off := Vector2(rng.randf(), rng.randf())
+	var put := func(p: Vector3, uv: Vector2) -> void:
+		st.set_uv(uv + off)
+		st.add_vertex(p)
+	var run := 0.0
+	for i in 8:
+		var a: Vector2 = ring[i]
+		var b: Vector2 = ring[(i + 1) % 8]
+		var l := a.distance_to(b)
+		var A := [Vector3(-h.x, a.x, a.y), Vector3(h.x, a.x, a.y), Vector3(h.x, b.x, b.y), Vector3(-h.x, b.x, b.y)]
+		var U := [Vector2(run, 0), Vector2(run, size.x), Vector2(run + l, size.x), Vector2(run + l, 0)]
+		for q in [0, 1, 2, 0, 2, 3]:
+			put.call(A[q], U[q] * 0.45)
+		run += l
+		for s in [-1.0, 1.0]:   # Stirnseiten
+			var t := [Vector3(s * h.x, 0, 0), Vector3(s * h.x, a.x, a.y), Vector3(s * h.x, b.x, b.y)]
+			for q in [0, 2, 1] if s < 0 else [0, 1, 2]:
+				put.call(t[q], Vector2(t[q].z, t[q].y) * 0.45)
+	st.generate_normals()
+	st.generate_tangents()
+	return st.commit()
+
+
+static func _stud(st: SurfaceTool, at: Vector3, r: float) -> void:
+	var s := SphereMesh.new()
+	s.radius = r
+	s.height = r * 1.1
+	s.radial_segments = 7
+	s.rings = 3
+	st.append_from(s, 0, Transform3D(Basis(), at))
 
 
 ## Begehbar machen (nur beim gebauten Stück, nicht in der Vorschau).
@@ -100,6 +167,8 @@ func _physics_process(delta: float) -> void:
 	if body == null:
 		return
 	var up: bool = get_parent().get_meta("up", false)
+	if up != _up and is_inside_tree():
+		_noise(up)
 	if up != _up:   # umgestellt (hier oder bei einem Mitspieler): Wege neu suchen
 		_up = up
 		var w := get_parent().get_parent()
@@ -108,10 +177,10 @@ func _physics_process(delta: float) -> void:
 		w.nav_rev += 1
 	var want := 1.0 if up else 0.0
 	if k != want:
-		k = move_toward(k, want, delta * (0.45 if up else 0.7))
+		k = move_toward(k, want, delta * (0.3 if up else 0.42))   # schwer: gut drei Sekunden hinauf
 		_pose()
 		if k == want:
-			Sfx.play("hit_wood", global_position, -2.0)
+			Sfx.play("draw_thud", global_position, -2.0 if not up else -8.0)
 
 
 func _pose() -> void:
@@ -120,7 +189,18 @@ func _pose() -> void:
 		var a := Vector3(TOP.x * (-1 if i == 0 else 1), TOP.y, TOP.z)
 		var b: Vector3 = deck.transform * Vector3(a.x, 0.14, LEN - 0.3)
 		var d := b - a
-		chains[i].transform = Transform3D(Basis(Quaternion(Vector3.UP, d.normalized())) * Basis.from_scale(Vector3(1, d.length(), 1)), (a + b) / 2)
+		var mm: MultiMesh = chains[i].multimesh
+		var turn := Basis(Quaternion(Vector3.UP, d.normalized()))
+		mm.visible_instance_count = mini(mm.instance_count, int(d.length() / GAP) + 1)
+		for j in mm.visible_instance_count:   # von oben aus der Winde: eingezogene Glieder verschwinden oben
+			var lb := turn * Basis(Vector3.UP, PI / 2 * (j % 2)) * Basis(Vector3.RIGHT, PI / 2) * Basis.from_scale(Vector3(0.8, 1.0, 1.25))
+			mm.set_instance_transform(j, Transform3D(lb, b - d.normalized() * GAP * j))
+
+
+## Knarrendes Holz und rasselnde Kette, solange sie sich bewegt.
+func _noise(_going_up: bool) -> void:
+	Sfx.play("draw_creak", global_position + Vector3.UP, -1.0)
+	Sfx.play("draw_chain", global_position + Vector3.UP * 2.5, -5.0)
 
 
 ## Steht jemand auf der Brücke (Spieler, Arbeiter)?
@@ -132,3 +212,9 @@ func busy() -> bool:
 				if absf(q.x) < 1.4 and q.z > 0.2 and q.z < LEN + 0.7 and absf(q.y) < 1.5:
 					return true
 	return false
+
+
+static func _bar(st: SurfaceTool, size: Vector3, at: Vector3) -> void:
+	var b := BoxMesh.new()
+	b.size = size
+	st.append_from(b, 0, Transform3D(Basis(), at))

@@ -34,7 +34,7 @@ const BUILDINGS := {
 ## Aus dem Spielbau (world.gd make_visual), damit Turm/Mauerstück/Blocktextur mit drauf sind.
 const VISUALS := {"windmill": ["windmill"], "watermill": ["watermill"], "pit_trap": ["pit_trap"], "net_trap": ["net_trap"], "log_trap": ["log_trap"], "crystal_lamp": ["crystal_lamp"], "smokehouse": ["smokehouse"], "beehives": ["beehives"], "drawbridge": ["drawbridge"], "hut": ["hut"], "house": ["house"], "big_house": ["big_house"], "spikes": ["spikes"], "magic_table": ["magic_table"], "altar": ["altar"], "forge": ["forge"], "anvil": ["anvil"], "research_table": ["research_table"], "crossbow_tower": ["crossbow_tower"], "archer_tower": ["archer_tower"], "wall_crossbow": ["stone_wall", "wall_crossbow"],
 	"market_post": ["market_post"], "worker_stall": ["worker_stall"], "resource_stall": ["resource_stall"], "arms_stall": ["arms_stall"],
-	"stone_gate": ["stone_gate"], "brazier": ["brazier"], "railing": ["railing"], "stairs": ["stairs"], "rope_bridge": ["rope_bridge"], "platform": ["platform"], "hoarding": ["hoarding"], "stone_pile": ["stone_pile"], "round_tower": ["round_tower"],
+	"path": ["path"], "stone_gate": ["stone_gate"], "brazier": ["brazier"], "railing": ["railing"], "stairs": ["stairs"], "rope_bridge": ["rope_bridge"], "platform": ["platform"], "hoarding": ["hoarding"], "stone_pile": ["stone_pile"], "round_tower": ["round_tower"],
 	"beam": ["beam"], "bracket": ["bracket"], "wall_step": ["wall_step"], "wood_block": ["wood_block"], "dirt_block": ["dirt_block"], "stone_block": ["stone_block"], "gate": ["gate"], "torch": ["torch"],
 	"ammo_depot": ["ammo_depot"], "personal_chest": ["personal_chest"], "farmhouse": ["farmhouse"], "sawmill": ["sawmill"], "stonemason": ["stonemason"], "arrow_workshop": ["arrow_workshop"], "charcoal_kiln": ["charcoal_kiln"], "foundry": ["foundry"]}
 const ToolLook := preload("res://scripts/tool_look.gd")
@@ -104,6 +104,22 @@ func _ready() -> void:
 		vp.get_texture().get_image().save_png("res://assets/icons/crossbow.png")
 		print("ICON crossbow")
 		holder.free()
+	for rid in ["fishing_rod", "fine_rod"]:
+		if only != "" and rid not in only.split(","):
+			continue
+		var holder := Node3D.new()
+		var rm: Node3D = preload("res://scripts/anim_util.gd").rod(rid == "fine_rod")
+		var wrap := Node3D.new()
+		rm.scale *= Vector3(2.4, 1.0, 2.4)   # im kleinen Bild wäre die Rute sonst ein Strich
+		wrap.add_child(rm)
+		holder.add_child(wrap)
+		vp.add_child(holder)
+		_frame(holder, wrap, cam, PI)
+		for i in 4:
+			await RenderingServer.frame_post_draw
+		vp.get_texture().get_image().save_png("res://assets/icons/%s.png" % rid)
+		print("ICON ", rid)
+		holder.free()
 	if only == "" or "heal_staff" in only.split(","):
 		var m: Node3D = preload("res://scripts/anim_util.gd").staff_model("heal_staff")
 		var holder := Node3D.new()
@@ -158,6 +174,9 @@ func _ready() -> void:
 			mark.position = Vector3(0, 1.75, 0)
 			mark.visible = false
 			m.get_child(0).add_child(mark)
+		if id == "brazier":   # ohne Feuer, mit Pech in der Schale
+			for fl in m.find_children("Flame", "", true, false):
+				fl.free()
 		if id == "wall_crossbow":
 			m.get_child(0).scale.y = 0.35   # nur ein flaches Mauerstück unter der Armbrust
 			m.get_child(1).position.y = 0.7

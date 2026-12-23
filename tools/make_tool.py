@@ -11,6 +11,7 @@ p = np.empty(len(me.vertices) * 3, np.float32); me.vertices.foreach_get("co", p)
 z = vt[0]; y = vt[2]; h = q @ z; mitte = (h.min() + h.max()) / 2   # Kopf = breitere Hälfte
 br = lambda m: np.ptp(q[m] @ vt[1])
 if br(h > mitte + .25 * np.ptp(h)) < br(h < mitte - .25 * np.ptp(h)): z = -z
+if um: z = -z
 x = np.cross(y, z); q = np.stack([q @ x, q @ y, q @ z], 1); w = math.radians(dreh); c, si = math.cos(w), math.sin(w); q = np.stack([c * q[:, 0] - si * q[:, 1], si * q[:, 0] + c * q[:, 1], q[:, 2]], 1)
 if np.linalg.det(np.stack([x, y, z])) < 0: raise SystemExit("gespiegelt")
 q *= L / np.ptp(q[:, 2]); q[:, 2] -= q[:, 2].min(); st = (q[:, 2] > .3 * L) & (q[:, 2] < .4 * L); q[:, :2] -= (q[st][:, :2].min(0) + q[st][:, :2].max(0)) / 2   # Stielmitte

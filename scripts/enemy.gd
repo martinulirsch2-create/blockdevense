@@ -244,6 +244,7 @@ func setup(k: String, the_player: Node3D) -> void:
 	cs.position.y = s.height / 2
 	add_child(cs)
 	collision_layer = 4
+	preload("res://scripts/hit_body.gd").add(self, null if s.get("ram", false) or s.get("engine", false) else model, s.get("scene", ""))
 	collision_mask = 1 | 4 | 8   # 8 = Tore (nur für Gegner zu)
 	label = Label3D.new()
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -2347,7 +2348,7 @@ func circle_mark(i: int) -> void:
 
 
 func puppet_start(s: Array) -> void:
-	collision_layer = 4   # Mitspieler können ihn treffen
+	collision_layer = 4 | 512   # Mitspieler können ihn treffen
 	collision_mask = 0
 	global_position = s[2]
 	rotation.y = s[3]

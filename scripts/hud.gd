@@ -1028,7 +1028,7 @@ func toggle_production() -> void:
 # ------------------------------------------------------------ Karte (M): Einsatzgebiete
 const MAP_PX := 560.0
 const JOB_COLORS := {"wood": Color(0.65, 0.42, 0.2), "stone": Color(0.75, 0.75, 0.8), "farm": Color(0.95, 0.85, 0.3), "hunt": Color(0.45, 0.6, 0.3), "ballista": Color(0.9, 0.3, 0.25), "fish": Color(0.4, 0.7, 0.95), "cook": Color(0.95, 0.55, 0.3), "pitch": Color(0.35, 0.3, 0.25),
-	"saw": Color(0.85, 0.62, 0.35), "mason": Color(0.62, 0.66, 0.74), "fletch": Color(0.55, 0.85, 0.45), "warrior": Color(0.8, 0.35, 0.6), "coal": Color(0.3, 0.28, 0.26), "smelt": Color(0.9, 0.45, 0.2), "craft": Color(0.8, 0.7, 0.55), "healer": Color(0.5, 0.85, 0.55), "archer": Color(0.95, 0.6, 0.3)}
+	"saw": Color(0.85, 0.62, 0.35), "mason": Color(0.62, 0.66, 0.74), "fletch": Color(0.55, 0.85, 0.45), "warrior": Color(0.8, 0.35, 0.6), "coal": Color(0.3, 0.28, 0.26), "smelt": Color(0.9, 0.45, 0.2), "craft": Color(0.8, 0.7, 0.55), "healer": Color(0.5, 0.85, 0.55), "archer": Color(0.95, 0.6, 0.3), "bake": Color(0.92, 0.78, 0.5), "smoke": Color(0.6, 0.45, 0.38), "bees": Color(1.0, 0.8, 0.2)}
 var map_panel: PanelContainer
 var map_view: Control
 var map_ground: Control          # Gelände, Nebel und Bäche: nur neu gemalt, wenn sich der Ausschnitt ändert
@@ -1732,7 +1732,7 @@ func _map_input(e: InputEvent) -> void:
 			map_sel.set_area({})
 		elif e.button_index == MOUSE_BUTTON_LEFT and _map_site_at(e.position):
 			var site := _map_site_at(e.position)
-			var pj = WorkerScript.PROD.find_key(site.id)
+			var pj = WorkerScript.job_for(site.id)
 			if site.is_in_group("ballistas"):   # Schütze an diesen Turm / dieses Geschütz
 				var gc: Vector3i = site.cells[0]
 				map_sel.set_area({"gun": [gc.x, gc.y, gc.z]})
@@ -2085,7 +2085,7 @@ func _build_worker_rows() -> void:
 		_build_worker_view())
 	hr.add_child(hb)
 	# nach Beruf sortiert (ohne Arbeit zuletzt), innerhalb nach Name
-	var order := ["wood", "stone", "saw", "mason", "fletch", "coal", "smelt", "farm", "fish", "cook", "ballista", "warrior", "archer", "healer", ""]
+	var order := ["wood", "stone", "saw", "mason", "fletch", "coal", "smelt", "farm", "bake", "smoke", "bees", "fish", "cook", "ballista", "warrior", "archer", "healer", ""]
 	workers.sort_custom(func(a, b):
 		var ia := order.find(a.job)
 		var ib := order.find(b.job)
@@ -2275,7 +2275,7 @@ func _build_worker_detail(w: Node) -> void:
 		if jb[0] == "archer":
 			b.tooltip_text = "Follows you with a bow and shoots from behind the warriors. Put arrows into the bag."
 		if jb[0] == "craft":
-			b.tooltip_text = "Assign to a workshop on the map (M): there they become carpenter, stonemason, charcoal burner ..."
+			b.tooltip_text = "Assign to a workshop on the map (M): there they become carpenter, stonemason, charcoal burner, baker, smoker, beekeeper ..."
 		if jb[0] in w.PROD and not get_tree().get_nodes_in_group("prod_sites").any(func(s): return s.id == w.PROD[jb[0]]) and w.job != jb[0]:
 			b.disabled = true   # Werkstattberuf erst, wenn das Gebäude steht
 			b.tooltip_text = "Build %s first" % Game.BLUEPRINTS[w.PROD[jb[0]]].name
@@ -3003,6 +3003,9 @@ func _build_store() -> void:
 		bar.draw_rect(Rect2(Vector2.ZERO, bar.size), Color(0, 0, 0, 0.5))
 		bar.draw_rect(Rect2(Vector2.ZERO, Vector2(bar.size.x * f, bar.size.y)), Color(0.85, 0.4, 0.3) if f > 0.85 else Color(0.5, 0.8, 0.45)))
 	store_box.add_child(bar)
+	var workshop: bool = s.is_in_group("prod_sites")
+	if workshop:
+		_workshop_head(s)
 	var head := HBoxContainer.new()   # Suche, Sortieren, beim Munitionslager der Mindestvorrat
 	head.add_theme_constant_override("separation", 10)
 	head.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -3128,6 +3131,16 @@ func _build_store() -> void:
 		_store_sync(s)
 		_build_store())
 	bh.add_child(put)
+	if s.id == "brazier" or s.id in s.FIRES:
+		var fb := Button.new()
+		var burns: bool = s.is_lit()
+		fb.text = "Put out the fire" if burns else "Light the fire"
+		fb.focus_mode = Control.FOCUS_NONE
+		fb.disabled = not burns and not s.can_burn()
+		fb.pressed.connect(func():
+			s.set_out(burns)
+			_build_store())
+		bh.add_child(fb)
 	if s.id in ["storage", "food_storage"]:
 		var w: Node = s.get_parent()
 		var lv: Array = w.LEVELS[s.id]
@@ -3148,8 +3161,8 @@ func _build_store() -> void:
 				else:
 					close_menus())   # Menü zu: man sieht den Ausbau am Lager
 		bh.add_child(up)
-	elif box.allowed.size() > 0:
-		_label("Ammo and worker tools" if s.id == "ammo_depot" else "Ammo only: " + ", ".join(PackedStringArray(box.allowed.map(func(a): return Game.item_name(a)))), 14, bh).modulate.a = 0.7
+	elif box.allowed.size() > 0 and not workshop:
+		_label("Ammo and worker tools" if s.id == "ammo_depot" else tr("Fits in here:") + " " + ", ".join(PackedStringArray(box.allowed.map(func(a): return Game.item_name(a)))), 14, bh).modulate.a = 0.7
 	if s.id == "personal_chest":
 		_label("Only you can see and use what is in here.", 14, bh).modulate.a = 0.7
 	store_box.add_child(HSeparator.new())
@@ -3511,11 +3524,6 @@ var bld_tick := 0.0
 const WorkerScript := preload("res://scripts/worker.gd")
 
 
-## Produktionsarten eines Gebäudes: [Schlüssel, Name, Zutaten, Ergebnis je Zyklus].
-func _bld_modes(s: Node) -> Array:
-	return WorkerScript.recipes_for(s.id)
-
-
 func _bld_items(d: Dictionary) -> String:
 	var parts := []
 	for k in d:
@@ -3526,10 +3534,13 @@ func _bld_items(d: Dictionary) -> String:
 ## Arbeiter, die gerade in diesem Gebäude arbeiten (Beruf passt, nächstes Gebäude seiner Art).
 func _bld_workers(s: Node) -> Array:
 	return get_tree().get_nodes_in_group("workers").filter(func(w):
-		return w.job in WorkerScript.PROD and WorkerScript.PROD[w.job] == s.id and w.is_alive() and w._prod_site() == s)
+		return w.job in WorkerScript.PROD and WorkerScript.job_for(s.id) == w.job and w.is_alive() and w._prod_site() == s)
 
 
 func open_building(s: Node) -> void:
+	if s.inv:   # Werkstätten: Fenster mit Fächern
+		open_store(s)
+		return
 	close_menus()
 	bld_site = s
 	if bld_panel == null:
@@ -3631,7 +3642,11 @@ func _house_page(s: Node) -> void:
 	var who := ", ".join(PackedStringArray(s.hut_residents().map(func(w): return w.worker_name)))
 	_label("Residents: " + (who if who != "" else "none"), 16, bld_list).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var top: int = Game.FURN_TIER[s.id]
-	_label("Furniture: +%d of %d happiness" % [s.furn_points(), top * Game.FURNITURE.size()], 17, bld_list)
+	var cozy: int = s.furn_mood()
+	var fl := _label("Furniture: %+d happiness (at most +%d)" % [cozy, top * Game.FURNITURE.size()], 17, bld_list)
+	if cozy < 0:
+		fl.add_theme_color_override("font_color", Color(1, 0.6, 0.45))
+		_label("Too little furniture – the residents expect at least half of what fits in here.", 14, bld_list).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	for kind: String in Game.FURNITURE:
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", 8)
@@ -3697,44 +3712,47 @@ func _refresh_building() -> void:
 	if s.id in Game.HOUSE_BEDS:
 		_house_page(s)
 		return
-	# Produktionsarten: anklicken stellt um
-	_label("Production (per cycle, about 30 seconds)", 17, bld_list)
-	var cur: String = WorkerScript.recipe_of(s)[0]
-	for m in _bld_modes(s):
-		var b := Button.new()
-		b.toggle_mode = true
-		b.button_pressed = m[0] == cur
-		b.focus_mode = Control.FOCUS_NONE
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.text = "%s %s:  %s  →  %s" % ["●" if m[0] == cur else "○", m[1], _bld_items(m[2]), _bld_items(m[3])]
-		var key: String = m[0]
-		b.pressed.connect(func():
-			s.set_mode(key)
-			_refresh_building())
-		bld_list.add_child(b)
-	# Inventar: Material und fertige Ware der Arbeiter hier
+
+
+## Werkstatt-Fenster über den Fächern: was sie macht, wer hier arbeitet, freie Leute gleich einteilen.
+func _workshop_head(s: Node) -> void:
+	if s.has_node("Works"):
+		var st := _label(s.get_node("Works").state(), 16, store_box)
+		st.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		if s.id == "smokehouse" or s.id.ends_with("mill"):
+			_label("2 raw pieces → 1 smoked, 1 wood lasts for 4" if s.id == "smokehouse" else "1 wheat → 1 flour (flour gives three times as much bread)", 14, store_box).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	else:   # Produktionsarten: anklicken stellt um
+		var cur: String = WorkerScript.recipe_of(s)[0]
+		for m in WorkerScript.recipes_for(s.id):
+			var b := Button.new()
+			b.toggle_mode = true
+			b.button_pressed = m[0] == cur
+			b.focus_mode = Control.FOCUS_NONE
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b.text = "%s %s:  %s  →  %s" % ["●" if m[0] == cur else "○", tr(m[1]), _bld_items(m[2]), _bld_items(m[3])]
+			var key: String = m[0]
+			b.pressed.connect(func():
+				s.set_mode(key)
+				_build_store())
+			store_box.add_child(b)
+	var job: String = WorkerScript.job_for(s.id)
 	var ws := _bld_workers(s)
-	_label("Inventory", 17, bld_list)
-	var inv := {}
-	for w in ws:
-		for sl in w.bag.slots:
-			if not sl.is_empty():
-				inv[sl.id] = inv.get(sl.id, 0) + sl.n
-		for k in w.carry:
-			if w.carry[k] > 0:
-				inv[k] = inv.get(k, 0) + w.carry[k]
-	var g := GridContainer.new()
-	g.columns = 7
-	g.add_theme_constant_override("h_separation", 6)
-	g.add_theme_constant_override("v_separation", 6)
-	bld_list.add_child(g)
-	for k in inv:
-		g.add_child(_slot(k, inv[k], "", func(_b): pass))
-	if inv.is_empty():
-		_label("empty", 14, bld_list).modulate.a = 0.6
-	var wl := _label("Workers here: " + (", ".join(PackedStringArray(ws.map(func(w): return w.worker_name))) if not ws.is_empty() else "none – give a worker the matching job"), 14, bld_list)
-	wl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	wl.modulate.a = 0.8
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 8)
+	row.alignment = FlowContainer.ALIGNMENT_CENTER
+	store_box.add_child(row)
+	_label("%s: %s" % [tr(WorkerScript.JOB_NAMES[job]), ", ".join(PackedStringArray(ws.map(func(w): return "%s (%s)" % [w.worker_name, tr(w.activity())]))) if not ws.is_empty() else tr("nobody works here yet")], 15, row)
+	for w in get_tree().get_nodes_in_group("workers").filter(func(x): return x.is_alive() and (x.job == "craft" or x.job == "" and x.job_lock_h() <= 0.0)).slice(0, 4):
+		var b := Button.new()
+		b.text = "+ " + w.worker_name
+		b.tooltip_text = "Works here from now on"
+		b.focus_mode = Control.FOCUS_NONE
+		b.pressed.connect(func():
+			if is_instance_valid(w) and is_instance_valid(s) and w.set_job(job, true, true):
+				w.set_area({"site": [s.cells[0].x, s.cells[0].y, s.cells[0].z]})
+				Sfx.ui("ui_click")
+			_build_store())
+		row.add_child(b)
 
 
 # ------------------------------------------------------------ Händler
@@ -4042,7 +4060,7 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 ## Einfache gezeichnete Symbole für die Rohstoffe.
 ## Werkzeuge, Waffen und Bauwerke mit eigenem Modell: gerenderte Bilder der Modelle
 ## (tests/make_icons.tscn rendert sie nach assets/icons).
-const MODEL_ICONS := ["shield", "heal_staff", "stable", "campfire", "heal_potion", "mana_potion", "bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
+const MODEL_ICONS := ["path", "fishing_rod", "fine_rod", "shield", "heal_staff", "stable", "campfire", "heal_potion", "mana_potion", "bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
 	"windmill", "watermill", "pit_trap", "net_trap", "log_trap", "crystal", "crystal_lamp", "smokehouse", "beehives", "drawbridge", "flour", "smoked_meat", "smoked_fish", "honey", "wax", "candle", "straw_bed", "wood_bed", "canopy_bed", "stump_table", "dining_table", "feast_table", "stick_shelf", "clothes_chest", "wardrobe", "hide_rug", "wool_carpet", "chandelier",
 	"hut", "house", "big_house", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
 	"market_post", "worker_stall", "resource_stall", "arms_stall", "palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",

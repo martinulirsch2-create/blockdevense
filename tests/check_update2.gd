@@ -39,9 +39,9 @@ func _ready() -> void:
 	if e:
 		var h: float = e.STATS[e.kind].height
 		var y0: float = e.global_position.y
-		print("TEST zones head=", Game.hit_zone(e, y0 + h * 0.9), " body=", Game.hit_zone(e, y0 + h * 0.5), " legs=", Game.hit_zone(e, y0 + h * 0.1))
+		print("TEST zones head=", Game.hit_zone(e, e.global_position + Vector3.UP * h * 0.9), " body=", Game.hit_zone(e, e.global_position + Vector3.UP * h * 0.5), " legs=", Game.hit_zone(e, e.global_position + Vector3.UP * h * 0.1))
 		var xp0 := Game.xp
-		print("TEST dmg head=", Game.zone_damage(e, y0 + h * 0.9, 10.0, false), " melee_head=", Game.zone_damage(e, y0 + h * 0.9, 10.0, true), " legs=", Game.zone_damage(e, y0 + h * 0.1, 10.0, false), " slowed=", e.slowed, " xp_bonus=", Game.xp - xp0)
+		print("TEST dmg head=", Game.zone_damage(e, e.global_position + Vector3.UP * h * 0.9, 10.0, false), " melee_head=", Game.zone_damage(e, e.global_position + Vector3.UP * h * 0.9, 10.0, true), " legs=", Game.zone_damage(e, e.global_position + Vector3.UP * h * 0.1, 10.0, false), " slowed=", e.slowed, " xp_bonus=", Game.xp - xp0)
 	else:
 		print("TEST no enemy")
 	# Gruppen-XP

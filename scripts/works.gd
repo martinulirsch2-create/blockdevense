@@ -1,12 +1,12 @@
 extends Node3D
-## Windmühle, Wassermühle, Räucherei und Bienenstöcke arbeiten von selbst (Kind "Works" des Bauwerks). Rohware kommt aus dem
-## Lebensmittellager oder vom Spieler (E), die Ware geht ins Lager; ohne Lager bleibt sie liegen, bis jemand sie holt.
-## Bestand im Merkmal "work" ({"in", "out", "fuel", "on", "n"}): gespeichert und bei allen gleich, nur der Host lässt arbeiten.
+## Windmühle, Wassermühle, Räucherei und Bienenstöcke (Kind "Works" des Bauwerks) verarbeiten, was in ihren Fächern (s.inv) liegt.
+## Gefüllt und geleert werden sie vom Spieler (E) oder von ihrem Arbeiter: Bäcker, Räucherer, Imker (worker.gd _haul).
+## Merkmal "work" ({"fuel", "half", "on", "n", "flow"}): gespeichert und bei allen gleich, nur der Host lässt arbeiten.
 
 const GOODS := {"windmill": {"wheat": "flour"}, "watermill": {"wheat": "flour"}, "smokehouse": {"meat": "smoked_meat", "fish": "smoked_fish"}, "beehives": {}}
 const SECS := {"windmill": 16.0, "watermill": 16.0, "smokehouse": 10.0, "beehives": 75.0}   # Mühle nährt rund 10 Bewohner (tests/check_supply); so lange dauert ein Stück
-const ENOUGH := 30   # so viel davon im Lager: dann holt sich das Bauwerk nichts mehr
-const LOAD := 20     # so viel legt der Spieler auf einmal hinein
+const ENOUGH := 30   # so viel davon im Lager: dann bringt der Arbeiter nichts mehr
+const LOAD := 20     # so viel bringt der Arbeiter auf einmal
 const AXLE := Vector3(-0.37, 5.43, 2.72)   # Mühle: hier sitzen die Flügel
 
 var s: Node3D
@@ -254,15 +254,44 @@ static func make_wheel() -> Node3D:
 	return root
 
 
+## Was in die Fächer dieses Bauwerks passt (auch Sägewerk, Steinmetz ...).
+static func fits(id: String) -> Array:
+	var out := []
+	for k in GOODS.get(id, {}):
+		out += [k, GOODS[id][k]]
+	if id == "smokehouse":
+		out.append("wood")
+	elif id == "beehives":
+		out = ["honey", "wax"]
+	elif id.ends_with("mill") and id in GOODS:
+		out = ["wheat", "flour"]
+	for rc in preload("res://scripts/worker.gd").RECIPES.get(id, []):
+		for k in rc[2].keys() + rc[3].keys():
+			if not k in out:
+				out.append(k)
+	return out
+
+
+## Spielstände vor dem 23. Dez 2026: Vorrat lag im Merkmal statt in Fächern.
+func old_stock() -> void:
+	var w := work().duplicate(true)
+	for part in ["in", "out"]:
+		for k in w.get(part, {}):
+			s.inv.add(k, int(w[part][k]))
+		w.erase(part)
+	s.set_meta("work", w)
+
+
 ## Ein Stück fertigstellen (nur Host).
 func _step() -> void:
 	var w := work().duplicate(true)
 	var did := ""
 	var raw := ""
 	if s.id == "beehives":
-		if _bees_out() and (_stock("honey") < ENOUGH or _stock("wax") < ENOUGH):
+		var next := "wax" if (int(w.get("n", 0)) + 1) % 3 == 0 else "honey"
+		if _bees_out() and s.inv.room(next) > 0 and (_stock("honey") < ENOUGH or _stock("wax") < ENOUGH):
 			w.n = int(w.get("n", 0)) + 1
-			did = "wax" if int(w.n) % 3 == 0 else "honey"
+			did = next
 	else:
 		raw = _take_raw(w)
 		if raw != "":
@@ -273,133 +302,79 @@ func _step() -> void:
 				w.half[raw] = (int(w.half.get(raw, 0)) + 1) % 2
 				if w.half[raw] == 1:
 					did = ""
-	if did != "" and not _deliver(did):
-		if not w.has("out"):
-			w.out = {}
-		w.out[did] = mini(int(w.out.get(did, 0)) + 1, 99)
+	if did != "":
+		s.inv.add(did, 1)
 	w.on = did != "" or raw != ""
 	if w != work():
 		_store(w)
 
 
 func _stock(id: String) -> int:
-	var n: int = work().get("out", {}).get(id, 0)
+	var n: int = s.inv.count(id)
 	for g in ["food_storages", "storages"]:
 		for st in get_tree().get_nodes_in_group(g):
 			n += st.inv.count(id)
 	return n
 
 
-## Ein Stück Rohware nehmen: erst was der Spieler hineingelegt hat, sonst aus dem Lebensmittellager. "" = nichts da.
+## Ein Stück Rohware aus den Fächern nehmen. "" = nichts da, kein Holz oder kein Platz für die Ware.
 func _take_raw(w: Dictionary) -> String:
-	if s.id == "smokehouse" and int(w.get("fuel", 0)) <= 0:   # ein Holz räuchert vier Stücke
-		for st in get_tree().get_nodes_in_group("storages"):
-			if st.spare("wood") > 0:
-				st.inv.take("wood", 1)
+	for k in GOODS[s.id]:
+		if s.inv.count(k) <= 0 or s.inv.room(GOODS[s.id][k]) <= 0 and s.inv.count(k) > 1:
+			continue
+		if s.id == "smokehouse":   # ein Holz räuchert vier Stücke
+			if int(w.get("fuel", 0)) <= 0 and s.inv.take("wood", 1) > 0:
 				w.fuel = 4
-				break
-		if int(w.get("fuel", 0)) <= 0:
-			return ""
-	var got := ""
+			if int(w.get("fuel", 0)) <= 0:
+				return ""
+			w.fuel = int(w.fuel) - 1
+		s.inv.take(k, 1)
+		return k
+	return ""
+
+
+# ---------------------------------------------------------------- Arbeiter
+## Was der Arbeiter als Nächstes herbringen soll: [Lagergruppe, Gegenstand, Menge], [] = nichts.
+func wants() -> Array:
 	for k in GOODS[s.id]:
-		if int(w.get("in", {}).get(k, 0)) > 0:
-			w["in"][k] -= 1
-			if w["in"][k] <= 0:
-				w["in"].erase(k)
-			got = k
-			break
-	if got == "":
-		for k in GOODS[s.id]:
-			if _stock(GOODS[s.id][k]) >= ENOUGH:
-				continue
-			for st in get_tree().get_nodes_in_group("food_storages"):
-				if st.spare(k) > 0:
-					st.inv.take(k, 1)
-					got = k
-					break
-			if got != "":
-				break
-	if got != "" and s.id == "smokehouse":
-		w.fuel = int(w.fuel) - 1
-	return got
+		if s.inv.count(k) < LOAD / 2 and s.inv.room(k) > 0 and _stock(GOODS[s.id][k]) < ENOUGH and _spare("food_storages", k):
+			return ["food_storages", k, LOAD]
+	if s.id == "smokehouse" and s.inv.count("wood") < 2 and s.inv.room("wood") > 0 and _spare("storages", "wood"):
+		return ["storages", "wood", 6]
+	return []
 
 
-func _deliver(id: String) -> bool:
-	for st in get_tree().get_nodes_in_group("food_storages" if id in Game.FOOD_ITEMS else "storages"):
-		if st.inv.room(id) > 0:
-			st.inv.add(id, 1)
-			return true
-	return false
+func _spare(group: String, id: String) -> bool:
+	return get_tree().get_nodes_in_group(group).any(func(st): return st.spare(id) > 0)
 
 
-# ---------------------------------------------------------------- Spieler
-## Was der Spieler gerade hineinlegen könnte: Gegenstand -> Menge.
-func _mine() -> Dictionary:
+## Fertige Ware in den Fächern: Gegenstand -> Menge.
+func goods() -> Dictionary:
 	var out := {}
-	var free := LOAD
-	for k in work().get("in", {}):
-		free -= int(work()["in"][k])
-	for k in GOODS[s.id]:
-		var n := mini(free, Game.count(k))
-		if n > 0:
-			out[k] = n
-			free -= n
+	for k in ["honey", "wax"] if s.id == "beehives" else GOODS[s.id].values():
+		if s.inv.count(k) > 0:
+			out[k] = s.inv.count(k)
 	return out
 
 
+# ---------------------------------------------------------------- Spieler
 func prompt() -> String:
-	var t: String = Game.BLUEPRINTS[s.id].name
-	var ready: Dictionary = work().get("out", {})
-	if not ready.is_empty():
-		return "[E] Take %s" % _list(ready)
-	var mine := _mine()
-	if s.id == "smokehouse" and not mine.is_empty() and int(work().get("fuel", 0)) <= 0 and Game.count("wood") <= 0 and _no_wood():
-		return t + "\nNeeds wood for the smoke"
-	if not mine.is_empty():
-		return "[E] Put in %s" % _list(mine)
+	return "[E] %s: %s" % [tr(Game.BLUEPRINTS[s.id].name), tr(state())]
+
+
+## Was gerade los ist, eine Zeile (Aufschrift und Fenster).
+func state() -> String:
 	if s.id == "beehives":
-		return t + ("\nThe bees are out gathering" if _bees_out() else "\nThe bees stay inside")
+		return "The bees are out gathering" if _bees_out() else "The bees stay inside"
 	if wheel and work().get("flow", 0.0) == 0.0:
-		return t + "\nThe wheel stands still: no flowing water"
+		return "The wheel stands still: no flowing water"
 	if work().get("on", false):
-		return t + "\nAt work"
-	return t + ("\nWaits for wheat in the food storage" if s.id.ends_with("mill") else "\nWaits for meat or fish in the food storage")
-
-
-func _no_wood() -> bool:
-	return get_tree().get_nodes_in_group("storages").all(func(st): return st.spare("wood") <= 0)
-
-
-func _list(d: Dictionary) -> String:
-	return ", ".join(PackedStringArray(d.keys().map(func(k): return "%d %s" % [d[k], tr(Game.item_name(k))])))
-
-
-func use() -> void:
-	var w := work().duplicate(true)
-	if not w.get("out", {}).is_empty():
-		for k in w.out:
-			Game.add_item(k, w.out[k])
-		w.erase("out")
-		_store(w)
-		Sfx.ui("ui_click")
-		return
-	var mine := _mine()
-	if mine.is_empty():
-		return
-	if s.id == "smokehouse" and int(w.get("fuel", 0)) <= 0:
-		if Game.count("wood") > 0:
-			Game.remove_items({"wood": 1})
-			w.fuel = 4
-		elif _no_wood():
-			return
-	Game.remove_items(mine)
-	if not w.has("in"):
-		w["in"] = {}
-	for k in mine:
-		w["in"][k] = int(w["in"].get(k, 0)) + mine[k]
-	w.on = true
-	_store(w)
-	Sfx.play("hit_wood", s.global_position + Vector3.UP, -10.0)
+		return "At work"
+	if s.id == "smokehouse":
+		if s.inv.count("meat") + s.inv.count("fish") <= 0:
+			return "Needs raw meat or fish"
+		return "Needs wood for the smoke" if s.inv.count("wood") <= 0 else "At work"
+	return "Needs wheat" if s.inv.count("wheat") <= 0 else "At work"
 
 
 # ---------------------------------------------------------------- Mühlenflügel

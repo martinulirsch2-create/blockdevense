@@ -6,6 +6,7 @@ const LIST := [
 	"res://assets/ground/moss_n.webp",
 	"res://assets/ground/rock_c.webp",
 	"res://assets/ground/rock_n.webp",
+	"res://assets/models/items/fishing_rod.glb",
 	"res://assets/models/Bauernhof_lod.glb",
 	"res://assets/models/Bauernhof_lod_Image_0.jpg",
 	"res://assets/models/Bauernhof_lod_Image_1.jpg",

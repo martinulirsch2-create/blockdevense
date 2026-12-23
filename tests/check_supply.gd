@@ -44,10 +44,11 @@ func _ready() -> void:
 	for c in m.structures:
 		var sm = m.structures[c]
 		if sm.id == "smokehouse":
-			sm.set_meta("work", {"in": {"meat": 6}, "fuel": 9})
+			sm.inv.add("meat", 6)
+			sm.inv.add("wood", 2)
 			for i in 6:
 				sm.get_node("Works")._step()
-			print("TEST Räucherei 6 roh -> ", sm.get_meta("work"), " Lager ", get_tree().get_nodes_in_group("food_storages")[0].inv.count("smoked_meat"))
+			print("TEST Räucherei 6 roh -> ", sm.inv.contents())
 			sm.set_meta("work", {})
 			sm.process_mode = Node.PROCESS_MODE_DISABLED
 			break

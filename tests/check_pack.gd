@@ -65,23 +65,25 @@ func _ready() -> void:
 	ok(Game.ui_open, "Hausfenster offen")
 	main.player.hud.close_all() if main.player.hud.has_method("close_all") else null
 	# Werke
-	fs.inv.add("wheat", 5)
-	fs.inv.add("meat", 3)
-	fs.inv.add("fish", 2)
-	st.inv.add("wood", 3)
+	mill.inv.add("wheat", 5)
+	smo.inv.add("meat", 2)
+	smo.inv.add("fish", 2)
+	smo.inv.add("wood", 3)
 	for i in 5:
 		for b in [mill, smo, bee]:
 			b.get_node("Works")._step()
-	print("TEST lager ", fs.inv.contents(), " / ", st.inv.contents(), " wetter ", main.weather, " ", main.winter_k)
-	ok(fs.inv.count("flour") == 5 and fs.inv.count("wheat") == 0, "Mehl")
-	ok(fs.inv.count("smoked_meat") == 1 and fs.inv.count("smoked_fish") == 1 and st.inv.count("wood") == 1, "Geräuchertes")
-	ok(fs.inv.count("honey") + st.inv.count("wax") > 0 or main.weather != "clear", "Honig und Wachs")
+	print("TEST fächer ", mill.inv.contents(), " / ", smo.inv.contents(), " / ", bee.inv.contents(), " wetter ", main.weather, " ", main.winter_k)
+	ok(mill.inv.count("flour") == 5 and mill.inv.count("wheat") == 0, "Mehl")
+	ok(smo.inv.count("smoked_meat") == 1 and smo.inv.count("smoked_fish") == 1 and smo.inv.count("wood") == 2, "Geräuchertes")
+	ok(bee.inv.count("honey") + bee.inv.count("wax") > 0 or main.weather != "clear", "Honig und Wachs")
+	fs.inv.add("smoked_meat", 1)
 	main.winter_k = 1.0
 	ok(main.winter_store(), "Wintervorrat")
 	main.winter_k = 0.0
-	Game.add_item("wheat", 7)
-	mill.get_node("Works").use()
-	ok(Game.count("wheat") == 0 and int(mill.get_meta("work")["in"].wheat) == 7, "Weizen von Hand", mill.get_node("Works").prompt())
+	mill.interact(main.player)
+	await _s(0.2)
+	ok(Game.ui_open, "Mühle öffnet ihre Fächer", mill.get_prompt())
+	main.player.hud.close_menus()
 	# Haus geht kaputt, Bewohner flicken
 	big.hp = big.max_hp * 0.3
 	big._shade()
@@ -129,7 +131,7 @@ func _ready() -> void:
 		if absi(x) > 1:
 			main.place_structure("stone_wall", Vector3i(x, main.h_at(x, z), z), 0)
 	br.set_meta("up", true)
-	await _s(3.2)
+	await _s(4.6)
 	ok(br.get_node("Draw").k == 1.0, "oben")
 	for x in range(-12, 13):
 		for zz in [z + 1, z + 2, z + 3]:
@@ -138,15 +140,16 @@ func _ready() -> void:
 				print("TEST grabe ", x, " ", zz, " ", r)
 			main.dig(x, zz)
 	print("TEST graben tief ", main.h_at(0, z + 2) - hh)
-	var a := Vector3(0.5, main.h_at(0, z - 4), z - 4)
+	var a := Vector3(0.5, main.h_at(0, z - 2), z - 2)
 	var b := Vector3(0.5, main.h_at(0, z + 7), z + 7)
 	main.nav_cache.clear()
 	var up_path: Array = main.find_path(a, b, 1.5)
 	br.set_meta("up", false)
-	await _s(2.2)
+	await _s(3.4)
 	main.nav_obst_t = -100.0
 	var dn_path: Array = main.find_path(a, b, 1.5)
-	var over := func(p: Array) -> bool: return p.size() == 1 and p[0].distance_to(b) < 2.0 or p.any(func(v): return absf(v.x - 0.5) < 1.6 and absf(v.z - z - 2) < 1.6)
+	var over := func(p: Array) -> bool: return p.all(func(v): return absf(v.x - 0.5) < 1.6) or p.any(func(v): return absf(v.x - 0.5) < 1.6 and absf(v.z - z - 2) < 1.6)
+	print("TEST brücke k ", br.get_node("Draw").k, " up ", br.get_meta("up"), " weg ", dn_path, " höhen ", range(z - 2, z + 6).map(func(q): return [q, main.h_at(0, q), main._enemy_col(Vector2i(0, q))[0]]), " von ", a, " nach ", b)
 	ok(not over.call(up_path), "oben: kein Weg über den Graben", up_path.size())
 	ok(over.call(dn_path), "unten: Weg über die Brücke", dn_path.size())
 	w.home = null
@@ -175,13 +178,13 @@ func _ready() -> void:
 			main.remove_structure(s)
 	await get_tree().process_frame
 	main._load_rest(d)
-	await _s(2.6)
+	await _s(4.6)
 	var by := {}
 	for s in get_tree().get_nodes_in_group("structures"):
 		if s.id in ["big_house", "windmill", "drawbridge"] and not s.has_meta("rival"):
 			by[s.id] = s
 	ok(by.big_house.furn_points() == 12, "Möbel geladen", by.big_house.furn())
-	ok(by.windmill.has_meta("work"), "Mühle geladen", by.windmill.get_meta("work", {}))
+	ok(by.windmill.inv.count("flour") == 5, "Mühle geladen", by.windmill.inv.contents())
 	ok(by.drawbridge.get_meta("up", false) and by.drawbridge.get_node("Draw").k > 0.9, "Brücke geladen oben")
 	print("TEST DONE")
 	get_tree().quit()

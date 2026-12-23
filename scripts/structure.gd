@@ -143,7 +143,7 @@ func get_prompt() -> String:
 		return "%s  ♥ %d/%d" % [Game.BLUEPRINTS[id].name.get_slice(" (", 0), ceili(hp), int(max_hp)] if hp < max_hp or id in ["gate", "stone_gate"] else ""
 	if id == "personal_chest":
 		return "[E] Open your personal chest  (%d %% full)" % int(Game.chest_inv().fill() * 100.0)
-	if inv != null:
+	if inv != null and not (id == "brazier" or id in FIRES or has_node("Works") or id in WorkerScript.RECIPES):
 		return "[E] Open %s  (%d %% full)" % [Game.BLUEPRINTS[id].name.get_slice(" (", 0), int(inv.fill() * 100.0)]
 	if id == "oven":
 		return "[E] Cook / smelt at the oven"
@@ -181,17 +181,12 @@ func get_prompt() -> String:
 		var b := _pitch_bucket()
 		return "[E] Fill in pitch  (pitch nose: %d/%d%s)" % [get_meta("pitch", 0), NOSE_MAX, ("  · bucket: %d" % b.inv.count("pitch")) if b else ""]
 	if id == "brazier":
-		var n: int = get_meta("pitch", 0)
-		if n < BRAZIER_MAX and Game.count("pitch") > 0:
-			return "[E] Fill in pitch  (brazier: %d/%d)" % [n, BRAZIER_MAX]
-		if n <= 0:
-			return "Brazier – needs pitch to burn"
-		if get_meta("out", false):
-			return "[E] Light the brazier  (pitch: %d/%d)" % [n, BRAZIER_MAX]
-		return "Hold a drawn bow into the flame to light the arrow\n[E] Put out  (pitch: %d/%d)" % [n, BRAZIER_MAX]
+		if is_lit():
+			return "Hold a drawn bow into the flame to light the arrow\n[E] Pitch, put out"
+		return "[E] Light the brazier" if inv.total() > 0 else "[E] Put in pitch  (out)"
 	if id in FIRES and not has_meta("rival"):
 		var low: bool = inv.total() == 0
-		return "[E] Put in wood or coal  (%s)" % ("out" if not is_lit() else ("almost burnt down" if low else "burning"))
+		return "[E] Wood, coal, put out  (%s)" % ("almost burnt down" if low else "burning") if is_lit() else ("[E] Light the fire" if can_burn() else "[E] Put in wood or coal  (out)")
 	if id == "forge":
 		return "[E] Use forge" + ("  (damaged %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
 	if id == "anvil":
@@ -332,7 +327,7 @@ func interact(p: Node) -> void:
 		if id in ["storage", "food_storage", "ammo_depot"]:
 			get_parent().rivals.plunder(self)
 		return
-	if inv != null or id == "personal_chest":
+	if inv != null and (not has_node("Works") or hp >= max_hp - 0.5) or id == "personal_chest":
 		if p.get("hud"):
 			p.hud.open_store(self)
 		return
@@ -342,15 +337,8 @@ func interact(p: Node) -> void:
 		Sfx.ui("ui_click")
 		get_parent()._market_tick()
 		return
-	if id in FIRES and not has_meta("rival"):   # Fenster wie beim Lager: Holz oder Kohle hineinziehen
-		if p.get("hud"):
-			p.hud.open_store(self)
-		return
 	if id == "stone_pile":
 		_use_stones()
-		return
-	if has_node("Works") and hp >= max_hp - 0.5:
-		get_node("Works").use()
 		return
 	if has_node("Trap"):
 		get_node("Trap").use()
@@ -361,7 +349,6 @@ func interact(p: Node) -> void:
 			return
 		set_meta("up", not get_meta("up", false))
 		Net.send("meta", [cells[0], "up", get_meta("up")])
-		Sfx.play("hit_wood", global_position + Vector3.UP * 2.0, -4.0)
 		return
 	if id == "workbench":
 		if p.get("hud"):
@@ -416,9 +403,6 @@ func interact(p: Node) -> void:
 		Net.send("meta", [cells[0], "pitch", get_meta("pitch")])
 		Sfx.play("pitch_pour", global_position, -6.0)
 		Game.notify("%d pitch filled in (%d/%d)" % [n, get_meta("pitch"), NOSE_MAX])
-		return
-	if id == "brazier" and (hp >= max_hp - 0.5 or Game.count("pitch") > 0 and get_meta("pitch", 0) < BRAZIER_MAX):
-		_use_brazier()
 		return
 	if id == "water_barrel":
 		if Game.count("water_bucket") > 0 and get_meta("water", 0) <= BARREL_MAX - 4:   # Wassereimer dabei: auffüllen
@@ -609,7 +593,7 @@ func _altar_sync() -> void:
 
 
 const BARREL_MAX := 10
-const BRAZIER_MAX := 8      # Feuerschale: so viel Pech passt hinein
+const BRAZIER_MAX := 8      # Feuerschale: ab so viel Pech sieht sie voll aus
 const BRAZIER_BURN := 180.0 # Sekunden, die ein Pech brennt
 var burn_t := 0.0
 
@@ -617,8 +601,21 @@ var burn_t := 0.0
 ## Brennt die Feuerschale gerade?
 func is_lit() -> bool:
 	if id in FIRES:
-		return has_meta("rival") or get_meta("burn", 0.0) > 0.0
-	return get_meta("pitch", 0) > 0 and not get_meta("out", false)
+		return has_meta("rival") or get_meta("burn", 0.0) > 0.0 and not get_meta("out", false)
+	return id == "brazier" and inv != null and inv.count("pitch") > 0 and not get_meta("out", false)
+
+
+## Ist etwas zum Brennen da (egal ob gerade gelöscht)?
+func can_burn() -> bool:
+	return inv != null and inv.total() > 0 or id in FIRES and get_meta("burn", 0.0) > 0.0
+
+
+## Feuer löschen oder wieder anzünden (Knopf im Fenster).
+func set_out(on: bool) -> void:
+	set_meta("out", on)
+	Net.send("meta", [cells[0], "out", on])
+	if on:
+		Sfx.play("splash", global_position + Vector3.UP * 0.4, -14.0)
 
 
 ## Fackel und Lagerfeuer: Sekunden je Stück (Kohle hält viermal so lange) und Wärme bis so viele Meter.
@@ -636,7 +633,7 @@ func warm_dist() -> float:
 
 ## Das Brennende wird weniger, dann kommt das nächste Stück dran (das rechnet der Host). Leer = aus.
 func _update_fire(delta: float) -> void:
-	if not Net.is_client() and not has_meta("rival"):
+	if not Net.is_client() and not has_meta("rival") and not get_meta("out", false):
 		var left: float = get_meta("burn", 0.0) - delta
 		if left <= 0.0:
 			left = 0.0
@@ -666,25 +663,6 @@ func flame_pos() -> Vector3:
 	return global_position + Vector3.UP * 1.05
 
 
-func _use_brazier() -> void:
-	var n := mini(BRAZIER_MAX - int(get_meta("pitch", 0)), Game.count("pitch"))
-	if n > 0:
-		Game.remove_items({"pitch": n})
-		set_meta("pitch", int(get_meta("pitch", 0)) + n)
-		set_meta("out", false)
-		Net.send("meta", [cells[0], "pitch", get_meta("pitch")])
-		Sfx.play("pitch_pour", global_position, -6.0)
-		Game.notify("%d pitch filled in (%d/%d)" % [n, get_meta("pitch"), BRAZIER_MAX])
-	elif get_meta("pitch", 0) <= 0:
-		Game.notify("No pitch with you")
-		return
-	else:
-		set_meta("out", not get_meta("out", false))
-		if get_meta("out"):
-			Sfx.play("place", global_position, -10.0)
-	Net.send("meta", [cells[0], "out", get_meta("out", false)])
-
-
 ## Pech verbrennt (das rechnet der Host), Flamme und Füllstand folgen den Werten.
 func _update_brazier(delta: float) -> void:
 	var lit := is_lit()
@@ -692,9 +670,8 @@ func _update_brazier(delta: float) -> void:
 		burn_t += delta
 		if burn_t >= BRAZIER_BURN:
 			burn_t = 0.0
-			set_meta("pitch", int(get_meta("pitch")) - 1)
-			Net.send("meta", [cells[0], "pitch", get_meta("pitch")])
-	var key := [lit, get_meta("pitch", 0)]
+			inv.take("pitch", 1)
+	var key := [lit, mini(inv.count("pitch"), BRAZIER_MAX)]
 	if key == get_meta("shown", []):
 		return
 	var was: Array = get_meta("shown", [])
@@ -939,6 +916,12 @@ func furn() -> Dictionary:
 
 func furn_points() -> int:
 	return furn().values().reduce(func(n, it): return n + Game.furn_tier(it), 0)
+
+
+## Zufriedenheit durch die Einrichtung: unter der Hälfte des Möglichen ein Abzug, je größer das Haus, desto mehr erwarten die Bewohner.
+func furn_mood() -> int:
+	var short: int = Game.FURN_TIER.get(id, 0) * Game.FURNITURE.size() / 2 - furn_points()
+	return -2 * short if short > 0 else furn_points()
 
 
 ## Möbel aufstellen ("" = herausnehmen); das alte Stück kommt zurück ins Inventar.

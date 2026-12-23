@@ -797,6 +797,9 @@ func _update_daylight() -> void:
 		nights.tint()
 	# Wind-Takt selbst aufsummieren: TIME * Windstärke im Shader ließe das Gras bei jeder Änderung rasend zittern
 	var wind := 0.25 + wk * (0.5 + 0.25 * weather_storm_k)
+	for fm in _flag_mats:
+		fm.set_shader_parameter("wind", wind)
+		fm.set_shader_parameter("wind_time", _wind_phase)
 	for gm in grass_mats:
 		gm.set_shader_parameter("wind", wind)
 		gm.set_shader_parameter("wind_time", _wind_phase)
@@ -1876,6 +1879,7 @@ func save_data() -> Dictionary:
 	d.npcs = npcs
 	d.free_plots = true
 	d.yards = true
+	d.big_fires = true   # Lagerfeuer 2x2
 	d.house_hp = true
 	var sts := []
 	for s in get_children():
@@ -2230,6 +2234,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 		if e.id in OLD_PLOTS and not d.get("free_plots", false):   # älterer Spielstand: fester Platz und Drehung von früher
 			e.cell = plot_cell(e.id)
 			e.rot = OLD_PLOTS[e.id].rot
+		if e.id == "campfire" and not d.get("big_fires", false):   # bis 23. Dez 2026 ein Feld groß: bleibt so
+			e.rot = posmod(e.rot, 4) + 4
 		if e.id in Game.HOUSE_BEDS and not d.get("yards", false):   # bis 23. Dez 2026 ohne Garten: bleibt klein, damit nichts im Weg steht
 			e.rot = posmod(e.rot, 4) + 4
 		place_structure(e.id, e.cell, e.rot, int(e.get("rp", -1)), e.get("by", ""))   # ältere Stände: Forschung des Ladenden
@@ -2252,6 +2258,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 		for k in ["furn", "work", "up", "sprung"]:
 			if e.has(k):
 				s.set_meta(k, e[k])
+		if s.has_node("Works"):
+			s.get_node("Works").old_stock()
 		if e.has("amana"):
 			s.set_meta("amana", e.amana)
 			if e.has("wands"):
@@ -2277,7 +2285,10 @@ func _load_rest_inner(d: Dictionary) -> void:
 		if e.has("burn"):
 			s.set_meta("burn", e.burn)
 		if e.has("pitch"):
-			s.set_meta("pitch", e.pitch)
+			if s.id == "brazier":   # ältere Stände: die Schale hatte noch kein Fach
+				s.inv.add("pitch", int(e.pitch))
+			else:
+				s.set_meta("pitch", e.pitch)
 		if e.get("out", false):
 			s.set_meta("out", true)
 		if e.get("grass", false):
@@ -11821,8 +11832,7 @@ func _make_caves() -> void:
 			for bp in [Vector3(0, KT + 1, kcz), Vector3(-TC, st.corner[1] + 1, -TC), Vector3(TC, st.corner[1] + 1, -TC)]:
 				var base: Vector3 = wpos.call(bp.x, bp.y, bp.z)
 				add_child(_mesh_box(Vector3(0.15, 4.0, 0.15), _part_mat_plain(Color(0.3, 0.22, 0.12)), base + Vector3(0, 2.0, 0)))
-				add_child(_mesh_box(Vector3(0.08, 1.4, 2.0), _part_mat_plain(Color(0.6, 0.08, 0.08)), base + Vector3(0, 3.2, 1.0)))
-				add_child(_mesh_box(Vector3(0.1, 0.5, 0.5), _glow_mat(Color(1, 0.8, 0.2)), base + Vector3(0, 3.3, 1.0)))
+				add_child(_flag(Vector2(2.4, 1.4), Color(0.55, 0.05, 0.05), base + Vector3(0, 3.2, 0)))
 		# Spitzpfähle vor der Mauer (außer vor dem Tor): verletzen und bremsen, brechen mit der Zeit
 		for side in 4:
 			for i in range(-R - 1, R + 2, 2):
@@ -11958,8 +11968,7 @@ func _castle_from_model(ci: int, cave: Dictionary, st: Dictionary, tier: int, k:
 		for bp in [Vector3(-9.0, 12.0, -7.0), Vector3(-10.0, 11.0, 6.3), Vector3(10.7, 11.0, 6.3)]:
 			var base: Vector3 = cm.call(bp.x, bp.y - 0.4, bp.z)
 			add_child(_mesh_box(Vector3(0.15, 4.0, 0.15), _part_mat_plain(Color(0.3, 0.22, 0.12)), base + Vector3(0, 2.0, 0)))
-			add_child(_mesh_box(Vector3(0.08, 1.4, 2.0), _part_mat_plain(Color(0.6, 0.08, 0.08)), base + Vector3(0, 3.2, 1.0)))
-			add_child(_mesh_box(Vector3(0.1, 0.5, 0.5), _glow_mat(Color(1, 0.8, 0.2)), base + Vector3(0, 3.3, 1.0)))
+			add_child(_flag(Vector2(2.8, 1.5), Color(0.55, 0.05, 0.05), base + Vector3(0, 3.2, 0)))
 	_make_chest(stock, _pool_loot("supply", stock, 2), "")
 	# Wächter im Hof
 	for kind in ROYAL_YARD if big else CASTLE_YARD[tier]:   # freier Hof (ohne Treppenpodest und Kisten)
@@ -12225,6 +12234,104 @@ func _make_camps() -> void:
 			_site_guard(e, "camps", camps.find(camp))
 
 
+## Ein Feld Pflasterweg: runde, abgetretene Steine in versetzten Reihen auf festgetretenem Sand, an den Rändern greifen die Felder ineinander.
+var _cobble_meshes := {}
+var _cobble_mat: StandardMaterial3D
+
+
+func _cobble_tile(kind: int) -> MeshInstance3D:
+	if _cobble_mat == null:
+		_cobble_mat = StandardMaterial3D.new()
+		_cobble_mat.vertex_color_use_as_albedo = true
+		_cobble_mat.vertex_color_is_srgb = true
+		_cobble_mat.roughness = 0.88
+		_cobble_mat.metallic_specular = 0.3
+	if not _cobble_meshes.has(kind):
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 91 + kind
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var bed := BoxMesh.new()   # Sand zwischen den Fugen
+		bed.size = Vector3(1.0, 0.05, 1.0)
+		_paint(st, bed, Transform3D(Basis(), Vector3(0, 0.0, 0)), Color(0.2, 0.17, 0.13))
+		for row in 4:
+			var x := -0.5 - (0.13 if row % 2 else 0.0)
+			while x < 0.46:
+				var w := rng.randf_range(0.21, 0.31)
+				var c := x + w / 2.0
+				if c > -0.5 and c < 0.52:
+					var stone := SphereMesh.new()
+					stone.radius = 0.5
+					stone.height = 1.0
+					stone.radial_segments = 9
+					stone.rings = 5
+					var g := rng.randf_range(0.27, 0.44)
+					var tone := Color(g, g * rng.randf_range(0.95, 1.0), g * rng.randf_range(0.86, 0.98))
+					if rng.randf() < 0.12:
+						tone = tone.lerp(Color(0.2, 0.25, 0.11), 0.5)   # etwas Moos
+					var b := Basis(Vector3.UP, rng.randf_range(-0.2, 0.2)) * Basis(Vector3.RIGHT, rng.randf_range(-0.05, 0.05)) * Basis.from_scale(Vector3(w * 1.1, 0.13, rng.randf_range(0.265, 0.295)))
+					_paint(st, stone, Transform3D(b, Vector3(c, 0.025 + rng.randf_range(-0.008, 0.01), -0.375 + row * 0.25)), tone)
+				x += w
+		_cobble_meshes[kind] = st.commit()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _cobble_meshes[kind]
+	mi.material_override = _cobble_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.rotation.y = PI * (randi() % 2) if kind > 0 else 0.0
+	mi.visibility_range_end = 110.0
+	return mi
+
+
+## Form in eine Fläche mit Farbe je Punkt; oben glatt gelaufen, nach unten dunkler (Fuge).
+func _paint(st: SurfaceTool, m: PrimitiveMesh, tr: Transform3D, col: Color) -> void:
+	var a := m.get_mesh_arrays()
+	var vs: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var ns: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
+	var nb := tr.basis.inverse().transposed()
+	for i in a[Mesh.ARRAY_INDEX]:
+		var v := vs[i]
+		if m is SphereMesh:
+			v.y = minf(v.y, 0.3)
+			var sq := pow(absf(sin(2.0 * atan2(v.z, v.x))), 2.0) * 0.14 + 1.0   # eher eckig als rund: die Fugen bleiben schmal
+			v.x *= sq
+			v.z *= sq
+		st.set_color(col * (1.0 if m is BoxMesh else lerpf(0.55, 1.0, clampf(v.y * 2.4 + 0.3, 0.0, 1.0))))
+		st.set_normal((nb * (Vector3.UP if m is SphereMesh and vs[i].y > 0.3 else ns[i])).normalized())
+		st.add_vertex(tr * v)
+
+
+## Fahne am Mast (at = Mitte der Mastseite), weht nach +z (shaders/flag.gdshader).
+var _flag_mats := []
+
+
+func _flag(size: Vector2, col: Color, at: Vector3) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const NX := 14
+	const NY := 4
+	for i in NX:
+		for j in NY:
+			for q in [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]:
+				var u := float(i + q[0]) / NX
+				var v := float(j + q[1]) / NY
+				st.set_uv(Vector2(u, v))
+				st.set_normal(Vector3.RIGHT)
+				st.add_vertex(Vector3(0, (0.5 - v) * size.y, u * size.x))
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://shaders/flag.gdshader")
+	m.set_shader_parameter("cloth", col)
+	m.set_shader_parameter("len", size.x)
+	_flag_mats.append(m)
+	var mi := MeshInstance3D.new()
+	mi.name = "Flag"
+	mi.mesh = st.commit()
+	mi.material_override = m
+	mi.custom_aabb = AABB(Vector3.ONE * -size.x, Vector3.ONE * size.x * 2.0)
+	mi.position = at
+	mi.visibility_range_end = 260.0
+	return mi
+
+
 ## Je nach Lagerart: Trockengestelle mit Fellen, Banner und Waffenständer oder Holzstapel, Käfig und Totempfahl.
 func _camp_decor(variant: int, c: Vector2, h: int, gate_a: float, R: int) -> void:
 	var wood := Color(0.42, 0.29, 0.15)
@@ -12249,9 +12356,7 @@ func _camp_decor(variant: int, c: Vector2, h: int, gate_a: float, R: int) -> voi
 			for sgn in [-1, 1]:
 				var p: Vector2 = c + fwd * (R - 1.5) + side * sgn * 2.4
 				add_child(_part_cyl(0.07, 0.07, 3.6, wood, at.call(p, 1.8)))
-				var flag := _part_box(Vector3(0.05, 1.2, 0.8), Color(0.6, 0.08, 0.06), at.call(p - fwd * 0.4, 2.9))
-				flag.rotation.y = -atan2(fwd.y, fwd.x)
-				add_child(flag)
+				add_child(_flag(Vector2(1.3, 0.8), Color(0.5, 0.07, 0.05), at.call(p, 3.05)))
 			for sgn in [-1, 1]:
 				var p: Vector2 = c - side * sgn * 3.5 - fwd * 1.0
 				var rack := _part_box(Vector3(1.4, 0.1, 0.1), wood, at.call(p, 1.0))
@@ -13749,7 +13854,7 @@ func _cells_for(id: String, cell: Vector3i, rot := 0) -> Array[Vector3i]:
 			for dx in BIG[id]:
 				for dz in BIG[id]:
 					cells.append(cell + Vector3i(dx, y, dz))
-	elif id in ["storage", "ammo_depot", "food_storage"]:
+	elif id in ["storage", "ammo_depot", "food_storage"] or id == "campfire" and not small_plot:
 		cells.append(cell + Vector3i(1, 0, 0))
 		cells.append(cell + Vector3i(0, 0, 1))
 		cells.append(cell + Vector3i(1, 0, 1))
@@ -14390,7 +14495,7 @@ const OLD_PLOTS := {
 	"altar": {"cell": Vector2i(-5, 0), "rot": 1},   # links vom Feuer
 }
 ## Frei baubare Bauwerke, die mehr als ein Feld groß sind (Kantenlänge).
-const BIG := {"storage": 2, "food_storage": 2, "ammo_depot": 2, "round_tower": 3, "worker_stall": 3, "resource_stall": 3, "arms_stall": 3, "well": 2, "hut": 4, "house": 4, "big_house": 4, "windmill": 6, "watermill": 6, "smokehouse": 3, "beehives": 3, "pit_trap": 2, "net_trap": 2, "log_trap": 3}
+const BIG := {"storage": 2, "food_storage": 2, "ammo_depot": 2, "round_tower": 3, "worker_stall": 3, "resource_stall": 3, "arms_stall": 3, "well": 2, "hut": 4, "house": 4, "big_house": 4, "windmill": 6, "watermill": 6, "smokehouse": 3, "beehives": 3, "pit_trap": 2, "net_trap": 2, "log_trap": 3, "campfire": 2}
 ## Arbeiten von selbst (works.gd)
 const WORKS := ["windmill", "watermill", "smokehouse", "beehives"]
 const TRAPS := ["pit_trap", "net_trap", "log_trap"]   # traps.gd
@@ -14415,6 +14520,8 @@ var small_plot := false
 
 ## Kantenlänge eines Bauwerks in Feldern.
 func side(id: String) -> int:
+	if small_plot and id == "campfire":
+		return 1
 	return HouseYard.SMALL_SIDE[id] if small_plot and id in Game.HOUSE_BEDS else BIG.get(id, 1)
 
 
@@ -14489,7 +14596,8 @@ func snap_down(cell: Vector3i) -> Vector3i:
 
 
 const FOOD_STORE_SCALE := 1.5   # Lebensmittellager anderthalbmal so groß wie das Modell
-const STORE_SLOTS := {"torch": 1, "campfire": 2, "storage": 18, "ammo_depot": 18, "ammo_box": 4, "food_storage": 12, "pitch_bucket": 2}
+const STORE_SLOTS := {"brazier": 1, "torch": 1, "campfire": 2, "storage": 18, "ammo_depot": 18, "ammo_box": 4, "food_storage": 12, "pitch_bucket": 2,
+	"windmill": 6, "watermill": 6, "smokehouse": 6, "beehives": 4, "sawmill": 8, "stonemason": 8, "arrow_workshop": 8, "charcoal_kiln": 6, "foundry": 8}
 const STORAGE_LEVELS := [18, 36, 63]   # Plätze je Ausbaustufe des Werkstofflagers
 const STORAGE_UPGRADE := [{"wood": 16, "stone": 6}, {"wood": 24, "stone": 12, "iron": 4}]
 ## Ausbaustufen je Lager: Plätze und Kosten für die nächste Stufe (Werkstofflager und Lebensmittellager).
@@ -14712,15 +14820,8 @@ func make_visual(id: String, ghost := false) -> Node3D:
 		"wall_step":
 			root.free()
 			root = step_visual(0.5, 1.0)
-		"path":   # Platzhalter: vier unregelmäßige Pflastersteine, flach im Boden
-			for i in 4:
-				var sx := -0.24 + (i % 2) * 0.48
-				var sz := -0.24 + (i / 2) * 0.48
-				var shade := col.darkened(0.05 * ((i * 7) % 3)).lightened(0.04 * (i % 2))
-				var st := _part_box(Vector3(0.44 - 0.03 * (i % 2), 0.08, 0.44 - 0.02 * ((i + 1) % 2)), shade, Vector3(sx, 0.03, sz))
-				st.rotation.y = 0.05 * (i - 1.5)
-				root.add_child(st)
-			root.add_child(_part_box(Vector3(0.98, 0.03, 0.98), col.darkened(0.45), Vector3(0, 0.0, 0)))   # Fugen
+		"path":
+			root.add_child(_cobble_tile(0 if ghost else randi() % 4))
 		"bridge":   # Vorschau; die gebaute Brücke bekommt ihre Länge in place_structure
 			root.add_child(bridge_visual(5.0))
 		"fence":   # Platzhalter (Vorschau): Pfosten mit zwei Querlatten
@@ -14815,11 +14916,7 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			root.add_child(_part_cyl(0.0, 0.14, 0.22, Color(0.9, 0.68, 0.2), Vector3(0, 3.81, 0)))
 		"worker_stall", "resource_stall", "arms_stall":
 			_model_parts(root, "res://assets/models/market_stall.glb")
-			if id != "worker_stall":   # grünlicher oder rötlicher Stoff, damit man die Stände auseinanderhält
-				var tint := Color(0.72, 1.0, 0.68) if id == "resource_stall" else Color(1.0, 0.66, 0.6)
-				for mi in root.find_children("*", "MeshInstance3D", true, false):
-					mi.material_override.albedo_color = tint
-					mi.set_meta("base", tint)
+			if id != "worker_stall":
 				# eigenes Schild mit Warenbildern über dem Schriftzug „Arbeiter zu verkaufen“ des Modells
 				root.add_child(_part_box(Vector3(1.75, 0.46, 0.05), Color(0.3, 0.19, 0.1), Vector3(0, 2.4, 0.63)))
 				var goods := ["wood", "stone", "wheat"] if id == "resource_stall" else ["iron_sword", "copper_armor", "bow"]
@@ -15119,14 +15216,23 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			fl.position = Vector3(0, 1.3, 0)
 			root.add_child(fl)
 		"campfire":
-			_model_parts(root, "res://assets/models/campfire_player.glb")
+			var pit := Node3D.new()   # 2x2 Felder; alte Lagerfeuer bleiben klein (small_plot)
+			var fk := 1.0 if small_plot else 1.95
+			_model_parts(pit, "res://assets/models/campfire_player.glb")
+			if not small_plot:   # Steinring 1,8 m breit
+				var wide := 0.0
+				for mi in pit.find_children("*", "MeshInstance3D", true, false):
+					wide = maxf(wide, (mi.transform * mi.get_aabb()).size.x)
+				fk = 1.8 / maxf(wide, 0.1)
+			pit.scale = Vector3.ONE * fk
+			root.add_child(pit)
 			var fl := Node3D.new()
 			fl.set_script(TorchFlame)
 			fl.name = "Flame"
 			fl.with_light = false
 			fl.tongues = true
-			fl.size = 1.25
-			fl.position = Vector3(0, 0.22, 0)
+			fl.size = 1.25 if small_plot else 2.3
+			fl.position = Vector3(0, 0.22 if small_plot else 0.42, 0)
 			root.add_child(fl)
 		"hut", "house", "big_house":   # Tür vorn (+Z)
 			var hs := Node3D.new()
@@ -15850,7 +15956,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	if id in Game.HOUSE_BEDS and rot < 0 and player:   # Tür zeigt zum Bauenden
 		var dh: Vector3 = player.global_position - structure_center(id, cell)
 		rot = posmod(roundi(atan2(dh.x, dh.z) / (PI / 2)), 4)
-	small_plot = id in Game.HOUSE_BEDS and rot >= 4
+	small_plot = (id in Game.HOUSE_BEDS or id == "campfire") and rot >= 4   # alte Lagerfeuer bleiben ein Feld groß
 	if perks < 0:
 		perks = Game.my_perks()
 		by = Net.my_name if Net.active else ""
@@ -15874,6 +15980,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	s.hp = bp.hp * hp_mult
 	s.max_hp = bp.hp * hp_mult
 	s.position = structure_center(id, cell)
+	if small_plot and id == "campfire":
+		s.set_meta("small", true)
 	var beam := beam_info(cell, rot) if id == "beam" else {}
 	var lift: float = beam.lift if id == "beam" else top_lift(cell + Vector3i.DOWN)
 	if lift != 0.0:
@@ -16006,7 +16114,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			box.size = Vector3(0.35, 0.7, 0.35)
 			s.collision_layer = 2   # Schütze steht direkt dahinter
 		"campfire":
-			box.size = Vector3(0.8, 0.45, 0.8)
+			box.size = Vector3(0.8, 0.45, 0.8) if small_plot else Vector3(1.6, 0.7, 1.6)
 		"brazier":
 			box.size = Vector3(0.6, 1.1, 0.6)
 			s.collision_layer = 2   # steht auf schmalen Wehrgängen nicht im Weg
@@ -16232,8 +16340,6 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			wl.distance_fade_begin = 45.0
 			wl.distance_fade_length = 15.0
 			win.add_child(wl)
-	if id == "brazier":
-		s.add_to_group("braziers")
 	if id == "pitch_nose":
 		s.set_meta("pitch", 2)   # die Baukosten-Ladung steckt schon drin
 	if id == "farmhouse":
@@ -16245,7 +16351,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	elif id == "stable":
 		pass
 	elif id in WORKS:
-		s.add_to_group(id + "s")
+		s.add_to_group("prod_sites")   # Bäcker, Räucherer und Imker werden wie Handwerker zugewiesen
 		var wk := Node3D.new()
 		wk.name = "Works"
 		wk.set_script(Works)
@@ -16265,22 +16371,24 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		var light := OmniLight3D.new()
 		light.light_color = Color(1, 0.65, 0.3)
 		light.light_energy = 1.4
-		light.omni_range = 7 if id == "torch" else 9
-		light.position = Vector3(0, 0.7, 0) if id == "campfire" else Vector3(0, 1.4, 0) if hb.is_empty() else Vector3(-0.62, 0.95, 0)
+		light.omni_range = 7 if id == "torch" else 9 if small_plot else 13
+		light.position = Vector3(0, 0.7 if small_plot else 1.2, 0) if id == "campfire" else Vector3(0, 1.4, 0) if hb.is_empty() else Vector3(-0.62, 0.95, 0)
 		s.add_child(light)
 		var fl := s.find_child("Flame", true, false)
 		if fl:
 			fl.light = light   # die Flamme lässt das Licht flackern
 	if id in STORE_SLOTS:
 		s.inv = Inv.new(STORE_SLOTS[id])
-		s.add_to_group({"storage": "storages", "ammo_depot": "ammo_depots", "ammo_box": "ammo_boxes", "food_storage": "food_storages", "pitch_bucket": "pitch_buckets", "torch": "fires", "campfire": "fires"}[id])
+		s.add_to_group({"storage": "storages", "ammo_depot": "ammo_depots", "ammo_box": "ammo_boxes", "food_storage": "food_storages", "pitch_bucket": "pitch_buckets", "torch": "fires", "campfire": "fires", "brazier": "braziers"}.get(id, "work_stores"))
 		if id == "food_storage":
 			s.inv.allowed = Game.FOOD_ITEMS + ["seed_wheat", "seed_potato", "seed_carrot"]   # Saatgut holt der Bauer hier
-		elif id == "pitch_bucket":
+		elif id in ["pitch_bucket", "brazier"]:
 			s.inv.allowed = ["pitch"]
 		elif id in s.FIRES:
 			s.inv.allowed = ["wood", "coal"]
 			s.set_meta("burn", s.FIRES[id].burn * 2.0)   # brennt nach dem Bauen gleich
+		elif id in WORKS or id in preload("res://scripts/worker.gd").RECIPES:
+			s.inv.allowed = Works.fits(id)
 		elif id == "ammo_depot":
 			s.inv.allowed = depot_items()
 		elif id != "storage":
@@ -16299,6 +16407,12 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			s.set_meta("turret", t)
 			var d: Vector3 = t.global_position - s.position
 			s.rotation.y = atan2(d.x, d.z)
+	if id == "path":   # liegt am Hang schräg auf dem Boden statt als Treppe
+		var pv: Vector3 = s.position
+		var dx: float = (ground_y(pv.x + 0.5, pv.z) - ground_y(pv.x - 0.5, pv.z))
+		var dz: float = (ground_y(pv.x, pv.z + 0.5) - ground_y(pv.x, pv.z - 0.5))
+		for ch in s.find_children("*", "MeshInstance3D", true, false):
+			ch.transform = Transform3D(Basis(Vector3(1, clampf(dx, -1.2, 1.2), 0), Vector3.UP, Vector3(0, clampf(dz, -1.2, 1.2), 1)), Vector3(0, ground_y(pv.x, pv.z) - pv.y + 0.01, 0)) * ch.transform
 	s.cells = _cells_for(id, cell, rot)
 	if hb.has("cells"):
 		s.cells.assign(hb.cells.filter(func(c): return c == cell or not structures.has(c)))
@@ -17829,7 +17943,7 @@ func _wave_kinds_base(n: int) -> Array:
 	if n >= CATAPULT_NIGHT:   # Katapulte: schlagen Stapel von unten kaputt
 		for i in mini(3, 1 + int((n - CATAPULT_NIGHT) / 6.0)):
 			kinds.append("siege_catapult")
-	if n >= TOWER_NIGHT:   # Belagerungstürme: Antwort auf hohe Mauern
+	if TOWERS and n >= TOWER_NIGHT:   # Belagerungstürme: Antwort auf hohe Mauern
 		for i in mini(3, 1 + int((n - TOWER_NIGHT) / 7.0)):
 			kinds.append("siege_tower")
 	for i in 1 + int(n / 3.0):   # Leiterträger
@@ -17873,6 +17987,7 @@ const TROOPS := {
 ## Kampfkraft je Gegner (Ork = 0,8): davon hängt ab, wie viele in einen Trupp passen.
 const KIND_POWER := {"rat": 0.35, "wolf": 0.6, "skeleton_small": 0.4, "skeleton": 1.0, "orc": 0.8, "orc_archer": 0.8, "spider": 0.8,
 	"cultist": 0.8, "witch": 1.1, "wraith": 1.1, "dwarf": 1.5, "troll": 3.0, "ice_wolf": 0.8, "scorpion": 1.1}
+const TOWERS := false   # Belagerungstürme ausgeschaltet (Wunsch), der Code bleibt
 const LEADERS := ["chief", "dark_knight", "ram", "ladder", "siege_tower", "siege_catapult"]   # zählen nicht zum Fußvolk
 
 

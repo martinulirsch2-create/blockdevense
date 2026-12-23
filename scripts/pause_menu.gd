@@ -10,7 +10,7 @@ var extras: VBoxContainer
 var mp_box: VBoxContainer      # Mehrspieler: Adresse zum Weitergeben (Klick kopiert)
 var ach_box: VBoxContainer     # Erfolge (aufklappbar)
 const ENEMY_NAMES := {"orc": "Orc", "orc_archer": "Orc Archer", "dwarf": "Dwarf", "cultist": "Cultist", "skeleton": "Skeleton", "witch": "Witch", "skeleton_small": "Bone Wight",
-	"troll": "Troll", "wolf": "Shadow Wolf", "wild_wolf": "Wolf", "bear": "Bear", "golem": "Crystal Golem", "ice_wolf": "Ice Wolf", "spider": "Spider", "scorpion": "Desert Scorpion", "wraith": "Ghost", "rat": "Rat", "ram": "Battering Ram", "ladder": "Ladder Carrier", "siege_tower": "Siege Tower", "siege_catapult": "Orc Catapult", "chief": "Chieftain (boss)", "dark_knight": "Black Knight (boss)"}
+	"troll": "Troll", "wolf": "Shadow Wolf", "wild_wolf": "Wolf", "bear": "Bear", "golem": "Crystal Golem", "ice_wolf": "Ice Wolf", "spider": "Spider", "scorpion": "Desert Scorpion", "wraith": "Ghost", "rat": "Rat", "ram": "Battering Ram", "ladder": "Ladder Carrier", "siege_catapult": "Orc Catapult", "chief": "Chieftain (boss)", "dark_knight": "Black Knight (boss)"}
 
 
 var death_button: Button

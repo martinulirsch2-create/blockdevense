@@ -1502,9 +1502,12 @@ const ZONE_HEAD_MELEE := 1.4
 const ZONE_LEGS := 0.8
 
 
-func hit_zone(n: Node, y: float) -> String:
+func hit_zone(n: Node, at: Vector3) -> String:
 	if not is_instance_valid(n) or not n.is_in_group("enemies"):
 		return "body"
+	if n.has_node("HitBody"):
+		return n.get_node("HitBody").zone_at(at)
+	var y := at.y
 	var h: float = n.STATS[n.kind].height
 	var r: float = (y - n.global_position.y) / maxf(h, 0.3)
 	if r > 0.78:
@@ -1514,9 +1517,9 @@ func hit_zone(n: Node, y: float) -> String:
 	return "body"
 
 
-## Schaden nach Trefferzone (y = Höhe des Treffpunkts); Bein-Treffer bremsen, Kopf-Treffer zeigen "Kopftreffer!".
-func zone_damage(n: Node, y: float, dmg: float, melee: bool) -> float:
-	match hit_zone(n, y):
+## Schaden nach Trefferzone (at = Treffpunkt); Bein-Treffer bremsen, Kopf-Treffer zeigen "Kopftreffer!".
+func zone_damage(n: Node, at: Vector3, dmg: float, melee: bool) -> float:
+	match hit_zone(n, at):
 		"head":
 			if n.has_method("_damage_number"):
 				n._damage_number(0, n.global_position + Vector3.UP * (n.STATS[n.kind].height + 0.35), "Headshot!")

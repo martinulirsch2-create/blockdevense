@@ -31,7 +31,7 @@ func _check() -> void:
 	await get_tree().create_timer(7.0).timeout
 	print("TEST join sees ", Set.sig(w).size())
 	var bz = w.structures[Vector3i(Set.X + 6, t, Set.Z + 6)]
-	print("TEST join brazier pitch=", bz.get_meta("pitch", "-"), " out=", bz.get_meta("out", "-"), " sent=", Game.load_data.get("structures", []).filter(func(e): return e.id == "brazier"))
+	print("TEST join brazier pitch=", bz.inv.count("pitch"), " out=", bz.get_meta("out", "-"), " sent=", Game.load_data.get("structures", []).filter(func(e): return e.id == "brazier"))
 	# Geländer um eine Seite ergänzen (weg und neu), wie es der Spieler tut
 	var c := Vector3i(Set.X + 1, t, Set.Z)
 	var old = w.structures[c]

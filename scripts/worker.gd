@@ -19,11 +19,20 @@ static func _craft_rate(out: int, skill: int) -> float:
 	return CRAFT_PER_MIN / (60.0 * out) * (0.8 + skill * 0.04)
 
 
-const JOBS := ["", "wood", "stone", "farm", "hunt", "fish", "cook", "ballista", "warrior", "archer", "saw", "mason", "fletch", "coal", "smelt", "craft", "healer"]   # Pechsammler ausgeblendet (Code bleibt)
-const JOB_NAMES := {"": "idle", "wood": "Lumberjack", "stone": "Miner", "farm": "Farmer", "hunt": "Hunter", "fish": "Fisher", "cook": "Cook", "ballista": "Marksman", "pitch": "Pitch Collector", "warrior": "Warrior", "archer": "Archer", "saw": "Carpenter", "mason": "Stonemason", "fletch": "Fletcher", "coal": "Charcoal Burner", "smelt": "Founder", "craft": "Craftsman", "healer": "Healer"}
+const JOBS := ["", "wood", "stone", "farm", "hunt", "fish", "cook", "ballista", "warrior", "archer", "saw", "mason", "fletch", "coal", "smelt", "craft", "healer", "bake", "smoke", "bees"]   # Pechsammler ausgeblendet (Code bleibt)
+const JOB_NAMES := {"": "idle", "wood": "Lumberjack", "stone": "Miner", "farm": "Farmer", "hunt": "Hunter", "fish": "Fisher", "cook": "Cook", "ballista": "Marksman", "pitch": "Pitch Collector", "warrior": "Warrior", "archer": "Archer", "saw": "Carpenter", "mason": "Stonemason", "fletch": "Fletcher", "coal": "Charcoal Burner", "smelt": "Founder", "craft": "Craftsman", "healer": "Healer", "bake": "Baker", "smoke": "Smoker", "bees": "Beekeeper"}
 ## Produktionsberufe: Rohstoff aus dem Werkstofflager holen, im Gebäude verarbeiten, Ware zurückbringen.
 ## [Rohstoff, Menge je Durchgang, Ware, Menge, Gebäude, Fertigkeit]
-const PROD := {"saw": "sawmill", "mason": "stonemason", "fletch": "arrow_workshop", "coal": "charcoal_kiln", "smelt": "foundry"}   # Beruf -> Gebäude (alle üben "Handwerk")
+const PROD := {"saw": "sawmill", "mason": "stonemason", "fletch": "arrow_workshop", "coal": "charcoal_kiln", "smelt": "foundry", "bake": "windmill", "smoke": "smokehouse", "bees": "beehives"}   # Beruf -> Gebäude (alle üben "Handwerk")
+const HAULERS := ["bake", "smoke", "bees"]   # ihr Gebäude arbeitet selbst (works.gd): sie bringen Rohware und holen die Ware
+const HAUL_MIN := {"bake": 6, "smoke": 4, "bees": 3}   # so viel fertige Ware lohnt den Weg
+
+
+## Beruf zu einem Gebäude (die Wassermühle hat denselben Bäcker wie die Windmühle), null = keiner.
+static func job_for(site_id: String) -> Variant:
+	return PROD.find_key("windmill" if site_id == "watermill" else site_id)
+
+
 ## Produktionsarten je Gebäude (Tabelle "Wirtschaftsgebäude"): [Schlüssel, Name, Zutaten, Ergebnis]; ein Zyklus dauert bei Handwerk 5 eine Minute.
 ## Die gewählte Art steht als Meta "akind" am Gebäude (Name aus der Zeit, als nur die Pfeilmanufaktur umschaltbar war).
 const RECIPES := {
@@ -58,7 +67,7 @@ static func recipe_of(site: Node) -> Array:
 const ARROW_KINDS := ["auto", "arrow", "feather_arrow"]
 const JOB_LOCK_H := 72.0   # nach einer Berufsvergabe 3 Spieltage kein Wechsel
 const WARRIOR_AGGRO := 13.0   # so weit sieht ein Krieger Gegner (um sich und um den Spieler)
-const WORK_RADIUS := {"hunt": 150.0, "wood": 60.0, "stone": 70.0, "farm": 200.0, "ballista": 120.0, "fish": 200.0, "cook": 60.0, "pitch": 260.0}
+const WORK_RADIUS := {"hunt": 150.0, "wood": 60.0, "stone": 70.0, "farm": 200.0, "ballista": 120.0, "fish": 200.0, "cook": 60.0, "bake": 60.0, "pitch": 260.0}
 const PITCH_CARRY := 4   # so viel Pech passt in einen Eimer-Gang
 ## Werkzeuge, die zum Beruf passen (nur dann gibt es einen Werkzeugplatz)
 const JOB_TOOLS := {"wood": ["hand_axe", "wood_axe", "axe", "iron_axe"], "stone": ["hand_axe", "wood_pickaxe", "pickaxe", "iron_pickaxe"], "farm": ["hoe"], "hunt": ["bow"], "fish": ["fishing_rod"], "pitch": ["bucket"]}
@@ -598,9 +607,11 @@ func activity() -> String:
 		"saw": "saws planks" if _at_work else "goes to the sawmill", "mason": "cuts stone blocks" if _at_work else "goes to the stonemason",
 		"pitch": "scoops pitch" if _at_work else "goes to the pitch spring",
 		"fletch": "makes arrows" if _at_work else "goes to the arrow workshop",
-		"coal": "burns charcoal" if _at_work else "goes to the charcoal kiln", "smelt": "casts bars" if _at_work else "goes to the foundry"}
+		"coal": "burns charcoal" if _at_work else "goes to the charcoal kiln", "smelt": "casts bars" if _at_work else "goes to the foundry",
+		"bake": ("bakes bread" if target.is_in_group("ovens") else "looks after the mill") if _at_work else "goes to the mill",
+		"smoke": "looks after the smoke" if _at_work else "goes to the smokehouse", "bees": "looks after the bees" if _at_work else "goes to the beehives"}
 	var s: String = t[job]
-	if job in PROD and _at_work and target and target.get("id") == PROD[job]:
+	if job in PROD and not job in HAULERS and _at_work and target and target.get("id") == PROD[job]:
 		s = "makes " + recipe_of(target)[1]
 	if job == "fish" and not _at_work:
 		s = "goes to the shore"
@@ -611,7 +622,12 @@ func activity() -> String:
 
 ## Was fehlt, damit er arbeiten kann (kurz), sonst "".
 func _no_store() -> bool:
-	return ((job in ["wood", "stone", "pitch"] or job in PROD) and _storage() == null) or (job in ["fish", "farm", "cook", "hunt"] and _food_store() == null)
+	if job in HAULERS:
+		return _food_store() == null
+	if job in PROD and _storage() == null:   # ohne Lager geht es, solange Material in der Werkstatt liegt
+		var site := _prod_site()
+		return site == null or not _site_has(site, recipe_of(site))
+	return (job in ["wood", "stone", "pitch"] and _storage() == null) or (job in ["fish", "farm", "cook", "hunt"] and _food_store() == null)
 
 
 func _missing() -> String:
@@ -627,17 +643,17 @@ func _missing() -> String:
 	if job == "hunt" and bag.count("arrow") <= 0 and _depot_with("arrow") == null:
 		return "needs arrows in the ammo depot"
 	# ohne Lager wüssten sie nicht, wohin mit dem Ertrag
-	if (job in ["wood", "stone", "pitch"] or job in PROD) and _storage() == null:
-		return "needs a material storage"
+	if _no_store() and not job in ["fish", "farm", "cook", "hunt"]:
+		return "needs a food storage" if job in HAULERS else "needs a material storage"
 	if job == "fletch" and get_tree().get_nodes_in_group("ammo_depots").is_empty():
 		return "needs an ammo depot"
 	if job in PROD:
 		if _prod_site() == null:
 			return "needs a " + Game.BLUEPRINTS[PROD[job]].name
-		if target == null:
+		if target == null and not job in HAULERS:
 			var rc := recipe_of(_prod_site())
 			for k in rc[2]:
-				if bag.count(k) + _in_stores("storages", k) < rc[2][k]:
+				if bag.count(k) + _prod_site().inv.count(k) + _in_stores("storages", k) < rc[2][k]:
 					return "no " + Game.item_name(k)
 	if job in ["fish", "farm", "cook"] and _food_store() == null:
 		return "needs a food storage"
@@ -907,8 +923,8 @@ func _physics_process(delta: float) -> void:
 			var reach: float = {"ballista": 1.3, "fish": 0.35, "cook": 1.3, "pitch": 3.3, "hunt": 13.0, "wood": 1.3}.get(job, 1.5)
 			if job == "hunt" and target.hp <= 0:
 				reach = 1.2   # erlegt: hin zum Tier, Beute einsammeln
-			if job in PROD:   # Werkstatt: bis an den Rand (wächst mit der Grundfläche)
-				var r: Vector2i = get_parent().RECT[PROD[job]]
+			if job in PROD and not target.is_in_group("ovens"):   # Werkstatt: bis an den Rand (wächst mit der Grundfläche)
+				var r: Vector2i = get_parent().RECT.get(target.id, Vector2i.ONE * get_parent().BIG.get(target.id, 1))
 				reach = maxi(r.x, r.y) / 2.0 + 0.9
 			_at_work = _go(tp, reach, delta, 1.4 if job == "ballista" else 2.5)
 			if _at_work:
@@ -1092,7 +1108,7 @@ func _steer(wp: Vector3, delta: float) -> void:
 		var dir := to / d
 		var k := 0.4 if climbing else 1.0
 		if get_parent().on_path(global_position):
-			k *= 1.3   # Pflasterweg
+			k *= 1.45   # Pflasterweg (wie player.gd PATH_SPEED)
 		velocity.x = dir.x * spd * k
 		velocity.z = dir.z * spd * k
 		rotation.y = lerp_angle(rotation.y, atan2(dir.x, dir.z), 8 * delta)
@@ -1177,7 +1193,7 @@ func _drop_store() -> Node3D:
 		if best:
 			return best
 	var fs := _food_store()
-	if fs and job in ["fish", "cook", "farm", "hunt"] and carry.keys().any(func(k): return fs.inv.accepts(k)):
+	if fs and (job in ["fish", "cook", "farm", "hunt"] or job in HAULERS) and carry.keys().any(func(k): return fs.inv.accepts(k)):
 		return fs   # Essen ins Lebensmittellager
 	return _storage()
 
@@ -1192,8 +1208,8 @@ func _raw_in_bag() -> String:
 
 func _raw_in_store() -> String:
 	for k in Game.COOK:
-		if k == "wheat" and not get_tree().get_nodes_in_group("windmills").is_empty():
-			continue   # erst mahlen: aus Mehl wird dreimal so viel Brot
+		if k == "wheat" and get_tree().get_nodes_in_group("workers").any(func(w): return w.job == "bake" and w._prod_site() != null):
+			continue   # der Bäcker mahlt erst: aus Mehl wird dreimal so viel Brot
 		if _store_with("food_storages", k, Game.COOK[k][1]):
 			return k
 	return ""
@@ -1633,7 +1649,7 @@ func _errand_next() -> void:
 # ---------------------------------------------------------------- Aussehen
 ## Eigene Figuren für einige Berufe, sonst der Junge mit Mütze.
 const JOB_MODELS := {"wood": "worker_lumber", "stone": "worker_stone", "cook": "worker_chef", "fish": "worker_angler", "warrior": "worker_warrior",
-	"farm": "worker_farmer", "hunt": "worker_hunter", "": "worker_idle", "mason": "worker_mason", "saw": "worker_sawyer", "fletch": "worker_fletcher", "ballista": "worker_archer", "archer": "worker_archer", "coal": "worker_coal", "smelt": "worker_mason", "craft": "worker_idle", "healer": "worker_healer"}   # Gießer vorerst wie Steinmetz
+	"farm": "worker_farmer", "hunt": "worker_hunter", "": "worker_idle", "mason": "worker_mason", "saw": "worker_sawyer", "fletch": "worker_fletcher", "ballista": "worker_archer", "archer": "worker_archer", "coal": "worker_coal", "smelt": "worker_mason", "craft": "worker_idle", "healer": "worker_healer", "bake": "worker_chef", "smoke": "worker_coal", "bees": "worker_farmer"}   # Gießer vorerst wie Steinmetz
 var model_key := ""
 
 
@@ -1686,9 +1702,11 @@ func _make_tools() -> void:
 	tools["ballista"] = Node3D.new()
 	tool_holder.add_child(tools["ballista"])
 	# Angel: langer Stock schräg nach vorn, Schnur hängt herab
-	tools["fish"] = _tool([[Vector3(0.03, 1.5, 0.03), wood.lightened(0.1), Vector3(0, 0.6, 0.3)], [Vector3(0.006, 0.9, 0.006), Color(0.9, 0.9, 0.85), Vector3(0, 0.85, 0.915)]])
-	tools["fish"].get_child(0).rotation.x = 0.55
-	tools["fish"].get_child(1).rotation.x = -0.52   # hängt von der Rutenspitze senkrecht herab
+	tools["fish"] = _tool([[Vector3(0.006, 0.9, 0.006), Color(0.9, 0.9, 0.85), Vector3(0, 0.52, 0.83)]])
+	var rod := AnimUtil.rod()
+	rod.transform = Transform3D(Basis(Vector3.RIGHT, 0.55) * Basis(Vector3.UP, PI), Vector3.ZERO) * rod.transform   # Ringe nach vorn unten
+	tools["fish"].add_child(rod)
+	tools["fish"].get_child(0).rotation.x = -0.52   # hängt von der Rutenspitze senkrecht herab
 	# Pechsammler: Holzeimer mit Henkel, innen schwarz
 	tools["pitch"] = _tool([])
 	tools["pitch"].add_child(AnimUtil.bucket("pitch"))
@@ -2545,9 +2563,9 @@ func mood_extras() -> Dictionary:
 		ex["Warm meals"] = 3
 	var w := get_parent()
 	if _has_home():
-		var cozy: int = home.furn_points()
-		if cozy > 0:
-			ex["Furniture"] = cozy
+		var cozy: int = home.furn_mood()
+		if cozy != 0:
+			ex["Furniture" if cozy > 0 else "Too little furniture"] = cozy
 	if w and w.has_method("winter_store") and w.winter_store():
 		ex["Winter stores"] = 4
 	if w and "structures" in w:
@@ -3309,6 +3327,8 @@ var _p_act_speed := 0.0  # Mitspieler: Schläge je Sekunde, dazwischen weiterger
 
 func _work_act() -> String:
 	match job:
+		"bake", "smoke", "bees":
+			return "stir" if target.is_in_group("ovens") else "pick"
 		"farm":
 			if target.is_in_group("crops") or target.is_in_group("pens"):
 				return "pick"
@@ -3410,7 +3430,9 @@ func _target_ok() -> bool:
 		"cook":
 			return target.is_in_group("ovens") and _raw_in_bag() != ""
 		"saw", "mason", "fletch", "coal", "smelt":
-			return target.get("id") == PROD[job] and _bag_has(recipe_of(target))
+			return target.get("id") == PROD[job] and _site_has(target, recipe_of(target))
+		"bake", "smoke", "bees":
+			return target == _prod_site() or target.is_in_group("ovens") and bag.count("flour") >= Game.COOK.flour[1]
 		"":
 			return false
 		"stone":   # in Kupfer- und Eisenhöhlen geben die Quellen Erz statt Stein
@@ -3515,18 +3537,21 @@ func _find_target() -> Node3D:
 			return null
 		"saw", "mason", "fletch", "coal", "smelt":   # Zutaten der eingestellten Produktionsart aus dem Werkstofflager holen
 			var site := _prod_site()
-			if site == null or _storage() == null or (job == "fletch" and get_tree().get_nodes_in_group("ammo_depots").is_empty()):
+			if site == null or (job == "fletch" and get_tree().get_nodes_in_group("ammo_depots").is_empty()):
 				return null
 			var rc := recipe_of(site)
-			if _bag_has(rc):
+			if _site_has(site, rc):
 				return site
 			for k in rc[2]:
 				var need: int = rc[2][k]
-				var st: Node3D = _store_with("storages", k) if bag.count(k) < need and _in_stores("storages", k) >= need - bag.count(k) else null
+				var got: int = bag.count(k) + site.inv.count(k)
+				var st: Node3D = _store_with("storages", k) if got < need and _in_stores("storages", k) >= need - got else null
 				if st:
 					errand = {"kind": "fetch", "from": st, "to": null, "id": k, "n": need * 5, "stage": 0}
 					return null
 			return null
+		"bake", "smoke", "bees":
+			return _haul()
 		"wood":
 			if not area.has("circle") or _job_tool() == "":
 				return null   # Holzfäller arbeiten nur in ihrem Bereich und nur mit Axt
@@ -3548,13 +3573,44 @@ func _find_target() -> Node3D:
 			return _nearest(get_tree().get_nodes_in_group(GROUPS[job]).filter(func(n): return n.hp > 0))
 
 
-## Pechquellen, die der Spieler schon entdeckt hat.
-## Liegen alle Zutaten dieser Produktionsart in der Tasche?
-func _bag_has(rc: Array) -> bool:
+## Bäcker, Räucherer, Imker: Rohware ins Gebäude bringen, fertige Ware holen; der Bäcker backt dazwischen Brot am Ofen.
+func _haul() -> Node3D:
+	var site := _prod_site()
+	if site == null:
+		return null
+	var wk: Node = site.get_node("Works")
+	if _haul_raw(site).any(func(k): return site.inv.room(k) > 0):
+		return site
+	var oven := _nearest_oven() if job == "bake" else null
+	var per: int = Game.COOK.flour[1]
+	if oven and bag.count("flour") >= per:
+		return oven
+	if _sum(wk.goods()) >= HAUL_MIN[job]:
+		return site
+	var want: Array = wk.wants()
+	if not want.is_empty():
+		errand = {"kind": "fetch", "from": _store_with(want[0], want[1]), "to": null, "id": want[1], "n": want[2], "stage": 0}
+		return null
+	if oven and _store_with("food_storages", "flour", per):
+		errand = {"kind": "fetch", "from": _store_with("food_storages", "flour", per), "to": null, "id": "flour", "n": per * 6, "stage": 0}
+		return null
+	return site
+
+
+func _haul_raw(site: Node) -> Array:
+	return bag.contents().keys().filter(func(k): return k == "wood" and site.id == "smokehouse" or site.get_node("Works").GOODS[site.id].has(k))
+
+
+func _sum(d: Dictionary) -> int:
+	return d.values().reduce(func(a, b): return a + b, 0)
+
+
+## Liegen alle Zutaten dieser Produktionsart in den Fächern der Werkstatt oder in der Tasche?
+func _site_has(site: Node, rc: Array) -> bool:
 	if rc.is_empty():
 		return false
 	for k in rc[2]:
-		if bag.count(k) < rc[2][k]:
+		if bag.count(k) + site.inv.count(k) < rc[2][k]:
 			return false
 	return true
 
@@ -3566,10 +3622,10 @@ func _prod_site() -> Node3D:
 	var best: Node3D = null
 	if area.has("site"):   # auf der Karte einer bestimmten Werkstatt zugewiesen
 		for s in get_tree().get_nodes_in_group("prod_sites"):
-			if s.id == sid and not s.cells.is_empty() and s.cells[0] == Vector3i(area.site[0], area.site[1], area.site[2]):
+			if (s.id == sid or job_for(s.id) == job) and not s.cells.is_empty() and s.cells[0] == Vector3i(area.site[0], area.site[1], area.site[2]):
 				return s
 	for s in get_tree().get_nodes_in_group("prod_sites"):
-		if s.id == sid and (best == null or s.global_position.distance_to(global_position) < best.global_position.distance_to(global_position)):
+		if (s.id == sid or job_for(s.id) == job) and (best == null or s.global_position.distance_to(global_position) < best.global_position.distance_to(global_position)):
 			best = s
 	return best
 
@@ -3579,7 +3635,26 @@ func _known_pits() -> Array:
 
 
 func _work(delta: float) -> void:
-	match job:
+	match "cook" if job == "bake" and target.is_in_group("ovens") else job:
+		"bake", "smoke", "bees":   # am Gebäude: Rohware hinein, fertige Ware heraus, sonst nach dem Rechten sehen
+			work_t += delta
+			if work_t < 1.5:
+				return
+			var raw := _haul_raw(target)
+			for k in raw:
+				var n: int = bag.count(k)
+				bag.take(k, n - target.inv.add(k, n))
+			var goods: Dictionary = target.get_node("Works").goods()
+			if _sum(goods) >= HAUL_MIN[job] or not goods.is_empty() and not target.get_node("Works").work().get("on", false):
+				for k in goods:
+					carry[k] = carry.get(k, 0) + target.inv.take(k, goods[k])
+				_train("cook" if job == "bake" else "craft")
+				_refresh_bundle()
+				delivering = true
+				target = null
+			elif not raw.is_empty() or work_t > 6.0:
+				work_t = 0.0
+				target = null
 		"pitch":
 			work_t += delta * (0.3 + stats.speed * 0.04)
 			if work_t >= 1.0:
@@ -3598,8 +3673,8 @@ func _work(delta: float) -> void:
 			return
 		"hunt":   # Pfeil auf das Wild (geht ihm nach, bis es fällt); dann die Beute am Tier einsammeln
 			if target.hp <= 0:
-				for k in target.loot_left:
-					carry[k] = carry.get(k, 0) + target.loot_left[k]
+				for k in target.loot_left:   # der Jäger bringt gut die Hälfte des Fleischs heim (tests/check_supply)
+					carry[k] = carry.get(k, 0) + (ceili(target.loot_left[k] * 0.6) if k == "meat" else target.loot_left[k])
 				target.collect()
 				_refresh_bundle()
 				delivering = true
@@ -3621,7 +3696,7 @@ func _work(delta: float) -> void:
 				if randf() < 0.45 + stats.accuracy * 0.05:
 					target.take_damage(18.0 + stats.accuracy * 2.5, global_position, true)   # Reh (30) meist mit einem Treffer
 		"fish":
-			work_t += delta * (0.1 + stats.fish * 0.025)
+			work_t += delta * (0.05 + stats.fish * 0.0125)   # ein Fischer nährt rund 9 Bewohner (tests/check_supply)
 			if work_t >= 1.0:
 				work_t = 0.0
 				_train(job)
@@ -3636,20 +3711,35 @@ func _work(delta: float) -> void:
 						_drop_target()
 		"saw", "mason", "fletch", "coal", "smelt":
 			var rc := recipe_of(target)
+			var box = target.inv   # Material und Ware liegen in den Fächern der Werkstatt
+			for k in rc[2]:
+				var n: int = bag.count(k)
+				if n > 0:
+					bag.take(k, n - box.add(k, n))
 			work_t += delta * (0.8 + stats.get("craft", 5) * 0.04) * Game.workshop_speed(target.id) / CYCLE_S   # Forschungstisch-Verbesserungen
 			if work_t >= 1.0:
 				work_t = 0.0
 				_train("craft")
-				if _bag_has(rc):
+				if _site_has(target, rc):
 					for k in rc[2]:
-						bag.take(k, rc[2][k])
+						bag.take(k, rc[2][k] - box.take(k, rc[2][k]))
 					for k in rc[3]:
-						carry[k] = carry.get(k, 0) + rc[3][k]
+						var left: int = box.add(k, rc[3][k])
+						if left > 0:
+							carry[k] = carry.get(k, 0) + left
 					_refresh_bundle()
 					var stone_work: bool = job in ["mason", "smelt"]
 					FxLib.burst(get_parent(), target.global_position + Vector3(0, 1.0, 0), Color(0.7, 0.7, 0.7) if stone_work else Color(0.8, 0.65, 0.4), 10, 1.5, 0.05)
 					Sfx.play("mine" if stone_work else "hit_wood", target.global_position, -8.0)
-			if not _bag_has(rc) or _carried() >= CARRY_MAX:
+			var made := {}
+			for q in RECIPES[target.id]:
+				for k in q[3]:
+					made[k] = box.count(k)
+			if not _site_has(target, rc) or _carried() + _sum(made) >= CARRY_MAX:
+				for k in made:   # fertige Ware mitnehmen, wenn irgendwo Platz dafür ist (sonst bleibt sie hier)
+					if made[k] > 0 and get_tree().get_nodes_in_group("ammo_depots" if k in AMMO else "storages").any(func(st): return st.inv.room(k) > 0):
+						carry[k] = carry.get(k, 0) + box.take(k, made[k])
+				_refresh_bundle()
 				for k in bag.contents():   # was nicht mehr gebraucht wird (andere Produktionsart), zurück ins Lager
 					if not rc[2].has(k):
 						carry[k] = carry.get(k, 0) + bag.take(k, bag.count(k))
@@ -3666,7 +3756,7 @@ func _work(delta: float) -> void:
 			work_t += delta * (0.12 + stats.cook * 0.03)
 			if work_t >= 1.0:
 				work_t = 0.0
-				_train(job)
+				_train("cook")
 				var raw := _raw_in_bag()
 				if raw != "":
 					var r: Array = Game.COOK[raw]
@@ -3695,7 +3785,7 @@ func _work(delta: float) -> void:
 					var got := {}
 					field = world.farmland.get(Vector2i(floori(target.global_position.x), floori(target.global_position.z))) if target.planted else null
 					kind = "seed_" + target.item
-					target.harvest(true, 1 + (1 if stats.farm >= 7 else 0), got)
+					target.harvest(true, 4 + (1 if stats.farm >= 7 else 0), got)   # ein Bauer nährt so viele wie Jäger und Fischer
 					for k in got:   # ein paar Samen in die Tasche (zum Nachsäen), der Rest geht ins Lager
 						var left: int = got[k]
 						if k in SEEDS:

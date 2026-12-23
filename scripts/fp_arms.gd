@@ -45,7 +45,12 @@ func _process_modification_with_delta(delta: float) -> void:
 		var wrist: Basis = goal.basis * fr.basis.inverse()
 		var at: Vector3 = goal.origin - wrist * fr.origin * size
 		var l: Array
-		for i in 3:   # die Hand dreht sich am Griff ein Stück zum Unterarm hin, so knickt das Gelenk weniger
+		if want[n].has_meta("strap"):   # Schild: der Unterarm liegt in der Schlaufe, Ellbogen und Schulter folgen ihm
+			var l1: float = (g["lo." + sd].origin - g["up." + sd].origin).length()
+			var elb: Vector3 = at - goal.basis.z.normalized() * (g["ha." + sd].origin - g["lo." + sd].origin).length()
+			root = elb + (root0 - elb).normalized() * l1
+			l = pose._limb("up." + sd, "lo." + sd, "ha." + sd, root, at, elb - (root + at) * 0.5, true)
+		for i in 0 if want[n].has_meta("strap") else 3:   # die Hand dreht sich am Griff ein Stück zum Unterarm hin, so knickt das Gelenk weniger
 			var far: Vector3 = at - root0   # Schulter geht mit nach vorn, wenn der Arm sonst zu kurz wäre
 			root = root0 + far.normalized() * clampf(far.length() - (pose._r.arm - WorkPose.PALM) * 0.97, 0.0, 0.25)
 			l = pose._limb("up." + sd, "lo." + sd, "ha." + sd, root, at, Vector3(0.6 * sx, -1.0, -0.2), true)

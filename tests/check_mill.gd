@@ -46,7 +46,7 @@ func _ready() -> void:
 	m.place_structure("watermill", cell, best[1])
 	var s = m.structures[cell]
 	var wk = s.get_node("Works")
-	s.set_meta("work", s.get_meta("work", {}).merged({"in": {"wheat": 5}}))
+	s.inv.add("wheat", 5)
 	print("TEST Rad bei x ", wk.wheel.position.x, " Wasser ", Vector2(m.water_level((s.global_transform * Vector3(wk.wheel.position.x, 0, 0)).x, (s.global_transform * Vector3(wk.wheel.position.x, 0, 0)).z), s.global_position.y))
 	await get_tree().create_timer(6.0).timeout
 	var r0: float = wk.wheel.rotation.x

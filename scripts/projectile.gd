@@ -60,7 +60,7 @@ func setup(from: Vector3, to: Vector3, speed: float, dmg: float, col: Color, rad
 	damage = dmg
 	color = col
 	collision_layer = 0
-	collision_mask = 1 if visual else ((1 | 4) if hit_enemies else 1)
+	collision_mask = 1 if visual else ((1 | 512) if hit_enemies else 1)   # 512 = Körperteile (hit_body.gd)
 	var cs := CollisionShape3D.new()
 	var sh := SphereShape3D.new()
 	sh.radius = radius
@@ -139,6 +139,20 @@ func _sweep(from: Vector3) -> void:
 	_on_body(hit.collider)
 
 
+## Arme und Köpfe sind schmal: auf der Strecke dieses Schritts nachsehen (Wände davor halten den Pfeil auf).
+func _sweep_foe(from: Vector3) -> void:
+	var q := PhysicsRayQueryParameters3D.create(from, global_position, 1 | 512)
+	if is_instance_valid(source) and source is CollisionObject3D:
+		q.exclude = [source.get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty() or hit.collider == null or not (hit.collider.is_in_group("enemies") or hit.collider.is_in_group("animals")):
+		return
+	var to := global_position
+	global_position = hit.position
+	_on_body(hit.collider)
+	global_position = to
+
+
 ## Silberpfeil: glänzt und zieht einen feinen hellen Faden.
 func _silver_look() -> void:
 	if silver:
@@ -150,6 +164,10 @@ func _physics_process(delta: float) -> void:
 	var from := global_position
 	position += velocity * delta
 	if velocity.length_squared() > 200.0:
+		if hit_enemies and not visual:
+			_sweep_foe(from)
+			if is_queued_for_deletion():
+				return
 		_sweep(from)
 		if is_queued_for_deletion():
 			return
@@ -274,8 +292,8 @@ func _on_body(b: Node) -> void:
 			elif n.is_in_group("player"):   # Talentbaum: Schutz vor Geschossen
 				n.take_damage(damage * maxf(0.1, 1.0 - Game.ts("proj_prot")), global_position - velocity)
 			elif n.is_in_group("enemies") and xp_skill != "":   # Pfeil des Spielers: Trefferzonen (Kopf, Körper, Beine)
-				var head := Game.hit_zone(n, global_position.y) == "head"
-				n.take_damage(Game.zone_damage(n, global_position.y, damage, false))
+				var head := Game.hit_zone(n, global_position) == "head"
+				n.take_damage(Game.zone_damage(n, global_position, damage, false))
 				if head:
 					FxLib.burst(self, global_position, Color(1, 0.9, 0.3), 12, 2.5, 0.05)
 			elif n.is_in_group("enemies") and _is_headshot(n):

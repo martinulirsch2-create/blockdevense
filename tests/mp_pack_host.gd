@@ -30,7 +30,8 @@ func _ready() -> void:
 	at.big_house.take_damage(at.big_house.max_hp * 0.8)
 	at.drawbridge.set_meta("up", true)
 	Net.send("meta", [at.drawbridge.cells[0], "up", true])
-	at.windmill.get_node("Works")._store({"on": true, "in": {"wheat": 3}})
+	at.windmill.inv.add("wheat", 3)
+	at.windmill.get_node("Works")._store({"on": true})
 	var w = main.hire_worker("Test", {})
 	w.home = at.big_house
 	w.global_position = at.big_house.global_position + Vector3(3, 0.5, 6)

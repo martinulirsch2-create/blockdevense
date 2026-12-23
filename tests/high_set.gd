@@ -64,7 +64,7 @@ static func build(main) -> Dictionary:
 	out.torch = tc.cell
 	var bz := Vector3i(X + 6, t, Z + 6)   # gefüllte, ausgemachte Feuerschale oben auf dem Pfeiler
 	main.place_structure("brazier", bz, 0)
-	main.structures[bz].set_meta("pitch", 5)
+	main.structures[bz].inv.add("pitch", 5)
 	main.structures[bz].set_meta("out", true)
 	return out
 
@@ -90,7 +90,7 @@ static func sig(main) -> Array:
 			continue
 		var cs: Array = s.cells.duplicate()   # Kopie: sort() darf die Zellen des Bauwerks nicht umordnen
 		cs.sort()
-		out.append("%s %s hb=%s p=%s r=%.2f n=%d c=%d st=%s pitch=%s out=%s" % [s.id, s.cells[0], s.get_meta("hb", "-"), s.position.snappedf(0.01), wrapf(s.rotation.y, -PI, PI), cs.size(), hash(cs), s.get_meta("stones", "-"), s.get_meta("pitch", "-"), s.get_meta("out", "-")])
+		out.append("%s %s hb=%s p=%s r=%.2f n=%d c=%d st=%s pitch=%s out=%s" % [s.id, s.cells[0], s.get_meta("hb", "-"), s.position.snappedf(0.01), wrapf(s.rotation.y, -PI, PI), cs.size(), hash(cs), s.get_meta("stones", "-"), s.inv.count("pitch") if s.id == "brazier" else "-", s.get_meta("out", "-")])
 	out.sort()
 	return out
 

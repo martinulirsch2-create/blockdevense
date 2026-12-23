@@ -38,10 +38,13 @@ func _ready() -> void:
 	look.call(b.flame_pos())
 	print("TEST empty lit=", b.is_lit(), " prompt=", b.get_prompt())
 	await _shot("bz_empty")
-	Game.add_item("pitch", 3)
 	b.interact(p)
+	print("TEST Fenster offen ", Game.ui_open)
+	main.player.hud.close_menus()
+	b.inv.add("pitch", 3)
+	b.set_out(false)
 	await get_tree().create_timer(0.8).timeout
-	print("TEST filled lit=", b.is_lit(), " pitch=", b.get_meta("pitch"), " left=", Game.count("pitch"), " prompt=", b.get_prompt())
+	print("TEST filled lit=", b.is_lit(), " pitch=", b.inv.count("pitch"), " left=", Game.count("pitch"), " prompt=", b.get_prompt())
 	await _shot("bz_lit")
 	# neben der Flamme gespannt: brennt nicht
 	Input.action_press("attack")
@@ -75,14 +78,14 @@ func _ready() -> void:
 	# Verbrauch, Auspusten, leer
 	b.burn_t = b.BRAZIER_BURN - 0.01
 	await get_tree().create_timer(0.2).timeout
-	print("TEST burned pitch=", b.get_meta("pitch"))
-	b.interact(p)
+	print("TEST burned pitch=", b.inv.count("pitch"))
+	b.set_out(true)
 	await get_tree().create_timer(0.1).timeout
 	print("TEST put out lit=", b.is_lit(), " flame=", b.find_child("Flame", true, false).visible, " prompt=", b.get_prompt())
 	var e: Dictionary = main.save_data().structures.filter(func(x): return x.id == "brazier")[0]
 	print("TEST saved ", e)
-	b.interact(p)
-	b.set_meta("pitch", 0)
+	b.set_out(false)
+	b.inv.take("pitch", 99)
 	await get_tree().create_timer(0.1).timeout
 	print("TEST empty again lit=", b.is_lit())
 	# Altstand

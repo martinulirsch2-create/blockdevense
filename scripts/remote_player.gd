@@ -138,8 +138,16 @@ func _show_shield(on: bool) -> void:
 func _place_shield() -> void:
 	if shield == null or not shield.visible:
 		return
-	var b := global_basis.orthonormalized() * Basis(Vector3.UP, 0.15 if stance == "guard" else 1.25)
-	shield.global_transform = Transform3D(b, bow_hand.global_position - b * Vector3(-0.119, 0, -0.06))
+	# Der Unterarm steckt in der Schlaufe: Griff und Schlaufe liegen auf der Linie Handgelenk-Ellbogen
+	var sk := bow_hand.get_parent().get_parent() as Skeleton3D
+	var wr := sk.find_bone("wrist.L")
+	var elbow := sk.global_transform * sk.get_bone_global_pose(sk.get_bone_parent(wr)).origin
+	var wrist := sk.global_transform * sk.get_bone_global_pose(wr).origin
+	var x := (elbow - wrist).normalized()
+	var front := global_basis.orthonormalized() * Basis(Vector3.UP, 0.15 if stance == "guard" else 1.25) * Vector3.BACK
+	var z := (front - x * front.dot(x)).normalized()
+	var b := Basis(x, z.cross(x), z)
+	shield.global_transform = Transform3D(b, bow_hand.global_position - b * Vector3(-0.118, 0, -0.1035))
 
 
 ## Figur mit Händen, ohne Schilder (auch für den eigenen Schatten: player_shadow.gd).

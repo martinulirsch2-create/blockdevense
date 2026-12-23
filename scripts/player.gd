@@ -109,7 +109,7 @@ func _ready() -> void:
 	cam.current = true
 	ray = RayCast3D.new()
 	ray.target_position = Vector3(0, 0, -BUILD_REACH)
-	ray.collision_mask = 1 | 2 | 4 | 8 | 16 | 64   # 8 = Tore, 64 = Tierzäune
+	ray.collision_mask = 1 | 2 | 8 | 16 | 64 | 512   # 512 = Körperteile (hit_body.gd), 8 = Tore, 64 = Tierzäune
 	ray.add_exception(self)
 	cam.add_child(ray)
 	view = Node3D.new()
@@ -142,15 +142,17 @@ func _make_axe() -> void:
 	tools["cobble"] = _stone_tool()
 	tools["hoe"] = _hoe_model()
 	tools["shovel"] = _shovel_model()
-	tools["fishing_rod"] = _rod_model()
-	tools["fine_rod"] = _rod_model()
+	tools["fishing_rod"] = _rod_model(false)
+	tools["fine_rod"] = _rod_model(true)
 	tools["wand_arcane"] = _wand_model(1)   # deine Modelle: 1 Holz mit Federn, 2 violetter Kristall, 3 Gold mit weißem Kristall
 	tools["wand_frost"] = _wand_model(2)
 	shield_view = Node3D.new()   # Schild am linken Arm: Vorderseite vom Spieler weg
 	var sh: Node3D = load("res://assets/models/shield.glb").instantiate()
 	sh.rotation.y = PI
 	shield_view.add_child(sh)
-	_add_grip(shield_view, "GripL", Vector3(0.118, 0, 0.0585), FRONT, ["wrap", 0.0182, 0.6])
+	# Der Unterarm kommt von links durch die Lederschlaufe (x = -0,1), die Faust hält den Griff rechts davon
+	_add_grip(shield_view, "GripL", Vector3(0.118, 0, 0.1035), Basis(Vector3(0, 0, -1), Vector3.UP, Vector3.RIGHT), ["wrap", 0.0182, 0.0])
+	shield_view.get_node("GripL").set_meta("strap", true)
 	shield_view.visible = false
 	view.add_child(shield_view)
 	tools["wand_fire"] = _wand_model(3)
@@ -388,21 +390,12 @@ func _cast(item: String, quiet := false) -> void:
 	, "cast", 0.4)
 
 
-func _rod_model() -> Node3D:
+func _rod_model(fine: bool) -> Node3D:
 	var n := _tool_root()
-	var rod := _box(Vector3.ONE, Color(0.5, 0.36, 0.2), Vector3(0, 0.5, 0))
-	var cm := CylinderMesh.new()   # Rute: unten griffig, oben dünn
-	cm.top_radius = 0.004
-	cm.bottom_radius = 0.014
-	cm.height = 1.4
-	cm.radial_segments = 12
-	cm.material = rod.mesh.material
-	rod.mesh = cm
-	n.add_child(rod)
-	n.get_node("GripR").set_meta("hand", ["wrap", 0.0137, 0.9])
+	n.add_child(AnimUtil.rod(fine, false))
+	n.get_node("GripR").set_meta("hand", ["wrap", 0.0235, 0.9])
 	n.rotation.x = -0.5
 	n.set_meta("rest", [n.position, n.rotation])
-	n.add_child(_box(Vector3(0.05, 0.07, 0.05), Color(0.35, 0.35, 0.38), Vector3(0, 0.1, 0.034)))   # Rolle
 	return n
 
 
@@ -947,9 +940,17 @@ func _swat() -> bool:
 
 ## Das Werkzeug kommt auf: erst jetzt splittert Holz, bricht Stein, trifft es den Gegner.
 func _strike(item: String) -> void:
-	if Game.selected_item() != item or hp <= 0.0 or downed > 0.0 or _swat() or _hit_distance() > 2.8:
+	if Game.selected_item() != item or hp <= 0.0 or downed > 0.0 or _swat():
 		return
-	var n: Node = ray.get_collider()
+	var n: Node = ray.get_collider() if _hit_distance() <= 2.8 else null
+	var at := ray.get_collision_point()
+	if n == null or not (n.is_in_group("enemies") or n.is_in_group("animals") or n.has_method("chop")):   # knapp vorbei: die Klinge ist breiter als das Fadenkreuz
+		var near := _near_foe()
+		if not near.is_empty():
+			n = near.n
+			at = near.p
+	if n == null:
+		return
 	while n and not (n.has_method("take_damage") or n.has_method("chop")):
 		n = n.get_parent()
 	if n == null:
@@ -978,15 +979,15 @@ func _strike(item: String) -> void:
 					Game.add_xp(sk, 1.0 * Game.HARVEST_XP)
 				Game.use_tool(item)
 	else:
-		Sfx.play("hit", ray.get_collision_point(), -2.0)
+		Sfx.play("hit", at, -2.0)
 		if "provoker" in n:
 			n.provoker = null   # der Spieler selbst hat zugeschlagen
 		var hp0: float = float(n.get("hp")) if n.get("hp") != null else 0.0
 		var dmg: float = DAMAGE.get(item, 5.0) * (1.1 if Game.has_research("whetstone") else 1.0) * (1.0 + Game.ts("melee_dmg")) * (1.0 + Game.ring_bonus("melee")) * Game.cls("melee")
 		if item == "silver_sword" and Game.silver_mult(n) > 1.0:
 			dmg *= Game.silver_mult(n)
-			preload("res://scripts/fx.gd").burst(world, ray.get_collision_point(), Color(0.8, 0.92, 1.0), 10, 2.2, 0.05)
-		n.take_damage(Game.zone_damage(n, ray.get_collision_point().y, dmg, true))   # Trefferzone: Kopf mehr, Beine weniger
+			preload("res://scripts/fx.gd").burst(world, at, Color(0.8, 0.92, 1.0), 10, 2.2, 0.05)
+		n.take_damage(Game.zone_damage(n, at, dmg, true))   # Trefferzone: Kopf mehr, Beine weniger
 		Game.hit_xp(n, hp0, "combat")   # nur für Treffer an Gegnern/Wild, Kill gibt mehr
 		if Game.ts("lifesteal") > 0.0 and n.is_in_group("enemies"):   # Lebensraub (Talentbaum)
 			hp = minf(Game.hp_max(), hp + dmg * Game.ts("lifesteal"))
@@ -997,6 +998,30 @@ func _strike(item: String) -> void:
 			var dead: bool = n.hp <= 0
 			shake = maxf(shake, 0.24 if dead else 0.14)
 			Game.slow_motion([[0.05, 0.09 if dead else 0.045]])
+
+
+## Gegner oder Tier knapp neben dem Fadenkreuz in Reichweite des Hiebs: {"n", "p"} oder leer.
+func _near_foe() -> Dictionary:
+	var sh := BoxShape3D.new()
+	sh.size = Vector3(0.34, 0.24, 2.3)
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = sh
+	q.collision_mask = 512
+	q.exclude = [get_rid()]
+	q.transform = cam.global_transform.translated_local(Vector3(0, 0, -1.45))
+	var fwd := -cam.global_basis.z
+	var wall := _hit_distance()
+	var best := {}
+	var bd := INF
+	for h in get_world_3d().direct_space_state.intersect_shape(q, 12):
+		var n: Node3D = h.collider
+		if n == null or n.get("hp") == null or n.hp <= 0:
+			continue
+		var d := clampf(fwd.dot(n.global_position + Vector3.UP * 0.6 - cam.global_position), 0.4, 2.5)
+		if d < bd and d < wall + 0.4:
+			bd = d
+			best = {"n": n, "p": cam.global_position + fwd * d}
+	return best
 
 
 ## Grasbüschel am anvisierten Boden abmähen (mit jedem Werkzeug, auch mit der Hand).
@@ -2774,7 +2799,7 @@ func _physics_process(delta: float) -> void:
 		if _overloaded:
 			Game.notify("Too heavy – you move slower")
 	if world and world.on_path(global_position):
-		speed *= 1.3   # Pflasterweg
+		speed *= PATH_SPEED   # Pflasterweg
 	if world and global_position.y + 0.3 < world.water_level(global_position.x, global_position.z):
 		speed *= 0.55   # im Wasser waten
 	if tar_slow > 0.0:
@@ -2990,7 +3015,8 @@ func _use_bucket(item: String) -> bool:
 			_bucket_done("pitch_bucket_full", "%d pitch filled in" % Game.PITCH_PER_BUCKET, "pitch_pour")
 			return true
 		if s.id == "brazier" and item == "pitch_bucket_full":
-			s._use_brazier()
+			s.inv.add("pitch", Game.PITCH_PER_BUCKET)
+			_bucket_done("pitch_bucket_full", "%d pitch filled in" % Game.PITCH_PER_BUCKET, "pitch_pour")
 			return true
 		if s.id == "pitch_nose" and item == "pitch_bucket_full":
 			s.interact(self)   # Pechnase nimmt Pech aus dem Eimer
@@ -3277,8 +3303,9 @@ func _block_pose(t: Node3D, on: bool) -> void:
 
 const SHIELD_POS := Vector3(-0.46, -0.5, -0.6)
 const SHIELD_ROT := Vector3(-0.15, 0.75, 0.1)
-const SHIELD_UP := Vector3(-0.13, -0.17, -0.5)
+const SHIELD_UP := Vector3(-0.1, -0.17, -0.5)
 const SHIELD_TAKE := 0.08      # hinter dem Schild kommt fast nichts durch
+const PATH_SPEED := 1.45       # auf dem Pflasterweg (Arbeiter ebenso)
 const PARRY := 0.28            # so kurz vor dem Treffer gehoben: der Angreifer taumelt
 var shield_view: Node3D
 var _block_at := -9.0

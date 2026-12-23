@@ -28,7 +28,7 @@ func setup(from: Vector3, vel: Vector3, k: String, dmg := 0.0, r := 0) -> void:
 	position = from
 	velocity = vel
 	collision_layer = 0
-	collision_mask = 1 if visual else (1 | 4)
+	collision_mask = 1 if visual else (1 | 512)   # 512 = Körperteile (hit_body.gd)
 	var cs := CollisionShape3D.new()
 	var sh := SphereShape3D.new()
 	sh.radius = 0.18
