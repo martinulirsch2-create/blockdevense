@@ -307,20 +307,30 @@ func _give_ak47() -> void:
 	close()
 
 
+## "Alles bekommen": alles, was Baupläne, Werkstätten, Küche, Feld und Waffen heute brauchen (der Rucksack scrollt).
+## Nicht dabei: Schlüssel, Ringe und die AK-47 (eigener Knopf).
+const CHEAT_STUFF := ["wood", "stick", "plank", "beam", "stone", "pebble", "stone_brick", "iron", "nail", "copper_bar", "silver_bar",
+	"iron_ore", "copper_ore", "silver_ore", "coal", "pitch", "dirt", "hide", "feather", "wool",
+	"wheat", "potato", "carrot", "mushroom", "egg", "meat", "fish", "seed_wheat", "seed_potato", "seed_carrot", "sapling",
+	"arrow", "feather_arrow", "silver_arrow", "stone_ball"]
+const CHEAT_MEALS := ["bread", "baked_potato", "cooked_meat", "cooked_fish", "fried_egg", "mushroom_soup", "heal_potion", "mana_potion", "water_bucket"]
+const CHEAT_GEAR := ["iron_axe", "iron_pickaxe", "iron_sword", "silver_sword", "bow", "crossbow", "shield", "shovel", "hoe", "bucket", "fine_rod",
+	"wand_arcane", "wand_fire", "wand_frost", "heal_staff", "iron_helmet", "armor", "iron_legs", "iron_boots"]
+
+
 ## Die Gegenstände aus "Alles bekommen" (auch bei Mitspielern, über das Netz-Ereignis "cheat").
 static func cheat_items() -> void:
 	Game.cheat_carry = true   # ab jetzt unendlich tragen
 	if not Game.has_axe:
 		Game.give_axe()
-	# nur das Wichtige, damit das Inventar (4 Reihen) nicht überläuft: keine Samen, Setzlinge, Rohwaren
-	for id in ["wood", "stone", "iron", "stick", "pebble", "copper_bar", "arrow", "stone_ball", "nail",
-			"silver_ore", "silver_bar", "pitch", "hide", "beam", "plank", "stone_brick"]:   # auch was neuere Baupläne brauchen (Stäbe, Altar ...); 24 Plätze, je Sorte einer
+	for id in CHEAT_STUFF:
 		Game.add_item(id, 100)
-	for id in ["iron_pickaxe", "iron_sword", "bow", "silver_sword", "wand_arcane", "wand_fire", "wand_frost"]:
-		Game.add_item(id, 1)
-	Game.mana = Game.mana_max()
-	for id in ["bread", "cooked_meat"]:
+	for id in CHEAT_MEALS:
 		Game.add_item(id, 20)
+	for id in CHEAT_GEAR:
+		if Game.count(id) <= 0:
+			Game.add_item(id, 1)
+	Game.mana = Game.mana_max()
 	# Einleitung als durchgespielt (Totem) und Stufe 100 mit den Talentpunkten dafür
 	if Game.intro_stage() < Game.INTRO_TOTEM:
 		Game.npc_progress["Totem"] = [Game.INTRO_TOTEM, false]
