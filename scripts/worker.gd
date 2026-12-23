@@ -172,6 +172,7 @@ var unhappy_t := 0.0     # so lange schon sehr unzufrieden (ab LEAVE_AFTER geht 
 const FETCHERS := ["wood", "stone", "hunt", "fish", "farm"]   # schaffen Rohstoffe heim: essen und trinken nur nach dem Abliefern
 const HOME_FED_AT := 60.0   # ... dafür schon früher: der nächste Gang nach Hause kann dauern
 const STARVING := 5.0       # Notfall: dann lassen sie doch alles liegen
+const CAMP_REACH := 3.3     # so nah an die Dorfmitte: davor steht das Totem mit seinem Holzstoß
 const FED_AT := 30.0        # ab hier holen Arbeiter sich Essen/Trinken
 const UNHAPPY_AT := 20.0    # erst darunter drücken Hunger/Durst die Zufriedenheit
 const LEAVE_MOOD := 25.0
@@ -238,7 +239,7 @@ func _eat_errand(delta: float) -> void:
 		errand = {}
 		return
 	var spot: Vector3 = Vector3(0, get_parent().CAMP_H, 0) if from is String else from.global_position
-	if not _go(spot, 1.9 if from is String else 1.7, delta):
+	if not _go(spot, CAMP_REACH if from is String else 1.7, delta):
 		return
 	var id: String = errand.id
 	var ok := false
@@ -859,7 +860,7 @@ func _physics_process(delta: float) -> void:
 	elif delivering:
 		var store := _drop_store()
 		var spot: Vector3 = store.global_position if store else Vector3(0, world.CAMP_H, 0)
-		if _go(spot, 1.7 if store else 1.9, delta):
+		if _go(spot, 1.7 if store else CAMP_REACH, delta):
 			_deliver()
 	elif job == "craft" and _order_tick(delta):
 		pass   # stellt fehlende Werkzeuge fürs Munitionslager her
@@ -1531,7 +1532,7 @@ func _do_errand(delta: float) -> void:
 			errand = {}   # inzwischen hat jemand die Kiste gefüllt: zurück ans Geschütz
 			return
 		if from is String:   # Vorrat am Lagerfeuer
-			if _go(Vector3(0, get_parent().CAMP_H, 0), 1.9, delta):
+			if _go(Vector3(0, get_parent().CAMP_H, 0), CAMP_REACH, delta):
 				var got := mini(Game.count(e.id), mini(e.n, bag.room(e.id)))
 				Game.remove_items({e.id: got})
 				bag.add(e.id, got)
