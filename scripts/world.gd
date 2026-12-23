@@ -306,6 +306,9 @@ var pact := ""            # Opfer für diese Nacht (totem.gd PACTS), gilt bis zu
 var fire_out := false     # Gold geholt: das Feuer bleibt bis zum nächsten Abend aus
 var player
 var t := 0.0
+var dusk: Node3D = preload("res://scripts/dusk.gd").new()   # Nebel, Fackelring und Endburg-Augen
+var citadel_eyes := Vector3.INF   # höchster Turm der Endburg
+var citadel_scale := 1.0
 const DAY_LENGTH := 1800.0  # Sekunden für einen ganzen Tag (24 Stunden) = 30 min (vorher 20)
 const FIRST_DAY := 1800.0   # Tag 1 von 8 Uhr bis zur ersten Welle um Mitternacht: 30 Minuten
 var hour := 8.0
@@ -2269,6 +2272,8 @@ func _advance_time(delta: float) -> void:
 	if hour >= 24.0:
 		hour -= 24.0
 		_circle_midnight()   # Steinkreise: Blitz, neue Wächter
+		if dusk.attack_night():
+			get_node("Camp/Totem").flare()
 		if not game_over and Game.has_axe and not Net.is_client():
 			_start_wave()   # Punkt Mitternacht: große Welle (im Mehrspieler nur beim Host)
 	if before < 18.0 and hour >= 18.0 and not game_over and Game.has_axe:
@@ -11014,6 +11019,23 @@ func _spray(at: Vector3) -> CPUParticles3D:
 	return p
 
 
+## Fensterscheibe mit Feuerschein dahinter: unten hell, zu den Rändern dunkler, flackert leise.
+var _win_mat: ShaderMaterial
+
+func _window_mat() -> ShaderMaterial:
+	if _win_mat == null:
+		var sh := Shader.new()
+		sh.code = "shader_type spatial; render_mode unshaded;
+void fragment() {
+	vec2 p = (UV - vec2(0.5, 0.62)) * vec2(1.5, 1.2);
+	float fl = 0.93 + 0.05 * sin(TIME * 5.3 + NODE_POSITION_WORLD.x * 3.0) + 0.04 * sin(TIME * 9.7 + NODE_POSITION_WORLD.z * 5.0);
+	ALBEDO = mix(vec3(1.0, 0.62, 0.2), vec3(0.75, 0.24, 0.05), smoothstep(0.1, 0.95, length(p))) * 1.5 * fl;
+}"
+		_win_mat = ShaderMaterial.new()
+		_win_mat.shader = sh
+	return _win_mat
+
+
 ## Schilf an Seeufern und Bächen, Seerosen auf den Seen (je See eine MultiMesh, sparsam).
 func _make_water_plants() -> void:
 	var stalk := BoxMesh.new()
@@ -11747,6 +11769,9 @@ func _castle_from_model(ci: int, cave: Dictionary, st: Dictionary, tier: int, k:
 	model.position = wpos.call(0.0, -0.05, dz)
 	model.rotation.y = -k * PI / 2.0
 	add_child(model)
+	if end:
+		citadel_eyes = cm.call(-9.2, 19.3, -7.7)
+		citadel_scale = s
 	var YY := CastleModel.YARD_Y
 	# Licht: Feuerschalen vor dem Tor, Fackeln im Hof, am Haupthaus
 	for x in [-3.2, 3.2]:
@@ -12585,6 +12610,9 @@ func _make_camp() -> void:
 	road.name = "Road"
 	add_child(road)
 	add_child(nights)
+	dusk.world = self
+	dusk.name = "Dusk"
+	add_child(dusk)
 	pyre.power = -1.0   # beim ersten Bild gleich auf den richtigen Stand
 	var fire_body := StaticBody3D.new()
 	var fcs := CollisionShape3D.new()
@@ -15784,19 +15812,25 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		# Lagerleben: Rauch aus dem Schornstein und Licht im Fenster, wenn jemand zu Hause ist
 		var smoke := CPUParticles3D.new()
 		smoke.name = "Smoke"
-		smoke.amount = 10
-		smoke.lifetime = 3.5
-		smoke.position = Vector3(0.5, 3.7, -0.5)
+		smoke.amount = 16
+		smoke.lifetime = 5.5
+		var hk: Vector3 = {"house": Vector3(1.0, 1.3, 1.0), "big_house": Vector3(1.5, 1.4, 1.5)}.get(id, Vector3.ONE)   # so weit ist die Hütte gestreckt (make_visual)
+		smoke.position = Vector3(0.37, 3.0, -0.54) * hk
 		smoke.direction = Vector3.UP
 		smoke.spread = 12.0
-		smoke.gravity = Vector3(0.15, 0.25, 0)
-		smoke.initial_velocity_min = 0.3
-		smoke.initial_velocity_max = 0.5
-		smoke.scale_amount_min = 0.6
-		smoke.scale_amount_max = 1.4
+		smoke.gravity = Vector3(0.12, 0.05, 0)
+		smoke.initial_velocity_min = 0.45
+		smoke.initial_velocity_max = 0.65
+		var fat := Curve.new()   # quillt auf, je höher er steigt
+		fat.max_value = 4.0
+		fat.add_point(Vector2(0, 0.7))
+		fat.add_point(Vector2(1, 4.0))
+		smoke.scale_amount_curve = fat
 		var sm := QuadMesh.new()
-		sm.size = Vector2(0.25, 0.25)
+		sm.size = Vector2(0.32, 0.32)
 		var smat := StandardMaterial3D.new()
+		smat.albedo_texture = preload("res://scripts/torch_flame.gd").soft_dot()
+		smat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 		smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
@@ -15804,19 +15838,34 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		sm.material = smat
 		smoke.mesh = sm
 		var grad := Gradient.new()
-		grad.set_color(0, Color(0.6, 0.6, 0.6, 0.5))
-		grad.set_color(1, Color(0.75, 0.75, 0.75, 0.0))
+		grad.set_color(0, Color(0.6, 0.6, 0.6, 0.0))
+		grad.add_point(0.08, Color(0.6, 0.6, 0.6, 0.34))
+		grad.set_color(grad.get_point_count() - 1, Color(0.75, 0.75, 0.75, 0.0))
 		smoke.color_ramp = grad
 		smoke.emitting = false
 		s.add_child(smoke)
-		var win := OmniLight3D.new()
+		var win := Node3D.new()   # warmes Licht hinter beiden Fensterscheiben und auf dem Boden davor
 		win.name = "WinLight"
-		win.light_color = Color(1, 0.7, 0.35)
-		win.light_energy = 0.9
-		win.omni_range = 3.0
-		win.position = Vector3(1.4, 1.5, 0)
 		win.visible = false
 		s.add_child(win)
+		var pane := QuadMesh.new()
+		pane.size = Vector2(0.44 * hk.z, 0.5 * hk.y)
+		pane.material = _window_mat()
+		for side in [-1.0, 1.0]:
+			var pm := MeshInstance3D.new()
+			pm.mesh = pane
+			pm.position = Vector3(0.738 * side, 1.17, 0) * hk
+			pm.rotation.y = PI / 2 * side
+			pm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			win.add_child(pm)
+			var wl := OmniLight3D.new()
+			wl.light_color = Color(1, 0.62, 0.28)
+			wl.omni_range = 3.6
+			wl.position = Vector3(1.25 * side, 1.15, 0) * hk
+			wl.distance_fade_enabled = true
+			wl.distance_fade_begin = 45.0
+			wl.distance_fade_length = 15.0
+			win.add_child(wl)
 	if id == "brazier":
 		s.add_to_group("braziers")
 	if id == "pitch_nose":

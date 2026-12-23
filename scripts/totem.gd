@@ -5,6 +5,7 @@ extends "res://scripts/npc.gd"
 const FxLib := preload("res://scripts/fx.gd")
 const TorchFlame := preload("res://scripts/torch_flame.gd")
 const HudScript := preload("res://scripts/hud.gd")
+const Growth := preload("res://scripts/totem_growth.gd")
 const HP := 500.0
 const K := 0.86           # Maßstab: Modell ist 6 m hoch (Steinsäule mit Gesicht und Moos, tools/make_moss_totem.py)
 const FOOT := -0.06      # steckt so tief im Boden
@@ -64,6 +65,7 @@ var world: Node
 var eyes: Array = []        # leuchtende Augen
 var eye_light: OmniLight3D
 var t := 0.0
+var flare_t := 0.0
 var vision_t := 0.0         # > 0: das Totem offenbart gerade etwas
 var _tick := 0.0
 var _whisper_t := 20.0
@@ -114,6 +116,15 @@ func _ready() -> void:
 	eye_light.position = Vector3(0, 0.74 * HEIGHT, 1.5)
 	add_child(eye_light)
 	_make_pile()
+	var gr := Growth.new()
+	gr.totem = self
+	gr.name = "Growth"
+	add_child(gr)
+
+
+## Mitternacht, das Horn: die Augen flammen auf (bei jedem Spieler selbst).
+func flare() -> void:
+	flare_t = 9.0
 
 
 ## Freigeschaltetes Totem (Regel "totem", profile.gd): Leben und Augenfarbe.
@@ -198,6 +209,13 @@ func _process(delta: float) -> void:
 		e.modulate = e.modulate.lerp(Color(c, a if is_alive() else 0.0), minf(1.0, delta * 6.0))
 	eye_light.light_color = eyes[0].modulate
 	eye_light.light_energy = (1.6 if vision_t > 0.0 else 0.5) * a if is_alive() else 0.0
+	if flare_t > 0.0:   # das Horn: die Augen lodern auf und werfen ihr Licht übers Dorf
+		flare_t = maxf(0.0, flare_t - delta)
+		var f := smoothstep(0.0, 4.0, flare_t) * smoothstep(9.0, 8.2, flare_t)
+		for e in eyes:
+			e.scale = Vector3.ONE * (1.0 + 1.1 * f)
+		eye_light.light_energy += 5.0 * f
+		eye_light.omni_range = 7.0 + 13.0 * f
 	_tick -= delta
 	if _tick <= 0.0:
 		_tick = 1.0

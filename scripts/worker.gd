@@ -2635,12 +2635,18 @@ func _greet_tick(delta: float) -> void:
 		say(GREET.pick_random())
 
 
+## Heimweg im Dunkeln mit Fackel (auch beim Mitspieler, daher nur aus Uhrzeit, Beruf und Bewegung).
+func _going_home(w: Node) -> bool:
+	return w.hour >= 19.2 and w.hour < 22.0 and job not in DEFENDER_JOBS and job not in SQUAD and (pose == null or pose.act == "") \
+			and (_p_speed > 0.4 if puppet else _sleep_walk > 0.0)
+
+
 ## Krieger: nachts (wach, draußen) Fackel in der linken Hand, immer aufrecht gehalten.
 func _torch_tick() -> void:
 	if torch_node == null:
 		return
 	var w := get_parent()
-	var on: bool = job == "warrior" and sleeping == 0 and is_alive() and visible and w != null and bool(w.get("is_night"))
+	var on: bool = sleeping == 0 and is_alive() and visible and w != null and bool(w.get("is_night") if job == "warrior" else _going_home(w))
 	if torch_node.visible != on:
 		torch_node.visible = on
 	if on:
@@ -2794,7 +2800,7 @@ func _sleep_time(ignore_threat := false) -> bool:
 	var h: float = w.hour
 	if job in DEFENDER_JOBS:
 		return h >= 9.5 and h < 16.5 and not w.wave_near   # 30 min Puffer: vor Einbruch der Nacht schon wach, morgens noch eine halbe Stunde länger
-	return h >= 19.5 or h < 6.5   # Arbeitstag 6:30 bis 19:30
+	return h >= 19.2 + 0.7 * fposmod(worker_name.hash() * 0.001, 1.0) or h < 6.5   # Feierabend zwischen 19:12 und 19:54: sie gehen nach und nach heim
 
 
 func _bed_spot() -> Vector3:

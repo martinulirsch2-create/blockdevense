@@ -782,13 +782,20 @@ func hut_refresh() -> void:
 	if zz:
 		zz.visible = res.any(func(w): return w.sleeping == 1)
 	var home := res.any(func(w): return w.sleeping == 1 or w.global_position.distance_to(global_position) < 6.0)
+	var h: float = get_parent().hour
+	if h >= 18.3 and not res.is_empty():   # abends brennt schon Licht, bevor die Leute von der Arbeit kommen
+		home = true
 	var smoke := get_node_or_null("Smoke")
 	if smoke:
 		smoke.emitting = home
+		var day := smoothstep(5.0, 7.0, h) if h < 12.0 else 1.0 - smoothstep(18.6, 20.5, h)
+		smoke.color = Color(0.2, 0.22, 0.3).lerp(Color.WHITE, day)   # leuchtet nachts nicht
 	var win := get_node_or_null("WinLight")
 	if win:
-		var night: bool = get_parent().get("is_night") == true
-		win.visible = home and night
+		win.visible = home and (h >= 18.3 or h < 6.5)
+		for c in win.get_children():
+			if c is OmniLight3D:
+				c.light_energy = 1.3 if h >= 18.3 else 0.7   # nach Mitternacht nur noch Glut im Herd
 
 
 func set_barrel(n: int) -> void:

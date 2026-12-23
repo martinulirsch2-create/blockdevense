@@ -1,0 +1,30 @@
+shader_type spatial;
+render_mode cull_disabled;
+// Ranken des Totems (totem_growth.gd): wachsen vom Totem weg. CUSTOM0.xyz = Abstand der Ecke von der Mitte der Ranke,
+// CUSTOM0.w = Weg vom Totem bis hierher (m). Was die Ranke noch nicht erreicht hat, ist auf die Mitte geschrumpft.
+uniform float grow = 0.0;
+uniform float dead = 0.0;
+varying float leaf;
+
+void vertex() {
+	float k = smoothstep(0.0, 1.6, grow - CUSTOM0.w);
+	VERTEX -= CUSTOM0.xyz * (1.0 - k);
+	leaf = COLOR.a;
+}
+
+void fragment() {
+	vec3 c = pow(COLOR.rgb, vec3(2.2));
+	if (UV.x >= 0.0) {   // Blatt: drei Lappen, herzförmiger Grund, helle Adern
+		vec2 p = vec2(abs(UV.x - 0.5), UV.y - 0.32);
+		float a = atan(p.x, p.y);   // 0 = Spitze, PI = Stiel
+		float rim = 0.36 + 0.13 * cos(a * 3.0) * (1.0 - a * 0.12) + 0.17 * pow(max(0.0, 1.0 - a), 2.0) - 0.16 * smoothstep(2.5, 3.14, a);
+		if (length(p) > rim) discard;
+		float vein = min(abs(p.x), min(abs(p.x * 0.55 - p.y * 0.85 - 0.02), abs(p.x * 0.95 + p.y * 0.3)) + step(p.x, 0.02));
+		c = mix(c * 1.9 + vec3(0.03, 0.04, 0.01), c, smoothstep(0.004, 0.03, vein)) * (0.75 + 0.6 * length(p));
+	}
+	ALBEDO = mix(c, vec3(0.16, 0.12, 0.08) * (0.6 + c.g), dead);
+	ROUGHNESS = 0.75;
+	SPECULAR = 0.3;
+	BACKLIGHT = c * 0.35 * step(0.5, leaf) * (1.0 - dead);
+	NORMAL = FRONT_FACING ? NORMAL : -NORMAL;
+}
