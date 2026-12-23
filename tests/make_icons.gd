@@ -29,7 +29,7 @@ const BUILDINGS := {
 	# Gegenstände aus deinen Modellen
 	"fish": "Fisch", "stick": "Stock", "pebble": "Kieselstein", "arrow": "Pfeil_ohne_Federn", "feather_arrow": "Pfeil",
 	"food_storage": "food_storage1", "ammo_box": "ammo_box", "stone_ball": "cannonball", "stone": "stone_rock", "mushroom": "glow_shroom",
-	"campfire": "campfire_player", "heal_potion": "potion", "mana_potion": "potion_blue",
+	"campfire": "campfire_player", "heal_potion": "potion", "mana_potion": "potion_blue", "shield": "shield", "stable": "stable",
 }
 ## Aus dem Spielbau (world.gd make_visual), damit Turm/Mauerstück/Blocktextur mit drauf sind.
 const VISUALS := {"spikes": ["spikes"], "magic_table": ["magic_table"], "altar": ["altar"], "forge": ["forge"], "anvil": ["anvil"], "research_table": ["research_table"], "crossbow_tower": ["crossbow_tower"], "archer_tower": ["archer_tower"], "wall_crossbow": ["stone_wall", "wall_crossbow"],
@@ -103,6 +103,17 @@ func _ready() -> void:
 			await RenderingServer.frame_post_draw
 		vp.get_texture().get_image().save_png("res://assets/icons/crossbow.png")
 		print("ICON crossbow")
+		holder.free()
+	if only == "" or "heal_staff" in only.split(","):
+		var m: Node3D = preload("res://scripts/anim_util.gd").staff_model("heal_staff")
+		var holder := Node3D.new()
+		holder.add_child(m)
+		vp.add_child(holder)
+		_frame(holder, m, cam, 0.0)
+		for i in 4:
+			await RenderingServer.frame_post_draw
+		vp.get_texture().get_image().save_png("res://assets/icons/heal_staff.png")
+		print("ICON heal_staff")
 		holder.free()
 	for b in [["bucket", ""], ["water_bucket", "water"], ["pitch_bucket_full", "pitch"]]:
 		if only != "" and b[0] not in only.split(","):

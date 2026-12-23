@@ -471,6 +471,11 @@ func _make_inventory() -> void:
 	inv_gear = VBoxContainer.new()
 	inv_gear.add_theme_constant_override("separation", 4)
 	row.add_child(inv_gear)
+	Game.look_changed.connect(func():   # andere Kleidung: Vorschau neu
+		var old := inv_char
+		inv_char = preload("res://scripts/char_preview.gd").new()
+		old.add_sibling(inv_char)
+		old.queue_free())
 	inv_char = preload("res://scripts/char_preview.gd").new()   # drehbare Figur mit Rüstung, darunter die Werte
 	row.add_child(inv_char)
 	center.add_child(row)
@@ -517,11 +522,11 @@ var inv_char: VBoxContainer
 func _build_player_gear() -> void:
 	for c in inv_gear.get_children():
 		c.queue_free()
-	for slot in ["head", "chest", "legs", "feet", "ring1", "ring2"]:
+	for slot in ["head", "chest", "legs", "feet", "shield", "ring1", "ring2"]:
 		var id: String = Game.player_gear[slot]
 		var t := Panel.new()
 		t.size_flags_horizontal = Control.SIZE_SHRINK_CENTER   # nicht auf die Breite der Lebens-/Ausdauerzeile ziehen
-		t.custom_minimum_size = Vector2(70, 62)   # so hoch wie die 4 Inventarreihen, damit das Fenster auf den Schirm passt
+		t.custom_minimum_size = Vector2(70, 52)   # so hoch wie die 4 Inventarreihen, damit das Fenster auf den Schirm passt
 		t.add_theme_stylebox_override("panel", _style(Color(0.16, 0.14, 0.12) if id != "" else Color(0.1, 0.09, 0.08, 0.8), Color(0.6, 0.5, 0.3) if id != "" else Color(0.3, 0.25, 0.18)))
 		t.tooltip_text = (Game.item_name(id) + ("\n" + Game.RINGS[id].desc if id in Game.RINGS else "") + _armor_tip(id)) if id != "" else Game.GEAR_NAMES[slot]
 		if slot.begins_with("ring"):   # Ringplätze: kleiner, golden umrandet
@@ -925,7 +930,7 @@ func close_menus() -> void:
 ## Links die Aktion (Game.BINDS) oder ein fester Text
 const KEY_HELP := [["move_forward", "Forward"], ["move_left", "Left"], ["move_back", "Backward"], ["move_right", "Right"], ["jump", "jump"], ["sprint", "sprint"], ["interact", "use, talk, open"],
 	["attack", "hit, mine, build"], ["demolish", "rotate building / empty bucket"], ["1 – 9, mouse wheel", "choose hotbar slot"], ["Press mouse wheel", "zoom minimap (3 steps)"],
-	["inventory", "Inventory"], ["build_menu", "Build menu (look at warrior: follow/stay)"], ["workers_menu", "Workers"], ["map", "Map"], ["skill_book", "Talent tree"], ["dash", "Dash (learn in the talent tree)"],
+	["inventory", "Inventory"], ["build_menu", "Build menu (look at troops: follow/stay)"], ["workers_menu", "Workers"], ["squad", "troops: follow / hold, hold key: attack"], ["map", "Map"], ["skill_book", "Talent tree"], ["dash", "Dash (learn in the talent tree)"],
 	["production", "Production"], ["drop", "look at a worker: why they are idle"], ["wheel", "choose arrow type / spell (hold)"], ["tear_down", "demolish (hold)"],
 	["news", "Latest news"], ["letter", "Open letter"], ["chat", "Chat (multiplayer)"], ["Esc", "Menu / close"], ["F11", "Fullscreen"]]
 var keys_panel: PanelContainer
@@ -1023,7 +1028,7 @@ func toggle_production() -> void:
 # ------------------------------------------------------------ Karte (M): Einsatzgebiete
 const MAP_PX := 560.0
 const JOB_COLORS := {"wood": Color(0.65, 0.42, 0.2), "stone": Color(0.75, 0.75, 0.8), "farm": Color(0.95, 0.85, 0.3), "hunt": Color(0.45, 0.6, 0.3), "ballista": Color(0.9, 0.3, 0.25), "fish": Color(0.4, 0.7, 0.95), "cook": Color(0.95, 0.55, 0.3), "pitch": Color(0.35, 0.3, 0.25),
-	"saw": Color(0.85, 0.62, 0.35), "mason": Color(0.62, 0.66, 0.74), "fletch": Color(0.55, 0.85, 0.45), "warrior": Color(0.8, 0.35, 0.6), "coal": Color(0.3, 0.28, 0.26), "smelt": Color(0.9, 0.45, 0.2), "craft": Color(0.8, 0.7, 0.55), "healer": Color(0.5, 0.85, 0.55)}
+	"saw": Color(0.85, 0.62, 0.35), "mason": Color(0.62, 0.66, 0.74), "fletch": Color(0.55, 0.85, 0.45), "warrior": Color(0.8, 0.35, 0.6), "coal": Color(0.3, 0.28, 0.26), "smelt": Color(0.9, 0.45, 0.2), "craft": Color(0.8, 0.7, 0.55), "healer": Color(0.5, 0.85, 0.55), "archer": Color(0.95, 0.6, 0.3)}
 var map_panel: PanelContainer
 var map_view: Control
 var map_ground: Control          # Gelände, Nebel und Bäche: nur neu gemalt, wenn sich der Ausschnitt ändert
@@ -1958,6 +1963,11 @@ func _draw_map() -> void:
 		_sym_arrow(v, mp, f2, pc)
 		var nm: String = Net.names.get(id, "Teammate")
 		_map_label(v, mp, Vector2(10, -7), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, pc.lightened(0.35))
+	for m in world.road.marks():   # Ereignisse unterwegs
+		var ep := _world_to_map(Vector2(m.origin))
+		v.draw_line(ep - Vector2(6, 6), ep + Vector2(6, 6), Color(0.85, 0.15, 0.1), 3.0)
+		v.draw_line(ep - Vector2(6, -6), ep + Vector2(6, -6), Color(0.85, 0.15, 0.1), 3.0)
+		_map_label(v, ep, Vector2(9, 4), m.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.8, 0.55))
 	# Vorschau des Kreises am Mauszeiger
 	if map_mouse.x >= 0 and map_sel and is_instance_valid(map_sel) and map_sel.job in ["wood", "stone", "hunt"] and _map_mine_at(map_mouse) < 0 and _map_quarry_at(map_mouse) < 0 and _map_lake_at(map_mouse) < 0 and _map_site_at(map_mouse) == null:
 		v.draw_arc(map_mouse, map_radius * k, 0, TAU, 48, Color(1, 1, 1, 0.7), 1.5)
@@ -1967,7 +1977,7 @@ func _draw_map() -> void:
 ## Werkstattberufe (Schreiner, Steinmetz, Pfeilmacher, Köhler, Gießer) gibt es hier nicht mehr: man wählt "Handwerker"
 ## und weist ihn auf der Karte einer Werkstatt zu, dort bekommt er seinen Beruf.
 # const JOB_BUTTONS := [..., ["saw", "Schreiner"], ["mason", "Steinmetz"], ["fletch", "Pfeilmacher"], ["coal", "Köhler"], ["smelt", "Gießer"]]
-const JOB_BUTTONS := [["", "None"], ["wood", "Wood"], ["stone", "Miner"], ["farm", "Farmer"], ["hunt", "Hunter"], ["fish", "Fisher"], ["cook", "Cook"], ["ballista", "Marksman"], ["warrior", "Warrior"], ["healer", "Healer"], ["craft", "Craftsman"]]
+const JOB_BUTTONS := [["", "None"], ["wood", "Wood"], ["stone", "Miner"], ["farm", "Farmer"], ["hunt", "Hunter"], ["fish", "Fisher"], ["cook", "Cook"], ["ballista", "Marksman"], ["warrior", "Warrior"], ["archer", "Archer"], ["healer", "Healer"], ["craft", "Craftsman"]]
 const STAT_SHORT := {"accuracy": "Gen", "speed": "Tem", "wood": "Hol", "stone": "Ste", "farm": "Anb", "fish": "Ang", "cook": "Koc", "fight": "Kpf", "craft": "Hwk"}
 const STAT_LONG := {"accuracy": "Accuracy", "speed": "Speed", "wood": "Wood", "stone": "Stone", "farm": "Farming", "fish": "Fishing", "cook": "Cooking", "fight": "Combat", "craft": "Crafting (carpenter, stonemason, fletcher)"}
 var workers_panel: PanelContainer
@@ -2062,7 +2072,7 @@ func _build_worker_rows() -> void:
 		_build_worker_view())
 	hr.add_child(hb)
 	# nach Beruf sortiert (ohne Arbeit zuletzt), innerhalb nach Name
-	var order := ["wood", "stone", "saw", "mason", "fletch", "coal", "smelt", "farm", "fish", "cook", "ballista", "warrior", "healer", ""]
+	var order := ["wood", "stone", "saw", "mason", "fletch", "coal", "smelt", "farm", "fish", "cook", "ballista", "warrior", "archer", "healer", ""]
 	workers.sort_custom(func(a, b):
 		var ia := order.find(a.job)
 		var ib := order.find(b.job)
@@ -2248,7 +2258,9 @@ func _build_worker_detail(w: Node) -> void:
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(80, 34)
 		if jb[0] == "healer":
-			b.tooltip_text = "Waits at the totem: badly wounded warriors and marksmen run there and get treated"
+			b.tooltip_text = "Follows you behind the warriors and heals you, troops and workers from a distance. Needs a staff (Healer's Staff from the workbench)."
+		if jb[0] == "archer":
+			b.tooltip_text = "Follows you with a bow and shoots from behind the warriors. Put arrows into the bag."
 		if jb[0] == "craft":
 			b.tooltip_text = "Assign to a workshop on the map (M): there they become carpenter, stonemason, charcoal burner ..."
 		if jb[0] in w.PROD and not get_tree().get_nodes_in_group("prod_sites").any(func(s): return s.id == w.PROD[jb[0]]) and w.job != jb[0]:
@@ -3959,7 +3971,7 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 ## Einfache gezeichnete Symbole für die Rohstoffe.
 ## Werkzeuge, Waffen und Bauwerke mit eigenem Modell: gerenderte Bilder der Modelle
 ## (tests/make_icons.tscn rendert sie nach assets/icons).
-const MODEL_ICONS := ["campfire", "heal_potion", "mana_potion", "bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
+const MODEL_ICONS := ["shield", "heal_staff", "stable", "campfire", "heal_potion", "mana_potion", "bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
 	"hut", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
 	"market_post", "worker_stall", "resource_stall", "arms_stall", "palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
 	"stone_block", "plank", "stone_brick", "bread", "baked_potato", "food_storage", "ammo_box", "gate", "stone", "iron", "copper_bar", "iron_ore", "copper_ore", "torch", "mushroom", "wood", "silver_ore", "silver_bar", "silver_sword", "silver_arrow", "spikes", "wand_arcane", "wand_fire", "wand_frost", "altar", "hide", "pitch", "magic_table", "charcoal_kiln", "foundry", "coal", "cobble", "stone_tip", "anvil"]
@@ -5539,7 +5551,7 @@ func _draw_compass() -> void:
 	# Entdeckte, noch nicht bezwungene Dungeons: kleine Raute mit Entfernung (nur wenn sie im Blickfeld liegen)
 	var wd = get_parent()
 	if wd and "dungeons" in wd:
-		for dg in wd.dungeons:
+		for dg in wd.dungeons + wd.road.marks():
 			if dg.get("cleared", false):
 				continue
 			var de: Vector2i = dg.origin - dg.fwd * 10

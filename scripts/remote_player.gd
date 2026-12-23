@@ -98,6 +98,7 @@ func setup(id: int) -> void:
 	badge.position.y = 2.72
 	badge.visible = false
 	add_child(badge)
+	Game.look_changed.connect(_new_look)
 	_update_label()
 	revive_spot = StaticBody3D.new()
 	revive_spot.set_script(preload("res://scripts/revive_spot.gd"))
@@ -110,9 +111,40 @@ func setup(id: int) -> void:
 		add_child(hitbox)
 
 
+var riding := false:   # sitzt auf einem Pferd (horse.gd)
+	set(v):
+		riding = v
+		pose.ride = v
+		model.position.y = preload("res://scripts/horse.gd").SEAT if v else 0.0
+var shield: Node3D
+
+
+## Andere Kleidung: die Figur verschwindet, mit dem nächsten Zustand kommt sie neu (net.gd player_state).
+func _new_look() -> void:
+	Net.remotes.erase(peer_id)
+	queue_free()
+
+
+## Schild am linken Arm, nur mit einem Schwert in der Hand.
+func _show_shield(on: bool) -> void:
+	if on and shield == null:
+		shield = load("res://assets/models/shield.glb").instantiate()
+		bow_hand.get_parent().add_child(shield)
+	if shield:
+		shield.visible = on
+
+
+## Am Griff in der linken Hand: beim Decken zeigt er nach vorn, sonst nach links außen.
+func _place_shield() -> void:
+	if shield == null or not shield.visible:
+		return
+	var b := global_basis.orthonormalized() * Basis(Vector3.UP, 0.15 if stance == "guard" else 1.25)
+	shield.global_transform = Transform3D(b, bow_hand.global_position - b * Vector3(-0.119, 0, -0.06))
+
+
 ## Figur mit Händen, ohne Schilder (auch für den eigenen Schatten: player_shadow.gd).
 func _make_figure() -> void:
-	model = load("res://assets/models/player.glb").instantiate()
+	model = load(Game.look_model()).instantiate()
 	add_child(model)
 	anim = AnimUtil.setup(model, "worker")
 	var sk: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
@@ -178,6 +210,7 @@ func apply(pos: Vector3, rot: float, held: String, swings: int, life: float, act
 		swing_n = swings
 		_swing(act, act_len)
 	_set_stance(str(st[0]), float(st[1]))
+	_show_shield(held.ends_with("sword") and float(st[1]) >= 1.0 and st[0] in ["", "guard"])
 	pose.look = clampf(look, -1.2, 1.2)
 	if not is_equal_approx(life, hp):
 		hp = life
@@ -275,7 +308,7 @@ func _set_stance(s: String, val: float) -> void:
 
 ## Dauerhaltung zeigen, solange kein einzelner Handgriff läuft.
 func _stance_tick(delta: float) -> void:
-	pose.upper = speed > 0.8   # im Gehen arbeiten nur Arme und Rumpf, die Beine laufen
+	pose.upper = speed > 0.8 or riding   # im Gehen arbeiten nur Arme und Rumpf, die Beine laufen
 	if STANCES.has(stance) and not (_tw and _tw.is_running()):
 		var d: Array = STANCES[stance]
 		_st_t += delta
@@ -345,6 +378,7 @@ func _process(delta: float) -> void:
 	if not _seen:
 		return
 	var before := global_position
+	_place_shield()
 	global_position = global_position.lerp(target_pos, minf(1.0, delta * 12.0))
 	if global_position.distance_to(target_pos) > 8.0:
 		global_position = target_pos   # weit gesprungen (z. B. neu belebt): sofort hin
@@ -360,6 +394,9 @@ func _process(delta: float) -> void:
 
 
 func _walk_anim() -> void:
+	if riding and not down:
+		AnimUtil.loop(anim, "idle")
+		return
 	if not down:
 		if speed > 5.5:   # sprintet
 			AnimUtil.loop(anim, "run", clampf(speed / 7.0, 0.8, 1.6))

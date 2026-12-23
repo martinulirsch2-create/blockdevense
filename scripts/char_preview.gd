@@ -90,7 +90,7 @@ func _ready() -> void:
 	cam.position = Vector3(0, 1.02, 4.5)
 	cam.rotation_degrees.x = -1.5
 	vp.add_child(cam)
-	model = load("res://assets/models/player.glb").instantiate()
+	model = load(Game.look_model()).instantiate()
 	vp.add_child(model)
 	AnimUtil.setup(model, "worker")
 	model.rotation.y = 0.35

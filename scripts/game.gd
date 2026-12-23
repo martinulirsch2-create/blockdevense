@@ -104,6 +104,7 @@ const ITEM_NAMES := {
 	"ring_frost": "Frost Ring",
 	"ring_hearth": "Hearth Ring",
 	"ring_oasis": "Oasis Ring",
+	"heal_staff": "Healer's Staff", "shield": "Wooden Shield",
 	"wand_arcane": "Hazel Staff", "wand_fire": "Copper Staff", "wand_frost": "Opal Staff",
 	"key_t1": "Bronze Key (Temple)",
 	"key_t2": "Silver Key (Temple)",
@@ -166,16 +167,18 @@ const GEAR := {
 	"legs": ["fur_legs", "copper_legs", "iron_legs"],
 	"feet": ["fur_boots", "copper_boots", "iron_boots"],
 	"tool": ["hoe", "hand_axe", "wood_axe", "axe", "iron_axe", "wood_pickaxe", "pickaxe", "iron_pickaxe", "shovel", "fishing_rod", "fine_rod", "bucket", "bow"],   # Bogen: für den Jäger
-	"weapon": ["sword", "iron_sword", "silver_sword"],
+	"weapon": ["sword", "iron_sword", "silver_sword", "heal_staff", "wand_arcane", "wand_fire", "wand_frost"],   # Stäbe nur für die Heilerin (worker.gd can_equip)
+	"shield": ["shield"],   # nur der Spieler
 }
-const GEAR_NAMES := {"head": "Head", "chest": "Chest", "legs": "Legs", "feet": "Feet", "tool": "Tool", "weapon": "Weapon", "ring1": "Ring", "ring2": "Ring"}
+const WORKER_STAFFS := ["heal_staff", "wand_arcane", "wand_fire", "wand_frost"]
+const GEAR_NAMES := {"shield": "Shield", "head": "Head", "chest": "Chest", "legs": "Legs", "feet": "Feet", "tool": "Tool", "weapon": "Weapon", "ring1": "Ring", "ring2": "Ring"}
 ## Schutz je Rüstungsteil (Anteil weniger Schaden, wird addiert)
 const ARMOR_VALUE := {"fur_vest": 0.07, "fur_boots": 0.02, "fur_helmet": 0.03, "fur_legs": 0.05, "copper_helmet": 0.06, "copper_armor": 0.12, "copper_legs": 0.09, "copper_boots": 0.03,
 	"iron_helmet": 0.09, "armor": 0.17, "iron_legs": 0.12, "iron_boots": 0.05, "chief_helmet": 0.16}
 
 
 ## Rüstung des Spielers (Kopf, Brust, Beine, Füße).
-var player_gear := {"head": "", "chest": "", "legs": "", "feet": "", "ring1": "", "ring2": ""}
+var player_gear := {"head": "", "chest": "", "legs": "", "feet": "", "shield": "", "ring1": "", "ring2": ""}
 
 
 ## Rüstungswert als ganze Zahl je Teil (ersetzt ARMOR_VALUE, das bleibt für alte Verweise stehen).
@@ -295,6 +298,8 @@ const BLUEPRINTS := {
 	"pickaxe": {"name": "Stone Pickaxe", "cat": "Tool", "cost": {"wood": 4, "stick": 4, "stone": 6}, "item": "pickaxe", "bench": true},
 	"shovel": {"name": "Shovel", "cat": "Tool", "cost": {"wood": 4, "stick": 4, "stone": 2}, "item": "shovel", "bench": true},
 	"hoe": {"name": "Hoe", "cat": "Tool", "cost": {"wood": 4, "stick": 4, "stone": 2}, "item": "hoe", "bench": true},
+	"shield": {"name": "Wooden Shield", "cat": "Weapons", "cost": {"plank": 4, "nail": 4, "hide": 1}, "item": "shield", "bench": true},
+	"heal_staff": {"name": "Healer's Staff", "cat": "Weapons", "cost": {"stick": 4, "mushroom": 3, "feather": 1}, "item": "heal_staff", "bench": true},   # für die Heilerin; selbst zaubern kann man damit nicht
 	"sword": {"name": "Wooden Sword", "cat": "Weapons", "cost": {"wood": 6, "stick": 2}, "item": "sword"},
 	"bow": {"name": "Bow", "cat": "Weapons", "cost": {"wood": 6, "stick": 6}, "item": "bow", "bench": true},
 	"crossbow": {"name": "Crossbow", "cat": "Weapons", "cost": {"plank": 4, "stick": 4, "iron": 2, "hide": 1}, "item": "crossbow", "bench": true},   # Talentbaum (Bogenschießen)
@@ -332,6 +337,7 @@ const BLUEPRINTS := {
 	"personal_chest": {"name": "Personal Chest", "cat": "Settlement", "cost": {"wood": 12}, "hp": 300.0, "color": Color(0.4, 0.24, 0.1)},   # jeder Spieler sieht darin nur seine eigenen Sachen
 	"ammo_depot": {"name": "Ammo Depot", "cat": "Siege Weapons", "cost": {"wood": 24, "stone": 12, "nail": 4}, "hp": 300.0, "color": Color(0.45, 0.32, 0.18)},
 	"ammo_box": {"name": "Ammo Crate", "cat": "Siege Weapons", "cost": {"wood": 8}, "hp": 90.0, "color": Color(0.55, 0.4, 0.2)},
+	"stable": {"name": "Stable", "cat": "Settlement", "cost": {"wood": 40, "plank": 16, "nail": 10, "wheat": 12}, "hp": 350.0, "color": Color(0.5, 0.36, 0.2)},   # mit Reitpferd (horse.gd)
 	"farmhouse": {"name": "Farmhouse", "cat": "Workshops", "cost": {"wood": 40, "stone": 10, "nail": 6}, "hp": 400.0, "color": Color(0.6, 0.45, 0.25)},   # Bauer und Jäger brauchen ihn
 	"food_storage": {"name": "Food Storage", "cat": "Settlement", "cost": {"wood": 20, "nail": 4}, "hp": 250.0, "color": Color(0.55, 0.4, 0.22)},
 	"oven": {"name": "Oven", "cat": "Workshops", "cost": {"stone": 20, "wood": 4}, "hp": 300.0, "color": Color(0.55, 0.5, 0.48)},
@@ -414,7 +420,20 @@ var player_stamina := STAMINA_MAX
 var wave_text := ""
 var clock_text := ""   # Tageszeit, von der Welt gesetzt
 var camp_name := ""    # Lagerstufe (Lager, Siedlung, Dorf, Burgdorf)
-var camp_level := 1
+signal look_changed           # der Spieler bekommt andere Kleidung
+var camp_level := 1:
+	set(v):
+		var old := look_model()
+		camp_level = v
+		if look_model() != old:
+			look_changed.emit()
+
+
+## Figur der Spieler: am Anfang ein Bettler in Lumpen, ab der Siedlung (Lagerstufe 2) richtig gekleidet.
+func look_model() -> String:
+	return "res://assets/models/player%s.glb" % ("_start" if camp_level < 2 else "")
+
+
 var ui_open := false
 ## Pfeilwahl (R halten): "auto" = Brand-, Silber-, Feder-, Kieselpfeile in dieser Reihenfolge
 var arrow_pick := "auto"
@@ -1629,7 +1648,7 @@ func reset() -> void:
 	blueprints.clear()
 	blueprints.append("hand_axe")   # Faustkeil und Lagerfeuer kann man von Anfang an bauen
 	blueprints.append("campfire")
-	player_gear = {"head": "", "chest": "", "legs": "", "feet": "", "ring1": "", "ring2": ""}
+	player_gear = {"head": "", "chest": "", "legs": "", "feet": "", "shield": "", "ring1": "", "ring2": ""}
 	quests.clear()
 	npc_progress.clear()
 	hotbar.clear()
@@ -1675,7 +1694,7 @@ const BINDS := [["move_forward", "Forward", KEY_W], ["move_back", "Backward", KE
 	["jump", "jump", KEY_SPACE], ["sprint", "sprint", KEY_SHIFT], ["interact", "use, talk, open", KEY_E], ["dash", "Dash", KEY_V],
 	["attack", "hit, mine, build", -MOUSE_BUTTON_LEFT], ["demolish", "rotate building, block", -MOUSE_BUTTON_RIGHT], ["tear_down", "demolish (hold)", KEY_X], ["wheel", "arrows, spells (hold)", KEY_R],
 	["inventory", "Inventory", KEY_TAB], ["build_menu", "Build menu", KEY_F], ["workers_menu", "Workers", KEY_G], ["map", "Map", KEY_M],
-	["skill_book", "Talent tree", KEY_K], ["production", "Production", KEY_H], ["drop", "drop one, ask worker", KEY_Q], ["news", "Latest news", KEY_Z], ["letter", "Open letter", KEY_B], ["chat", "Chat", KEY_T]]
+	["skill_book", "Talent tree", KEY_K], ["production", "Production", KEY_H], ["drop", "drop one, ask worker", KEY_Q], ["news", "Latest news", KEY_Z], ["letter", "Open letter", KEY_B], ["chat", "Chat", KEY_T], ["squad", "troops: follow / hold, hold key: attack", KEY_C]]
 
 
 func reset_keys(keep := true) -> void:
@@ -1784,7 +1803,7 @@ const WEIGHT := {
 	"iron_legs": 5.0, "iron_boots": 2.5, "armor": 8.0, "fur_vest": 2.5, "fur_boots": 1.0, "fur_helmet": 0.8, "fur_legs": 1.5,
 	"axe": 2.0, "pickaxe": 2.5, "hand_axe": 1.0, "wood_axe": 1.5, "wood_pickaxe": 1.5, "shovel": 2.0, "hoe": 1.5,
 	"iron_axe": 2.5, "iron_pickaxe": 3.0, "bow": 1.0, "crossbow": 2.0, "ak47": 4.0, "sword": 2.0, "iron_sword": 2.5, "silver_sword": 2.5,
-	"fishing_rod": 0.8, "fine_rod": 0.8, "wand_arcane": 1.0, "wand_fire": 1.0, "wand_frost": 1.0,
+	"fishing_rod": 0.8, "fine_rod": 0.8, "wand_arcane": 1.0, "wand_fire": 1.0, "wand_frost": 1.0, "heal_staff": 1.0, "shield": 3.0,
 	"arrow": 0.05, "feather_arrow": 0.05, "silver_arrow": 0.06,
 	"wheat": 0.2, "potato": 0.3, "carrot": 0.2, "mushroom": 0.1, "mushroom_soup": 0.5, "heal_potion": 0.3, "mana_potion": 0.3, "bread": 0.4, "baked_potato": 0.3,
 	"fish": 0.5, "cooked_fish": 0.4, "meat": 0.5, "cooked_meat": 0.4, "egg": 0.1, "fried_egg": 0.2, "wool": 0.3,
@@ -2186,7 +2205,7 @@ func load_state(d: Dictionary) -> void:
 		talents = {}
 	if spell_pick not in SPELL_ORDER:
 		spell_pick = "primitive"
-	player_gear = {"head": "", "chest": "", "legs": "", "feet": "", "ring1": "", "ring2": ""}
+	player_gear = {"head": "", "chest": "", "legs": "", "feet": "", "shield": "", "ring1": "", "ring2": ""}
 	player_gear.merge(d.get("player_gear", {}), true)
 	if SHOW_AK47 and "ak47" not in blueprints:   # alter Spielstand: AK-47 nachreichen
 		blueprints.append("ak47")
@@ -2460,7 +2479,7 @@ const HOUSE_BEDS := {"hut": 1, "house": 2, "big_house": 4}
 
 const BLUEPRINT_EXTRAS := {
 	"beam": ["platform"],
-	"workbench": ["sticks", "pebbles", "nails", "planks_hand", "stone_bricks_hand", "path", "fence", "bridge", "shovel", "dirt_block", "hoe", "fur_vest", "fur_boots", "fur_helmet", "fur_legs", "water_barrel", "bucket", "torch"],   # Fackel, Wachturm und Armbrustgeschütz lagen früher in Truhen
+	"workbench": ["sticks", "pebbles", "nails", "planks_hand", "stone_bricks_hand", "path", "fence", "bridge", "shovel", "dirt_block", "hoe", "fur_vest", "fur_boots", "fur_helmet", "fur_legs", "water_barrel", "bucket", "torch", "shield", "heal_staff", "stable"],   # Fackel, Wachturm und Armbrustgeschütz lagen früher in Truhen
 	"armor": ["iron_helmet", "iron_legs", "iron_boots", "forge", "anvil"],
 	"iron_axe": ["forge", "anvil"],
 	"iron_pickaxe": ["forge", "anvil"],

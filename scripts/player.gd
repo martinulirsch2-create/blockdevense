@@ -85,6 +85,7 @@ var walk_amount := 0.0
 func _ready() -> void:
 	floor_max_angle = deg_to_rad(56.0)   # glattes Gelände: Rampen bis ~55° begehbar
 	add_to_group("player")
+	Game.look_changed.connect(_new_look)
 	collision_mask = 1 | 4
 	var col := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
@@ -145,6 +146,13 @@ func _make_axe() -> void:
 	tools["fine_rod"] = _rod_model()
 	tools["wand_arcane"] = _wand_model(1)   # deine Modelle: 1 Holz mit Federn, 2 violetter Kristall, 3 Gold mit weißem Kristall
 	tools["wand_frost"] = _wand_model(2)
+	shield_view = Node3D.new()   # Schild am linken Arm: Vorderseite vom Spieler weg
+	var sh: Node3D = load("res://assets/models/shield.glb").instantiate()
+	sh.rotation.y = PI
+	shield_view.add_child(sh)
+	_add_grip(shield_view, "GripL", Vector3(0.119, 0, 0.06))
+	shield_view.visible = false
+	view.add_child(shield_view)
 	tools["wand_fire"] = _wand_model(3)
 	for b in [["bucket", ""], ["water_bucket", "water"], ["pitch_bucket_full", "pitch"]]:
 		tools[b[0]] = _bucket_model(b[1])
@@ -230,6 +238,8 @@ func view_grips() -> Array:
 	if n == bow and nocked and nocked.visible:
 		right = nocked.get_node("GripR")
 	var left: Node3D = n.get_node_or_null("Swing/GripPour" if busy == "pour" else "GripL")
+	if shield_view.visible:
+		left = shield_view.get_node("GripL")
 	return [right if right else free[0], left if left else free[1]]
 
 
@@ -277,11 +287,22 @@ func _hand_axe_stone(root: Node3D) -> void:
 
 
 ## Eigener Körper: die echte Spielerfigur, ohne Kopf vor der Kamera, ganz als Schatten.
+var body_fig: Node3D
+
+
+func _new_look() -> void:
+	body_fig.queue_free()
+	_make_body()
+	if world and world.t > 5.0:   # nicht beim Laden
+		Game.notify("You finally wear proper clothes")
+
+
 func _make_body() -> void:
 	var fig := Node3D.new()
 	fig.set_script(preload("res://scripts/player_shadow.gd"))
 	add_child(fig)
 	fig.setup_shadow(self)
+	body_fig = fig
 	# Das Werkzeug der Ich-Ansicht wirft keinen Schatten: das hält die Schattenfigur
 	for mi in cam.find_children("*", "GeometryInstance3D", true, false):
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -489,14 +510,14 @@ func stance() -> Array:
 	if draw_t >= 0.0:
 		return ["draw", draw_frac()]
 	if blocking:
-		return ["guard", 0.0]
+		return ["guard", 1.0 if shield_view.visible else 0.0]
 	if not fishing.is_empty() and is_instance_valid(fishing.node):
 		return ["fish", Vector2(fishing.node.global_position.x - global_position.x, fishing.node.global_position.z - global_position.z).length()]
 	if demolish_k > 0.0 or _rep_t >= 0.0:
 		return ["work", 0.0]
 	if ak.visible and Input.is_action_pressed("attack") and not Game.ui_open:
 		return ["aim", 0.0]
-	return ["", 0.0]
+	return ["", 1.0 if shield_view.visible else 0.0]
 
 
 ## Schlag in der Ich-Ansicht: ausholen, durchziehen, zurück. Die Hände folgen dem Griff.
@@ -666,7 +687,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			return
 	if e.is_action_pressed("build_menu"):
 		var t = _target()
-		if t and t.is_in_group("workers") and t.job == "warrior" and not Game.ui_open:
+		if t and t.is_in_group("workers") and t.job in t.SQUAD and not Game.ui_open:
 			t.toggle_hold()   # Krieger anschauen + F: hier bleiben / folgen
 			Game.notify("%s: %s" % [t.worker_name, "stays here" if t.hold else "follows you"])
 			return
@@ -695,6 +716,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			_start_draw()
 		else:
 			Game.notify("Take bow in hand")
+	elif e.is_action_pressed("interact") and horse:
+		dismount()
 	elif e.is_action_pressed("interact"):
 		var target = _target() if busy == "" else null
 		if target:
@@ -2341,10 +2364,17 @@ func _cactus_check(delta: float) -> void:
 func take_damage(amount: float, from := Vector3.INF) -> void:
 	if downed > 0.0:
 		return
+	var covered := _shielded(from)
+	if covered and from != Vector3.INF and Time.get_ticks_msec() / 1000.0 - _block_at < PARRY:
+		_parry(from)
+		return
 	amount *= 1.0 - minf(0.85, Game.player_armor() * Game.cls("armor"))   # angelegte Rüstung schützt (Krieger mehr)
 	if Game.player_class == "krieger":
 		amount *= 0.85
-	if blocking:
+	if covered:
+		amount *= SHIELD_TAKE
+		Sfx.play("hit_wood", global_position + Vector3.UP, -2.0, 0.1, 0.0)
+	elif blocking and not shield_view.visible:
 		amount *= BLOCK_TAKE
 		Sfx.play("hit", global_position + Vector3.UP, -4.0, 0.1, 0.0)   # Klirren am Schwert
 	hp -= amount
@@ -2550,6 +2580,8 @@ func _physics_process(delta: float) -> void:
 			velocity.y -= gravity * delta
 		move_and_slide()
 		return
+	_ride_tick(delta)
+	_squad_tick(delta)
 	attack_cd -= delta
 	# kein Spieler-Mana mehr: Stäbe laden sich im Opferaltar auf
 	_update_bow(delta)
@@ -2592,14 +2624,14 @@ func _physics_process(delta: float) -> void:
 	var dir := Vector2.ZERO if Game.ui_open else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	_block_tick(delta)
 	var sprinting := Input.is_action_pressed("sprint") and dir != Vector2.ZERO and not exhausted and not blocking
-	running = sprinting
-	if sprinting:
+	running = sprinting and horse == null
+	if running:
 		_use_stamina(SPRINT_COST * delta * maxf(0.2, 1.0 - Game.ts("sprint_cost")) * Game.cls("sprint"))
 		if stamina <= 0:
 			exhausted = true
 	_regen_stamina(delta)
 	_dash_tick(dir, delta)
-	var speed := (SPRINT if sprinting else SPEED) * (1.0 + Game.ring_bonus("speed") + Game.ts("move_speed")) * Game.cls("speed") * (0.55 if blocking else 1.0) * (0.25 if busy != "" else 1.0)
+	var speed: float = ((SPRINT if sprinting else SPEED) if horse == null else (RIDE_RUN if sprinting else RIDE_WALK)) * (1.0 + Game.ring_bonus("speed") + Game.ts("move_speed")) * Game.cls("speed") * (0.55 if blocking else 1.0) * (0.25 if busy != "" else 1.0)
 	var wm := Game.weight_mult()
 	speed *= wm   # zu schwer beladen: langsamer
 	if (wm < 1.0) != _overloaded:
@@ -3090,16 +3122,135 @@ func _regen_stamina(delta: float) -> void:
 ## Blockhaltung: Schwert schräg vor dem Körper (Klinge von rechts unten nach links oben), sonst die Grundhaltung aus _tool_root.
 func _block_pose(t: Node3D, on: bool) -> void:
 	var tw := create_tween()
+	if shield_view.visible:   # der Schild deckt, das Schwert bleibt unten
+		tw.tween_property(shield_view, "position", SHIELD_UP if on else SHIELD_POS, 0.09)
+		tw.parallel().tween_property(shield_view, "rotation", Vector3(0.05, -0.12, 0) if on else SHIELD_ROT, 0.09)
+		return
 	tw.tween_property(t, "position", Vector3(0.22, -0.26, -0.48) if on else TOOL_POS, 0.12)
 	tw.parallel().tween_property(t, "rotation", Vector3(0.15, 0.1, 0.62) if on else TOOL_ROT, 0.12)
 
 
+const SHIELD_POS := Vector3(-0.46, -0.5, -0.6)
+const SHIELD_ROT := Vector3(-0.15, 0.75, 0.1)
+const SHIELD_UP := Vector3(-0.13, -0.17, -0.5)
+const SHIELD_TAKE := 0.08      # hinter dem Schild kommt fast nichts durch
+const PARRY := 0.28            # so kurz vor dem Treffer gehoben: der Angreifer taumelt
+var shield_view: Node3D
+var _block_at := -9.0
+
+
+## Steht der Schild zwischen uns und dem Angreifer? (from INF = Richtung unbekannt: ja)
+func _shielded(from: Vector3) -> bool:
+	if not blocking or not shield_view.visible:
+		return false
+	var d := from - global_position
+	return from == Vector3.INF or (-global_transform.basis.z).dot(Vector3(d.x, 0, d.z).normalized()) > 0.2
+
+
+func _parry(from: Vector3) -> void:
+	Sfx.play("hit_stone", global_position + Vector3.UP, 0.0, 0.1, 0.0)
+	preload("res://scripts/fx.gd").burst(world, global_position + Vector3.UP * 1.3 - global_transform.basis.z * 0.7, Color(1.0, 0.85, 0.5), 14, 3.5, 0.035)
+	shake = maxf(shake, 0.12)
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.hp > 0 and e.global_position.distance_to(from) < 0.6 and e.global_position.distance_to(global_position) < 5.0:
+			e.parried()
+
+
+# ---------------------------------------------------------------- Reiten (horse.gd)
+const RIDE_WALK := 6.2
+const RIDE_RUN := 11.5
+var horse: Node3D
+var ride_h := 0.0        # so viel höher sitzen Kamera und Körper gerade
+var _dry := Vector3.ZERO
+
+
+func mount(h: Node3D) -> void:
+	horse = h
+	global_position = h.global_position + Vector3.UP * 0.05
+	rotation.y = h.rotation.y - PI
+	_dry = global_position
+	h.set_rider(multiplayer.get_unique_id(), h.global_position, h.rotation.y)
+	h.tell()
+
+
+
+## Absitzen: links, sonst rechts oder hinten neben das Pferd. back: es geht zurück zum letzten guten Platz (Wasser, Höhle).
+func dismount(back := false) -> void:
+	var h := horse
+	horse = null
+	if not is_instance_valid(h):
+		return
+	h.set_rider(0, _dry if back else h.global_position, h.rotation.y)
+	h.tell()
+	if back:
+		return
+	for o in [-global_transform.basis.x, global_transform.basis.x, global_transform.basis.z * 1.8]:
+		if not test_move(global_transform.translated(Vector3.UP * 0.4), o * 1.15):
+			global_position += o * 1.15 + Vector3.UP * 0.1
+			return
+
+
+func _ride_tick(delta: float) -> void:
+	ride_h = move_toward(ride_h, preload("res://scripts/horse.gd").SEAT if horse else 0.0, delta * 3.0)
+	if ride_h > 0.0 or cam.position.y > 1.6:
+		cam.position.y = 1.6 + ride_h
+	if horse == null:
+		return
+	if not is_instance_valid(horse):
+		horse = null
+		return
+	var gp := global_position
+	var deep: bool = world.water_level(gp.x, gp.z) > gp.y + 1.1
+	if downed > 0.0 or deep or not world.mine_at(floori(gp.x), floori(gp.z)).is_empty():
+		dismount(true)
+	elif is_on_floor() and world.water_level(gp.x, gp.z) < gp.y + 0.2:
+		_dry = gp
+
+
+# ---------------------------------------------------------------- Truppbefehle
+var _squad_t := -1.0
+
+
+## Taste kurz: folgen / Stellung halten, gedrückt halten: Angriff.
+func _squad_tick(delta: float) -> void:
+	if Game.ui_open or downed > 0.0:
+		_squad_t = -1.0
+		return
+	if Input.is_action_just_pressed("squad"):
+		_squad_t = 0.0
+	elif _squad_t >= 0.0:
+		_squad_t += delta
+		if _squad_t > 0.4:
+			_squad_t = -1.0
+			squad("attack")
+		elif not Input.is_action_pressed("squad"):
+			_squad_t = -1.0
+			squad("follow" if get_tree().get_nodes_in_group("workers").any(func(w): return w.job in w.SQUAD and w.hold) else "hold")
+
+
+func squad(o: String) -> void:
+	var n := 0
+	for w in get_tree().get_nodes_in_group("workers"):
+		if w.job in w.SQUAD and w.is_alive():
+			w.squad_order(o, multiplayer.get_unique_id())
+			n += 1
+	Game.notify({"follow": "Troops: follow me", "hold": "Troops: hold position", "attack": "Troops: attack!"}[o] if n > 0 else "You have no troops")
+	if n > 0:
+		Sfx.play("horn", global_position, -14.0, 0.05, 0.0)
+
+
 func _block_tick(delta: float) -> void:
 	var item := Game.selected_item()
+	var armed: bool = item.ends_with("sword") and tools.has(item) and tools[item].visible and Game.player_gear.shield != "" and manning == null
+	if armed != shield_view.visible:
+		shield_view.visible = armed
+		shield_view.position = SHIELD_POS
+		shield_view.rotation = SHIELD_ROT
 	var want: bool = item.ends_with("sword") and tools.has(item) and tools[item].visible and ghost_id == "" and manning == null \
 		and not Game.ui_open and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_action_pressed("demolish")
 	if want != blocking:
 		blocking = want
+		_block_at = Time.get_ticks_msec() / 1000.0
 		if tools.has(item):
 			_block_pose(tools[item], blocking)
 	if blocking:

@@ -624,6 +624,19 @@ func _escape() -> void:
 	queue_free()
 
 
+## Sein Hieb ist im richtigen Augenblick am Schild abgeprallt: taumelt, Bosse nur kurz.
+func parried() -> void:
+	if puppet:
+		Net.send("parry", [net_id])
+	else:
+		stun = 0.5 if is_in_group("bosses") or not leader.is_empty() else 1.4
+		attack_cd = maxf(attack_cd, stun + 0.4)
+	_stun_at = -9.0
+	var s := stun
+	_stagger()
+	stun = maxf(s, stun)
+
+
 ## Kurz aus dem Tritt: Oberkörper ruckt zurück. Schwere Gegner, Bosse und Anführer bleiben stehen.
 func _stagger() -> void:
 	var now := Time.get_ticks_msec() / 1000.0

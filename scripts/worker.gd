@@ -19,8 +19,8 @@ static func _craft_rate(out: int, skill: int) -> float:
 	return CRAFT_PER_MIN / (60.0 * out) * (0.8 + skill * 0.04)
 
 
-const JOBS := ["", "wood", "stone", "farm", "hunt", "fish", "cook", "ballista", "warrior", "saw", "mason", "fletch", "coal", "smelt", "craft", "healer"]   # Pechsammler ausgeblendet (Code bleibt)
-const JOB_NAMES := {"": "idle", "wood": "Lumberjack", "stone": "Miner", "farm": "Farmer", "hunt": "Hunter", "fish": "Fisher", "cook": "Cook", "ballista": "Marksman", "pitch": "Pitch Collector", "warrior": "Warrior", "saw": "Carpenter", "mason": "Stonemason", "fletch": "Fletcher", "coal": "Charcoal Burner", "smelt": "Founder", "craft": "Craftsman", "healer": "Healer"}
+const JOBS := ["", "wood", "stone", "farm", "hunt", "fish", "cook", "ballista", "warrior", "archer", "saw", "mason", "fletch", "coal", "smelt", "craft", "healer"]   # Pechsammler ausgeblendet (Code bleibt)
+const JOB_NAMES := {"": "idle", "wood": "Lumberjack", "stone": "Miner", "farm": "Farmer", "hunt": "Hunter", "fish": "Fisher", "cook": "Cook", "ballista": "Marksman", "pitch": "Pitch Collector", "warrior": "Warrior", "archer": "Archer", "saw": "Carpenter", "mason": "Stonemason", "fletch": "Fletcher", "coal": "Charcoal Burner", "smelt": "Founder", "craft": "Craftsman", "healer": "Healer"}
 ## Produktionsberufe: Rohstoff aus dem Werkstofflager holen, im Gebäude verarbeiten, Ware zurückbringen.
 ## [Rohstoff, Menge je Durchgang, Ware, Menge, Gebäude, Fertigkeit]
 const PROD := {"saw": "sawmill", "mason": "stonemason", "fletch": "arrow_workshop", "coal": "charcoal_kiln", "smelt": "foundry"}   # Beruf -> Gebäude (alle üben "Handwerk")
@@ -107,8 +107,9 @@ var model: Node3D
 var anim: AnimationPlayer
 var label: Label3D
 var clock := 0.0
-const MAX_HP := 60.0
-var hp := MAX_HP
+var MAX_HP: float:   # jeder Rang bringt Leben
+	get: return 60.0 + rank() * RANK_HP
+var hp := 60.0
 var last_alert := -10000   # ms, Drosselung der Angriffswarnung
 var carry := {}            # getragener Ertrag: Gegenstand -> Anzahl
 var delivering := false
@@ -357,6 +358,7 @@ func _bar_tick() -> void:
 
 func _update_label() -> void:
 	_build_model()
+	_show_rank()
 	label.text = "%s · %s" % [worker_name, JOB_NAMES[job]]
 	if tool_holder:
 		for k in tools:
@@ -481,8 +483,8 @@ func take_damage(amount: float) -> void:
 
 
 func get_prompt() -> String:
-	if job == "warrior":
-		return "[E] %s (warrior) · [F] %s" % [worker_name, "follow" if hold else "stay here"]
+	if job in SQUAD:
+		return "[E] %s (%s) · [F] %s" % [worker_name, JOB_NAMES[job], "follow" if hold else "stay here"]
 	var s := "[E] %s (%s): inventory & job" % [worker_name, JOB_NAMES[job]]
 	if idle_reason() != "":
 		s += "
@@ -494,7 +496,7 @@ func get_prompt() -> String:
 func idle_reason() -> String:
 	if puppet:
 		return r_idle
-	if job in ["", "warrior", "ballista", "craft", "healer"] or sleeping != 0 or _sleep_time() or delivering or fighting or fleeing:
+	if job in ["", "warrior", "archer", "ballista", "craft", "healer"] or sleeping != 0 or _sleep_time() or delivering or fighting or fleeing:
 		return ""
 	if not errand.is_empty() or target != null or manning != null:
 		return ""
@@ -546,9 +548,15 @@ func activity() -> String:
 		return "gets treated by the healer" if velocity.length() < 0.3 else "runs to the healer"
 	if fleeing:
 		return "flees from enemies!"
-	if fighting:
+	if fighting and job != "healer":
 		return "fights!"
-	if job == "warrior" and errand.is_empty():
+	if job == "healer" and gear.weapon == "":
+		return "needs a staff to heal"
+	if job == "healer" and is_instance_valid(target):
+		return "treats %s" % target.worker_name if target.is_in_group("workers") else "treats you"
+	if job == "archer" and bag.count("arrow") <= 0 and errand.is_empty():
+		return "needs arrows"
+	if job in SQUAD and errand.is_empty():
 		return "holds position" if hold else "follows you"
 	if not errand.is_empty():
 		if errand.get("kind") == "eat":
@@ -570,10 +578,6 @@ func activity() -> String:
 		return "carries %s away" % _carry_text()
 	if job == "":
 		return "waits at the campfire"
-	if job == "healer":
-		if not is_instance_valid(target):
-			return "waits for the wounded"
-		return "treats %s" % target.worker_name if target.is_in_group("workers") else "treats you"
 	if job == "craft":
 		if not order.is_empty():
 			return "makes %s" % Game.item_name(order.id) if _at_work else "has an order: " + Game.item_name(order.id)
@@ -754,7 +758,7 @@ func set_job(j: String, quiet := false, by_player := false) -> bool:
 	_at_work = false
 	if gear.tool != "" and gear.tool not in JOB_TOOLS.get(job, []):
 		unequip("tool")   # Werkzeug passt nicht zum neuen Beruf: zurück in den Vorrat
-	if gear.weapon != "" and job != "warrior":
+	if gear.weapon != "" and not can_equip(gear.weapon):
 		unequip("weapon")
 	_update_label()
 	if quiet:
@@ -836,13 +840,21 @@ func _physics_process(delta: float) -> void:
 	var world := get_parent()
 	moving = false
 	no_way = false
-	if job == "warrior":
+	attack_t -= delta
+	_count_fight(delta)
+	_beam_tick()
+	if job != "healer":
+		heal_at = Vector3.INF
+	if job in SQUAD:
 		if errand.is_empty() and hunger < 30.0 and not fighting:
 			_want_food()
 		if errand.is_empty() and thirst < 30.0 and not fighting:
 			_want_water()
 		if errand.is_empty():
-			_warrior(delta)
+			match job:
+				"warrior": _warrior(delta)
+				"archer": _archer(delta)
+				_: _healer(delta)
 			move_and_slide()
 			AnimUtil.loop(anim, "walk" if moving else "idle", (1.0 + stats.speed * 0.05) * (1.25 if fighting else 1.0))
 			_update_pose(delta, moving)
@@ -875,8 +887,6 @@ func _physics_process(delta: float) -> void:
 			_deliver()
 	elif job == "craft" and _order_tick(delta):
 		pass   # stellt fehlende Werkzeuge fürs Munitionslager her
-	elif job == "healer":
-		_healer(delta)
 	elif job in ["", "craft"]:   # Handwerker ohne Werkstatt wartet am Feuer
 		if _go(idle_spot, 0.2, delta, 1.0):
 			rotation.y = lerp_angle(rotation.y, atan2(-global_position.x, -global_position.z), 6 * delta)
@@ -1333,7 +1343,7 @@ var _pat_stuck := 0.0
 
 
 func _bowman() -> bool:
-	return job == "hunt" or job == "ballista" and area.has("patrol") and manning == null
+	return job in ["hunt", "archer"] or job == "ballista" and area.has("patrol") and manning == null
 
 
 func _patrol(delta: float) -> bool:
@@ -1420,10 +1430,10 @@ func _patrol(delta: float) -> bool:
 
 
 ## Nächster Gegner, den er von hier aus sieht.
-func _patrol_foe() -> Node3D:
+func _patrol_foe(any := false) -> Node3D:
 	var cands := []
 	for e in get_tree().get_nodes_in_group("enemies"):
-		if e.hp > 0 and not (e.guard and not e.alerted):
+		if e.hp > 0 and (any or not (e.guard and not e.alerted)):
 			var d: float = e.global_position.distance_to(global_position)
 			if d < PATROL_RANGE:
 				cands.append([d, e])
@@ -1619,7 +1629,7 @@ func _errand_next() -> void:
 # ---------------------------------------------------------------- Aussehen
 ## Eigene Figuren für einige Berufe, sonst der Junge mit Mütze.
 const JOB_MODELS := {"wood": "worker_lumber", "stone": "worker_stone", "cook": "worker_chef", "fish": "worker_angler", "warrior": "worker_warrior",
-	"farm": "worker_farmer", "hunt": "worker_hunter", "": "worker_idle", "mason": "worker_mason", "saw": "worker_sawyer", "fletch": "worker_fletcher", "ballista": "worker_archer", "coal": "worker_coal", "smelt": "worker_mason", "craft": "worker_idle", "healer": "worker_healer"}   # Gießer vorerst wie Steinmetz
+	"farm": "worker_farmer", "hunt": "worker_hunter", "": "worker_idle", "mason": "worker_mason", "saw": "worker_sawyer", "fletch": "worker_fletcher", "ballista": "worker_archer", "archer": "worker_archer", "coal": "worker_coal", "smelt": "worker_mason", "craft": "worker_idle", "healer": "worker_healer"}   # Gießer vorerst wie Steinmetz
 var model_key := ""
 
 
@@ -1889,7 +1899,7 @@ func _job_tool() -> String:
 ## Ausrüstungsplätze, die für seinen Beruf Sinn ergeben (Rüstung immer, Werkzeug nur wenn er eins braucht).
 func gear_slots() -> Array:
 	# Rüstung hat jeder; Werkzeug nur, wenn der Beruf eins braucht; Schwert nur der Krieger
-	return ARMOR_SLOTS + (["tool"] if JOB_TOOLS.has(job) else []) + (["weapon"] if job == "warrior" else [])
+	return ARMOR_SLOTS + (["tool"] if JOB_TOOLS.has(job) else []) + (["weapon"] if job in ["warrior", "healer"] else [])
 
 
 func can_equip(id: String) -> bool:
@@ -1897,7 +1907,7 @@ func can_equip(id: String) -> bool:
 	if slot in ARMOR_SLOTS:
 		return true
 	if slot == "weapon":
-		return job == "warrior"
+		return id in Game.WORKER_STAFFS if job == "healer" else job == "warrior" and id not in Game.WORKER_STAFFS
 	return slot == "tool" and id in JOB_TOOLS.get(job, [])
 
 
@@ -1970,7 +1980,7 @@ var moving_to_spot := false
 const HEAL_AT := 0.4        # Truppen laufen zu ihr, wenn sie weniger Leben haben (Anteil)
 const HEAL_RATE := 8.0      # Leben je Sekunde bei Arbeitern und Truppen
 const HEAL_PLAYER := 3.0    # ... beim Spieler
-const HEAL_REACH := 3.5
+const HEAL_REACH := 11.0    # so weit reicht der Heilstrahl
 const MEND_MAX := 60.0      # kommt er so lange nicht bei ihr an, gibt er es für eine Weile auf
 var mending := false        # Truppe: auf dem Weg zur Heilerin oder in Behandlung
 var _mend_t := 0.0
@@ -1980,12 +1990,12 @@ var _heal_fx := 0.0
 ## Verletzte Truppen (Krieger, Schützen) laufen zur nächsten Heilerin und bleiben, bis sie fast gesund sind.
 func _mend(delta: float) -> bool:
 	_mend_t -= delta
-	if job not in DEFENDER_JOBS or (not mending and (hp > MAX_HP * HEAL_AT or _mend_t > 0.0)):
+	if not (job == "ballista" or job in ["warrior", "archer"] and hold) or (not mending and (hp > MAX_HP * HEAL_AT or _mend_t > 0.0)):   # wer mitläuft, hat die Heilerin bei sich
 		mending = false
 		return false
 	var h: Node3D = null
 	for w in get_tree().get_nodes_in_group("workers"):
-		if w.job == "healer" and w.is_alive() and (h == null or _flat(w.global_position) < _flat(h.global_position)):
+		if w.job == "healer" and w.is_alive() and w.gear.weapon != "" and _flat(w.global_position) < 70.0 and (h == null or _flat(w.global_position) < _flat(h.global_position)):
 			h = w
 	if h == null or hp >= MAX_HP * 0.95:
 		mending = false
@@ -2006,7 +2016,7 @@ func _mend(delta: float) -> bool:
 	fleeing = false
 	moving = false
 	no_way = false
-	if _go(h.global_position, HEAL_REACH - 1.2, delta, 3.0):
+	if _go(h.global_position, HEAL_REACH - 5.0, delta, 3.0):
 		_mend_t = MEND_MAX
 		rotation.y = lerp_angle(rotation.y, atan2(h.global_position.x - global_position.x, h.global_position.z - global_position.z), 8 * delta)
 	elif _mend_t <= 0.0:   # kommt nicht hin
@@ -2015,41 +2025,280 @@ func _mend(delta: float) -> bool:
 	return true
 
 
-## Steht am Totem und versorgt den am schwersten Verletzten in Reichweite: Truppen, Arbeiter und dich.
+## Zieht mit dem Trupp: hält sich hinter den Kriegern und heilt mit dem Stab den am schwersten Verletzten in Reichweite.
 func _healer(delta: float) -> void:
+	var foe := _squad_foe(24.0)
+	fighting = foe != null
 	var best: Node3D = null
-	var bk := 0.99
-	for w in get_tree().get_nodes_in_group("workers"):
-		if w != self and w.is_alive() and w.hp / w.MAX_HP < bk and w.global_position.distance_to(global_position) < HEAL_REACH:
-			best = w
-			bk = w.hp / w.MAX_HP
-	if _treat_player(delta) and best == null:
-		best = get_parent().player
+	var far: Node3D = null   # verletzt, aber noch zu weit weg
+	var bk := 0.97
+	if gear.weapon != "":
+		for w in get_tree().get_nodes_in_group("workers"):
+			var k: float = w.hp / w.MAX_HP
+			if w == self or not w.is_alive() or k >= bk:
+				continue
+			var d: float = w.global_position.distance_to(global_position)
+			if d < HEAL_REACH:
+				best = w
+				bk = k
+			elif d < 25.0 and w.job in SQUAD and far == null:
+				far = w
+	var pl: Node3D = get_parent().player
+	if _treat_player(delta) and pl.hp / Game.hp_max() < bk:
+		best = pl
+	elif best == null and gear.weapon != "":
+		for r in Net.remotes.values():   # Mitspieler rechnen ihr Leben selbst, hier nur Strahl und Haltung
+			if is_instance_valid(r) and r.hp > 0 and r.hp < 97.0 and r.global_position.distance_to(global_position) < HEAL_REACH:
+				best = r
 	target = best
-	if best == null:
-		if get_tree().get_nodes_in_group("workers").any(func(w): return w.mending):
-			velocity.x = 0.0   # einer ist unterwegs zu ihr: stehen bleiben
-			velocity.z = 0.0
-		elif _go(idle_spot, 0.2, delta, 1.0):
-			rotation.y = lerp_angle(rotation.y, atan2(global_position.x, global_position.z), 6 * delta)   # schaut vom Totem weg
-		return
-	velocity.x = 0.0
-	velocity.z = 0.0
-	work_t = fmod(work_t + delta / ACT_TIME.sow, 1.0)
-	rotation.y = lerp_angle(rotation.y, atan2(best.global_position.x - global_position.x, best.global_position.z - global_position.z), 8 * delta)
-	if best.is_in_group("workers"):
+	if best != null and best.is_in_group("workers"):
 		best.hp = minf(best.MAX_HP, best.hp + HEAL_RATE * delta)
 		best._update_label()
-	_heal_fx -= delta
-	if _heal_fx <= 0.0:
-		_heal_fx = 0.9
-		FxLib.burst(get_parent(), best.global_position + Vector3.UP * 1.1, Color(0.55, 0.95, 0.5), 7, 0.7, 0.03)
+	heal_at = best.global_position + Vector3.UP * 1.1 if best else Vector3.INF
+	if best:
+		work_t = fmod(work_t + delta / ACT_TIME.heal, 1.0)
+		_heal_fx -= delta
+		if _heal_fx <= 0.0:
+			_heal_fx = 0.9
+			FxLib.burst(get_parent(), heal_at, Color(0.55, 0.95, 0.5), 7, 0.7, 0.03)
+	# Wohin? Weg vom nahen Gegner, sonst hinter die eigenen Leute, sonst dem Spieler nach
+	if foe and _flat(foe.global_position) < 6.0:
+		_go(global_position + _away(foe) * 5.0, 0.4, delta, 3.0)
+	elif best:
+		_halt()
+	elif foe or far:
+		var spot := _behind(foe, 5.5) if foe else far.global_position
+		if _flat(spot) > (1.8 if foe else HEAL_REACH - 2.0):
+			_go(spot, 1.0, delta, 3.0)
+		else:
+			_halt()
+	else:
+		_follow(delta)
+		return
+	var look: Node3D = best if best else (foe if foe else far)
+	if look and not moving:
+		rotation.y = lerp_angle(rotation.y, atan2(look.global_position.x - global_position.x, look.global_position.z - global_position.z), 8 * delta)
+
+
+# ---------------------------------------------------------------- Trupp: Krieger vorn, Bogenschützen und Heilerin dahinter
+const SQUAD := ["warrior", "archer", "healer"]
+var attack_t := 0.0     # > 0: Befehl "Angriff", sucht Gegner auch weiter weg
+var boss_peer := 1      # Spieler, dem er folgt (wer zuletzt befohlen hat)
+
+
+## Befehl an den ganzen Trupp: "follow", "hold" oder "attack".
+func squad_order(o: String, peer: int) -> void:
+	if _forward("squad_order", [o, peer]):
+		hold = o == "hold"
+		return
+	boss_peer = peer
+	hold = o == "hold"
+	hold_pos = global_position
+	attack_t = 40.0 if o == "attack" else 0.0
+
+
+func _lead() -> Node3D:
+	var r = Net.remotes.get(boss_peer) if Net.active and boss_peer != multiplayer.get_unique_id() else null
+	return r if r != null and is_instance_valid(r) else get_parent().player
+
+
+func _away(foe: Node3D) -> Vector3:
+	var v: Vector3 = global_position - foe.global_position
+	v.y = 0.0
+	return v.normalized() if v.length() > 0.05 else Vector3.RIGHT
+
+
+## Platz hinter der eigenen Reihe, vom Gegner aus gesehen.
+func _behind(foe: Node3D, back: float) -> Vector3:
+	var mid := Vector3.ZERO
+	var n := 0
+	for w in get_tree().get_nodes_in_group("workers"):
+		if w.job == "warrior" and w.is_alive() and w.global_position.distance_to(global_position) < 30.0:
+			mid += w.global_position
+			n += 1
+	if n == 0:
+		var pl := _lead()
+		mid = pl.global_position if pl else global_position
+		n = 1
+	mid /= n
+	var v: Vector3 = mid - foe.global_position
+	v.y = 0.0
+	v = v.normalized() if v.length() > 0.3 else _away(foe)
+	return mid + v * back + v.cross(Vector3.UP) * (float(net_id % 5) - 2.0) * 0.9   # nebeneinander statt übereinander
+
+
+## Nächster Gegner bei ihm oder beim Spieler; in Stellung nur nahe am Posten, beim Angriff viel weiter.
+func _squad_foe(reach: float) -> Node3D:
+	var pl := _lead()
+	var foe: Node3D = null
+	var fd := INF
+	var r := 45.0 if attack_t > 0.0 else reach
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.hp <= 0 or absf(e.global_position.y - global_position.y) > (9.0 if job != "warrior" else 4.0):
+			continue
+		var d := global_position.distance_to(e.global_position)
+		var dp: float = pl.global_position.distance_to(e.global_position) if pl else INF
+		if hold:
+			dp = INF
+			if e.global_position.distance_to(hold_pos) > r:
+				continue
+		if (d < r or dp < r * 0.8) and d < fd:
+			fd = d
+			foe = e
+	return foe
+
+
+## Bogenschütze im Trupp: schießt aus der zweiten Reihe und weicht zurück, wenn ihm einer zu nahe kommt.
+func _archer(delta: float) -> void:
+	if bag.count("arrow") <= 0 and clock > restock_t:
+		restock_t = clock + 4.0
+		var depot = _depot_with("arrow")
+		if depot and _flat(depot.global_position) < 60.0:
+			errand = {"kind": "fetch", "from": depot, "to": null, "id": "arrow", "n": 40, "stage": 0}
+	var foe := _squad_foe(PATROL_RANGE)
+	fighting = foe != null
+	_pat_scan -= delta
+	if _pat_scan <= 0.0:
+		_pat_scan = 0.3
+		_pat_foe = _patrol_foe(attack_t > 0.0) if foe and bag.count("arrow") > 0 else null
+	if not is_instance_valid(_pat_foe) or _pat_foe.hp <= 0:
+		_pat_foe = null
+	var near := foe != null and _flat(foe.global_position) < 3.2
+	var aiming := _pat_foe != null and not near
+	bow_node.visible = aiming
+	pose.aim = move_toward(pose.aim, 1.0 if aiming else 0.0, delta * 4.0)
+	if near:
+		work_t = 0.0
+		_go(global_position + _away(foe) * 5.0, 0.4, delta, 3.0)
+	elif aiming:
+		_halt()
+		var to := _pat_foe.global_position - global_position
+		rotation.y = lerp_angle(rotation.y, atan2(to.x, to.z), 10 * delta)
+		work_t += delta * (0.55 + stats.accuracy * 0.04)
+		pose.draw = clampf(work_t * 1.2, 0.0, 1.0)
+		bow_arrow.visible = work_t > 0.1
+		_bow_string()
+		if work_t >= 1.0:
+			work_t = 0.0
+			_patrol_shot(_pat_foe)
+	elif foe:
+		work_t = 0.0
+		var spot := _behind(foe, 4.0)
+		if attack_t > 0.0 and _flat(foe.global_position) > 20.0:
+			spot = foe.global_position + _away(foe) * 15.0
+		if _flat(spot) > 1.8:
+			_go(spot, 1.0, delta, 3.0)
+		elif bag.count("arrow") > 0:   # hinten angekommen, aber keine freie Schussbahn: näher heran
+			_go(foe.global_position, 6.0, delta, 3.0)
+		else:
+			_halt()
+	else:
+		work_t = 0.0
+		_follow(delta)
+
+
+# ---------------------------------------------------------------- Rang: jeder überstandene Kampf zählt
+const RANKS := [2, 5, 10, 17, 26]   # so viele Kämpfe für Rang 1..5
+const RANK_HP := 12.0
+var fights := 0
+var _battle := 0.0
+var _calm := 0.0
+var _battle_scan := 0.0
+var rank_label: Label3D
+
+
+func rank() -> int:
+	return RANKS.filter(func(n): return fights >= n).size() if job in SQUAD or job == "ballista" else 0
+
+
+## Ein Kampf zählt, wenn er mindestens 3 s im Gefecht war und danach 8 s Ruhe ist.
+func _count_fight(delta: float) -> void:
+	if job not in SQUAD and job != "ballista":
+		return
+	_battle_scan -= delta
+	if _battle_scan > 0.0:
+		return
+	_battle_scan = 0.5
+	if fighting or _pat_foe != null or threat_t > 0.0 or manning != null and is_instance_valid(manning) and manning._nearest_enemy() != null:
+		_battle += 0.5
+		_calm = 0.0
+	elif _battle > 0.0:
+		_calm += 0.5
+		if _calm >= 8.0:
+			var before := rank()
+			if _battle >= 3.0:
+				fights += 1
+			_battle = 0.0
+			if rank() > before:
+				hp += RANK_HP
+				_update_label()
+				Game.notify_all("%s is now rank %d" % [worker_name, rank()])
+
+
+func _show_rank() -> void:
+	var r := rank()
+	if rank_label == null:
+		if r == 0:
+			return
+		rank_label = Label3D.new()
+		rank_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		rank_label.font_size = 56
+		rank_label.outline_size = 12
+		rank_label.pixel_size = 0.0036
+		rank_label.modulate = Color(1.0, 0.84, 0.42)
+		rank_label.position.y = 2.5
+		rank_label.visibility_range_end = 28.0
+		add_child(rank_label)
+	rank_label.text = str(r)
+	rank_label.visible = r > 0
+
+
+# ---------------------------------------------------------------- Heilstrahl vom Stab zum Verletzten
+var heal_at := Vector3.INF   # wohin sie gerade heilt (INF = nirgends)
+var _beam: MeshInstance3D
+
+
+func _beam_tick() -> void:
+	var on := heal_at != Vector3.INF and job == "healer" and visible and is_alive()
+	if _beam == null:
+		if not on:
+			return
+		_beam = MeshInstance3D.new()
+		var cy := CylinderMesh.new()
+		cy.top_radius = 0.035
+		cy.bottom_radius = 0.02
+		cy.height = 1.0
+		cy.radial_segments = 8
+		cy.rings = 0
+		cy.cap_top = false
+		cy.cap_bottom = false
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.albedo_color = Color(0.4, 0.95, 0.45, 0.55)
+		cy.material = m
+		_beam.mesh = cy
+		_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_beam.top_level = true
+		add_child(_beam)
+	_beam.visible = on
+	if not on:
+		return
+	var staff: Node3D = tool_holder.get_node_or_null("Sword/Tip") if tool_holder else null
+	var from: Vector3 = staff.global_position if staff else global_position + Vector3.UP * 1.6
+	var v := heal_at - from
+	if v.length() < 0.1:
+		_beam.visible = false
+		return
+	var w := 1.0 + 0.35 * sin(Time.get_ticks_msec() * 0.012)
+	_beam.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, v.normalized())) * Basis.from_scale(Vector3(w, v.length(), w)), from + v * 0.5)
 
 
 ## Der Spieler an diesem Rechner (jeder rechnet sein eigenes Leben, auch neben dem Abbild der Heilerin).
 func _treat_player(delta: float) -> bool:
 	var p = get_parent().player
-	if p == null or sleeping != 0 or p.hp <= 0.0 or p.downed > 0.0 or p.hp >= Game.hp_max() or p.global_position.distance_to(global_position) > HEAL_REACH:
+	if p == null or gear.weapon == "" or sleeping != 0 or p.hp <= 0.0 or p.downed > 0.0 or p.hp >= Game.hp_max() or p.global_position.distance_to(global_position) > HEAL_REACH:
 		return false
 	p.hp = minf(Game.hp_max(), p.hp + HEAL_PLAYER * delta)
 	p.set_meta("tended_until", Time.get_ticks_msec() / 1000.0 + 0.3)
@@ -2059,21 +2308,7 @@ func _treat_player(delta: float) -> bool:
 
 ## Krieger: folgt dem Spieler; sieht er (oder der Spieler) einen Gegner, geht er drauf los.
 func _warrior(delta: float) -> void:
-	var pl: Node3D = get_parent().player
-	var foe: Node3D = null
-	var fd := INF
-	for e in get_tree().get_nodes_in_group("enemies"):
-		if e.hp <= 0 or absf(e.global_position.y - global_position.y) > 4.0:
-			continue
-		var d := global_position.distance_to(e.global_position)
-		var dp: float = pl.global_position.distance_to(e.global_position) if pl else INF
-		if hold:   # Stellung: nur Gegner nahe am Posten
-			dp = INF
-			if e.global_position.distance_to(hold_pos) > WARRIOR_AGGRO:
-				continue
-		if (d < WARRIOR_AGGRO or dp < WARRIOR_AGGRO * 0.8) and d < fd:
-			fd = d
-			foe = e
+	var foe := _squad_foe(WARRIOR_AGGRO)
 	fleeing = false
 	if foe:
 		fighting = true
@@ -2084,6 +2319,12 @@ func _warrior(delta: float) -> void:
 		rotation.y = lerp_angle(rotation.y, atan2(foe.global_position.x - global_position.x, foe.global_position.z - global_position.z), 10 * delta)
 		return
 	fighting = false
+	_follow(delta)
+
+
+## Kein Gegner da: Stellung halten oder dem Spieler nachlaufen (Bogenschützen und Heilerin weiter hinten).
+func _follow(delta: float) -> void:
+	var pl := _lead()
 	if hold:   # zurück auf den Posten und stehen bleiben
 		if _flat(hold_pos) > 0.6:
 			_go(hold_pos, 0.4, delta, 3.0)
@@ -2094,7 +2335,7 @@ func _warrior(delta: float) -> void:
 		return
 	var d := _flat(pl.global_position)
 	if d > 60.0:   # zu weit zurückgefallen: holt auf
-		global_position = pl.global_position + pl.global_transform.basis.z * 2.0 + Vector3.UP * 0.5
+		global_position = pl.global_position + pl.global_transform.basis.z * (2.0 if pl == get_parent().player else -2.0) + Vector3.UP * 0.5
 		velocity = Vector3.ZERO
 		return
 	# Mit Abstand nachlaufen wie eine Leibwache: erst losgehen, wenn der Spieler sich ein Stück entfernt hat,
@@ -2104,7 +2345,7 @@ func _warrior(delta: float) -> void:
 	var me := 0
 	var push := Vector3.ZERO   # Abstand zu den anderen Kriegern halten
 	for w in get_tree().get_nodes_in_group("workers"):
-		if w.job != "warrior":
+		if w.job not in SQUAD:
 			continue
 		if w == self:
 			me = n
@@ -2114,7 +2355,7 @@ func _warrior(delta: float) -> void:
 			if off.length() < 1.6:
 				push += off.normalized() * (1.6 - off.length()) if off.length() > 0.05 else Vector3(randf() - 0.5, 0, randf() - 0.5)
 		n += 1
-	var follow_d := 3.2 + (me % 3) * 1.1
+	var follow_d := 3.2 + (me % 3) * 1.1 + (0.0 if job == "warrior" else 3.0)
 	var away: Vector3 = global_position - pl.global_position
 	away.y = 0
 	if away.length() < 0.1:
@@ -2149,7 +2390,7 @@ var _strike_t := 0.0
 ## Der Wert "Kampf" macht Schläge härter und schneller, er steigt mit jedem Treffer.
 func _fight(delta: float) -> void:
 	fight_cd -= delta
-	if (gear.weapon == "" and job != "warrior") or fight_cd > 0.0:
+	if job in ["healer", "archer"] or (gear.weapon == "" and job != "warrior") or fight_cd > 0.0:
 		return
 	var fight: int = stats.get("fight", 5)
 	for e in get_tree().get_nodes_in_group("enemies"):
@@ -2239,6 +2480,16 @@ func _refresh_gear() -> void:
 	if gear.weapon != "" and tool_holder:
 		var sw := Node3D.new()
 		sw.name = "Sword"
+		if gear.weapon in Game.WORKER_STAFFS:   # Heilerin: der Stab, untere Hälfte in der Faust
+			var st := AnimUtil.staff_model(gear.weapon)
+			st.position.y = 0.3
+			sw.add_child(st)
+			var tip := Node3D.new()
+			tip.name = "Tip"
+			tip.position.y = 1.0
+			sw.add_child(tip)
+			tool_holder.add_child(sw)
+			return
 		var tint := Color.WHITE if gear.weapon == "iron_sword" else (Color(1.15, 1.2, 1.3) if gear.weapon == "silver_sword" else Color(0.84, 0.62, 0.35))
 		sw.add_child(AnimUtil.item_model("sword", SWORD_GRIP, SWORD_TILT, PI / 2, 0.6, tint))
 		tool_holder.add_child(sw)
@@ -2368,6 +2619,7 @@ const TALK := {
 	"cook": ["Do you smell that?", "Food's almost ready!", "More salt..."],
 	"warrior": ["Let them come!", "My sword is ready.", "I'm keeping watch."],
 	"ballista": ["I have them in my sights.", "Bolts are loaded."],
+	"archer": ["I have your back.", "One arrow, one foe."],
 	"healer": ["Hold still.", "Who is hurt?", "Fresh herbs, clean bandages."],
 }
 
@@ -2556,7 +2808,7 @@ func _find_home() -> void:
 ## Schlafenszeit? Arbeiter schlafen nachts, Schützen tagsüber; Krieger schlafen nie.
 func _sleep_time(ignore_threat := false) -> bool:
 	var w := get_parent()
-	if job == "warrior" or job == "healer" and get_tree().get_nodes_in_group("workers").any(func(o): return o.mending):   # für Verletzte steht die Heilerin auf
+	if job in SQUAD:   # der Trupp schläft nie
 		return false
 	if w == null or not "hour" in w or (threat_t > 0.0 and not ignore_threat) or _wake_t > clock:
 		return false
@@ -2801,7 +3053,7 @@ func snap() -> Array:
 	return [net_id, worker_name, global_position, rotation.y, job, hp, gear, carry, pose.swing if pose else 0.0,
 		pose.bend if pose else 0.0, hat_hue, hold, area if not area.has("patrol") or _snap_n % 15 == 1 else 0, stats, sleeping, mood, thirst, hunger, water_q,
 		home.cells[0] if _has_home() and not home.cells.is_empty() else null, bag.slots, job_t,
-		[pose.act, pose.phase, _act_rate * _act_n] if pose and pose.act != "" else (["aim", pose.draw, 0.0] if _bowman() and bow_node.visible else [])]
+		[pose.act, pose.phase, _act_rate * _act_n] if pose and pose.act != "" else (["aim", pose.draw, 0.0] if _bowman() and bow_node.visible else []), fights, heal_at]
 
 
 func puppet_apply(s: Array) -> void:
@@ -2819,6 +3071,11 @@ func puppet_apply(s: Array) -> void:
 		job_t = s[21]
 	hold = s[11]
 	var relabel := false
+	if s.size() > 24:
+		heal_at = s[24]
+		if fights != s[23]:
+			fights = s[23]
+			relabel = true
 	if job != s[4] or not is_equal_approx(hp, s[5]):
 		job = s[4]
 		hp = s[5]
@@ -2894,6 +3151,7 @@ func _puppet(delta: float) -> void:
 	_p_speed = lerpf(_p_speed, sp, minf(1.0, delta * 6.0))
 	if job == "healer":
 		_treat_player(delta)
+	_beam_tick()
 	if sleeping == 0:
 		AnimUtil.loop(anim, "walk" if _p_speed > 0.4 else "idle")
 	if pose and pose.act != "":
@@ -2987,7 +3245,7 @@ func _update_pose(delta: float, moving: bool) -> void:
 
 # ---------------------------------------------------------------- Arbeitsbewegungen (scripts/work_pose.gd, ACTS)
 const ACT_TIME := {"chop": 2.1, "mine": 1.8, "hoe": 1.6, "pick": 1.5, "sow": 1.4, "angle": 9.0, "stir": 1.6, "scoop": 2.6,
-	"hammer": 0.9, "saw": 1.1, "carve": 0.9, "shovel": 2.0}   # so lange dauert ein Schlag ungefähr (Sekunden)
+	"hammer": 0.9, "saw": 1.1, "carve": 0.9, "shovel": 2.0, "heal": 1.6}   # so lange dauert ein Schlag ungefähr (Sekunden)
 const CRAFT_TOOLS := ["mason", "smelt", "saw", "fletch", "coal", "craft"]
 var _act_n := 1          # sichtbare Schläge je Arbeitsgang
 var _act_last := 0.0
@@ -3005,7 +3263,7 @@ func _work_act() -> String:
 		"hunt":
 			return "pick" if target.hp <= 0 else ""
 	return {"wood": "chop", "stone": "mine", "fish": "angle", "cook": "stir", "pitch": "scoop", "mason": "hammer", "smelt": "hammer",
-		"saw": "saw", "fletch": "carve", "coal": "shovel", "craft": "hammer", "healer": "sow"}.get(job, "")
+		"saw": "saw", "fletch": "carve", "coal": "shovel", "craft": "hammer", "healer": "heal"}.get(job, "")
 
 
 func _act_sound(act: String) -> void:

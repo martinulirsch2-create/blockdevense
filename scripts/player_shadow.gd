@@ -92,9 +92,15 @@ func _process(delta: float) -> void:
 	var n := _sk.get_bone_global_pose(_neck).origin * EYE_SIZE   # Hals bleibt hinter der Kamera, auch vorgebeugt beim Rennen
 	var dn := move_toward(_dip, 1.0 if player.busy != "" else 0.0, delta * 5.0)   # bückt er sich, sinkt die Kamera mit dem Hals
 	if dn > 0.0 or _dip > 0.0:
-		player.cam.position.y = 1.6 + minf(0.0, n.y - _neck_y) * smoothstep(0.0, 1.0, dn)
+		player.cam.position.y = 1.6 + player.ride_h + minf(0.0, n.y - _neck_y) * smoothstep(0.0, 1.0, dn)
 	else:
 		_neck_y = n.y
 	_dip = dn
 	_back = move_toward(_back, 0.2 if player.busy in ["dip", "pour"] else 0.0, delta)
-	model.position = Vector3.ZERO if down else Vector3(-n.x, 0, -NECK_BACK - n.z - _back)
+	riding = player.horse != null
+	var new := shield == null
+	_show_shield(player.shield_view.visible)
+	if new and shield:
+		_shadow_only(shield)
+	_place_shield()
+	model.position = Vector3.ZERO if down else Vector3(-n.x, player.ride_h, -NECK_BACK - n.z - _back)

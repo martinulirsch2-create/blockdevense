@@ -132,6 +132,32 @@ static func crossbow_model(size: float) -> Node3D:
 
 
 ## Stab so gedreht, dass die lange Achse +Y ist (Spitze oben), Mitte im Ursprung, Länge 1.
+## Stab nach Gegenstand; der Heilerstab ist der Haselstab mit grün leuchtendem Stein.
+static func staff_model(id: String) -> Node3D:
+	var h := wand_model({"wand_frost": 2, "wand_fire": 3}.get(id, 1))
+	var root := Node3D.new()
+	h.scale *= 1.35
+	root.add_child(h)
+	if id == "heal_staff":
+		var g := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.05
+		sm.height = 0.13
+		sm.radial_segments = 6
+		sm.rings = 3
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(0.2, 0.75, 0.35)
+		m.emission_enabled = true
+		m.emission = Color(0.2, 0.9, 0.35)
+		m.emission_energy_multiplier = 1.4
+		m.roughness = 0.2
+		sm.material = m
+		g.mesh = sm
+		g.position.y = 0.7
+		root.add_child(g)
+	return root
+
+
 static func wand_model(n: int) -> Node3D:
 	var holder := Node3D.new()
 	var m: Node3D = load(["res://assets/models/Zauberstab_1.glb", "res://assets/models/Zauberstab_2.glb", "res://assets/models/Zauberstab_3.glb"][n - 1]).instantiate()

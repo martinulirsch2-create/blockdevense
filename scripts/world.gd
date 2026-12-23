@@ -299,6 +299,7 @@ var fire_light: OmniLight3D
 var pyre: Node3D          # Holzstoß unter dem Totem
 var _fire_snd: AudioStreamPlayer3D
 var totem_gold := 0       # Lohn der besiegten Wellen, liegt am Totem bereit
+var road: Node = preload("res://scripts/road_events.gd").new()   # Ereignisse unterwegs
 var nights: Node = preload("res://scripts/nights.gd").new()   # besondere Nächte, Anführer mit Namen
 var story: Node = preload("res://scripts/story.gd").new()   # Geschichte und Enden
 var pact := ""            # Opfer für diese Nacht (totem.gd PACTS), gilt bis zum Morgen
@@ -1481,6 +1482,16 @@ func net_apply(kind: String, a: Array) -> void:
 			if g and is_instance_valid(g) and g.puppet and not g.is_queued_for_deletion():
 				if g.hp > 0:
 					g.queue_free()
+		"parry":   # Mitspieler hat einen Hieb mit dem Schild pariert
+			var pe = net_nodes.get(a[0])
+			if Net.hosting and is_instance_valid(pe) and not pe.puppet:
+				pe.parried()
+		"horse":   # auf- oder abgesessen [Stall, Peer (0 = steht), Ort, Drehung]
+			var st = net_struct(a[0])
+			if st and is_instance_valid(st) and st.has_node("Horse"):
+				st.get_node("Horse").set_rider(a[1], a[2], a[3])
+		"road":
+			road.net(a)
 		"ehit":   # Mitspieler hat einen Gegner getroffen [id, Schaden, von Peer]
 			var e = net_nodes.get(a[0])
 			if Net.hosting and e and is_instance_valid(e) and not e.puppet and e.hp > 0:
@@ -1779,6 +1790,8 @@ func save_data() -> Dictionary:
 	d.scholar = has_node("Camp/Scholar")
 	d.yield_days = yield_days
 	d.rivals = rivals.save()
+	d.road = road.save()
+	d.horses = get_tree().get_nodes_in_group("horses").filter(func(h): return not h.get_parent().cells.is_empty()).map(func(h): return [h.get_parent().cells[0], h.global_position, h.rotation.y])
 	d.live_water = live_water.save()
 	d.heat = heating.save()
 	d.wave_foes = get_tree().get_nodes_in_group("wave_foes").filter(func(e): return e.hp > 0 and not e.is_queued_for_deletion()).map(func(e): return [e.kind, e.global_position, e.hp, e.level])
@@ -1865,7 +1878,7 @@ func save_data() -> Dictionary:
 			continue
 		ws.append({"name": w.worker_name, "stats": w.stats.duplicate(), "job": w.job, "area": w.area.duplicate(),
 			"gear": w.gear.duplicate(), "bag": w.bag.slots.duplicate(true), "hp": w.hp, "pos": w.global_position,
-			"idle": w.idle_spot, "hunger": w.hunger, "xp": w.xp.duplicate(), "thirst": w.thirst, "mood": w.mood, "water_q": w.water_q, "bought": w.bought, "job_t": w.job_t, "tool_wear": w.tool_wear})
+			"idle": w.idle_spot, "hunger": w.hunger, "xp": w.xp.duplicate(), "thirst": w.thirst, "mood": w.mood, "water_q": w.water_q, "bought": w.bought, "job_t": w.job_t, "tool_wear": w.tool_wear, "fights": w.fights, "hold": w.hold, "hold_pos": w.hold_pos})
 	d.workers = ws
 	return d
 
@@ -2061,6 +2074,7 @@ func _load_rest_inner(d: Dictionary) -> void:
 	totem_gold = int(d.get("totem_gold", 0))
 	fire_out = d.get("fire_out", false)
 	pact = d.get("pact", "")
+	road.load_events.call_deferred(d.get("road", []))
 	nights.nemesis = d.get("nemesis", {})
 	story.load_from(d.get("story", {}))
 	get_node("Camp/Totem").apply_kind()
@@ -2214,6 +2228,9 @@ func _load_rest_inner(d: Dictionary) -> void:
 		var w = spawn_worker(e.name, e.stats, true)
 		w.idle_spot = e.idle if not _idle_blocked(e.idle) else free_idle_spot()   # alte Stände: nicht auf dem Platz des Sklavenhändlers
 		w.global_position = e.pos + Vector3.UP * 0.2
+		w.fights = e.get("fights", 0)
+		w.hold = e.get("hold", false)
+		w.hold_pos = e.get("hold_pos", e.pos)
 		w.hp = e.hp
 		w.hunger = e.hunger
 		w.thirst = e.get("thirst", 100.0)
@@ -2230,6 +2247,10 @@ func _load_rest_inner(d: Dictionary) -> void:
 		w.tool_wear = e.get("tool_wear", 0)
 		w._refresh_gear()
 		w._update_label()
+	for hd in d.get("horses", []):
+		var hs = structures.get(hd[0])
+		if hs and is_instance_valid(hs) and hs.has_node("Horse"):
+			hs.get_node("Horse").place(hd[1], hd[2])
 	var p: Dictionary = d.get("player", {})
 	if p.has("pos"):
 		player.global_position = p.pos + Vector3.UP * 0.2
@@ -12511,6 +12532,9 @@ func _make_camp() -> void:
 	story.world = self
 	add_child(story)
 	nights.name = "Nights"
+	road.world = self
+	road.name = "Road"
+	add_child(road)
 	add_child(nights)
 	pyre.power = -1.0   # beim ersten Bild gleich auf den richtigen Stand
 	_fire_snd = Sfx.loop(fire, "fire_loop", -6.0, 3.0)
@@ -13995,8 +14019,8 @@ const OLD_PLOTS := {
 ## Frei baubare Bauwerke, die mehr als ein Feld groß sind (Kantenlänge).
 const BIG := {"storage": 2, "food_storage": 2, "ammo_depot": 2, "round_tower": 3, "worker_stall": 3, "resource_stall": 3, "arms_stall": 3, "well": 2, "hut": 2, "house": 2, "big_house": 3}
 ## Rechteckige Produktionsgebäude: Felder in x und z (2 hoch). Drehen nur um 180°, die Fläche bleibt gleich.
-const RECT := {"farmhouse": Vector2i(5, 4), "sawmill": Vector2i(6, 5), "stonemason": Vector2i(4, 4), "arrow_workshop": Vector2i(5, 4), "charcoal_kiln": Vector2i(4, 4), "foundry": Vector2i(5, 4)}
-const PROD_H := {"farmhouse": 3.8, "sawmill": 4.4, "stonemason": 4.0, "arrow_workshop": 3.6, "charcoal_kiln": 2.6, "foundry": 4.6}   # höchstens so hoch (Steinmetz 4x4x4)
+const RECT := {"farmhouse": Vector2i(5, 4), "sawmill": Vector2i(6, 5), "stonemason": Vector2i(4, 4), "arrow_workshop": Vector2i(5, 4), "charcoal_kiln": Vector2i(4, 4), "foundry": Vector2i(5, 4), "stable": Vector2i(5, 5)}
+const PROD_H := {"farmhouse": 3.8, "sawmill": 4.4, "stonemason": 4.0, "arrow_workshop": 3.6, "charcoal_kiln": 2.6, "foundry": 4.6, "stable": 3.9}   # höchstens so hoch (Steinmetz 4x4x4)
 
 
 ## Holzbau? (mehr Holz als Stein in den Baukosten)
@@ -14573,6 +14597,8 @@ func make_visual(id: String, ghost := false) -> Node3D:
 				pb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # kleine Steinchen: kein Schatten,
 				pb.visibility_range_end = 22.0                                   # und nur aus der Nähe sichtbar
 				root.add_child(pb)
+		"stable":
+			_fit_model(root, "res://assets/models/stable.glb", Vector3(RECT.stable.x, PROD_H.stable, RECT.stable.y))
 		"farmhouse" when ResourceLoader.exists(FARM_MODEL):   # eigenes Modell, sobald es da ist
 			_fit_model(root, FARM_MODEL, Vector3(RECT.farmhouse.x, PROD_H.farmhouse, RECT.farmhouse.y))
 		"farmhouse":   # Platzhalter bis zum eigenen Modell: rote Scheune mit Satteldach, Pferch, Heu und Trog
@@ -15547,7 +15573,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		"hut", "house", "big_house":
 			var bn: float = BIG[id] - 0.08
 			box.size = Vector3(bn, 3.2, bn)
-		"farmhouse", "sawmill", "stonemason", "arrow_workshop", "charcoal_kiln", "foundry":
+		"farmhouse", "sawmill", "stonemason", "arrow_workshop", "charcoal_kiln", "foundry", "stable":
 			box.size = Vector3(RECT[id].x - 0.1, PROD_H[id] - 0.4, RECT[id].y - 0.1)
 		"ladder":
 			box.size = Vector3(0.9, 1.0, 0.25)
@@ -15731,6 +15757,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		stock.name = "Stock"
 		stock.set_script(preload("res://scripts/livestock.gd"))
 		s.add_child(stock)
+	elif id == "stable":
+		pass
 	elif id in RECT:
 		s.add_to_group("prod_sites")
 	if id == "oven":
@@ -15801,6 +15829,11 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	if id in SPAN:
 		s.add_to_group("span")
 	add_child(s)
+	if id == "stable" and not foreign:
+		var horse := preload("res://scripts/horse.gd").new()
+		horse.name = "Horse"
+		s.add_child(horse)
+		horse.home()
 	if flattens(id) and not foreign:
 		_add_foundation(s, id, cell)
 	if id in STORE_SLOTS:

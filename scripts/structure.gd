@@ -158,6 +158,9 @@ func get_prompt() -> String:
 		return "The trader is on the way"
 	if id == get_parent().MARKET and hp >= max_hp - 0.5:
 		return "[E] Show the border of the market square" if get_meta("noline", false) else "[E] Hide the border of the market square"
+	if id == "stable" and hp >= max_hp - 0.5:
+		var h: Node3D = get_node_or_null("Horse")
+		return "[E] Call the horse" if h and h.rider == null and h.global_position.distance_to(global_position) > 9.0 else "Stable"
 	if id == "well":
 		return "[E] Fill bucket with water" if _fill_bucket_wanted() else "[E] Drink water"
 	if id in Game.HOUSE_BEDS:
@@ -420,6 +423,10 @@ func interact(p: Node) -> void:
 			Net.send("meta", [cells[0], "water", get_meta("water")])
 		return
 	if hp >= max_hp - 0.5:
+		if id == "stable" and has_node("Horse") and get_node("Horse").rider == null and get_node("Horse").global_position.distance_to(global_position) > 9.0:
+			get_node("Horse").home()
+			get_node("Horse").tell()
+			Sfx.play("hit_wood", global_position, -8.0)
 		if id in Game.HOUSE_BEDS and get_parent().HOUSE_NEXT.has(id) and get_parent().HOUSE_NEXT[id] in Game.blueprints:
 			var err: String = get_parent().upgrade_house(self)
 			if err != "":

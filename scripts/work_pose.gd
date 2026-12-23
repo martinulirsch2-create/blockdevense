@@ -124,6 +124,10 @@ const ACTS := {
 		[0.5, {"hip": Vector3(0, -0.04, 0), "hips": [0, -4, 0], "chest": [2, -10, 0], "head": [0, 12, 0], "rh": Vector3(-0.34, -0.34, 0.25), "lh": Vector3(0.2, -0.24, 0.5), "tool": [0, 0, 0]}],
 		[0.7, {"hip": Vector3(0, -0.04, 0), "hips": [0, -4, 0], "chest": [2, -12, 0], "head": [0, 14, 0], "rh": Vector3(-0.34, -0.32, 0.2), "lh": Vector3(0.2, -0.24, 0.5), "tool": [0, 0, 0], "ease": "in"}]]},
 	# Zauberstab oder Angel: über die Schulter heben, nach vorn stoßen
+	# Heilerin: Stab aufrecht vor sich gehoben, freie Hand ausgestreckt, ruhiges Wiegen
+	"heal": {"feet": [0.12, -0.1], "wide": 0.05, "keys": [
+		[0.0, {"hip": Vector3(0, -0.03, 0.0), "hips": [2, -4, 0], "chest": [4, -8, 0], "head": [2, 8, 0], "rh": Vector3(-0.3, -0.16, 0.62), "lh": Vector3(0.2, -0.24, 0.72), "tool": [0, 74, -90]}],
+		[0.5, {"hip": Vector3(0, -0.02, 0.02), "hips": [2, -2, 0], "chest": [2, -4, 0], "head": [2, 6, 0], "rh": Vector3(-0.28, -0.04, 0.66), "lh": Vector3(0.18, -0.12, 0.76), "tool": [0, 68, -90]}]]},
 	"cast": {"feet": [0.14, -0.12], "wide": 0.05, "keys": [
 		[0.0, {"hip": Vector3(0, -0.06, 0.06), "hips": [4, 8, 0], "chest": [10, 16, 0], "head": [-4, -18, 0], "rh": Vector3(-0.12, -0.02, 0.9), "lh": Vector3(0.42, -0.4, 0.3), "tool": [0, 30, -90], "ease": "out"}],
 		[0.5, {"hip": Vector3(0, -0.03, -0.03), "hips": [-2, -6, 0], "chest": [-6, -14, 0], "head": [4, 16, 0], "rh": Vector3(-0.4, 0.22, 0.36), "lh": Vector3(0.34, -0.2, 0.6), "tool": [0, 100, -90]}],
@@ -170,7 +174,30 @@ const ACTS := {
 }
 
 
+var ride := false      # sitzt im Sattel: Beine gespreizt und angewinkelt, was die Arme auch tun
+
+
 func _process_modification_with_delta(delta: float) -> void:
+	_work(delta)
+	var sk := get_skeleton()
+	if not ride or sk == null:
+		return
+	if _r.is_empty():
+		_rest_data(sk)
+	var b: Dictionary = _r.b
+	var g: Dictionary = _r.g
+	for sd in ["L", "R"]:
+		var sx := 1.0 if sd == "L" else -1.0
+		var root: Vector3 = sk.get_bone_global_pose(b["th." + sd]).origin
+		var l := _limb("th." + sd, "sh." + sd, "fo." + sd, root, root + Vector3(0.42 * sx, -0.62, 0.2) * _r.leg, Vector3(0.75 * sx, 0.1, 1), false)
+		var th: Basis = l[0] * g["th." + sd].basis
+		var knee: Vector3 = root + l[0] * (g["sh." + sd].origin - g["th." + sd].origin)
+		sk.set_bone_global_pose(b["th." + sd], Transform3D(th, root))
+		sk.set_bone_global_pose(b["sh." + sd], Transform3D(l[1] * g["sh." + sd].basis, knee))
+		sk.set_bone_global_pose(b["fo." + sd], Transform3D(Basis(Vector3.UP, 0.3 * sx) * g["fo." + sd].basis, l[2]))
+
+
+func _work(delta: float) -> void:
 	var sk := get_skeleton()
 	if sk == null:
 		return
