@@ -3,6 +3,7 @@ extends Node3D
 ## Maße in Modell-Metern bei 26 m Breite (BASE): Tor vorn (+z) mit Steintreppe, Hof auf 2,2 m Höhe,
 ## Wehrgang 5,4 m, Haupthaus hinten links (x -12..-6, z -12..-2), Rampe vor dem Tor bis z = 12.
 const MODEL := "res://assets/models/castle_model.glb"
+const CITADEL := "res://assets/models/citadel_model.glb"   # tools/make_citadel.py, gleiche Maße, schon in Metern und mittig
 const BASE := 26.0
 const YARD_Y := 2.2
 const WALL_Y := 5.4
@@ -10,20 +11,29 @@ const FRONT_Z := 6.5     # Außenkante der Torseite
 
 
 ## Fertige Burg: Ursprung = Mitte unten, Breite width.
-static func make(width: float) -> Node3D:
+static func make(width: float, citadel := false) -> Node3D:
 	var root := Node3D.new()
 	root.name = "CastleModel"
-	var m: Node3D = load(MODEL).instantiate()
+	var m: Node3D = load(CITADEL if citadel else MODEL).instantiate()
 	var ab := AABB()
 	var first := true
 	for mi in m.find_children("*", "MeshInstance3D", true, false):
 		var b: AABB = mi.transform * mi.mesh.get_aabb()
 		ab = b if first else ab.merge(b)
 		first = false
-	var k := BASE / maxf(ab.size.x, ab.size.z)
-	m.scale = Vector3.ONE * k
-	m.position = -Vector3(ab.get_center().x, ab.position.y, ab.get_center().z) * k
+	if not citadel:   # Hörner und Eisendornen der Endburg stehen über: ihr Umriss taugt nicht als Maß
+		var k := BASE / maxf(ab.size.x, ab.size.z)
+		m.scale = Vector3.ONE * k
+		m.position = -Vector3(ab.get_center().x, ab.position.y, ab.get_center().z) * k
 	root.add_child(m)
+	if citadel:   # über dem Tor der Kopf der alten Totems (tools/make_citadel_skull.py)
+		var sk: Node3D = load("res://assets/models/citadel_skull.glb").instantiate()
+		var tot: Node3D = load("res://assets/models/totem.glb").instantiate()
+		(sk.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D).material_override = (tot.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D).get_active_material(0)
+		tot.free()
+		sk.position = Vector3(0, 4.5, 6.5)
+		sk.scale = Vector3.ONE * 8.0
+		m.add_child(sk)
 	for mi: MeshInstance3D in m.find_children("*", "MeshInstance3D", true, false):
 		mi.create_trimesh_collision()   # begehbar: Hof, Treppen, Mauerkrone
 	var body := StaticBody3D.new()   # unsichtbare Lauframpe auf der Tortreppe: bei der großen Königsburg wären die Stufen zu hoch
@@ -33,6 +43,12 @@ static func make(width: float) -> Node3D:
 		Vector3(-2.3, 0, 2.3), Vector3(2.3, 0, 2.3), Vector3(-2.3, 2.25, 2.3), Vector3(2.3, 2.25, 2.3)])
 	cs.shape = ramp
 	body.add_child(cs)
+	if citadel:   # die Kante zum Hof der Endburg ist zu hoch zum Hinauflaufen
+		var c2 := CollisionShape3D.new()
+		var keil := ConvexPolygonShape3D.new()
+		keil.points = PackedVector3Array([Vector3(-4, 2.2, 2.3), Vector3(4, 2.2, 2.3), Vector3(-4, 2.57, 0.9), Vector3(4, 2.57, 0.9), Vector3(-4, 2.2, 0.5), Vector3(4, 2.2, 0.5), Vector3(-4, 2.57, 0.5), Vector3(4, 2.57, 0.5)])
+		c2.shape = keil
+		body.add_child(c2)
 	root.add_child(body)
 	root.scale = Vector3.ONE * (width / BASE)
 	return root

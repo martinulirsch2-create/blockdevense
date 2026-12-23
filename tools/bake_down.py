@@ -55,7 +55,7 @@ def bake(fine, ob, size, dist, name):
     bpy.data.objects.remove(fine)
     bn.image = jpg(nor, name, 90); kt.links.new(bn.outputs["Color"], target)
 
-def tile_material(ob, x, y, size, name, k=256):
+def tile_material(ob, x, y, size, name, k=256, top=1.0):
     """Material aus einem freien Stück Oberfläche (von oben abgetastet, gespiegelt kachelbar): zum Füllen und Anbauen."""
     from mathutils import Vector
     from mathutils.bvhtree import BVHTree
@@ -67,7 +67,7 @@ def tile_material(ob, x, y, size, name, k=256):
     tile = np.ones((k, k, 4), np.float32)
     for a in range(k):
         for c in range(k):
-            hit, _, idx, _ = bvh.ray_cast(Vector((x + (c / k - .5) * size, y + (a / k - .5) * size, 1)), Vector((0, 0, -1)))
+            hit, _, idx, _ = bvh.ray_cast(Vector((x + (c / k - .5) * size, y + (a / k - .5) * size, top)), Vector((0, 0, -1)))
             t = me.loop_triangles[idx]
             q = barycentric_transform(hit, *[co[v] for v in t.vertices], *[Vector((*uvl[l].uv, 0)) for l in t.loops])
             tile[a, c, :3] = px[int(q.y % 1 * h) % h, int(q.x % 1 * w) % w, :3]

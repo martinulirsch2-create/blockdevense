@@ -158,9 +158,7 @@ func survey() -> void:
 	_place_gate(w)
 	if area == old or first:
 		return
-	if area > 0:
-		Game.notify("Pasture: %d m²" % area)
-	elif old > 0:
+	if area <= 0 and old > 0:
 		Game.notify("The pasture fence is open")
 	if w.get("player") and w.player.hud:
 		w.player.hud.herd_changed.call_deferred(farm)

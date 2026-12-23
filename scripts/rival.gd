@@ -515,7 +515,7 @@ static func arm(model: Node3D, item: String) -> void:
 	match item:
 		"axe": hold.add_child(AnimUtil.item_model("axe", Vector3(0, 0.14, 0), 0.0, PI / 2, 0.8))
 		"pickaxe": hold.add_child(AnimUtil.item_model("pickaxe", Vector3(0, 0.14, 0), 0.0, PI / 2, 0.8))
-		"sword": hold.add_child(AnimUtil.item_model("sword", Vector3(-0.44, 0.08, 0), 0.76, PI / 2, 0.6))
+		"sword": hold.add_child(AnimUtil.hand_model("sword_iron"))
 
 
 static var _boy_l := Basis.IDENTITY
@@ -1093,7 +1093,6 @@ func plunder(s: Node) -> void:
 		Game.notify("Nothing left – it fills up again over the next days" if not camps[i].dead else "Nothing left")
 		return
 	w.drop_items(s.global_position + Vector3.UP * 1.2, got)
-	Game.announce("Plundered!")
 	Sfx.play("chest", s.global_position + Vector3.UP, -4.0)
 	took(i, k, _now())
 	w.net_send("rloot", [i, k, _now()])

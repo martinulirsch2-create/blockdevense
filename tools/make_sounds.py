@@ -549,7 +549,28 @@ def music():
             drum=[(0, 1.0), (0.5, 0.6), (1, 0.9), (1.5, 0.5), (2, 1.0), (2.5, 0.6), (3, 0.9), (3.25, 0.5), (3.5, 0.7)], seed=33, base_oct=-1)
 
 
+def totem():
+    """Stimme des Totems: tiefes, warmes Summen wie ein alter Baum, dazu Holzklänge. Freundlich, kein Gebrüll."""
+    def summ(noten, d):   # noten: [(Zeit 0..1, Hz)]
+        n = int(d * SR); k = np.linspace(0, 1, n); f = np.exp(np.interp(k, [a for a, _ in noten], [np.log(b) for _, b in noten]))
+        f = np.convolve(np.pad(f, 1500, mode="edge"), np.ones(3001) / 3001, "valid")[:n] * (1 + .006 * np.sin(2 * np.pi * 4.6 * k * d) * np.clip(k * 4, 0, 1))
+        y = sum(a * sine(f * h, d) for h, a in ((1, 1.0), (2, .42), (3, .2), (4, .07), (5, .04))) + .35 * sine(f * 1.4983, d) + .22 * sine(f * 1.003, d) + .22 * sine(f * .5, d)
+        hauch = shaped(noise(d), 250, 1100) * .06
+        return (y + hauch) * np.sin(np.pi * np.clip(k * 1.0, 0, 1)) ** .7
+    holz = lambda f, d=.9: (sine(f, d) + .35 * sine(f * 3.93, d) * env(int(d * SR), .001, .05)) * env(int(d * SR), .003, .22)   # Klangstab
+    save("totem_hum", summ([(0, 98), (.35, 110), (.7, 98), (1, 92.5)], 2.4), peak=0.5, rev=(1.8, 0.35))
+    g = summ([(0, 98), (.4, 123.5), (1, 146.8)], 2.8); L = len(g) / SR
+    g = g * .8 + sum(at(holz(f) * .5, .25 + .26 * i, len(g)) for i, f in enumerate((293.7, 370, 440, 587.3)))
+    save("totem_gift", g, peak=0.55, rev=(2.0, 0.35))
+    save("totem_sad", summ([(0, 123.5), (.3, 110), (.65, 92.5), (1, 61.7)], 3.4), peak=0.6, rev=(2.2, 0.4))
+
+
 if __name__ == "__main__" or True:
-    sfx()
-    music()
+    import sys
+    if "totem" in sys.argv:   # nur die Totemstimme
+        totem()
+    else:
+        sfx()
+        music()
+        totem()
     print("FERTIG")

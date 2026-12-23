@@ -268,7 +268,7 @@ func _on_body(b: Node) -> void:
 				damage *= Game.silver_mult(n)
 				FxLib.burst(self, global_position, Color(0.8, 0.92, 1.0), 10, 2.2, 0.05)
 			if n.is_in_group("player") and randf() < Game.ts("dodge"):   # Talentbaum: ausweichen
-				Game.notify("Dodged!")
+				pass   # keine Meldung mehr (Wunsch)
 			elif n.is_in_group("player"):   # Talentbaum: Schutz vor Geschossen
 				n.take_damage(damage * maxf(0.1, 1.0 - Game.ts("proj_prot")), global_position - velocity)
 			elif n.is_in_group("enemies") and xp_skill != "":   # Pfeil des Spielers: Trefferzonen (Kopf, Körper, Beine)

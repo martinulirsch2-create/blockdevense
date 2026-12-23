@@ -8,7 +8,7 @@ const STATS := [["nights", "Nights repelled"], ["best", "Longest camp (days)"], 
 const UNLOCKS := [
 	["wood", "kit", 3, "Woodcutter's Kit", "Stone axe, 20 wood and 10 sticks"],
 	["hunter", "kit", 8, "Hunter's Kit", "Bow, 25 arrows and 4 cooked meat"],
-	["stone", "totem", 15, "Stone Totem", "Half again as much health, but it heals only half as fast"],
+	["stone", "totem", 15, "Granite Totem", "Half again as much health, but it heals only half as fast"],
 	["merchant", "kit", 22, "Merchant's Kit", "150 gold"],
 	["winter", "world", 30, "Endless Winter", "The snow never melts: cold and hungry from the first day"],
 	["builder", "kit", 40, "Builder's Kit", "40 wood, 30 stone and 10 nails"],

@@ -10,7 +10,7 @@ const FINALE := 1.6     # letzte Nacht: so viel stärker, dazu der Blutmond
 ## [ab so vielen überstandenen Nächten, genährt, dazwischen, hungrig]
 const LORE := [
 	[3, "You ask what I am. I was a bare rock once. A village laid its dead at my foot, cut a face into me and asked me to keep them. I kept them. All of them."],
-	[6, "The village is gone. The Orc King came over the hills to put out my fire, and I swallowed his father. That is why he hates this place. You only live on it."],
+	[6, "The village is gone. The Orc King came over the hills to break me, and I swallowed his father. That is why he hates this place. You only live on it."],
 	[9, "You give, and I grow. Do you feel how warm the ground is? Every orc that falls at your wall seeps down to me.",
 		"Sometimes you give, sometimes you do not. It makes no difference. Every orc that falls at your wall seeps down to me.",
 		"You give me nothing, and still I eat. Every orc that falls at your wall seeps down to me. Did you never wonder where the bodies go?"],
@@ -21,10 +21,10 @@ const LORE := [
 ]
 const ENDINGS := {
 	"feed": {"name": "The Devourer Wakes", "choice": "Feed it one last time", "color": Color(1.0, 0.35, 0.2),
-		"text": "It took everything: the orcs, their king, the fire. Then it tore itself out of the ground and walked. It bowed to you, once. Now the villages beyond the hills hang up their lanterns at dusk and whisper your name, and hope it is not hungry."},
+		"text": "It took everything: the orcs, their king, the light. Then it tore itself out of the ground and walked. It bowed to you, once. Now the villages beyond the hills hang up their lanterns at dusk and whisper your name, and hope it is not hungry."},
 	"burn": {"name": "The Dead Go Home", "choice": "Break it and set the dead free", "color": Color(0.6, 1.0, 0.65),
 		"text": "The stone cracked, and for one breath the whole valley was full of voices. Then they were gone. No horn at midnight, no claws at the gate. In the morning a small green shoot stood in the ashes. You let it grow, and you give it only water."},
-	"watch": {"name": "The Long Watch", "choice": "Keep the fire small and stand guard", "color": Color(1.0, 0.85, 0.45),
+	"watch": {"name": "The Long Watch", "choice": "Give it little and stand guard", "color": Color(1.0, 0.85, 0.45),
 		"text": "You neither fed it nor broke it. Someone has to stay awake, so you stay. Every night they come, every morning you count your people, and all are still there. One day your children will ask what is sleeping in the stone. You will teach them how to hold a bow."},
 }
 

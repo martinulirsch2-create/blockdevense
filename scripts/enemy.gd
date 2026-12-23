@@ -209,7 +209,7 @@ func setup(k: String, the_player: Node3D) -> void:
 	if kind == "king":
 		_give_crown(s)
 	if s.get("base", "") == "rival_king":
-		_king_bow = AnimUtil.item_model("bow", Vector3(0, 0.3, 0), 1.05, PI / 2, 0.95)
+		_king_bow = AnimUtil.bow_model()
 		AnimUtil.setup(model, "king")   # sitzt auf dem Baumstumpf (anim bleibt leer: er läuft nie)
 		add_child(_scene("res://assets/models/stump.glb").instantiate())
 		var hold := Node3D.new()
@@ -780,7 +780,6 @@ func _boss_phase_fx() -> void:
 	FxLib.burst(self, global_position + Vector3.UP * 1.8, Color(1, 0.25, 0.05), 50, 6.0, 0.1)
 	if boss_phase == 2:
 		_damage_number(0, global_position + Vector3.UP * 3.0, "RAGE!")
-		Game.notify("%s becomes enraged!" % _boss_title())
 		if get_node_or_null("BossGlow") == null:
 			var glow := OmniLight3D.new()
 			glow.name = "BossGlow"
@@ -791,7 +790,6 @@ func _boss_phase_fx() -> void:
 			add_child(glow)
 	elif boss_phase == 3:
 		_damage_number(0, global_position + Vector3.UP * 3.0, "REINFORCEMENTS!")
-		Game.notify("%s calls for reinforcements!" % _boss_title())
 	_update_label()
 
 
@@ -1860,9 +1858,8 @@ func _make_shooter(what: String) -> void:
 	sk.add_child(att)
 	var hold := Node3D.new()
 	hold.position = Vector3(0, 0.08, 0.02)
-	var held: Node3D = AnimUtil.crossbow_model(0.5) if what == "crossbow" else AnimUtil.bow_model()
+	var held: Node3D = AnimUtil.crossbow_model() if what == "crossbow" else AnimUtil.bow_model()
 	var turn := Basis.IDENTITY if what == "crossbow" else Basis(Vector3.BACK, PI / 2)   # im Anschlag: Bogen senkrecht
-	held.basis = turn * held.basis
 	hold.basis = preload("res://scripts/rival.gd").hand_fix(sk, model, "wrist.L") * Basis(Vector3.RIGHT, PI / 2) * turn.inverse()
 	att.add_child(hold)
 	_pose.bow = hold
@@ -1905,7 +1902,17 @@ func _shoot_rival(target: Node3D) -> void:
 
 
 ## Ork-Bogenschütze: Bogen heben, Sehne ziehen, Pfeil loslassen (passend zur Animation).
+func _flex_bow() -> void:
+	if not is_instance_valid(_weapon):
+		return
+	var tw := create_tween()
+	tw.tween_interval(0.3)
+	tw.tween_method(func(k: float): AnimUtil.bend(_weapon, k), 0.0, 0.75, 0.42)
+	tw.tween_method(func(k: float): AnimUtil.bend(_weapon, k), 0.75, 0.0, 0.05)
+
+
 func _shoot_arrow(target: Node3D) -> void:
+	_flex_bow()
 	await get_tree().create_timer(0.72).timeout
 	if hp <= 0 or not is_instance_valid(target):
 		return
@@ -2348,6 +2355,8 @@ func puppet_apply(s: Array) -> void:
 			engine.remote_act(s[6], false)
 		if anim and anim.has_animation(s[6]):
 			AnimUtil.once(anim, s[6])
+			if kind == "orc_archer":
+				_flex_bow()
 		_voice(0.4)
 	if not s[8] and carried != null:
 		_drop_ladder(false)
@@ -2512,8 +2521,8 @@ func _arm(list: Array) -> void:
 		else:
 			_weapon.basis = AnimUtil.grip(sk, w[0], w[3])
 		match w[1]:
-			"bow": _weapon.add_child(AnimUtil.item_model("bow", Vector3(0, 0.3, 0), 1.05, PI / 2, w[4]))
-			"sword": _weapon.add_child(AnimUtil.item_model("sword", Vector3(-0.44, 0.08, 0), PI / 4, PI / 2, w[4], Color(0.72, 0.62, 0.52)))
+			"bow": _weapon.add_child(AnimUtil.bow_model())
+			"sword": _weapon.add_child(AnimUtil.item_model("sword_iron", Vector3.ZERO, 0.0, 0.0, 1.0, Color(0.72, 0.6, 0.48)))
 			_:
 				_weapon.add_child(AnimUtil.item_model(w[1], Vector3.ZERO, 0.0, 0.0, w[4]))
 				for mi in _weapon.find_children("*", "MeshInstance3D", true, false):

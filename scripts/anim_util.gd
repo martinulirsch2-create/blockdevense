@@ -114,21 +114,27 @@ static func grip(sk: Skeleton3D, bone: String, up := 0.0) -> Basis:
 	return sk.get_bone_global_rest(sk.find_bone(bone)).basis.orthonormalized().inverse() * Basis(Vector3.RIGHT, PI / 2 - deg_to_rad(up))
 
 
-## Bogen für eine Hand der Figuren (wie beim Bogenturm-Arbeiter: senkrecht, vorn +Z).
+## Handwaffen aus tools/make_weapons.py in echten Maßen: Griff im Ursprung, Klinge/oben +Y, vorn +Z.
+## Bogen und Armbrust haben die Form "draw" (bend: 0 = entspannt, 1 = gespannt), Arme und Sehne biegen sich mit.
+static func hand_model(name: String, size := 1.0, shadows := true) -> Node3D:
+	return item_model(name, Vector3.ZERO, 0.0, 0.0, size, Color.WHITE, shadows)
+
+
+static func bend(root: Node, k: float) -> void:
+	for mi: MeshInstance3D in root.find_children("hand_*bow*", "MeshInstance3D", true, false):
+		if mi.get_blend_shape_count() > 0:
+			mi.set_blend_shape_value(0, k)
+
+
 static func bow_model() -> Node3D:
-	return item_model("bow", Vector3(0, 0.3, 0), 0.0, 0.0, 0.7)
+	return hand_model("hand_bow")
 
 
-## Handarmbrust aus dem Bogenteil der Turmarmbrust (crossbow.glb), Schaft nach vorn (+Z), Griff im Ursprung.
-static func crossbow_model(size: float) -> Node3D:
-	var holder := Node3D.new()
-	var scene: Node3D = load("res://assets/models/crossbow.glb").instantiate()
-	var bow: Node3D = scene.find_child("Bow", true, false)
-	bow.get_parent().remove_child(bow)
-	scene.free()
-	bow.transform = Transform3D(Basis(Vector3.UP, PI).scaled(Vector3.ONE * size), Vector3(0, -0.06, 0.12) * size / 0.5)
-	holder.add_child(bow)
-	return holder
+## Handarmbrust, gespannt.
+static func crossbow_model() -> Node3D:
+	var n := hand_model("hand_crossbow")
+	bend(n, 1.0)
+	return n
 
 
 ## Stab so gedreht, dass die lange Achse +Y ist (Spitze oben), Mitte im Ursprung, Länge 1.

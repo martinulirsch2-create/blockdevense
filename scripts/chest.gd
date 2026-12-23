@@ -49,8 +49,6 @@ func interact(_player: Node) -> void:
 			found.append(Game.blueprint_title(bp.strip_edges()))
 	if not found.is_empty():
 		Game.announce("New blueprint: %s" % ", ".join(found))
-	else:
-		Game.announce("Chest looted!")
 	if has_meta("ambush"):   # Pyramide: Hinterhalt (im Mehrspieler erzeugt ihn der Host)
 		var a: Array = get_meta("ambush")
 		if Net.is_client():

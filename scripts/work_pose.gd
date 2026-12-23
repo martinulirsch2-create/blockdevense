@@ -218,6 +218,7 @@ func _work(delta: float) -> void:
 			tool.transform = _tool_rest
 		if bow:
 			bow.transform = _bow_rest
+			_flex(0.0)
 	if absf(look) > 0.02:
 		if not _ids.has("head"):
 			_ids["head"] = sk.find_bone("head")
@@ -274,6 +275,16 @@ func _rest_data(sk: Skeleton3D) -> void:
 		_tool_rest = tool.transform
 	if bow:
 		_bow_rest = bow.transform
+
+
+## Biegt den Bogen in der Hand (die Armbrust bleibt gespannt).
+var _flex_mi: MeshInstance3D
+func _flex(k: float) -> void:
+	if not is_instance_valid(_flex_mi) or _flex_mi.is_queued_for_deletion():
+		var mi := bow.find_children("*", "MeshInstance3D", true, false).filter(func(m): return m.get_blend_shape_count() > 0)
+		_flex_mi = mi[0] if mi else null
+	if _flex_mi:
+		_flex_mi.set_blend_shape_value(0, k)
 
 
 static func _eul(a: Array) -> Basis:
@@ -423,6 +434,7 @@ func _act_pose(sk: Skeleton3D, a: Dictionary, w: float) -> void:
 		if _cur == "shoot" and bow:
 			var hl: Basis = (tot["ha.L"] * g["ha.L"].basis).orthonormalized()
 			bow.transform = Transform3D(hl.inverse().orthonormalized(), Vector3(0, PALM, 0.02))
+			_flex(draw * 0.7 * w)   # so weit zieht die rechte Hand die Sehne
 		var slide: float = a.get("slide", 0.0)
 		var at := Vector3(0, PALM, 0.02) - want.y * slide
 		tool.transform = Transform3D(_tool_rest.basis.orthonormalized().slerp(want, w), _tool_rest.origin.lerp(at, w))

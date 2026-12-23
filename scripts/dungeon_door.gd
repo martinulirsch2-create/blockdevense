@@ -51,4 +51,3 @@ func open_door(sound: bool, instant := false) -> void:
 			create_tween().tween_property(leaf, "position:y", leaf.position.y + 3.7, 2.2).set_trans(Tween.TRANS_SINE)
 	if sound:
 		Sfx.play("ram", global_position + Vector3.UP * 2.0, -4.0)
-		Game.announce("The door is open!")

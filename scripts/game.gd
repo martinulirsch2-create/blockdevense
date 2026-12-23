@@ -1435,7 +1435,6 @@ func choose_class(id: String) -> void:
 	scholar_start()   # sonst erst nach der Einleitung (check_intro)
 	if id == "magier":
 		unlock_blueprint("wand_arcane", false)
-	notify("You are %s." % c.name)
 
 
 ## Ertrag mit Klassen-Bonus (Bauer): 50 % mehr, Bruchteile per Zufall.
@@ -1597,7 +1596,6 @@ func add_xp(id: String, amount := 1.0) -> void:
 		xp -= skill_need(lv)
 		lv += 1
 		skill_lv[id] = lv
-		notify("%s: level %d" % [SKILLS[id].name, lv])
 		skill_up.emit(id, lv)
 		Sfx.ui("levelup", -4.0)
 	skill_xp[id] = xp
@@ -2415,9 +2413,7 @@ func craft(id: String, near_bench: bool, near_oven := false, near_forge := false
 		if hotbar.has(c) and bp.has("returns"):
 			slots.append(hotbar.find(c))
 	var free_craft: bool = bp.cat != "Food" and not bp.has("returns") and randf() < ts("craft_free")   # Talentbaum: manchmal kostet das Herstellen nichts
-	if free_craft:
-		notify("Crafted for free!")
-	else:
+	if not free_craft:
 		remove_items(bp.cost)
 	var amount: int = bp.get("amount", 1)
 	if bp.get("item", "") in ["arrow", "feather_arrow"] and cls("arrows") > 1.0:
@@ -2434,8 +2430,6 @@ func craft(id: String, near_bench: bool, near_oven := false, near_forge := false
 			hotbar[slots[0]] = r
 			hotbar_changed.emit()
 	add_item(bp.item, amount)
-	if bp.item == "armor" and count("armor") == 1:
-		announce("Iron breastplate equipped: you take 35 % less damage.")
 	if bp.item in TOOLS:   # nur Werkzeuge und Waffen kommen in die Hotbar, alles andere ins Inventar
 		var free := hotbar.find("")
 		if bp.item not in hotbar and free != -1:

@@ -14,9 +14,9 @@ const TOOLS := {
 	"wood_pickaxe": ["pickaxe", Vector3(0, 0.14, 0), 0.0, 0.8, Color(0.9, 0.7, 0.5)],
 	"pickaxe": ["pickaxe", Vector3(0, 0.14, 0), 0.0, 0.8, Color(0.8, 0.7, 0.6)],
 	"iron_pickaxe": ["pickaxe", Vector3(0, 0.14, 0), 0.0, 0.8, Color.WHITE],
-	"sword": ["sword", Vector3(-0.44, 0.08, 0), PI / 4, 0.6, Color(0.84, 0.62, 0.35)],
-	"iron_sword": ["sword", Vector3(-0.44, 0.08, 0), PI / 4, 0.6, Color.WHITE],
-	"silver_sword": ["sword", Vector3(-0.44, 0.08, 0), PI / 4, 0.6, Color(1.15, 1.2, 1.3)],
+	"sword": ["sword_wood", Vector3.ZERO, 0.0, 1.0, Color.WHITE],
+	"iron_sword": ["sword_iron", Vector3.ZERO, 0.0, 1.0, Color.WHITE],
+	"silver_sword": ["sword_silver", Vector3.ZERO, 0.0, 1.0, Color.WHITE],
 }
 
 ## Handgriff -> [Bewegung aus work_pose.gd ("" = einfacher Armhieb), Startphase, Endphase, Anteil bis zum Treffer (Phase 1)].
@@ -238,11 +238,11 @@ func _show_item() -> void:
 		c.queue_free()
 	if TOOLS.has(item):
 		var t: Array = TOOLS[item]
-		hand.add_child(AnimUtil.item_model(t[0], t[1], t[2], (0.0 if t[0] == "shovel" else PI / 2), t[3], t[4]))   # Schneide nach vorn
+		hand.add_child(AnimUtil.item_model(t[0], t[1], t[2], (0.0 if t[0] == "shovel" or "sword" in t[0] else PI / 2), t[3], t[4]))   # Schneide nach vorn
 	elif item == "bow":
 		bow_hand.add_child(AnimUtil.bow_model())
 	elif item == "crossbow":
-		bow_hand.add_child(AnimUtil.crossbow_model(0.45))
+		bow_hand.add_child(AnimUtil.crossbow_model())
 	else:
 		_same_tool()
 

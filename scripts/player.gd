@@ -150,7 +150,7 @@ func _make_axe() -> void:
 	var sh: Node3D = load("res://assets/models/shield.glb").instantiate()
 	sh.rotation.y = PI
 	shield_view.add_child(sh)
-	_add_grip(shield_view, "GripL", Vector3(0.119, 0, 0.06))
+	_add_grip(shield_view, "GripL", Vector3(0.118, 0, 0.0585), FRONT, ["wrap", 0.0182, 0.6])
 	shield_view.visible = false
 	view.add_child(shield_view)
 	tools["wand_fire"] = _wand_model(3)
@@ -161,21 +161,23 @@ func _make_axe() -> void:
 	bow.position = BOW_REST
 	bow.rotation = Vector3(0, -0.1, -0.25)
 	view.add_child(bow)
-	bow.add_child(AnimUtil.item_model("bow", Vector3(0, 0.3, 0), 1.05, -PI / 2, 0.8, Color.WHITE, false))
-	_add_grip(bow, "GripL")
+	var bm := AnimUtil.hand_model("hand_bow", 1.0, false)
+	bm.rotation.y = PI   # Modell: vorn +Z, Kamera schaut nach -Z
+	bow.add_child(bm)
+	_add_grip(bow, "GripL", Vector3.ZERO, FRONT, ["wrap", 0.0214, 0.35])
 	# Armbrust: Schaft nach vorn, rechts vor der Kamera (Bauplan aus dem Talentbaum)
 	xbow = Node3D.new()
 	xbow.position = XBOW_POS
 	xbow.visible = false
 	view.add_child(xbow)
-	var xm: Node3D = AnimUtil.crossbow_model(0.42)
-	xm.rotation.y = PI   # Modell: vorn +Z, Kamera schaut nach -Z
+	var xm: Node3D = AnimUtil.crossbow_model()
+	xm.rotation.y = PI
 	xbow.add_child(xm)
-	xbow_bolt = preload("res://scripts/shot_look.gd").bolt(0.45)
-	xbow_bolt.position = Vector3(-0.02, 0.05, -0.2)
+	xbow_bolt = preload("res://scripts/shot_look.gd").bolt(0.34)
+	xbow_bolt.position = Vector3(0, 0.041, -0.255)
 	xbow.add_child(xbow_bolt)
-	_add_grip(xbow, "GripR", Vector3(0, -0.05, 0.1))
-	_add_grip(xbow, "GripL", Vector3(0, -0.06, -0.06), UNDER)
+	_add_grip(xbow, "GripR", XBOW_HOLD.origin, XBOW_HOLD.basis, ["wrap", 0.0195, 0.4])
+	_add_grip(xbow, "GripL", Vector3(0, 0.006, -0.195), Basis(Vector3.BACK, 0.7) * UNDER, ["wrap", 0.033, 0.4])
 	# AK-47: rechts an der Hüfte, Mündung nach vorn (Modell: Mündung bei -X)
 	ak = Node3D.new()
 	ak.position = AK_POS
@@ -183,16 +185,17 @@ func _make_axe() -> void:
 	view.add_child(ak)
 	var gun: Node3D = load("res://assets/models/items/ak47.glb").instantiate()
 	gun.rotation.y = -PI / 2
-	gun.scale = Vector3.ONE * 0.75
+	gun.scale = Vector3.ONE * 0.89   # echte Länge, sonst passt keine Hand an den Griff
 	gun.position = Vector3(0, 0, 0.08)
 	for mi in gun.find_children("*", "MeshInstance3D", true, false):
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ak.add_child(gun)
-	_add_grip(ak, "GripR", Vector3(0, -0.06, 0.2))
-	_add_grip(ak, "GripL", Vector3(0, -0.02, -0.16), UNDER)
+	_add_grip(ak, "GripR", Vector3(-0.0077, -0.106, 0.255), FRONT, ["wrap", 0.0215, 0.5])
+	_add_grip(ak, "GripL", Vector3(-0.007, 0.073, -0.088), UNDER, ["wrap", 0.031, 0.5])
 	for f in Game.EDIBLE.keys() + Game.POTIONS.keys():   # Essen und Tränke liegen sichtbar in der Hand
 		var fn := _tool_root()
 		var fm: Node3D = FoodLook.make(f)
+		fn.get_node("GripR").set_meta("hand", FoodLook.hold(f))
 		for mi in fm.find_children("*", "MeshInstance3D", true, false):
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		fn.add_child(fm)
@@ -209,17 +212,30 @@ const TWO_POS := Vector3(0.2, -0.17, -0.48)   # beidhändig: Stiel schräg vor d
 const TWO_ROT := Vector3(0.2, 0.3, -0.5)
 ## Werkzeugmodell -> [Griffpunkt, Neigung, Drehung um den Stiel, Größe, zweite Hand so weit unter der ersten (0 = einhändig)]
 const HELD := {
-	"axe": [Vector3(0, 0.3, 0), 0.0, PI / 2, Vector3(0.74, 0.74, 0.6), 0.17],
+	"axe": [Vector3(0, 0.3, 0), 0.0, PI / 2, Vector3(0.74, 0.74, 0.6), 0.145],
 	"pickaxe": [Vector3(0, 0.3, 0), 0.0, PI / 2, Vector3(0.6, 0.74, 0.55), 0.17],
-	"sword": [Vector3(-0.44, 0.08, 0), 1.08, PI / 2, Vector3.ONE * 0.75, 0.0],
 }
 
 
+## Griffe: [Radius rechts, Stielmitte z, Radius links, Stielmitte z] – gemessen am Modell (tests/check_hands.gd, tools/check_hands.py)
+const HOLDS := {"axe": [0.0227, 0.0017, 0.0327, -0.0111], "pickaxe": [0.0217, 0.0, 0.0232, 0.0], "hoe": [0.0312, 0.0046, 0.0268, 0.0234], "shovel": [0.0243, 0.0, 0.0247, 0.0]}
+
+
+func _hold(n: Node3D, kind: String) -> void:
+	var h: Array = HOLDS[kind]
+	for i in 2:
+		var g: Node3D = n.get_node_or_null(["GripR", "GripL"][i])
+		if g:
+			g.set_meta("hand", ["wrap", h[i * 2], 0.9 if kind == "shovel" else 0.5])
+			g.position.z += h[i * 2 + 1]
+
+
 ## Griffstelle für eine Hand der Figur ("GripR"/"GripL").
-func _add_grip(n: Node3D, side: String, at := Vector3.ZERO, b := FRONT) -> void:
+func _add_grip(n: Node3D, side: String, at := Vector3.ZERO, b := FRONT, hand := ["wrap", 0.0165, 0.5]) -> void:
 	var g := Node3D.new()
 	g.name = side
 	g.transform = Transform3D(b, at)
+	g.set_meta("hand", hand)   # Haltung der Finger, Radius des Stiels, Drehspiel (fp_arms.gd)
 	n.add_child(g)
 
 
@@ -235,9 +251,9 @@ func view_grips() -> Array:
 	if n == null:
 		return [hand.get_node("GripR") if hand.visible and punching else free[0], free[1]]
 	var right: Node3D = n.get_node_or_null("GripR")
-	if n == bow and nocked and nocked.visible:
+	if n == bow and nocked and (nocked.visible or _loose > 0.0):
 		right = nocked.get_node("GripR")
-	var left: Node3D = n.get_node_or_null("Swing/GripPour" if busy == "pour" else "GripL")
+	var left: Node3D = n.get_node_or_null("Swing/GripPour" if busy == "pour" and _tilt < -0.7 else "GripL")
 	if shield_view.visible:
 		left = shield_view.get_node("GripL")
 	return [right if right else free[0], left if left else free[1]]
@@ -256,8 +272,14 @@ func _tool_root(kind := "", look := "", two := 0.0) -> Node3D:
 	_add_grip(n, "GripR")
 	if two > 0.0:
 		_add_grip(n, "GripL", Vector3(0, -two, 0))
-	if kind != "":
-		var h: Node3D = load("res://assets/models/items/%s%s.glb" % ["" if "axe" in kind else "grip_", kind]).instantiate()
+	if kind == "sword":   # Haltung aus Faust, Neigung und Winkel zum Unterarm (_sword_xf)
+		n.add_child(AnimUtil.hand_model("sword_" + look, 1.0, false))
+		n.get_node("GripR").position.y = -0.005   # Zeigefinger unter der Parierstange
+		n.get_node("GripR").set_meta("hand", ["wrap", 0.0174, 0.5])
+		_sword_to(SWORD_REST, n)
+		n.set_meta("sword", SWORD_REST)
+	elif kind != "":
+		var h: Node3D = load("res://assets/models/items/%s.glb" % kind).instantiate()
 		var tool: Node3D = h.find_child("Tool", true, false)
 		for mi in h.find_children("*", "MeshInstance3D", true, false):
 			mi.visible = mi == tool   # die Hand im Griffmodell wird nicht mehr gebraucht
@@ -265,6 +287,7 @@ func _tool_root(kind := "", look := "", two := 0.0) -> Node3D:
 		var d: Array = HELD[kind]
 		var b := Basis(Vector3.UP, d[2]) * Basis(Vector3.BACK, d[1]) * Basis.from_scale(d[3])
 		tool.transform = Transform3D(b, -(b * d[0]))
+		_hold(n, kind)
 		n.add_child(h)
 	return n
 
@@ -282,7 +305,8 @@ func _hand_axe_stone(root: Node3D) -> void:
 	root.set_meta("strike", "stone")
 	var st: Node3D = load(P).instantiate()
 	# breite Seite in Fingerrichtung (wie ein Messerheft), der runde Rücken steckt in der Faust, Spitze ragt nach vorn heraus
-	st.transform = Transform3D(Basis(Vector3.RIGHT, -0.65), Vector3.ZERO) * Transform3D(Basis(Vector3.UP, PI / 2).scaled(Vector3.ONE * 1.15), Vector3(0, 0.055, -0.005))   # nur die Spitze kippt nach vorn
+	st.transform = Transform3D(Basis(Vector3.RIGHT, -0.4), Vector3(-0.006, 0, 0.015)) * Transform3D(Basis(Vector3.UP, PI / 2).scaled(Vector3.ONE * 0.59), Vector3(0, 0.038, -0.0253))   # nur die Spitze kippt nach vorn
+	root.get_node("GripR").set_meta("hand", ["wrap", 0.0378, 0.5])
 	root.add_child(st)
 
 
@@ -293,8 +317,6 @@ var body_fig: Node3D
 func _new_look() -> void:
 	body_fig.queue_free()
 	_make_body()
-	if world and world.t > 5.0:   # nicht beim Laden
-		Game.notify("You finally wear proper clothes")
 
 
 func _make_body() -> void:
@@ -311,6 +333,7 @@ func _make_body() -> void:
 func _hoe_model() -> Node3D:   # rechte Hand mitten am Stiel, linke darunter; der Stiel ist geschwungen (Neigung), Blatt nach vorn
 	var n := _tool_root("", "", 0.19)
 	n.add_child(AnimUtil.item_model("hoe", Vector3(0, 0.3, 0), -0.19, PI / 2, 1.1, Color.WHITE, false))
+	_hold(n, "hoe")
 	return n
 
 
@@ -319,7 +342,10 @@ func _wand_model(n: int) -> Node3D:
 	var root := _tool_root()
 	var w: Node3D = AnimUtil.wand_model(n)   # lange Achse +Y, Länge 1
 	w.scale *= 0.62
-	w.position = Vector3(0, 0.13, 0)
+	w.position = Vector3(-0.006, 0.17, 0.0357) if n == 1 else Vector3(0, 0.13, 0)
+	if n == 1:   # krummer Stab: das Stück in der Faust gerade stellen
+		w.transform = Transform3D(Basis(Vector3.BACK, -0.13), Vector3(-0.002, 0, 0.001)) * w.transform
+	root.get_node("GripR").set_meta("hand", ["wrap", 0.0245 if n == 1 else 0.0164, 0.9])
 	root.rotation.x = -0.2
 	root.set_meta("rest", [root.position, root.rotation])
 	for mi in w.find_children("*", "MeshInstance3D", true, false):
@@ -363,10 +389,19 @@ func _cast(item: String, quiet := false) -> void:
 
 func _rod_model() -> Node3D:
 	var n := _tool_root()
-	n.add_child(_box(Vector3(0.028, 1.4, 0.028), Color(0.5, 0.36, 0.2), Vector3(0, 0.5, 0)))
+	var rod := _box(Vector3.ONE, Color(0.5, 0.36, 0.2), Vector3(0, 0.5, 0))
+	var cm := CylinderMesh.new()   # Rute: unten griffig, oben dünn
+	cm.top_radius = 0.004
+	cm.bottom_radius = 0.014
+	cm.height = 1.4
+	cm.radial_segments = 12
+	cm.material = rod.mesh.material
+	rod.mesh = cm
+	n.add_child(rod)
+	n.get_node("GripR").set_meta("hand", ["wrap", 0.0137, 0.9])
 	n.rotation.x = -0.5
 	n.set_meta("rest", [n.position, n.rotation])
-	n.add_child(_box(Vector3(0.05, 0.07, 0.05), Color(0.35, 0.35, 0.38), Vector3(0, 0.1, 0.03)))   # Rolle
+	n.add_child(_box(Vector3(0.05, 0.07, 0.05), Color(0.35, 0.35, 0.38), Vector3(0, 0.1, 0.034)))   # Rolle
 	return n
 
 
@@ -380,12 +415,12 @@ func _bucket_model(fill: String) -> Node3D:
 	n.set_meta("rest", [n.position, n.rotation])
 	n.visible = false
 	view.add_child(n)
-	_add_grip(n, "GripR", Vector3(0, -0.01, 0), Basis(Vector3(0, -1, 0), Vector3.LEFT, Vector3(0, 0, -1)))   # Finger um den Henkel
+	_add_grip(n, "GripR", Vector3(0, -0.002, 0), Basis(Vector3(0, -1, 0), Vector3.LEFT, Vector3(0, 0, -1)), ["wrap", 0.0156, 0.9])   # Finger um den Henkel
 	var sw := Node3D.new()   # Pendel: Drehpunkt in der Faust
 	sw.name = "Swing"
 	n.add_child(sw)
 	sw.add_child(AnimUtil.bucket(fill))
-	_add_grip(sw, "GripPour", Vector3(-0.05, -0.41, 0.06), Basis(Vector3.RIGHT, Vector3.BACK, Vector3.DOWN).orthonormalized())   # linke Hand unterm Boden beim Ausgießen
+	_add_grip(sw, "GripPour", Vector3(-0.02, -0.27, -0.133), Basis(Vector3(-0.8, 0.6, 0), Vector3.BACK, Vector3(0.6, 0.8, 0)), ["tray", 0.0, 0.5])   # gekippt trägt die linke Hand die Unterseite
 	return n
 
 
@@ -435,9 +470,9 @@ func _bucket_move(what: String, from: String, to: String) -> void:
 	var tw := _busy_start(what, SECS, -0.85 if what == "dip" else -0.45)
 	var a: Node3D = tools[from]
 	var b: Node3D = tools[to]
-	var low := Vector3(0.14, -0.14, -0.82) if what == "dip" else Vector3(0.2, -0.24, -0.72)
+	var low := Vector3(0.12, -0.2, -0.82) if what == "dip" else Vector3(0.18, -0.35, -0.7)
 	tw.tween_property(a, "position", low, SECS * 0.35).set_trans(Tween.TRANS_SINE)
-	tw.parallel().tween_property(self, "_tilt", -0.9 if what == "dip" else -1.5, SECS * 0.35).set_trans(Tween.TRANS_SINE)
+	tw.parallel().tween_property(self, "_tilt", -0.78 if what == "dip" else -0.95, SECS * 0.35).set_trans(Tween.TRANS_SINE)
 	var fill: Node3D = a.find_child("Fill", true, false)
 	if fill:   # der Spiegel sinkt, während es herausläuft
 		tw.tween_callback(func(): Fx.pour(world, a.get_node("Swing").to_global(Vector3(0, AnimUtil.BUCKET_TOP, -0.1)), -global_transform.basis.z * 1.5 - global_transform.basis.x * 0.3 + Vector3(0, 0.35, 0), AnimUtil.WATER if from == "water_bucket" else AnimUtil.PITCH))
@@ -461,8 +496,9 @@ func _bucket_move(what: String, from: String, to: String) -> void:
 
 
 func _shovel_model() -> Node3D:   # linke Hand unten über dem Quergriff
-	var n := _tool_root("", "", 0.3)
+	var n := _tool_root("", "", 0.24)
 	n.add_child(AnimUtil.item_model("shovel", Vector3(0, 0.42, 0), 0.0, 0.0, 1.0, Color.WHITE, false))
+	_hold(n, "shovel")
 	return n
 
 
@@ -482,15 +518,17 @@ var view_item := ""
 var punching := false   # Faustschlag: nur dann kommt die leere Hand ins Bild
 
 
-const STRIKES := {   # [Dauer-Anteil, Versatz, Drehung dazu]
-	"two": [[0.22, Vector3(0.04, 0.2, 0.08), Vector3(0.9, -0.1, 0.1)], [0.2, Vector3(-0.12, 0.0, -0.1), Vector3(-1.35, 0.1, 0.35)], [0.12, Vector3(-0.12, -0.02, -0.1), Vector3(-1.4, 0.1, 0.35)], [0.46, Vector3.ZERO, Vector3.ZERO]],
-	"one": [[0.2, Vector3(0.05, 0.14, 0.06), Vector3(0.5, -0.4, -0.5)], [0.22, Vector3(-0.26, -0.04, -0.08), Vector3(-1.2, 0.5, 0.7)], [0.1, Vector3(-0.3, -0.08, -0.06), Vector3(-1.3, 0.6, 0.8)], [0.48, Vector3.ZERO, Vector3.ZERO]],
-	"stone": [[0.22, Vector3(0.02, 0.2, 0.12), Vector3(0.95, 0.0, 0.0)], [0.2, Vector3(-0.14, 0.02, -0.2), Vector3(-0.75, 0.1, 0.1)], [0.1, Vector3(-0.14, 0.0, -0.18), Vector3(-0.8, 0.1, 0.1)], [0.48, Vector3.ZERO, Vector3.ZERO]],
-	"dig": [[0.16, Vector3(0.0, 0.1, 0.1), Vector3(-0.9, 0.0, 0.3)], [0.14, Vector3(-0.06, -0.06, -0.16), Vector3(-1.5, 0.0, 0.3)], [0.3, Vector3(-0.04, 0.08, 0.0), Vector3(-0.9, 0.5, 0.3)], [0.4, Vector3.ZERO, Vector3.ZERO]],
+## [Dauer-Anteil, Versatz, Drehung dazu, true = Rückweg]: zurück geht es nah am Körper links vorbei, nicht auf der Bahn des Schlags
+const STRIKES := {
+	"two": [[0.22, Vector3(0.04, 0.2, 0.08), Vector3(0.9, -0.1, 0.1)], [0.2, Vector3(-0.12, 0.0, -0.1), Vector3(-1.35, 0.1, 0.35)], [0.12, Vector3(-0.12, -0.02, -0.1), Vector3(-1.4, 0.1, 0.35)], [0.22, Vector3(-0.2, -0.09, 0.07), Vector3(-0.75, 0.25, 0.4), true], [0.24, Vector3.ZERO, Vector3.ZERO]],
+	"one": [[0.2, Vector3(0.05, 0.14, 0.06), Vector3(0.5, -0.4, -0.5)], [0.22, Vector3(-0.26, -0.04, -0.08), Vector3(-1.2, 0.5, 0.7)], [0.1, Vector3(-0.3, -0.08, -0.06), Vector3(-1.3, 0.6, 0.8)], [0.22, Vector3(-0.27, -0.1, 0.08), Vector3(-0.55, 0.45, 0.45), true], [0.26, Vector3.ZERO, Vector3.ZERO]],
+	"stone": [[0.22, Vector3(0.02, 0.2, 0.12), Vector3(0.95, 0.0, 0.0)], [0.2, Vector3(-0.14, 0.02, -0.2), Vector3(-0.75, 0.1, 0.1)], [0.1, Vector3(-0.14, 0.0, -0.18), Vector3(-0.8, 0.1, 0.1)], [0.22, Vector3(-0.2, -0.1, 0.02), Vector3(-0.35, 0.15, 0.2), true], [0.26, Vector3.ZERO, Vector3.ZERO]],
+	"dig": [[0.16, Vector3(0.0, 0.1, 0.1), Vector3(-0.9, 0.0, 0.3)], [0.14, Vector3(-0.06, -0.06, -0.16), Vector3(-1.5, 0.0, 0.3)], [0.3, Vector3(-0.04, 0.08, 0.0), Vector3(-0.9, 0.5, 0.3)], [0.18, Vector3(-0.14, 0.06, 0.06), Vector3(-0.45, 0.35, 0.2), true], [0.22, Vector3.ZERO, Vector3.ZERO]],
 	# zum Mund führen, abbeißen, kauen, abbeißen; Trank: ansetzen, kippen, absetzen
-	"eat": [[0.22, Vector3(-0.2, 0.07, 0.2), Vector3(0.3, 0.2, 0.3)], [0.1, Vector3(-0.21, 0.09, 0.25), Vector3(0.45, 0.2, 0.3)], [0.16, Vector3(-0.16, 0.0, 0.14), Vector3(0.2, 0.2, 0.2)], [0.14, Vector3(-0.21, 0.09, 0.25), Vector3(0.45, 0.2, 0.3)], [0.12, Vector3(-0.16, 0.0, 0.14), Vector3(0.2, 0.2, 0.2)], [0.26, Vector3.ZERO, Vector3.ZERO]],
-	"sip": [[0.22, Vector3(-0.2, 0.05, 0.18), Vector3(0.3, 0.0, 0.1)], [0.16, Vector3(-0.22, 0.1, 0.24), Vector3(1.0, 0.0, 0.1)], [0.32, Vector3(-0.22, 0.13, 0.25), Vector3(1.5, 0.0, 0.1)], [0.3, Vector3.ZERO, Vector3.ZERO]],
-	"cast": [[0.2, Vector3(0.02, 0.1, 0.1), Vector3(0.45, 0.0, 0.0)], [0.22, Vector3(-0.08, 0.03, -0.16), Vector3(-0.7, 0.0, 0.1)], [0.14, Vector3(-0.08, 0.02, -0.14), Vector3(-0.75, 0.0, 0.1)], [0.44, Vector3.ZERO, Vector3.ZERO]],
+	# (dicht unter die Augen, aber so, dass Hand und Essen im Bild bleiben)
+	"eat": [[0.18, Vector3(-0.17, 0.07, 0.14), Vector3(0.25, 0.2, 0.25)], [0.14, Vector3(-0.23, 0.07, 0.25), Vector3(0.5, 0.2, 0.3)], [0.16, Vector3(-0.2, 0.03, 0.17), Vector3(0.25, 0.2, 0.2)], [0.14, Vector3(-0.23, 0.07, 0.25), Vector3(0.5, 0.2, 0.3)], [0.12, Vector3(-0.2, 0.03, 0.17), Vector3(0.25, 0.2, 0.2)], [0.26, Vector3.ZERO, Vector3.ZERO]],
+	"sip": [[0.22, Vector3(-0.2, 0.05, 0.18), Vector3(0.3, 0.0, 0.1)], [0.16, Vector3(-0.23, 0.1, 0.24), Vector3(0.7, 0.0, 0.1)], [0.32, Vector3(-0.23, 0.12, 0.25), Vector3(1.05, 0.0, 0.1)], [0.3, Vector3.ZERO, Vector3.ZERO]],
+	"cast": [[0.2, Vector3(0.02, 0.1, 0.1), Vector3(0.45, 0.0, 0.0)], [0.22, Vector3(-0.08, 0.03, -0.16), Vector3(-0.7, 0.0, 0.1)], [0.14, Vector3(-0.08, 0.02, -0.14), Vector3(-0.75, 0.0, 0.1)], [0.2, Vector3(-0.12, -0.05, 0.03), Vector3(-0.3, 0.1, 0.15), true], [0.24, Vector3.ZERO, Vector3.ZERO]],
 }
 const FoodLook := preload("res://scripts/food_look.gd")
 var _view_tw: Tween
@@ -523,18 +561,59 @@ func stance() -> Array:
 ## Schlag in der Ich-Ansicht: ausholen, durchziehen, zurück. Die Hände folgen dem Griff.
 ## hit läuft genau in dem Augenblick, in dem das Werkzeug aufkommt.
 func _swing_view(n: Node3D, hit := Callable(), key := "", secs := attack_cd) -> void:
-	var rest: Array = n.get_meta("rest")
 	if _view_tw:
 		_view_tw.kill()
 	_view_tw = create_tween()
+	if n.has_meta("sword"):
+		var from: Array = n.get_meta("sword")
+		for i in SWORD_CUT.size():
+			var c: Array = SWORD_CUT[i]
+			_view_tw.tween_method(_sword_mix.bind(from, c[1], n), 0.0, 1.0, secs * c[0]).set_trans(Tween.TRANS_QUAD if i != 2 else Tween.TRANS_LINEAR).set_ease(Tween.EASE_IN if i in [1, 3] else Tween.EASE_OUT)
+			from = c[1]
+			if i == 1 and hit.is_valid():
+				_view_tw.tween_callback(hit)
+		return
+	var rest: Array = n.get_meta("rest")
 	var ks: Array = STRIKES[key if key != "" else n.get_meta("strike", "two" if n.has_node("GripL") else "one")]
 	for i in ks.size():
 		var k: Array = ks[i]
-		var ez := Tween.EASE_IN if i == 1 else Tween.EASE_OUT   # der Schlag wird schneller, bis er trifft
+		var ez := Tween.EASE_IN if i == 1 or k.size() > 3 else Tween.EASE_OUT   # der Schlag wird schneller, bis er trifft
 		_view_tw.tween_property(n, "position", rest[0] + k[1], secs * k[0]).set_trans(Tween.TRANS_QUAD).set_ease(ez)
 		_view_tw.parallel().tween_property(n, "rotation", rest[1] + k[2], secs * k[0]).set_trans(Tween.TRANS_QUAD).set_ease(ez)
 		if i == 1 and hit.is_valid():
 			_view_tw.tween_callback(hit)
+
+
+## Schwerthaltung: [Faust, Neigung der Schlagebene (0 = senkrecht, + = nach rechts), Winkel Klinge–Unterarm].
+## Das Handgelenk knickt nur in der Schlagebene (wie in echt), deshalb verzieht sich die Hand in keiner Stellung.
+const SWORD_REST := [Vector3(0.25, -0.25, -0.46), 0.2, 1.4]
+const SWORD_BLOCK := [Vector3(0.2, -0.24, -0.45), -0.95, 1.5]
+const SWORD_CUT := [[0.24, [Vector3(0.34, -0.05, -0.36), 0.6, 1.95]], [0.2, [Vector3(0.09, -0.15, -0.62), 0.9, 1.0]],
+	[0.14, [Vector3(-0.15, -0.3, -0.54), 1.1, 0.45]], [0.22, [Vector3(-0.07, -0.3, -0.38), 0.65, 1.15]], [0.2, SWORD_REST]]   # ausholen über die Schulter, schräg nach vorn durchziehen, links nah am Körper zurück
+
+
+func _sword_xf(p: Array) -> Transform3D:
+	var h: Vector3 = p[0]
+	var sh := Vector3(0.2, -0.3, 0.06)   # Schulter vor der Kamera
+	var d := h - sh
+	var pole := Vector3(0.6, -1.0, -0.2)
+	pole = (pole - d * pole.dot(d) / d.length_squared()).normalized()
+	var elbow := sh + d * 0.5 + pole * sqrt(maxf(0.0, 0.084 - d.length_squared() * 0.25))
+	var f := (h - elbow).normalized()   # Richtung des Unterarms
+	var u := (Vector3.UP - f * f.y).normalized().rotated(f, p[1])
+	var y := f * cos(p[2]) + u * sin(p[2])
+	var z := f * sin(p[2]) - u * cos(p[2])
+	return Transform3D(Basis(y.cross(z), y, z) * FRONT.inverse(), h)
+
+
+func _sword_to(p: Array, n: Node3D) -> void:
+	n.transform = _sword_xf(p)
+
+
+func _sword_mix(k: float, a: Array, b: Array, n: Node3D) -> void:
+	var p := [a[0].lerp(b[0], k), lerpf(a[1], b[1], k), lerpf(a[2], b[2], k)]
+	n.set_meta("sword", p)
+	_sword_to(p, n)
 
 
 ## Leere Hand greift oder schlägt kurz nach vorn.
@@ -1073,7 +1152,13 @@ const BLOCK_TAKE := 0.35       # so viel Schaden kommt beim Blocken noch durch
 var wheel_open := false        # R gehalten: Pfeilwahl-Rad offen, die Maus dreht nicht die Sicht
 var spell_wheel := false       # das Rad zeigt Zauber statt Pfeile
 const BOW_REST := Vector3(-0.2, -0.2, -0.52)
-const BOW_AIM_PITCH := 0.45    # so weit kippt der Bogen beim Spannen nach vorn
+const BOW_AIM := Vector3(0.035, -0.19, -0.66)
+const BOW_CANT := 0.38         # im Anschlag nach rechts geneigt, der Pfeil liegt links oben auf
+const BOW_PULL := 0.8          # so weit wird das Modell gebogen (1 = Sehne 49 cm hinter dem Griff)
+var bow_e := 0.0       # Bogen im Anschlag
+var bow_pull := 0.0    # Sehne zurückgezogen
+var _twang := 0.0
+var _loose := 0.0      # gerade losgelassen: die Hand bleibt noch kurz hinten
 var sway := Vector2.ZERO       # aktuelles Zielwackeln (wird jedes Bild wieder herausgerechnet)
 var sway_clock := 0.0
 
@@ -1086,7 +1171,6 @@ func _start_draw() -> void:
 		attack_cd = 0.5
 		return
 	if stamina < BOW_COST or exhausted:
-		Game.notify("Too exhausted to draw")
 		attack_cd = 0.4
 		return
 	draw_t = 0.0
@@ -1115,9 +1199,25 @@ func _update_bow(delta: float) -> void:
 	var f := draw_frac()
 	# Bogen zur Mitte ziehen, Pfeil zurückziehen, leicht heranzoomen
 	var e := 1.0 - pow(1.0 - f, 2.0)
-	bow.position = BOW_REST.lerp(Vector3(-0.09, -0.2, -0.47), e)
-	bow.rotation.x = lerpf(0.0, -BOW_AIM_PITCH, e)   # nach vorn kippen: der Pfeil zeigt aufs Ziel
-	bow.rotation.z = -lerpf(0.25, 0.4, e)
+	if draw_t >= 0.0:
+		bow_e = maxf(e, minf(1.0, bow_e + delta * 4.0) if draw_t < 0.25 else bow_e)   # erst anlegen, dann ziehen
+		bow_pull = clampf((f - 0.18) / 0.82, 0.0, 1.0)
+		bow_pull = 1.0 - pow(1.0 - bow_pull, 1.7)
+		_twang = 0.0
+	else:   # losgelassen: die Arme schnellen vor und zittern kurz nach, der Bogen sinkt langsam
+		if bow_pull > 0.0:
+			_twang = bow_pull
+			bow_pull = 0.0
+			_loose = 0.22
+		_twang *= exp(-delta * 11.0)
+		_loose = maxf(0.0, _loose - delta)
+		if _loose <= 0.0:
+			bow_e = move_toward(bow_e, 0.0, delta * 3.0)
+	var k := smoothstep(0.0, 1.0, bow_e)
+	bow.position = BOW_REST.lerp(BOW_AIM, k)
+	var aim := Basis.looking_at(Vector3(0, 0, -30) - BOW_AIM, Vector3(sin(BOW_CANT), cos(BOW_CANT), 0))   # der Pfeil zeigt aufs Fadenkreuz
+	bow.basis = Basis(Quaternion(Basis.from_euler(Vector3(0, -0.1, -0.25))).slerp(Quaternion(aim.orthonormalized()), k))
+	AnimUtil.bend(bow, bow_pull * BOW_PULL + _twang * 0.14 * sin(Time.get_ticks_msec() * 0.075))
 	_show_nocked(e)
 	if f >= 1.0:   # voll gespannt: leichtes Zittern
 		bow.position += Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * 0.002
@@ -1136,7 +1236,10 @@ func _update_bow(delta: float) -> void:
 
 
 ## Armbrust: lädt von selbst (Pfeil auflegen und spannen dauert), ein Klick schießt. Trifft hart und fliegt fast gerade.
-const XBOW_POS := Vector3(0.2, -0.2, -0.42)
+const XBOW_POS := Vector3(0.17, -0.19, -0.4)
+const XBOW_HOLD := Transform3D(Basis(Vector3(-1, 0, 0), Vector3(0, 0.92, -0.392), Vector3(0, -0.392, -0.92)), Vector3(0, -0.086, 0.074))   # rechte Hand um den Handgriff unterm Schaft, Handrücken nach rechts
+const XBOW_STRING := Basis(Vector3(0, -1, 0), Vector3(-1, 0, 0), Vector3(0, 0, -1))   # drei Finger ziehen die Sehne rechts neben dem Schaft
+const XBOW_PINCH := Basis(Vector3(0.94, -0.342, 0), Vector3(0, 0, -1), Vector3(0.342, 0.94, 0))   # Daumen und Zeigefinger legen den Bolzen von oben ein
 const XBOW_LOAD := 2.2         # Sekunden zum Spannen
 const XBOW_DAMAGE := 32.0      # voll gespannter Bogen: 13
 var xbow: Node3D
@@ -1156,7 +1259,22 @@ func _update_xbow(delta: float) -> void:
 		return
 	xbow.position = XBOW_POS + Vector3(0, xbow_kick * 0.03, xbow_kick * 0.08)
 	xbow.rotation.x = xbow_kick * 0.12
-	xbow_bolt.visible = xbow_loaded
+	# Laden: Sehne greifen, bis zur Nuss ziehen, Bolzen auflegen, zurück an den Schaft
+	var q := 1.0 if xbow_loaded else xbow_load / XBOW_LOAD
+	var pull := smoothstep(0.15, 0.55, q)
+	AnimUtil.bend(xbow, pull)
+	xbow_bolt.visible = q > 0.65
+	var way := [[0.0, XBOW_HOLD], [0.05, Transform3D(XBOW_HOLD.basis, Vector3(0.1, -0.07, 0.08))], [0.11, Transform3D(XBOW_STRING, Vector3(0.09, 0.08, -0.2))], [0.15, Transform3D(XBOW_STRING, Vector3(0.052, 0.037, -0.246))],
+		[0.55, Transform3D(XBOW_STRING, Vector3(0.052, 0.037, -0.108))], [0.58, Transform3D(XBOW_STRING, Vector3(0.09, 0.08, -0.12))], [0.581, Transform3D(XBOW_PINCH, Vector3(0.066, 0.051, -0.12))], [0.65, Transform3D(XBOW_PINCH, Vector3(0.17, -0.1, 0.02))],
+		[0.73, Transform3D(XBOW_PINCH, Vector3(0.02, 0.1, -0.13))], [0.79, Transform3D(XBOW_PINCH, Vector3(0, 0.05, -0.145))], [0.84, Transform3D(XBOW_PINCH, Vector3(0.03, 0.11, -0.12))],
+		[0.93, Transform3D(XBOW_HOLD.basis, Vector3(0.1, -0.07, 0.08))], [1.0, XBOW_HOLD]]
+	var i := 0
+	while i < way.size() - 2 and q > way[i + 1][0]:
+		i += 1
+	var grip: Node3D = xbow.get_node("GripR")
+	grip.transform = way[i][1].interpolate_with(way[i + 1][1], smoothstep(way[i][0], way[i + 1][0], q))
+	grip.set_meta("hand", ["hook", 0.0, 0.3] if q > 0.06 and q < 0.5805 else (["pinch", 0.0, 0.0] if q > 0.5 and q < 0.86 else ["wrap", 0.0195, 0.4]))
+	xbow_bolt.position = Vector3(0, 0.041, -0.255) if q > 0.79 else grip.position + Vector3(0, 0, -0.145)
 	if xbow_loaded or not _has_arrows() or Game.ui_open:
 		return
 	var before := xbow_load
@@ -1285,8 +1403,9 @@ func _stone_tool() -> Node3D:
 	m.albedo_color = Color(0.42, 0.41, 0.4)
 	m.roughness = 0.95
 	mi.material_override = m
-	mi.scale = Vector3(0.15, 0.13, 0.15)
-	mi.position = Vector3(0, 0.05, -0.03)
+	mi.scale = Vector3(0.076, 0.076, 0.076)   # passt in eine Hand
+	mi.position = Vector3(0, 0, -0.003)
+	n.get_node("GripR").set_meta("hand", ["wrap", 0.037, 0.9])
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	n.add_child(mi)
 	return n
@@ -1332,7 +1451,7 @@ func _light_arrow() -> void:
 		arrow_fire.tongues = true
 		arrow_fire.light_range = 4.0
 		arrow_fire.light_energy = 0.9
-		arrow_fire.position = Vector3(0, 0, -0.27)   # Spitze des Pfeils
+		arrow_fire.position = Vector3(0, 0, -0.27)   # Spitze des Pfeils (Modell 0,55 m)
 		_show_nocked(1.0)
 		nocked.add_child(arrow_fire)
 	arrow_fire.visible = true
@@ -1348,12 +1467,17 @@ func _show_nocked(e: float) -> void:
 	if nocked == null:
 		nocked = preload("res://scripts/projectile.gd").arrow_model(0.55)
 		view.add_child(nocked)
-		_add_grip(nocked, "GripR", Vector3(0.02, 0, 0.27))   # rechte Hand am Pfeilende
+		_add_grip(nocked, "GripR", Vector3(0, 0, 0.275), FRONT, ["hook", 0.0, 0.3])   # drei Finger an der Sehne, der Pfeil zwischen Zeige- und Mittelfinger
 	nocked.visible = draw_t >= 0.0
 	if nocked.visible:
-		var tip := Vector3(0.005, -0.12, -0.95 - 0.12 * (1.0 - e))
-		var tail := Vector3(0.02, -0.12, -0.42 - 0.12 * (1.0 - e)).lerp(Vector3(0.0, -0.2, -0.45), 1.0 - e)
-		nocked.transform = Transform3D(Basis.looking_at(tip - tail), tip - (tip - tail).normalized() * 0.275)
+		# Nockpunkt der Sehne und Auflage am Bogen wie in tools/make_weapons.py
+		var tail := bow.transform * Vector3(0, 0.055, lerpf(0.103, 0.486, bow_pull * BOW_PULL))
+		var rest := bow.transform * Vector3(-0.021, 0.071, 0.0)
+		var at := Transform3D(Basis.looking_at(rest - tail, bow.basis.y), tail + (rest - tail).normalized() * 0.275)
+		var k := smoothstep(0.0, 1.0, clampf(draw_t / 0.2, 0.0, 1.0))   # die rechte Hand bringt den Pfeil von unten und legt ihn ein
+		nocked.transform = Transform3D(Basis(Vector3.RIGHT, 0.7), Vector3(0.24, -0.42, -0.42)).interpolate_with(at, k)
+	elif _loose > 0.0:   # die Hand gleitet nach dem Schuss ein Stück zurück
+		nocked.position += Vector3(0.12, -0.05, 0.25) * get_process_delta_time()
 
 
 ## Welcher Pfeil fliegt: die mit R gewählte Art, solange welche da sind; sonst Silber-, Feder-, Kieselpfeile.
@@ -2272,7 +2396,6 @@ func _food_tick(delta: float) -> void:
 
 ## Spinnengift: 4 Sekunden lang 2 Schaden pro Sekunde (ohne Rückstoß).
 func poison() -> void:
-	Game.notify("You are poisoned!")
 	set_meta("poison_until", Time.get_ticks_msec() / 1000.0 + 4.0)   # Effektanzeige
 	for i in 4:
 		await get_tree().create_timer(1.0).timeout
@@ -2284,7 +2407,6 @@ func poison() -> void:
 
 ## Rohe Pilze: 6 Sekunden lang 2 Schaden pro Sekunde.
 func _mushroom_poison() -> void:
-	Game.notify("You are poisoned!")
 	set_meta("poison_until", Time.get_ticks_msec() / 1000.0 + 6.0)
 	for i in 6:
 		await get_tree().create_timer(1.0).timeout
@@ -2405,7 +2527,6 @@ func take_damage(amount: float, from := Vector3.INF) -> void:
 			if manning:
 				unman()
 			cam.rotation.z = 0.5
-			Game.announce("You were knocked down!")
 	Game.set_player_hp(hp)
 
 
@@ -2573,7 +2694,6 @@ func _physics_process(delta: float) -> void:
 		downed -= delta
 		if downed <= 0.0:
 			_respawn()
-			Game.announce("You woke up at the camp again.")
 		velocity.x = 0.0
 		velocity.z = 0.0
 		if not is_on_floor():
@@ -2591,7 +2711,6 @@ func _physics_process(delta: float) -> void:
 	_demolish_hold(delta)
 	_repair_row(delta)
 	_route_tick()
-	_fire_tick(delta)
 	if manning:
 		if not is_instance_valid(manning):
 			unman()
@@ -2636,7 +2755,8 @@ func _physics_process(delta: float) -> void:
 	speed *= wm   # zu schwer beladen: langsamer
 	if (wm < 1.0) != _overloaded:
 		_overloaded = wm < 1.0
-		Game.notify("Too heavy – you move slower" if _overloaded else "Load is fine again")
+		if _overloaded:
+			Game.notify("Too heavy – you move slower")
 	if world and world.on_path(global_position):
 		speed *= 1.3   # Pflasterweg
 	if world and global_position.y + 0.3 < world.water_level(global_position.x, global_position.z):
@@ -2703,7 +2823,6 @@ func _ice_slide(v: Vector3, sprinting: bool, delta: float) -> Vector3:
 func _slip() -> void:
 	slip_t = 1.2
 	take_damage(4.0)
-	Game.notify("Slipped!")
 	Sfx.play("hit_0", global_position, -4.0)
 	var tw := create_tween()
 	tw.tween_property(cam, "rotation:z", 0.45, 0.12)
@@ -2759,7 +2878,6 @@ func _hunger_thirst(delta: float, sprinting: bool) -> void:
 		if starve_t >= 3.0:
 			starve_t = 0.0
 			take_damage(2.0)
-			Game.notify("You are dying of thirst!" if Game.thirst <= 0.0 else "You are starving!")
 	else:
 		starve_t = 0.0
 
@@ -2882,7 +3000,6 @@ func _bucket_done(full: String, text: String, snd: String) -> void:
 
 func _bucket_fill(to: String, snd: String) -> void:
 	_bucket_move("dip", "bucket", to)
-	Game.notify("Bucket filled")
 	Sfx.play(snd, global_position, -6.0)
 
 
@@ -3032,7 +3149,7 @@ func heal_per_min() -> float:
 	return fire_k * (1.5 if world and world.pact == "blood" else 1.0) * (1.3 if Game.has_research("medicine") else 1.0) * (1.0 + Game.ring_bonus("regen")) * (1.0 + Game.ts("hp_regen")) 
 
 
-## Nur wenn es brennt: am Tag ist das Totem kalt.
+## Nachts wärmt und heilt das Totem, wer bei ihm steht (am Tag ist es kalt).
 func _near_campfire() -> bool:
 	var f = world.get_node_or_null("Camp/Campfire") if world else null
 	return f != null and f.level() > 0.1 and global_position.distance_to(f.global_position) < 8.0
@@ -3042,7 +3159,7 @@ var _heat_at := -10000   # ms der letzten Suche
 var _heat_near := false
 
 
-## Wärmequelle in der Nähe: brennendes Totem, Ofen, Schmiede, brennende Feuerschale, Fackel oder Lagerfeuer (structure.gd warm_dist, einmal je Sekunde gesucht).
+## Wärmequelle in der Nähe: Totem bei Nacht, Ofen, Schmiede, brennende Feuerschale, Fackel oder Lagerfeuer (structure.gd warm_dist, einmal je Sekunde gesucht).
 func _near_heat() -> bool:
 	if _near_campfire():
 		return true
@@ -3052,25 +3169,6 @@ func _near_heat() -> bool:
 		_heat_near = get_tree().get_nodes_in_group("structures").any(func(s):
 			return s.warm_dist() > 0.0 and s.global_position.distance_to(global_position) < s.warm_dist())
 	return _heat_near
-
-
-## Wer ins Lagerfeuer tritt, verbrennt sich (alle halbe Sekunde ein paar Leben).
-var _fire_t := 0.0
-
-
-func _fire_tick(delta: float) -> void:
-	var f = world.get_node_or_null("Camp/Campfire") if world else null
-	if f == null or f.level() <= 0.1:
-		return
-	var d := Vector2(global_position.x - f.global_position.x, global_position.z - f.global_position.z).length()
-	var dy: float = global_position.y - f.global_position.y
-	if d > 0.75 or dy > 1.0 or dy < -0.5:
-		_fire_t = 0.0
-		return
-	_fire_t -= delta
-	if _fire_t <= 0.0:
-		_fire_t = 0.5
-		take_damage(4.0)
 
 
 func need_regen_mult() -> float:
@@ -3094,7 +3192,6 @@ func _dash_tick(dir: Vector2, delta: float) -> void:
 	if Game.ts("dash") <= 0.0 or dash_cd > 0.0 or Game.ui_open or not Input.is_action_just_pressed("dash"):
 		return
 	if stamina < DASH_COST:
-		Game.notify("Too exhausted for a dash")
 		return
 	var dd: Vector3 = transform.basis * Vector3(dir.x, 0, dir.y) if dir != Vector2.ZERO else -transform.basis.z
 	dd.y = 0.0
@@ -3126,8 +3223,9 @@ func _block_pose(t: Node3D, on: bool) -> void:
 		tw.tween_property(shield_view, "position", SHIELD_UP if on else SHIELD_POS, 0.09)
 		tw.parallel().tween_property(shield_view, "rotation", Vector3(0.05, -0.12, 0) if on else SHIELD_ROT, 0.09)
 		return
-	tw.tween_property(t, "position", Vector3(0.22, -0.26, -0.48) if on else TOOL_POS, 0.12)
-	tw.parallel().tween_property(t, "rotation", Vector3(0.15, 0.1, 0.62) if on else TOOL_ROT, 0.12)
+	if _view_tw:
+		_view_tw.kill()
+	tw.tween_method(_sword_mix.bind(t.get_meta("sword"), SWORD_BLOCK if on else SWORD_REST, t), 0.0, 1.0, 0.12)
 
 
 const SHIELD_POS := Vector3(-0.46, -0.5, -0.6)

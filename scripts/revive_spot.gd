@@ -30,4 +30,3 @@ func get_prompt() -> String:
 func interact(_p: Node) -> void:
 	if rp and rp.hp <= 0:
 		Net.revive.rpc_id(rp.peer_id)
-		Game.notify("You help %s up." % Net.names.get(rp.peer_id, "Teammate"))

@@ -5,7 +5,9 @@ extends "res://scripts/remote_player.gd"
 const EYE_SIZE := 0.95     # Augen der Figur auf Kamerahöhe (1,6 m)
 const NECK_BACK := 0.18    # Hals so weit hinter der Kamera, sonst ragt der Kragen ins Bild
 var player: CharacterBody3D
-var body: MeshInstance3D   # sichtbarer Körper ohne Kopf
+var body: MeshInstance3D   # sichtbarer Körper ohne Kopf und Arme
+var fingers: Array[Node3D] = []
+const SKIN := {true: Color(0.83, 1.01, 1.11), false: Color(0.87, 0.95, 1.03)}   # Hautton wie am Unterarm der Figur (Anfang / später)
 var _sk: Skeleton3D
 var _neck := -1
 var _neck_y := 1.4   # Halshöhe im Stehen
@@ -25,7 +27,11 @@ func setup_shadow(p: CharacterBody3D) -> void:
 	_make_body()
 	var arms: Node = preload("res://scripts/fp_arms.gd").new()
 	arms.pose = pose
-	arms.hold = {"R": hand, "L": bow_hand}
+	for s in ["R", "L"]:   # die Hände mit Fingern ersetzen die der Figur
+		arms.hands[s] = preload("res://scripts/hand_pose.gd").new()
+		add_child(arms.hands[s])
+		arms.hands[s].setup(s == "L", SKIN[Game.camp_level < 2], "wrist_rag" if Game.camp_level < 2 else "wrist_wrap")
+		fingers.append(arms.hands[s])
 	arms.grips = player.view_grips
 	_sk.add_child(arms)
 
@@ -43,14 +49,13 @@ func _make_body() -> void:
 			var n: String = src.skin.get_bind_name(i)
 			if n == "":
 				n = _sk.get_bone_name(src.skin.get_bind_bone(i))
-			head[i] = n in ["head", "neck"]
+			head[i] = 1.0 if n in ["head", "neck"] or n.begins_with("wrist") else (0.7 if n.begins_with("lowerarm") or n.begins_with("upperarm") else 0.0)   # die Arme kommen von hand_pose.gd
 		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
 		var keep := PackedInt32Array()
 		for t in range(0, idx.size(), 3):
 			var w := 0.0
 			for k in per:
-				if head.get(bones[idx[t] * per + k], false):
-					w += weights[idx[t] * per + k]
+				w += weights[idx[t] * per + k] * head.get(bones[idx[t] * per + k], 0.0)
 			if w < 0.35:
 				keep.append_array([idx[t], idx[t + 1], idx[t + 2]])
 		arr[Mesh.ARRAY_INDEX] = keep
@@ -86,6 +91,8 @@ func _process(delta: float) -> void:
 		down = lies
 		_fall()
 	body.visible = not down and player.cam.current   # am Boden liegt die Kamera im Körper
+	for f in fingers:
+		f.visible = body.visible
 	var flat := Vector2(player.velocity.x, player.velocity.z).length() if player.is_on_floor() else 0.0
 	speed = lerpf(speed, flat, minf(1.0, delta * 8.0))
 	_walk_anim()

@@ -440,7 +440,6 @@ func interact(p: Node) -> void:
 	if not repair():
 		Game.notify("Missing for the repair: " + Game.cost_text(cost))
 		return
-	Game.notify("%s repaired" % Game.BLUEPRINTS[id].name)
 
 
 ## Wieder heil machen (Material aus dem eigenen Vorrat). false = es fehlt etwas.
@@ -555,7 +554,6 @@ func altar_put(it: String) -> bool:
 		Game.wand_wear.erase(it)
 	_altar_sync()
 	Sfx.play("magic", global_position + Vector3.UP, -6.0)
-	Game.notify("%s lies in the altar and fills up with its mana" % Game.item_name(it))
 	return true
 
 
@@ -571,7 +569,6 @@ func altar_take(i: int) -> void:
 		Game.wand_wear[w] = int(ws[i][2]) if ws[i].size() > 2 else 0
 	Game.add_item(w, 1)
 	Game.quick_to_hotbar(w)
-	Game.notify("%s taken out (mana %d %%)" % [Game.item_name(w), roundi(ch * 100.0)])
 	ws.remove_at(i)
 	_altar_sync()
 	Game.hotbar_changed.emit()

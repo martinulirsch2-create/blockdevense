@@ -14,10 +14,10 @@ const ICONS := {
 	"iron_axe": ["axe", "iron"],
 	"pickaxe": ["pickaxe", "stone", PI],
 	"iron_pickaxe": ["pickaxe", "iron", PI],
-	"sword": ["sword", "wood", PI],
-	"iron_sword": ["sword", "iron", PI],
-	"silver_sword": ["sword", "silver", PI],
-	"bow": ["bow", ""],
+	"sword": ["sword_wood", ""],
+	"iron_sword": ["sword_iron", ""],
+	"silver_sword": ["sword_silver", ""],
+	"bow": ["hand_bow", ""],
 	"ak47": ["ak47", ""],
 }
 ## Bauwerke mit eigenem Modell (assets/models/<Modell>.glb): schräg von oben, wie im Baumenü.
@@ -94,7 +94,7 @@ func _ready() -> void:
 		print("ICON ", id)
 		holder.free()
 	if only == "" or "crossbow" in only.split(","):   # Armbrust: das echte Modell aus crossbow.glb (wie in der Hand)
-		var m: Node3D = preload("res://scripts/anim_util.gd").crossbow_model(1.0)
+		var m: Node3D = preload("res://scripts/anim_util.gd").crossbow_model()
 		var holder := Node3D.new()
 		holder.add_child(m)
 		vp.add_child(holder)

@@ -14,7 +14,7 @@ func _ready() -> void:
 	var p = main.player
 	p.hud.visible = false
 	var shots := DisplayServer.get_name() != "headless"
-	for ci in main.caves.size():
+	for ci in ([main.caves.size() - 1] if OS.get_environment("NUR_ENDBURG") == "1" else range(main.caves.size())):
 		var m: Node3D = main.get_node("Burg%d" % (ci + 1))
 		for e in get_tree().get_nodes_in_group("enemies"):
 			if e.global_position.distance_to(m.global_position) < 60.0:

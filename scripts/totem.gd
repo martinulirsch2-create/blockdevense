@@ -6,9 +6,9 @@ const FxLib := preload("res://scripts/fx.gd")
 const TorchFlame := preload("res://scripts/torch_flame.gd")
 const HudScript := preload("res://scripts/hud.gd")
 const HP := 500.0
-const K := 3.5            # Maßstab: Modell ist 1,323 hoch (ohne Füße, Unterkante bei 0)
-const FOOT := 0.25       # steckt so hoch im Holzstoß
-const HEIGHT := 1.323 * K + FOOT
+const K := 0.86           # Maßstab: Modell ist 6 m hoch (Steinsäule mit Gesicht und Moos, tools/make_moss_totem.py)
+const FOOT := -0.06      # steckt so tief im Boden
+const HEIGHT := 6.0 * K + FOOT
 const EMBER := Color(1.0, 0.42, 0.1)
 const SPIRIT := Color(0.35, 1.0, 0.45)
 ## Nur wenige Aufträge, und als Lohn nur, was man in die Hand nimmt oder isst. Bauwerke erforscht man am Forschungstisch
@@ -16,16 +16,16 @@ const SPIRIT := Color(0.35, 1.0, 0.45)
 ## Die ersten Game.INTRO_TOTEM Aufträge sind die Einleitung, danach gibt es Erfahrung.
 const QUESTS := [
 	{
-		"intro": "So... flesh and blood dares to stand before me. They come for me, little one, every night. Keep me standing, and I will whisper what the dead knew. Feed the fire: 10 wood.",
+		"intro": "So... you have found me, little one. They come for me, every night. Keep me standing, and I will tell you what the dead knew. Bring me 10 wood.",
 		"need": {"wood": 10},
 		"reward": {"gold": 20, "blueprint": ["bread", "baked_potato", "cooked_meat", "axe", "pickaxe"]},
-		"thanks": "Mmmh... it burns. The dead remember hunger, and stone bound to wood with sinew. Axe and pickaxe – you will need a workbench for both. Ask me for it.",
+		"thanks": "Mmmh... good wood. The dead remember hunger, and stone bound to wood with sinew. Axe and pickaxe – you will need a workbench for both. Ask me for it.",
 	},
 	{
 		"intro": "Hands alone build nothing that lasts. Lay 5 stone and 3 sticks at my feet.",
 		"need": {"stone": 5, "stick": 3},
 		"reward": {"gold": 20, "blueprint": ["workbench", "research_table"]},
-		"thanks": "See it in the flames: a workbench, and a table to think at. Whatever you want to build, you will find out there yourself – palisades and spikes first, if you are clever.",
+		"thanks": "Look into my eyes: a workbench, and a table to think at. Whatever you want to build, you will find out there yourself – palisades and spikes first, if you are clever.",
 	},
 	{
 		"intro": "They will have claws. You have nothing. 14 wood and 7 sticks.",
@@ -79,7 +79,18 @@ func _ready() -> void:
 	done_text = "I have shown you everything. Search the ruins and caves – others have died there with their secrets."
 	super()
 	apply_kind()
-	var model: Node3D = load("res://assets/models/totem.glb").instantiate()
+	var model: Node3D = load("res://assets/models/moss_totem.glb").instantiate()
+	world.mossy(model, 0.5)
+	var moos := StandardMaterial3D.new()
+	moos.albedo_texture = preload("res://assets/ground/moss_c.webp")
+	moos.albedo_color = Color(1.25, 1.3, 0.9)
+	moos.normal_enabled = true
+	moos.normal_texture = preload("res://assets/ground/moss_n.webp")
+	moos.normal_scale = 1.6
+	moos.roughness = 1.0
+	moos.uv1_triplanar = true
+	moos.uv1_scale = Vector3.ONE * 0.9
+	(model.find_child("Moos*", true, false) as MeshInstance3D).material_override = moos
 	model.scale = Vector3.ONE * K
 	model.position.y = FOOT
 	model.set_meta("far_view", true)
@@ -92,9 +103,9 @@ func _ready() -> void:
 	cs.position.y = HEIGHT / 2
 	add_child(cs)
 	set_label_height(HEIGHT + 0.5)
-	for x in [-0.08, 0.08]:
+	for x in [-0.37, 0.37]:
 		var e := _glow(0.34, EMBER)
-		e.position = Vector3(x * K, (0.37 + 0.605) * K + FOOT, 0.2 * K)
+		e.position = Vector3(x * K, 5.0 * K + FOOT, 0.68 * K)
 		add_child(e)
 		eyes.append(e)
 	eye_light = OmniLight3D.new()
@@ -197,7 +208,7 @@ func _process(delta: float) -> void:
 	if _whisper_t <= 0.0:   # nachts flüstert es, wenn man danebensteht
 		_whisper_t = randf_range(25.0, 60.0)
 		if world.is_night and is_alive() and _near(12.0):
-			Sfx.play("whisper", global_position + Vector3.UP * 3.0, -8.0)
+			Sfx.play("totem_hum", global_position + Vector3.UP * 3.0, -9.0)
 
 
 func _near(r: float) -> bool:
@@ -245,7 +256,7 @@ func interact(p: Node) -> void:
 		return
 	if is_alive() and world.story.has_lore():
 		vision_t = 2.0
-		Sfx.play("whisper", global_position + Vector3.UP * 3.0, 0.0)
+		Sfx.play("totem_hum", global_position + Vector3.UP * 3.0, 0.0)
 		world.story.tell()
 		return
 	if is_alive() and world.story.ready_to_choose():
@@ -266,9 +277,9 @@ func listen(p: Node) -> void:
 		var ids: Array = bp if bp is Array else [bp]
 		vision(ids)
 		world.net_send("totem", [ids])
-	elif first and talked:   # es erwacht: Augen flammen auf, Flüstern
+	elif first and talked:   # es erwacht: Augen leuchten auf, tiefes Summen
 		vision_t = 1.6
-		Sfx.play("whisper", global_position + Vector3.UP * 3.0, 0.0)
+		Sfx.play("totem_hum", global_position + Vector3.UP * 3.0, 0.0)
 
 
 ## Was das Totem heute Abend verlangt (nur von Weltsaat und Tag abhängig: bei allen Spielern gleich).
@@ -288,8 +299,7 @@ func bless(id: String) -> void:
 	var curse := id == "greed"
 	vision_t = 2.0
 	var at := global_position
-	Sfx.play("whisper", at + Vector3.UP * 3.0, 2.0)
-	Sfx.play("roar" if curse else "fire_whoosh", at + Vector3.UP * 2.0, 0.0)
+	Sfx.play("totem_hum" if curse else "totem_gift", at + Vector3.UP * 3.0, 0.0)
 	FxLib.burst(world, at + Vector3.UP * 0.8, Color(1.0, 0.15, 0.08) if curse else SPIRIT, 60, 5.0, 0.1)
 	Game.announce("%s\n%s" % [PACTS[id].name, PACTS[id].text])
 
@@ -308,22 +318,20 @@ func take_damage(amount: float) -> void:
 		super(amount)
 
 
-## Die Offenbarung: das Feuer schlägt grün hoch, Runen steigen um den Stamm auf, ringsum wird es dunkel,
+## Die Offenbarung: grünes Licht, Runen steigen um den Stamm auf, ringsum wird es dunkel,
 ## und aus dem Maul schweben die Baupläne als leuchtende Geisterbilder.
 func vision(ids: Array) -> void:
 	vision_t = 7.0
 	var at := global_position
-	Sfx.play("whisper", at + Vector3.UP * 3.0, 2.0)
-	Sfx.play("roar", at + Vector3.UP * 4.0, -4.0)
-	Sfx.play("fire_whoosh", at, 2.0)
+	Sfx.play("totem_gift", at + Vector3.UP * 3.0, 1.0)
 	FxLib.burst(world, at + Vector3.UP * 0.8, SPIRIT, 60, 5.0, 0.1)
 	if world.fire_light:
 		var l: OmniLight3D = world.fire_light
 		var lt := create_tween()
 		lt.tween_property(l, "light_color", SPIRIT, 0.4)
 		lt.tween_interval(5.6)
-		lt.tween_property(l, "light_color", Color(1, 0.6, 0.25), 1.2)
-	var pyre: Node = get_parent().get_node("Campfire")   # das Feuer wird grün
+		lt.tween_property(l, "light_color", world.TOTEM_GLOW, 1.2)
+	var pyre: Node = get_parent().get_node("Campfire")   # das Licht wird grün
 	var ft := create_tween()
 	ft.tween_method(pyre.set_spirit, 0.0, 1.0, 0.5)
 	ft.tween_interval(5.2)
@@ -434,11 +442,11 @@ static func _rune(i: int) -> Texture2D:
 	return _runes[i]
 
 
-## Fällt es, birst es in Glut und versinkt.
+## Fällt es, bröckelt Moos und Stein, und es versinkt.
 func _fall() -> void:
-	Sfx.play("roar", global_position + Vector3.UP * 4.0, 4.0)
+	Sfx.play("totem_sad", global_position + Vector3.UP * 4.0, 4.0)
 	for i in 4:
-		FxLib.burst(world, global_position + Vector3.UP * (0.8 + i * 1.3), EMBER, 40, 5.0, 0.1)
+		FxLib.burst(world, global_position + Vector3.UP * (0.8 + i * 1.3), Color(0.34, 0.42, 0.24), 40, 5.0, 0.1)
 	var tw := create_tween()
 	tw.tween_property(self, "position:y", position.y - HEIGHT, 2.5).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
 	tw.parallel().tween_property(self, "rotation:z", 0.25, 2.5)

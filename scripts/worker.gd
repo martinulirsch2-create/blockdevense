@@ -93,7 +93,6 @@ var fight_cd := 0.0
 var gear_vis: Node3D
 var bow_node: Node3D
 var torch_node: Node3D   # Krieger tragen nachts eine Fackel in der linken Hand
-var bow_string: Node3D
 var bow_arrow: Node3D
 var work_t := 0.0
 var stuck_t := 0.0
@@ -1710,26 +1709,9 @@ func _make_tools() -> void:
 	bow_node.visible = false
 	att_l.add_child(bow_node)
 	pose.bow = bow_node
-	var bow_parts := Node3D.new()
-	bow_node.add_child(bow_parts)
-	for i in 5:
-		var a := (i - 2) * 0.32
-		var seg := MeshInstance3D.new()
-		var sm := BoxMesh.new()
-		sm.size = Vector3(0.035, 0.2, 0.035)
-		var m := StandardMaterial3D.new()
-		m.albedo_color = wood.darkened(0.1)
-		sm.material = m
-		seg.mesh = sm
-		seg.position = Vector3(0, sin(a) * 0.32, cos(a) * 0.12 - 0.12)
-		seg.rotation.x = -a
-		bow_parts.add_child(seg)
-	bow_string = Node3D.new()   # zwei Hälften, von den Bogenspitzen zur Zughand
-	for i in 2:
-		bow_string.add_child(_part(Vector3(0.008, 1, 0.008), Color(0.9, 0.88, 0.8), Vector3.ZERO))
-	bow_node.add_child(bow_string)
+	bow_node.add_child(AnimUtil.bow_model())
 	bow_arrow = preload("res://scripts/projectile.gd").arrow_model(0.5, true)   # dein Pfeilmodell, Spitze nach vorn
-	bow_arrow.position = Vector3(0, 0, 0.1)
+	bow_arrow.position = Vector3(0.021, 0.07, 0.1)
 	bow_node.add_child(bow_arrow)
 	_bow_string()
 	# Bauer: Holzeimer in der linken Hand (Henkel in der Faust)
@@ -2412,8 +2394,6 @@ func _fight(delta: float) -> void:
 
 ## Sichtbare Ausrüstung: Helm, Brustpanzer, Beinschienen, Stiefel (an den Knochen) und Schwert.
 var _armor_parts: Array = []
-const SWORD_GRIP := Vector3(-0.44, 0.08, 0)   # Griffstelle im Schwertmodell
-const SWORD_TILT := 0.76                       # wie die Spitzhacke: Klinge schräg nach oben vorn
 
 
 ## Gewölbtes Blech an einem Knochen (dome = nur die obere Hälfte, für den Helm).
@@ -2490,8 +2470,7 @@ func _refresh_gear() -> void:
 			sw.add_child(tip)
 			tool_holder.add_child(sw)
 			return
-		var tint := Color.WHITE if gear.weapon == "iron_sword" else (Color(1.15, 1.2, 1.3) if gear.weapon == "silver_sword" else Color(0.84, 0.62, 0.35))
-		sw.add_child(AnimUtil.item_model("sword", SWORD_GRIP, SWORD_TILT, PI / 2, 0.6, tint))
+		sw.add_child(AnimUtil.hand_model({"iron_sword": "sword_iron", "silver_sword": "sword_silver"}.get(gear.weapon, "sword_wood")))
 		tool_holder.add_child(sw)
 
 
@@ -3182,15 +3161,8 @@ func remote_die() -> void:
 	tw.tween_callback(queue_free)
 
 
-## Sehne und Pfeil folgen der rechten Hand.
+## Der Pfeil folgt der rechten Hand (Bogen und Sehne biegt work_pose.gd).
 func _bow_string() -> void:
-	var nock := Vector3(0, 0, -0.08 - pose.draw * 0.29)
-	for i in 2:
-		var tip := Vector3(0, 0.27 if i == 0 else -0.27, -0.08)
-		var half: Node3D = bow_string.get_child(i)
-		half.position = (tip + nock) / 2.0
-		var d := (tip - nock) * (1.0 if i == 0 else -1.0)   # stets nach oben gerichtet
-		half.basis = Basis(Quaternion(Vector3.UP, d.normalized())).scaled_local(Vector3(1, d.length(), 1))
 	bow_arrow.position.z = 0.16 - pose.draw * 0.3
 
 

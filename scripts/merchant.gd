@@ -172,7 +172,6 @@ func take_damage(amount: float, _from := Vector3.INF) -> void:
 func interact(p: Node) -> void:
 	if not is_alive():
 		return
-	Game.say("Worker trader: Greetings! Strong farmhands and diligent maids, freshly recruited. All for good gold.")
 	hud = p.hud
 	p.hud.open_shop(self)
 

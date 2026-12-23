@@ -1046,6 +1046,8 @@ var map_radius := 18.0
 var map_mouse := Vector2(-1, -1)
 var map_tick := 0.0
 var map_zoom := 1.0              # 1 = ganze Welt; Mausrad zoomt zur Maus hin
+var map_drag := Vector2(-1, -1)   # hier wurde die linke Taste gedrückt
+var map_dragged := false
 var map_center := Vector2.ZERO   # Weltpunkt in der Kartenmitte
 
 
@@ -1093,8 +1095,6 @@ func toggle_map() -> void:
 		map_info = _label("", 14, side)
 		map_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		map_info.custom_minimum_size.x = 280
-		var help := _label("Left click: set work circle (wood/stone)\nMouse wheel: zoom in/out\nCtrl + mouse wheel: circle bigger/smaller\nClick cave/quarry/pond: send worker there\nClick workshop: assign craftsman there\nClick tower/turret: assign marksman there\nRight click: clear area\nM/Esc: close", 13, side)
-		help.modulate.a = 0.65
 	_map_refresh(world)
 	# Nebel: nur erkundete Gegenden sind sichtbar
 	if world.fog.is_empty():
@@ -1550,8 +1550,8 @@ func _sym_place(to: Control, p: Vector2, o: Dictionary) -> void:
 			_sym_cave(v, p, Color(0.75, 0.35, 1.0), false)
 		"dwarf":
 			_sym_cave(v, p, Color(1.0, 0.6, 0.25), false)
-		"quarry":
-			_sym_quarry(v, p, false)
+		"quarry":   # ohne Zeichen (Wunsch), der Name erscheint beim Darüberfahren
+			pass
 		"pitch":   # glänzende Pechlache
 			_shadow(v, p, 8, 4.5)
 			_shadow(v, p, 6.5, 3.6)
@@ -1696,9 +1696,26 @@ func _mine_flat(m: Dictionary) -> Vector2:
 func _map_input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion:
 		map_mouse = e.position
+		if map_drag.x >= 0.0 and e.button_mask & MOUSE_BUTTON_MASK_LEFT:   # Karte mit gedrückter linker Taste ziehen
+			if map_dragged or e.position.distance_to(map_drag) > 5.0:
+				map_dragged = true
+				var lim: float = get_parent().HALF * (1.0 - 0.5 / map_zoom)
+				map_center = (map_center - e.relative / _map_k()).clamp(Vector2(-lim, -lim), Vector2(lim, lim))
 		map_view.queue_redraw()
 		return
-	if not (e is InputEventMouseButton and e.pressed):
+	if not e is InputEventMouseButton:
+		return
+	if e.button_index == MOUSE_BUTTON_LEFT:   # zugewiesen wird erst beim Loslassen, wenn nicht gezogen wurde
+		map_view.accept_event()
+		if e.pressed:
+			map_drag = e.position
+			map_dragged = false
+			return
+		var click := map_drag.x >= 0.0 and not map_dragged
+		map_drag = Vector2(-1, -1)
+		if not click:
+			return
+	elif not e.pressed:
 		return
 	map_view.accept_event()
 	if e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and not e.ctrl_pressed:
@@ -1710,20 +1727,17 @@ func _map_input(e: InputEvent) -> void:
 	elif map_sel and is_instance_valid(map_sel):
 		if e.button_index == MOUSE_BUTTON_RIGHT:
 			map_sel.set_area({})
-			Game.notify("%s works freely around the camp again" % map_sel.worker_name)
 		elif e.button_index == MOUSE_BUTTON_LEFT and _map_site_at(e.position):
 			var site := _map_site_at(e.position)
 			var pj = WorkerScript.PROD.find_key(site.id)
 			if site.is_in_group("ballistas"):   # Schütze an diesen Turm / dieses Geschütz
 				var gc: Vector3i = site.cells[0]
 				map_sel.set_area({"gun": [gc.x, gc.y, gc.z]})
-				Game.notify("%s now operates: %s" % [map_sel.worker_name, Game.BLUEPRINTS[site.id].name])
 			elif map_sel.job != "craft" and map_sel.job not in WorkerScript.PROD:
 				Game.notify("Only craftsmen work in workshops (choose the job “Craftsman”)")
 			elif map_sel.job == pj or map_sel.set_job(pj, true, true):
 				var c: Vector3i = site.cells[0]
 				map_sel.set_area({"site": [c.x, c.y, c.z]})
-				Game.notify("%s now works as %s in the %s" % [map_sel.worker_name, map_sel.JOB_NAMES[pj], Game.BLUEPRINTS[site.id].name])
 		elif e.button_index == MOUSE_BUTTON_LEFT:
 			var mi := _map_mine_at(e.position)
 			var li := _map_lake_at(e.position)
@@ -1732,18 +1746,15 @@ func _map_input(e: InputEvent) -> void:
 				pass   # Beruf noch gesperrt, er sagt es selbst
 			elif mi >= 0:
 				map_sel.set_area({"mine": mi})
-				Game.notify("%s goes to %s" % [map_sel.worker_name, get_parent().mines[mi].name])
 			elif qi >= 0:
 				map_sel.set_area({"quarry": qi})
-				Game.notify("%s goes to %s" % [map_sel.worker_name, _quarry_name(qi)])
 			elif li >= 0:
 				map_sel.set_area({"lake": li})
 				Game.notify("%s: %s%s" % [map_sel.worker_name, get_parent().lakes[li].name, "" if map_sel.gear.tool == "fishing_rod" else " (fishing rod missing)"])
 			elif not _map_explored(e.position):
-				Game.notify("Unexplored")
+				pass   # keine Meldung mehr (Wunsch)
 			elif map_sel.job in ["wood", "stone", "hunt"]:
 				map_sel.set_area({"circle": _map_to_world(e.position), "r": map_radius})
-				Game.notify("%s: new work area" % map_sel.worker_name)
 			else:
 				Game.notify("Only cave, quarry or pond")
 		_map_worker_buttons()
@@ -1880,7 +1891,6 @@ func _draw_map() -> void:
 			continue
 		var qp := _world_to_map(Vector2(qc))
 		var hot: bool = map_mouse.x >= 0 and _map_quarry_at(map_mouse) == i
-		_sym_quarry(v, qp, hot)
 		if hot:
 			v.draw_arc(qp, maxf(14.0, world.QUARRY_S * k), 0, TAU, 40, Color(1, 0.9, 0.6, 0.9), 1.5)
 			_map_label(v, map_mouse, Vector2(12, -8), _quarry_name(i), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.95, 0.95, 1.0))
@@ -5059,7 +5069,6 @@ var MINI_R: float:
 
 func cycle_mini_zoom() -> void:
 	mini_zoom = (mini_zoom + 1) % MINI_ZOOMS.size()
-	Game.notify("Minimap: %s" % ["near", "medium", "far"][mini_zoom])
 	if minimap:
 		minimap.queue_redraw()
 var minimap: Control

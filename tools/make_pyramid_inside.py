@@ -111,7 +111,9 @@ def sarcophagus(cx, sgn):
         a = np.linspace(0, 1, 13); o = []
         for t in a: ang = np.pi * t; o.append((np.cos(ang), np.sin(ang)))
         P = np.array([[[cx + (half[i] + grow) * c * (1 if dome else 1), y0 + (y1 - y0) * min(1, s * 1.7) + dome * s ** 2 , z[i] * (1 + grow * .4)] for i in range(len(z))] for c, s in o]); grid(P[::-1], col, mat)
-        for e in (0, -1): Q = np.array([P[:, e], np.broadcast_to([cx, y0, P[0, e, 2]], P[:, e].shape)]); grid(Q if e == 0 else Q[::-1], col, mat)
+        for e in (0, -1):   # Kopf- und Fußende: gewölbter Deckel, ringsum zu
+            r = np.concatenate([P[:, e], P[:1, e]]); m = np.array([cx, (y0 + r[:, 1].max()) / 2, r[0, 2]]); s = np.array([0, 0, -1. if e == 0 else 1.])
+            grid(np.array([m + (r - m) * k + s * d for k, d in ((1, 0), (.93, .03), (.6, .055), (.001, .065))]), col, mat); q = M[mat][-1]; n = (q[0] - m) * [1, 1, 0] * 1.2 + s * .35; M[mat][-1] = (q[0], n / np.linalg.norm(n, axis=1, keepdims=True), *q[2:])
     box([cx, .14, 0], [1.25, .26, 2.6], SAND * .9)
     shell(.27, .74, .02, SAND * 1.02); shell(.75, .98, .05, GOLD, .12, "Gold")
     for i, q in enumerate(np.linspace(-.35, .95, 7)):   # farbige Bänder auf dem Deckel
@@ -145,7 +147,6 @@ for sg in (-1, 1):
 # Durchgänge
 for y, z0, z1, h in ((0, H, O, 4),):
     wall([1.5, 0, z0], [0, 0, 1], z1 - z0, h); wall([-1.5, 0, z1], [0, 0, -1], z1 - z0, h); paving(-1.5, 1.5, z0, z1); paving(-1.5, 1.5, z0, z1, h, 1.5, True, .8)
-wall([1.5, 2, O], [-1, 0, 0], 3, 2)
 for sg in (-1, 1):
     x0, x1 = sorted((sg * H, sg * O)); wall([x0, 0, -1.5], [1, 0, 0], 1, 3); wall([x1, 0, 1.5], [-1, 0, 0], 1, 3); paving(x0, x1, -1.5, 1.5); paving(x0, x1, -1.5, 1.5, 3, 1.5, True, .8)
     # Grabkammer
@@ -157,15 +158,17 @@ for sg in (-1, 1):
     for x, z, k, c in ((8.1, 2.05, .95, [.72, .42, .26]), (8.65, 2.12, .7, SAND * .9), (8.15, -2.1, .8, [.66, .38, .24]), (12.1, 2.1, 1.05, SAND * .85), (12.0, -2.1, .75, [.72, .42, .26])): urn(sg * x, z, k, c)
     drift(sg * 7.9, -1.9, .7, .8, .16); lamp([sg * 12.2, 2.0, 0], [-sg, 0, 0])
 # Gang
-wall([1.5, 0, O], [0, 0, 1], 13, 2, course=(.6, .72)); wall([-1.5, 0, 20.5], [0, 0, -1], 13, 2, course=(.6, .72)); paving(-1.5, 1.5, O, 20.5, size=1.45); paving(-1.5, 1.5, O, 20.5, 2.0, 1.3, True, .85)
+G = 4.0   # Gang so hoch wie die Hallentür
+wall([1.5, 0, O], [0, 0, 1], 12.1, G); wall([-1.5, 0, 19.6], [0, 0, -1], 12.1, G); paving(-1.5, 1.5, O, 20.5, size=1.45); paving(-1.5, 1.5, O, 19.6, G, 1.3, True, .85)
+for o, ax in (([1.5, 0, O], [0, 0, 1]), ([-1.5, 0, 19.6], [0, 0, -1])): extrude(np.array(o) + [0, G - .75, 0], ax, 12.1, [(.03, 0), (.05, .02), (.05, .36), (.03, .38)], SAND, .3, [BLUE, SAND, RED, SAND, OCHRE, SAND])
 for z in (10.5, 14.5, 18.5):   # Wandpfeiler gliedern den Gang
-    for sg in (-1, 1): box([sg * 1.46, .95, z], [.16, 1.9, .5], SAND * 1.03, skip="X" if sg > 0 else "x")
-    box([0, 1.95, z], [3.0, .14, .5], SAND, skip="Y")
+    for sg in (-1, 1): box([sg * 1.46, (G - .1) / 2, z], [.2, G - .1, .5], SAND * 1.03, skip="X" if sg > 0 else "x")
+    box([0, G - .08, z], [3.0, .2, .5], SAND, skip="Y")
 # Portal außen
-for sg in (-1, 1): box([sg * 2.0, 1.0, 20.35], [1.0, 2.0, .5], SAND)
-box([0, 2.42, 20.38], [5.0, .84, .56], SAND * 1.04)
-for k, c in enumerate([BLUE, OCHRE, RED, OCHRE, GOLD, OCHRE, RED, OCHRE, BLUE]): box([(k - 4) * .5, 2.42, 20.67], [.36, .3, .04], c, 0, edge=.03)
-for sg, z in ((1, 17), (-1, 12.5)): lamp([sg * 1.2, 1.5, z], [-sg, 0, 0])
+for sg in (-1, 1): box([sg * 1.95, 1.3, 19.75], [1.2, 2.6, .6], SAND)   # Laibung unter dem Torbogen der Pyramide
+box([0, 4.95, 19.45], [3.4, 1.8, .3], SAND * 1.04)   # Bogenfeld über der Gangdecke
+for k, c in enumerate([BLUE, OCHRE, RED, OCHRE, GOLD, OCHRE, RED, OCHRE, BLUE]): box([(k - 4) * .22, 4.35, 19.62], [.17, .3, .04], c, 0, edge=.03)
+for sg, z in ((1, 17), (-1, 12.5)): lamp([sg * 1.2, 2.2, z], [-sg, 0, 0])
 for x in (-4, 4):
     for z in (-4, 4): lamp([x - np.sign(x) * .72, 2.5, z], [-np.sign(x), 0, 0])
 for x, z, a_, c_, h in ((-5.9, -5.8, 1.2, 1.3, .34), (5.8, 5.9, 1.4, 1.0, .3), (5.9, -5.6, .9, 1.2, .22), (-5.8, 5.7, .9, .9, .2), (1.1, 19.6, .8, 1.2, .2), (-1.2, 9, .5, 1.1, .12)): drift(x, z, a_, c_, h)

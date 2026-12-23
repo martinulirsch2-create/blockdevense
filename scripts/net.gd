@@ -386,9 +386,6 @@ var _wrong_ver := ""
 ## Namen aller Spieler (vom Host an alle).
 @rpc("authority", "reliable")
 func set_names(all: Dictionary) -> void:
-	for id in all:
-		if not names.has(id) and id != multiplayer.get_unique_id() and not names.is_empty():
-			Game.notify("%s is here." % all[id])
 	names = all
 	for r in remotes.values():
 		if is_instance_valid(r):

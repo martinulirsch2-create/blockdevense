@@ -295,9 +295,9 @@ const OLD_MAN_QUESTS := [
 
 var heights := PackedInt32Array()
 var rng := RandomNumberGenerator.new()
-var fire_light: OmniLight3D
+const TOTEM_GLOW := Color(1.0, 0.74, 0.45)
+var fire_light: OmniLight3D   # sanftes Nachtlicht des Totems
 var pyre: Node3D          # Holzstoß unter dem Totem
-var _fire_snd: AudioStreamPlayer3D
 var totem_gold := 0       # Lohn der besiegten Wellen, liegt am Totem bereit
 var road: Node = preload("res://scripts/road_events.gd").new()   # Ereignisse unterwegs
 var nights: Node = preload("res://scripts/nights.gd").new()   # besondere Nächte, Anführer mit Namen
@@ -777,11 +777,6 @@ func _update_daylight() -> void:
 	var to_sun := sun.global_transform.basis.z
 	RenderingServer.global_shader_parameter_set("sun_glow", Vector4(to_sun.x, to_sun.y, to_sun.z, (0.45 + dusk * 0.6) * day * (1.0 - wk * 0.8)))   # tief stehende Sonne: stärker
 	is_night = hour >= 20.0 or hour < 6.0
-	var camp_smoke := get_node_or_null("Camp/CampSmoke") as CPUParticles3D
-	if camp_smoke:
-		camp_smoke.visible = day > 0.4 and pyre.level() > 0.1   # nachts sieht man ihn ohnehin kaum
-		var sm := (camp_smoke.mesh as QuadMesh).material as StandardMaterial3D
-		sm.albedo_color = Color(1, 1, 1).lerp(Color(0.12, 0.12, 0.15), 1.0 - day)
 	Game.clock_text = "%s · Day %d · %02d:%02d%s" % [SEASONS[season_index()], day_count, int(hour), int(fmod(hour, 1.0) * 60.0), "  ☾" if is_night else ""]
 	_season_tick()
 
@@ -846,7 +841,7 @@ func set_weather(w: String) -> void:
 		"rain":
 			pass
 		"storm":
-			Game.notify("A storm is coming!")
+			pass   # keine Meldung mehr (Wunsch)
 		_:
 			pass
 
@@ -1126,12 +1121,6 @@ func _season_tick() -> void:
 		_freeze_lakes()
 	var si := season_index()
 	if si != _season_last:
-		if _season_last != -1:
-			Game.announce("%s begins" % SEASONS[si])
-			if si == 3:
-				Game.notify("It is freezing cold: wear warm clothes or stay near a campfire, a torch, an oven or a forge. The totem only warms you while it burns.")
-			elif si == 0:
-				Game.notify("The cold is over.")
 		_season_last = si
 	if si == 2 and y >= 10.0 and _winter_warned != day_count:   # zwei Tage vorher warnen
 		_winter_warned = day_count
@@ -2271,8 +2260,6 @@ func _load_rest_inner(d: Dictionary) -> void:
 	_update_daylight()
 	if Net.is_client():
 		Game.announce("Playing with %s – day %d" % [Net.last_ip, day_count])
-	else:
-		Game.announce("Save loaded – day %d" % day_count)
 
 
 func _advance_time(delta: float) -> void:
@@ -2286,8 +2273,6 @@ func _advance_time(delta: float) -> void:
 			_start_wave()   # Punkt Mitternacht: große Welle (im Mehrspieler nur beim Host)
 	if before < 18.0 and hour >= 18.0 and not game_over and Game.has_axe:
 		nights.warn()
-	if before < 20.0 and hour >= 20.0:
-		Game.announce("Night falls")
 	if before < 22.0 and hour >= 22.0 and not game_over and Game.has_axe:
 		_ring_bell()
 	if before < 6.0 and hour >= 6.0:
@@ -2300,7 +2285,6 @@ func _advance_time(delta: float) -> void:
 		day_count += 1
 		if Game.has_axe and not game_over:
 			Game.Profile.bank(self)
-		Game.announce("Day %d dawns" % day_count)
 		if not Net.is_client():
 			_day_report()
 		if not game_over and Game.has_axe and get_tree().current_scene == self and not Net.is_client():
@@ -4826,19 +4810,16 @@ func _discover_mines() -> void:
 		if not ps.found and _found(pp, Vector3(ps.center.x + 0.5, h_at(ps.center.x, ps.center.y), ps.center.y + 0.5), 12.0):
 			ps.found = true
 			Game.add_xp("crafting", 5.0)
-			Game.notify("Pitch spring marked on the map")
 	for c in caves:
 		var door := Vector3(c.center.x + 0.5, c.h, c.center.y + 0.5)
 		if not c.get("found", false) and _found(pp, door, 24.0):
 			c.found = true
 			Game.add_xp("combat", 20.0)
-			Game.notify("Enemy castle marked on the map")
 	for c in camps:
 		var door := Vector3(c.center.x + 0.5, c.h, c.center.y + 0.5)
 		if not c.get("found", false) and _found(pp, door, 16.0):
 			c.found = true
 			Game.add_xp("combat", 15.0)
-			Game.notify("Enemy camp marked on the map")
 
 
 func _found(pp: Vector3, door: Vector3, r: float) -> bool:
@@ -10237,16 +10218,17 @@ func _make_landmarks() -> void:
 			body.kind = "circle"
 			body.rune_mat = rm
 			body.rune_light = lt
-		elif ResourceLoader.exists("res://assets/models/old_well.glb"):
-			# Verlassener Brunnen (Modell, 3 x 3 Felder); fester Kasten, damit man nicht hineinfällt und ihn anklicken kann
+		elif ResourceLoader.exists("res://assets/models/well_model.glb"):
+			# Verlassener Brunnen (Dorfbrunnen, verwittert: Moos, schief, Löcher im Dach); fester Kasten, damit man nicht hineinfällt und ihn anklicken kann
 			var wm := Node3D.new()
-			_model_parts(wm, "res://assets/models/old_well.glb")
-			wm.position = Vector3(c.x + 0.5, h, c.y + 0.5)
-			wm.rotation.y = float(hash(c) % 4) * PI / 2
+			wm.add_child(load("res://assets/models/well_model.glb").instantiate())
+			mossy(wm, 0.42, Color(0.86, 0.85, 0.8), 2.45)
+			wm.position = Vector3(c.x + 0.5, h - 0.12, c.y + 0.5)
+			wm.rotation = Vector3(0.05, float(hash(c) % 4) * PI / 2, 0.045)
 			body.add_child(wm)
 			var wcs := CollisionShape3D.new()
 			var wbox := BoxShape3D.new()
-			wbox.size = Vector3(3, 1.3, 3)
+			wbox.size = Vector3(2.3, 1.3, 2.3)
 			wcs.shape = wbox
 			wcs.position = Vector3(c.x + 0.5, h + 0.65, c.y + 0.5)
 			body.add_child(wcs)
@@ -10514,10 +10496,10 @@ const PYR_WALLS := [
 	[-7.5, 6, -7.5, 7.5, 7, 7.5], [-7.5, 0, -7.5, 7.5, 6, -6.5], [1.5, 0, 6.5, 7.5, 6, 7.5], [-1.5, 4, 6.5, 1.5, 6, 7.5],   # Halle: Decke, hinten, vorn mit Tür
 	[6.5, 0, -7.5, 7.5, 6, -1.5], [6.5, 0, 1.5, 7.5, 6, 7.5], [6.5, 3, -1.5, 7.5, 6, 1.5],   # Seiten mit Durchgang
 	[3.5, 0, 3.5, 4.5, 6, 4.5], [3.5, 0, -4.5, 4.5, 6, -3.5],   # Säulen
-	[1.5, 0, 7.5, 2.5, 2, 20.5], [-2.5, 2, 7.5, 2.5, 3, 20.5],   # Gang
+	[1.5, 0, 7.5, 2.5, 4, 20.5], [-2.5, 4, 7.5, 2.5, 5, 19.7],   # Gang
 	[7.5, 3, -3.5, 13.5, 4, 3.5], [12.5, 0, -3.5, 13.5, 3, 3.5], [7.5, 0, 2.5, 12.5, 3, 3.5], [7.5, 0, -3.5, 12.5, 3, -2.5],   # Grabkammern
 	[10.6, 0, -1.3, 11.8, 1.05, 1.3]]   # Sarkophage
-const PYR_LAMPS := [Vector3(1.2, 1.53, 17), Vector3(-1.2, 1.53, 12.5), Vector3(3.28, 2.53, 4), Vector3(-3.28, 2.53, 4), Vector3(3.28, 2.53, -4), Vector3(-3.28, 2.53, -4),
+const PYR_LAMPS := [Vector3(1.2, 2.23, 17), Vector3(-1.2, 2.23, 12.5), Vector3(3.28, 2.53, 4), Vector3(-3.28, 2.53, 4), Vector3(3.28, 2.53, -4), Vector3(-3.28, 2.53, -4),
 	Vector3(12.2, 2.03, 0), Vector3(-12.2, 2.03, 0)]
 
 
@@ -10588,7 +10570,7 @@ func _pyramid_model(body: StaticBody3D, lm: Dictionary) -> void:
 		lt.light_color = Color(1.0, 0.65, 0.3)
 		lt.light_energy = 1.0
 		lt.omni_range = 8.0
-		lt.position = Vector3(q.x, lm.h + (1.6 if l.y > H else 2.6), q.y)
+		lt.position = Vector3(q.x, lm.h + 2.6, q.y)
 		body.add_child(lt)
 
 
@@ -11760,7 +11742,7 @@ func _castle_from_model(ci: int, cave: Dictionary, st: Dictionary, tier: int, k:
 	var royal: bool = cave.get("style", "") == "royal"
 	var end: bool = cave.get("style", "") == "citadel"
 	var big := royal or end
-	var model: Node3D = CastleModel.make(CastleModel.BASE * s)
+	var model: Node3D = CastleModel.make(CastleModel.BASE * s, end)
 	model.name = "Burg%d" % (ci + 1)
 	model.position = wpos.call(0.0, -0.05, dz)
 	model.rotation.y = -k * PI / 2.0
@@ -12591,6 +12573,7 @@ func _make_camp() -> void:
 
 	var fire: Node3D = preload("res://scripts/pyre.gd").new()   # Holzstoß unter dem Totem (früher campfire.glb)
 	fire.name = "Campfire"
+	fire.visible = false   # kein Feuer mehr unter dem Totem; level() regelt weiter Licht, Wärme und Heilung in der Nacht
 	fire.set_meta("far_view", true)
 	camp.add_child(fire)
 	pyre = fire
@@ -12603,7 +12586,6 @@ func _make_camp() -> void:
 	add_child(road)
 	add_child(nights)
 	pyre.power = -1.0   # beim ersten Bild gleich auf den richtigen Stand
-	_fire_snd = Sfx.loop(fire, "fire_loop", -6.0, 3.0)
 	var fire_body := StaticBody3D.new()
 	var fcs := CollisionShape3D.new()
 	var cyl := CylinderShape3D.new()
@@ -12615,7 +12597,7 @@ func _make_camp() -> void:
 	camp.add_child(fire_body)
 
 	fire_light = OmniLight3D.new()
-	fire_light.light_color = Color(1, 0.6, 0.25)
+	fire_light.light_color = TOTEM_GLOW
 	fire_light.light_energy = 2.5
 	fire_light.omni_range = 16
 	fire_light.position.y = 1.7
@@ -12627,10 +12609,6 @@ func _make_camp() -> void:
 	(func():
 		for m: GeometryInstance3D in camp.find_children("*", "GeometryInstance3D", true, false):
 			m.layers = 1 << 9).call_deferred()
-	_campfire_fx(camp, false)
-	camp.get_node("CampSparks").position.y = 1.2
-	camp.get_node("CampSparks").emission_sphere_radius = 1.0
-	camp.get_node("CampSmoke").position.y = 3.0
 	# camp.add_child(_far_glow())   # ausgeblendet: Feuer wirkte aus der Ferne viel zu groß; es bleibt einfach wie es ist
 
 	fire_body.queue_free()   # das Totem steht darüber und hat die Hitbox
@@ -14976,6 +14954,25 @@ func _fit_model(root: Node3D, path: String, size: Vector3, keep := Vector2.ZERO)
 	holder.position = Vector3(-c.x * k, -bb.position.y * k, -c.z * k)
 
 
+## Verwittert ein Modell mit eigener Textur: Moos auf allem, was nach oben zeigt, und in den Fugen. holes: ab dieser Höhe fehlen Bretter.
+static func mossy(root: Node3D, moss: float, tint := Color.WHITE, holes := 1000.0) -> void:
+	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		var src = mi.get_active_material(0)
+		if not src is BaseMaterial3D or src.albedo_texture == null:
+			continue
+		var m := ShaderMaterial.new()
+		m.shader = preload("res://shaders/mossy.gdshader")
+		m.set_shader_parameter("tex", src.albedo_texture)
+		m.set_shader_parameter("nor", src.normal_texture)
+		m.set_shader_parameter("rm", src.roughness_texture)
+		m.set_shader_parameter("moss_c", preload("res://assets/ground/moss_c.webp"))
+		m.set_shader_parameter("moss_n", preload("res://assets/ground/moss_n.webp"))
+		m.set_shader_parameter("moss", moss)
+		m.set_shader_parameter("tint", tint)
+		m.set_shader_parameter("holes", holes)
+		mi.material_override = m
+
+
 func _model_parts(root: Node3D, path: String) -> void:
 	var scene: Node3D = load(path).instantiate()
 	var hd := scene.find_child("Head", true, false)
@@ -17164,8 +17161,7 @@ func _process(delta: float) -> void:
 			save_game(true)
 	if fire_light:
 		_totem_fire_tick(delta)
-		fire_light.position = Vector3(0.09 * sin(t * 4.7), 1.7 + 0.07 * sin(t * 6.3), 0.09 * cos(t * 3.9))   # Schatten tanzen mit den Flammen
-		fire_light.light_energy = (7.0 + sin(t * 11.0) * 0.5 + sin(t * 23.0) * 0.3) * pyre.level()
+		fire_light.light_energy = (3.4 + sin(t * 0.9) * 0.3) * pyre.level()   # atmet ruhig
 	_advance_time(delta)
 	_update_weather(delta)
 	_snow_caps(delta)
@@ -17794,10 +17790,6 @@ func _totem_fire_tick(delta: float) -> void:
 		var green: float = minf(0.65, pyre.power) if pact != "" and pact != "greed" else 0.0
 		if absf(pyre.spirit - green) > 0.001:
 			pyre.set_spirit(move_toward(pyre.spirit, green, delta * 0.5))
-	if _fire_snd:
-		_fire_snd.volume_db = -6.0 + linear_to_db(maxf(pyre.level(), 0.0001))
-	var sp := get_node("Camp/CampSparks") as CPUParticles3D
-	sp.emitting = pyre.level() > 0.25
 
 
 const PACT_FROM := 16.0   # ab dieser Stunde bis Mitternacht nimmt das Totem ein Opfer für die Nacht an
@@ -18178,6 +18170,8 @@ func _make_dungeons() -> void:
 func _dg_roof(d: Dictionary) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var top_st := SurfaceTool.new()   # Boden wie ringsum: in der Wüste Sand statt Gras
+	top_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var top: float = d.h
 	var low: float = d.h - 2
 	var ceil_tex: int = Tex.CRACKED_BRICK if d.kind == "temple" else Tex.CAVE_STONE
@@ -18192,7 +18186,7 @@ func _dg_roof(d: Dictionary) -> void:
 			var c := _dg_pos(d, u + 0.5, v + 0.5, 0)
 			var e := _dg_pos(d, u - 0.5, v + 0.5, 0)
 			var w := _dg_pos(d, u, v, 0)
-			_quad(st, Vector3(a.x, top, a.z), Vector3(b.x, top, b.z), Vector3(c.x, top, c.z), Vector3(e.x, top, e.z), Vector3.UP, _grey(floori(w.x), 0, floori(w.z), 0.0), Tex.GRASS_TOP)
+			_quad(top_st, Vector3(a.x, top, a.z), Vector3(b.x, top, b.z), Vector3(c.x, top, c.z), Vector3(e.x, top, e.z), Vector3.UP, _grey(floori(w.x), 0, floori(w.z), 0.0), Tex.GRASS_TOP)
 			_quad(st, Vector3(a.x, low, a.z), Vector3(e.x, low, e.z), Vector3(c.x, low, c.z), Vector3(b.x, low, b.z), Vector3.DOWN, _grey(floori(w.x), 1, floori(w.z), 0.35), ceil_tex)
 			if u == 0 and absi(v) <= 1:   # Sturz über dem Eingang (zur Treppe hin)
 				_quad(st, Vector3(a.x, low, a.z), Vector3(a.x, top, a.z), Vector3(e.x, top, e.z), Vector3(e.x, low, e.z), Vector3(-d.fwd.x, 0, -d.fwd.y), _grey(floori(w.x), 2, floori(w.z), 0.1), ceil_tex)
@@ -18200,12 +18194,17 @@ func _dg_roof(d: Dictionary) -> void:
 	mi.mesh = st.commit()
 	mi.material_override = _block_material()
 	add_child(mi)
+	var tmi := MeshInstance3D.new()
+	tmi.mesh = top_st.commit()
+	tmi.material_override = _terrain_material()
+	mi.add_child(tmi)
 	var body := StaticBody3D.new()
-	var cs := CollisionShape3D.new()
-	var shape: ConcavePolygonShape3D = mi.mesh.create_trimesh_shape()
-	shape.backface_collision = true
-	cs.shape = shape
-	body.add_child(cs)
+	for m in [mi, tmi]:
+		var cs := CollisionShape3D.new()
+		var shape: ConcavePolygonShape3D = m.mesh.create_trimesh_shape()
+		shape.backface_collision = true
+		cs.shape = shape
+		body.add_child(cs)
 	mi.add_child(body)
 
 

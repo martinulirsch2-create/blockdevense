@@ -633,6 +633,11 @@ func swat(from: Vector3, dir: Vector3, reach := 2.8) -> bool:
 	return false
 
 
+## Nur Wiese und Wald, mit Abstand zu Schnee und Wüste (sie fliegen ein paar Meter herum).
+func _meadow(x: float, z: float) -> bool:
+	return not world.has_method("biome_amount") or (world.biome_amount(x, z, world.BIOME_SNOW) < 0.03 and world.biome_amount(x, z, world.BIOME_DESERT) < 0.03)
+
+
 ## Schmetterlinge: tagsüber bei trockenem Wetter in der Nähe der Kamera über Gras.
 func _update_butterflies(cam: Camera3D, delta: float) -> void:
 	var at := cam.global_position
@@ -653,8 +658,11 @@ func _update_butterflies(cam: Camera3D, delta: float) -> void:
 			var hx := at.x + cos(a) * r
 			var hz := at.z + sin(a) * r
 			var gy: float = world.ground_y(hx, hz) if world.has_method("ground_y") else at.y - 1.6
-			if world.has_method("water_level") and world.water_level(hx, hz) > gy:
+			if (world.has_method("water_level") and world.water_level(hx, hz) > gy) or not _meadow(hx, hz):
+				n.visible = false   # nächstes Bild ein neuer Versuch
+				b.home = Vector3(INF, 0, 0)
 				continue
+			n.visible = true
 			b.home = Vector3(hx, gy, hz)
 			n.global_position = b.home + Vector3(0, 0.8, 0)
 		var ph: float = b.ph
