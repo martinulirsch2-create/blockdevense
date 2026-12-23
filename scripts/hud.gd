@@ -1513,7 +1513,7 @@ func _map_places() -> Array:
 	for i in world.caves.size():
 		var c: Dictionary = world.caves[i]
 		if seen.call(c.center) or c.get("found", false) and (scout or world.is_explored(c.center.x, c.center.y)):
-			var royal: bool = c.get("style", "") == "royal"
+			var royal: bool = c.get("style", "") in ["royal", "citadel"]
 			add.call("royal" if royal else "castle", Vector2(c.center), world.castle_style(c).name, Color(1.0, 0.85, 0.3) if royal else Color(1.0, 0.75, 0.7),
 				world.castles_won.any(func(cw): return cw.i == i))
 	for c in world.camps:

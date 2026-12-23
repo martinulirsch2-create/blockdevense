@@ -38,10 +38,20 @@ func _ready() -> void:
 				print("TEST host troll taumelt ", orc.stun)
 				break
 			await get_tree().process_frame)
-	for k in 10:
+	var tots: Array = main.castle_guns.filter(func(g): return g.kind == "totem")   # Endburg: vier zerschlägt der Host, das letzte der Mitspieler
+	for k in 14:
 		await get_tree().create_timer(1.5).timeout
 		var r = Net.remotes.values()[0] if not Net.remotes.is_empty() else null
 		print("TEST host t=", k, " reiter=", ho.peer != 0, " reitet=", r.riding if r else null, " schild=", r.shield != null and r.shield.visible if r else null, " krieger folgt=", w.boss_peer != 1, " hold=", w.hold, " abstand=%.1f" % (w._flat(r.global_position) if r else -1.0), " stun=%.1f" % orc.stun, " ereignis=", main.road.events.map(func(e): return [e.kind, e.node.done]))
+		if k == 4:
+			tots[0].cd = 999.0
+			tots[0]._call_foe()
+			for i in 4:
+				tots[i].take_damage(9000.0)
+		if tots.any(func(t): return is_instance_valid(t)) != (not main.citadel_done):
+			print("TEST host FEHLER Endburg")
+		if k == 13:
+			print("TEST host endburg=", main.citadel_done)
 		if k == 6:
 			main.set_camp_level(2)
 	print("TEST DONE")

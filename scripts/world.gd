@@ -485,6 +485,9 @@ func _ready() -> void:
 	_plan_ruins()
 	_plan_pitch()
 	_plan_dungeons()
+	citadel = save.is_empty() or save.get("citadel", false)   # Spielstand von früher: Gelände bleibt, die Königsburg ist das Ziel
+	if citadel:
+		_plan_citadel()
 	_add_silver_mine()
 	oasis = save.is_empty() or save.get("oasis", false)   # Spielstand von früher: keine neuen Seen
 	if oasis:
@@ -1790,6 +1793,7 @@ func save_data() -> Dictionary:
 	d.scholar = has_node("Camp/Scholar")
 	d.yield_days = yield_days
 	d.rivals = rivals.save()
+	d.citadel = citadel
 	d.road = road.save()
 	d.horses = get_tree().get_nodes_in_group("horses").filter(func(h): return not h.get_parent().cells.is_empty()).map(func(h): return [h.get_parent().cells[0], h.global_position, h.rotation.y])
 	d.live_water = live_water.save()
@@ -2121,6 +2125,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 		_win_castle(cw.i, cw.pos)
 		if cw.i < caves.size() and caves[cw.i].get("style", "") == "royal":
 			royal_done = true
+		if cw.i < caves.size() and caves[cw.i].get("style", "") == "citadel":
+			citadel_done = true
 	for i in d.get("guns_down", []):
 		if i < castle_guns.size() and is_instance_valid(castle_guns[i]):
 			castle_guns[i].queue_free()
@@ -7498,7 +7504,7 @@ func _near_site(x: float, z: float, with_water := true) -> bool:
 		if (with_water or l.get("frozen", false)) and lake_d(l, x, z) < l.r + 4:
 			return true
 	for c in caves:
-		if maxf(absf(x - c.center.x), absf(z - c.center.y)) < castle_style(c).r + 8:
+		if maxf(absf(x - c.center.x), absf(z - c.center.y)) < castle_style(c).r + (20 if c.get("style", "") == "citadel" else 8):   # vor der Endburg freies Feld
 			return true
 	for c in camps:
 		if maxf(absf(x - c.center.x), absf(z - c.center.y)) < CAMP_RING + 3:
@@ -11451,7 +11457,50 @@ const CASTLE_STYLES := {
 		"keep": [5, 18], "turrets": 3, "inner": 0, "dark": 0.0, "tex": Tex.STONE},
 	"royal": {"name": "Royal Castle", "r": 21, "wh": 7, "thick": 3, "corner": [3, 14], "gatehouse": true, "mid": true,
 		"keep": [6, 24], "turrets": 5, "inner": 14, "dark": -0.08, "tex": Tex.STONE},
+	"citadel": {"name": "Citadel of the Old Totems", "r": 27, "wh": 8, "thick": 3, "corner": [3, 16], "gatehouse": true, "mid": true,
+		"keep": [7, 26], "turrets": 5, "inner": 0, "dark": 0.35, "tex": Tex.CAVE_STONE},
 }
+## Endburg (nur in neuen Welten): größer als die Königsburg. In ihr stehen alte Totems, die Gegner rufen, bis man sie
+## zerstört hat (castle_gun.gd, Art "totem"); fällt das letzte, ist das Land frei.
+const CITADEL_HALL := ["dark_knight", "chief", "troll", "chief", "dark_knight"]
+var citadel := false
+var citadel_done := false
+
+
+func _plan_citadel() -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = world_seed + 9911
+	var royal := Vector2(caves[-1].center)
+	var best := Vector2.ZERO
+	var gap := -INF
+	for t in 400:   # der Platz mit dem meisten Abstand zu allem anderen, möglichst weit weg von der Königsburg
+		var p := Vector2.from_angle(r.randf() * TAU) * r.randf_range(228.0, 250.0)
+		if coast_d(p.x, p.y) > HALF - SEA_KEEP - 34:
+			continue
+		var d := (p.distance_to(royal) - 60.0) * 0.5
+		for o in ruins + caves + camps + lakes + mines + quarries + pitch_spots + dungeons:
+			var c: Vector2 = Vector2(o.start) if o in mines else Vector2(o.center)
+			d = minf(d, p.distance_to(c) - (25.0 if o in caves or o in dungeons or o in mines else 12.0))
+		if d > gap:
+			gap = d
+			best = p
+	caves.append({"style": "citadel", "center": Vector2i(roundi(best.x), roundi(best.y)), "blueprint": ""})
+
+
+## Nach jedem zerstörten Totem (bei jedem Spieler selbst): war es das letzte?
+func totem_down(pos: Vector3, ci: int) -> void:
+	var left := castle_guns.filter(func(g): return is_instance_valid(g) and g.kind == "totem" and g.hp > 0).size()
+	if left > 0:
+		Game.announce("An old totem breaks – %d left" % left)
+		return
+	if citadel_done:
+		return
+	citadel_done = true
+	_win_castle(ci, pos)
+	Game.announce("The last old totem is broken!\nThe land is free – you are the new rulers!")
+	_victory("The totem has gone quiet. It is waiting for you at the fire.")
+
+
 const ROYAL_YARD := ["orc", "orc", "orc", "orc", "orc", "skeleton", "skeleton", "dwarf", "dwarf", "dwarf", "spider", "spider",
 	"wolf", "wolf", "wolf", "cultist", "cultist", "wraith", "wraith", "troll", "troll", "troll"]
 const ROYAL_INNER := ["dwarf", "dwarf", "troll", "troll", "wraith", "cultist", "chief"]
@@ -11709,6 +11758,8 @@ func _castle_from_model(ci: int, cave: Dictionary, st: Dictionary, tier: int, k:
 	var cm := func(x: float, y: float, z: float) -> Vector3:   # Modell-Meter -> Welt
 		return wpos.call(x * s, y * s, z * s + dz)
 	var royal: bool = cave.get("style", "") == "royal"
+	var end: bool = cave.get("style", "") == "citadel"
+	var big := royal or end
 	var model: Node3D = CastleModel.make(CastleModel.BASE * s)
 	model.name = "Burg%d" % (ci + 1)
 	model.position = wpos.call(0.0, -0.05, dz)
@@ -11733,21 +11784,21 @@ func _castle_from_model(ci: int, cave: Dictionary, st: Dictionary, tier: int, k:
 			add_child(_mesh_box(Vector3(0.1, 0.5, 0.5), _glow_mat(Color(1, 0.8, 0.2)), base + Vector3(0, 3.3, 1.0)))
 	_make_chest(stock, _pool_loot("supply", stock, 2), "")
 	# Wächter im Hof
-	for kind in ROYAL_YARD if royal else CASTLE_YARD[tier]:   # freier Hof (ohne Treppenpodest und Kisten)
+	for kind in ROYAL_YARD if big else CASTLE_YARD[tier]:   # freier Hof (ohne Treppenpodest und Kisten)
 		_guard_at(kind, cm.call(rng.randf_range(-4.0, 4.0), YY + 0.3, rng.randf_range(-2.0, 1.0)))   # nicht auf der Tortreppe (z > 1,5)
-	if royal:
+	if big:
 		for n in ROYAL_INNER.size():
 			_guard_at(ROYAL_INNER[n], cm.call(-4.5 + n * 9.0 / (ROYAL_INNER.size() - 1), YY + 0.3, -3.5))
 	# Schützen auf dem Wehrgang (ringsum 5,4 m, am Modell gemessen: tests/probe_castle_spots.gd); hinten links steht das Haupthaus
 	var WY := CastleModel.WALL_Y
 	var posts := [Vector2(-5, 5.5), Vector2(5, 5.5), Vector2(10, 1.0), Vector2(10, -6.0), Vector2(3, -10), Vector2(-3, -10)]
-	if royal:
+	if big:
 		posts += [Vector2(-1.5, 5.5), Vector2(1.5, 5.5), Vector2(10, 3.5), Vector2(10, -2.5), Vector2(0, -10), Vector2(-9, 2.5)]
 	for p in posts:
 		_guard_at("orc_archer" if p.y > -5 else "cultist", cm.call(p.x, WY + 0.3, p.y), true)
 	# Geschütze auf den Wehrgängen (nicht auf den Kegeldächern der Türme)
 	var guns := [[-7.0, WY, 5.5, "ballista"], [7.0, WY, 5.5, "ballista"]]
-	if royal:   # 17 wie bei der Block-Burg: die Nummern der Lagergeschütze in alten Spielständen bleiben gleich
+	if big:   # 17 wie bei der Block-Burg: die Nummern der Lagergeschütze in alten Spielständen bleiben gleich
 		for x in [-3.3, 3.3]:
 			guns.append([x, WY, 5.5, "cannon"])
 		for z in [2.3, -0.8, -4.2, -7.7]:
@@ -11772,11 +11823,26 @@ func _castle_from_model(ci: int, cave: Dictionary, st: Dictionary, tier: int, k:
 		gun.setup(make_visual(g[3]))
 		far_cull(gun, 140.0)
 		castle_guns.append(gun)
+	if end:   # alte Totems: zwei vor der Mauer, drei im Hof
+		for p in [[-8.5, 0.0, 10.5], [8.5, 0.0, 10.5], [-4.6, YY, 1.4], [4.6, YY, -1.6], [0.8, YY, -4.6]]:
+			var tot := StaticBody3D.new()
+			tot.set_script(CastleGunScript)
+			tot.kind = "totem"
+			tot.castle = ci
+			tot.idx = castle_guns.size()
+			var tp: Vector3 = cm.call(p[0], p[1], p[2])
+			if p[1] == 0.0:
+				tp.y = ground_y(tp.x, tp.z)
+			tot.position = tp
+			tot.rotation.y = -k * PI / 2.0
+			add_child(tot)
+			tot.setup(Node3D.new())
+			castle_guns.append(tot)
 	# Vor dem Haupthaus: der Letzte ist der Burgherr
-	var hall: Array = ROYAL_HALL if royal else CASTLE_HALL[tier]
+	var hall: Array = CITADEL_HALL if end else ROYAL_HALL if royal else CASTLE_HALL[tier]
 	for n in hall.size():
 		var g = _guard_at(hall[n], cm.call(-4.5, YY + 0.3, -7.4 + n * 4.4 / maxf(1, hall.size() - 1)))
-		if n == hall.size() - 1:
+		if n == hall.size() - 1 and not end:
 			g.set_meta("castle", ci)   # Burgherr: fällt er, ist die Burg erobert
 			g.make_castle_boss()
 
@@ -12668,13 +12734,20 @@ func _royal_won() -> void:
 		return
 	royal_done = true
 	Game.unlock_achievement("royal")
-	Game.announce("The Orc King is defeated!
-The land is free – you are the new rulers!")
+	if citadel and not citadel_done:   # das Ziel ist jetzt die Endburg
+		Game.announce("The Orc King is defeated!\nBut in the Citadel the old totems still call his dead.")
+		Sfx.ui("victory", 0.0)
+		return
+	Game.announce("The Orc King is defeated!\nThe land is free – you are the new rulers!")
+	_victory("The totem has gone quiet. It is waiting for you at the fire.")
+
+
+func _victory(note: String) -> void:
 	Sfx.ui("victory", 0.0)
 	if player and player.hud:
 		player.hud.show_end("Victory! The land is free", end_stats(), func(): player.hud.close_end(), "Keep playing")
 		if story.ending == "":
-			player.hud.end_note("The totem has gone quiet. It is waiting for you at the fire.", Color(0.6, 1.0, 0.65))
+			player.hud.end_note(note, Color(0.6, 1.0, 0.65))
 		player.hud.add_end_row(Net.my_name if Net.active else "You", Game.stats)
 	Net.share_stats()
 
@@ -12687,7 +12760,7 @@ func _win_castle(ci: int, pos: Vector3) -> void:
 		castles_won.append({"i": ci, "pos": pos})
 	var c: Vector2 = Vector2(caves[ci].center)
 	for e in get_tree().get_nodes_in_group("enemies"):
-		if e.hp > 0 and Vector2(e.global_position.x, e.global_position.z).distance_to(c) < 26.0:
+		if e.hp > 0 and Vector2(e.global_position.x, e.global_position.z).distance_to(c) < maxf(26.0, castle_style(caves[ci]).r + 12.0):
 			e.queue_free()
 	for g in castle_guns:   # erobert: die Geschütze schweigen
 		if is_instance_valid(g) and g.castle == ci:
@@ -12882,7 +12955,7 @@ func find_spot(id: String, near: Vector2, r_max := 30) -> Vector3i:
 func _spawn_merchant(quiet := false) -> void:
 	if has_node("Haendler"):
 		return
-	for bp in preload("res://scripts/totem.gd").MARKET_PLANS:
+	for bp in ["market_post", "worker_stall", "hut", "well", "storage", "personal_chest", "food_storage", "fishing_rod", "cooked_fish", "cooked_meat", "copper_bar", "iron_bar"]:
 		Game.unlock_blueprint(bp)
 	var s := stall("worker_stall")
 	if s == null:
@@ -17791,7 +17864,7 @@ func _show_end(who: String, ws: Dictionary) -> void:
 	if player and player.hud:
 		var fresh: Array = Game.Profile.bank(self, {"lost": 1})
 		player.hud.show_end("The camp is lost", ws, _end_continue, "New world")
-		player.hud.end_note("The totem broke, and what it had swallowed ran back into the hills. But an echo of you stays in the wood.", Color(1, 0.9, 0.8))
+		player.hud.end_note("The totem broke, and what it had swallowed ran back into the hills. But an echo of you stays in the stone.", Color(1, 0.9, 0.8))
 		player.hud.end_echoes(fresh)
 		player.hud.add_end_row(Net.my_name if Net.active else "You", Game.stats)
 		# Übersicht gleich zeigen; „Zuschauen“ blendet sie aus, Enter holt sie wieder

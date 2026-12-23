@@ -16,7 +16,7 @@ func interact(p: Node) -> void:
 		return
 	var w := get_parent().get_parent()
 	if not w.has_structure("research_table"):   # geforscht wird am Forschungstisch
-		Game.say("Scholar: Build a Research Table (talent tree, Knowledge) – there we research workshops.")
+		Game.say("Scholar: Build a Research Table – there we research workshops.")
 		return
 	Game.say("Scholar: Let us see what we can research.")
 	if p and p.get("hud"):

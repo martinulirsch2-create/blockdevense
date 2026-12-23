@@ -14,6 +14,9 @@ const KINDS := {
 		"color": Color(0.12, 0.12, 0.13), "name": "Castle Cannon"},
 	"catapult": {"range": 44.0, "cd": 6.0, "damage": 34.0, "speed": 30.0, "gravity": 20.0, "splash": 3.2, "radius": 0.32, "hp": 450.0,
 		"color": Color(0.5, 0.48, 0.45), "name": "Castle Catapult"},
+	# altes Totem der Endburg: schießt nicht, ruft Gegner, solange ein Spieler in der Nähe ist
+	"totem": {"range": 48.0, "cd": 8.0, "damage": 0.0, "speed": 1.0, "gravity": 0.0, "splash": 0.0, "radius": 0.1, "hp": 900.0,
+		"color": Color(0.35, 0.22, 0.12), "name": "Old Totem"},
 	# nur in den fremden Lagern (rival.gd)
 	"crossbow_tower": {"range": 27.0, "cd": 1.9, "damage": 9.0, "speed": 46.0, "gravity": 0.0, "splash": 0.0, "radius": 0.07, "hp": 220.0,
 		"color": Color(0.35, 0.25, 0.15), "name": "Crossbow Tower"},
@@ -38,8 +41,58 @@ var crew: Node = null   # Ork, der das Geschütz bedient: fällt er, schießt es
 var manned := true
 
 
+const CALLS := ["orc", "orc", "orc", "skeleton", "skeleton", "orc_archer", "cultist", "dwarf", "wolf", "wraith", "troll"]
+const CALL_MAX := 4      # so viele gerufene Gegner je Totem leben höchstens zugleich
+const TOTEM_K := 4.4     # Maßstab von totem.glb
+var called := []
+
+
+func _make_totem() -> void:
+	var m: Node3D = load("res://assets/models/totem.glb").instantiate()
+	m.scale = Vector3.ONE * TOTEM_K
+	add_child(m)
+	for x in [-0.08, 0.08]:   # Augen glühen wie früher bei unserem
+		var e := Sprite3D.new()
+		e.texture = preload("res://scripts/torch_flame.gd").soft_dot()
+		e.pixel_size = 0.5 / e.texture.get_width()
+		e.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		e.shaded = false
+		e.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+		e.modulate = Color(1.0, 0.1, 0.05)
+		e.position = Vector3(x, 0.975, 0.2) * TOTEM_K
+		add_child(e)
+	var l := OmniLight3D.new()
+	l.light_color = Color(1.0, 0.15, 0.08)
+	l.light_energy = 1.6
+	l.omni_range = 9.0
+	l.position = Vector3(0, 3.6, 1.8)
+	add_child(l)
+
+
+## Ein Gegner steigt neben dem Totem aus dem Boden (nur Host).
+func _call_foe() -> void:
+	called = called.filter(func(e): return is_instance_valid(e) and e.hp > 0)
+	if called.size() >= CALL_MAX:
+		return
+	var a := randf() * TAU
+	for i in 8:
+		var p := global_position + Vector3(cos(a + i * 0.8), 0, sin(a + i * 0.8)) * 3.0
+		var q := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 2.5, p + Vector3.DOWN * 2.0, 1, [get_rid()])
+		var hit := get_world_3d().direct_space_state.intersect_ray(q)
+		if hit.is_empty() or absf(hit.position.y - global_position.y) > 1.2:
+			continue
+		var e = get_parent()._guard_at(CALLS.pick_random(), hit.position + Vector3.UP * 0.2)
+		e.alerted = true
+		called.append(e)
+		FxLib.burst(get_parent(), hit.position + Vector3.UP * 0.5, Color(1.0, 0.2, 0.1), 24, 3.0, 0.06)
+		Sfx.play("whisper", global_position + Vector3.UP * 3.0, 0.0)
+		return
+
+
 func setup(visual: Node3D) -> void:
 	k = KINDS[kind]
+	if kind == "totem":
+		_make_totem()
 	max_hp = k.hp
 	hp = max_hp
 	for c in visual.get_children():
@@ -49,13 +102,13 @@ func setup(visual: Node3D) -> void:
 	head = get_node_or_null("Head")
 	var cs := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(1.0, 2.28 if kind.ends_with("_tower") else 1.1, 1.0)
+	box.size = Vector3(2.4, 5.6, 2.4) if kind == "totem" else Vector3(1.0, 2.28 if kind.ends_with("_tower") else 1.1, 1.0)
 	cs.shape = box
 	cs.position.y = box.size.y / 2.0
 	add_child(cs)
 	add_to_group("foe_guns")
 	cd = randf_range(0.5, k.cd)
-	if not Net.is_client() and not has_meta("rival"):
+	if not Net.is_client() and not has_meta("rival") and kind != "totem":
 		_spawn_crew.call_deferred()
 
 
@@ -102,6 +155,12 @@ func _physics_process(delta: float) -> void:
 	if not manned:
 		return
 	cd -= delta
+	if kind == "totem":
+		if cd <= 0.0:
+			cd = k.cd
+			if get_tree().get_nodes_in_group("player").any(func(p): return p.hp > 0 and p.global_position.distance_to(global_position) < k.range):
+				_call_foe()
+		return
 	scan -= delta
 	if scan <= 0.0:
 		scan = 0.4
@@ -235,4 +294,6 @@ func destroyed(reward: bool) -> void:
 	if reward:
 		get_parent().drop_items(global_position + Vector3.UP * 0.8, {"gold": 25, "iron": 2})
 		Game.notify("%s destroyed!" % gun_name())
+	if kind == "totem":
+		get_parent().totem_down(global_position, castle)
 	queue_free()

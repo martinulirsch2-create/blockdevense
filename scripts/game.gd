@@ -287,7 +287,7 @@ const BLUEPRINTS := {
 	"wand_arcane": {"name": "Hazel Staff", "cat": "Weapons", "cost": {"stick": 3, "silver_ore": 1}, "item": "wand_arcane", "bench": true},
 	"wand_fire": {"name": "Copper Staff", "cat": "Weapons", "cost": {"stick": 3, "pitch": 2, "copper_bar": 1}, "item": "wand_fire", "bench": true},
 	"wand_frost": {"name": "Opal Staff", "cat": "Weapons", "cost": {"stick": 3, "silver_bar": 1}, "item": "wand_frost", "bench": true},
-	"research_table": {"name": "Research Table", "cat": "Workshops", "cost": {"wood": 40, "stone": 10, "nail": 8}, "hp": 300.0, "color": Color(0.46, 0.3, 0.16)},
+	"research_table": {"name": "Research Table", "cat": "Workshops", "cost": {"wood": 16, "stone": 8, "stick": 6}, "hp": 300.0, "color": Color(0.46, 0.3, 0.16)},
 	"workbench": {"name": "Workbench", "cat": "Workshops", "cost": {"wood": 12, "stone": 4}, "hp": 120.0, "color": Color(0.5, 0.34, 0.18)},
 	# Gegenstände: werden hergestellt statt gebaut ("item"); "bench" = nur an einer Werkbank
 	# Holzwerkzeug: zum Start, sehr schwach und schnell kaputt. Steinwerkzeug kommt etwas später (Junge, 4. Auftrag).
@@ -439,8 +439,21 @@ var ui_open := false
 var arrow_pick := "auto"
 var wave_dir := Vector3.INF   # Wachturm: woher die nächste Welle kommt (Kompass)
 # Forschung beim Gelehrten: id -> {name, desc, cost (Gegenstände + "gold"), time (s), blueprint (optional)}
-## Alles Nützliche (Kupfer, Eisen, Brandpfeile ...). Pläne, die man erkämpfen muss (Katapult, Kanone ...), gibt es hier nicht.
+## Alle Bauwerke und alles Nützliche (Kupfer, Eisen, Brandpfeile ...). Die einfachen Holzbauten kosten fast nichts.
 const RESEARCH := {
+	# Die ersten Bauten: billig, ohne Gold und ab Stufe 1
+	"palisades": {"name": "Palisades", "desc": "Wooden palisade and gate.", "cost": {"wood": 12, "stick": 6}, "time": 0.0, "blueprint": ["palisade", "gate"]},
+	"spike_stakes": {"name": "Spike Stakes", "desc": "Sharp stakes for in front of the wall.", "cost": {"stick": 8, "pebble": 8}, "time": 0.0, "blueprint": ["spikes"]},
+	"watchtowers": {"name": "Watchtowers", "desc": "Watchtower and bow tower.", "cost": {"wood": 25, "stone": 10}, "time": 0.0, "blueprint": ["watchtower", "archer_tower"]},
+	"crossbow_towers": {"name": "Crossbow Towers", "desc": "Crossbow tower and crossbow turret: they shoot by themselves.", "cost": {"wood": 25, "stone": 25, "iron": 4, "gold": 40}, "time": 0.0, "blueprint": ["crossbow_tower"]},
+	"pitch_noses": {"name": "Pitch Nose", "desc": "Pours hot pitch from the wall.", "cost": {"pitch": 6, "wood": 20, "gold": 40}, "time": 0.0, "blueprint": ["pitch_nose"]},
+	"catapults": {"name": "Catapult", "desc": "Hurls stones far over your walls.", "cost": {"wood": 40, "iron": 10, "gold": 120}, "time": 0.0, "blueprint": ["catapult"]},
+	"cannons": {"name": "Cannon", "desc": "The strongest gun for your walls.", "cost": {"iron": 20, "copper_bar": 6, "pitch": 8, "gold": 250}, "time": 0.0, "blueprint": ["cannon"]},
+	"village": {"name": "Village", "desc": "Market square, trader's stall, hut, well, storage, water barrel, fence and bridge.", "cost": {"wood": 12, "stone": 6}, "time": 0.0,
+		"blueprint": ["market_post", "worker_stall", "hut", "well", "storage", "personal_chest", "food_storage", "water_barrel", "fence", "bridge"]},
+	"stoves": {"name": "Stove Building", "desc": "Oven for bread, meat and potions.", "cost": {"stone": 12, "wood": 6}, "time": 0.0, "blueprint": ["oven"]},
+	"smithy": {"name": "Forge", "desc": "Forge and anvil: smelt ore, forge metal.", "cost": {"stone": 25, "wood": 20}, "time": 0.0, "blueprint": ["forge", "anvil"]},
+	"horses": {"name": "Horse Keeping", "desc": "Stable with a riding horse.", "cost": {"wood": 30, "wheat": 10, "hide": 3, "gold": 60}, "time": 0.0, "blueprint": ["stable"]},
 	"copper": {"name": "Smithing", "desc": "Copper armor and the foundry.", "cost": {"copper_bar": 6, "hide": 4, "wood": 20, "gold": 40}, "time": 60.0,
 		"blueprint": ["copper_helmet", "copper_armor", "copper_legs", "copper_boots", "foundry"]},
 	"iron_tools": {"name": "Iron Tools", "desc": "Iron axe and pickaxe.", "cost": {"iron": 10, "wood": 20, "gold": 50}, "time": 60.0,
@@ -494,6 +507,8 @@ const RESEARCH := {
 ## Forschungstisch: Werkstättenbaum. Je Werkstatt erst das Gebäude (Knoten in der Mitte des Asts), dann ihre Verbesserungen.
 ## Kennungen aus RESEARCH; bezahlt wird sofort mit Rohstoffen und Gold.
 const WORKSHOP_TREE := [
+	{"hub": "palisades", "icon": "palisade", "branches": [["spike_stakes", "pitch_noses"], ["watchtowers", "crossbow_towers", "catapults", "cannons"]]},
+	{"hub": "village", "icon": "market_post", "branches": [["stoves", "smithy"], ["horses"]]},
 	{"hub": "sawmill", "icon": "sawmill", "branches": [["saw_fast1", "saw_fast2"], ["hardened_wood", "sharp_bolts"]]},
 	{"hub": "stonemason", "icon": "stonemason", "branches": [["mason_fast1", "mason_fast2"], ["fortification", "masonry"]]},
 	{"hub": "arrow_workshop", "icon": "arrow_workshop", "branches": [["fletch_fast1", "fletch_fast2"], ["fire_arrows"]]},
@@ -610,7 +625,7 @@ func team_has(id: String) -> bool:
 
 
 func research_mult() -> float:
-	return SCHOLAR_RESEARCH if player_class == "gelehrter" else 1.0
+	return (SCHOLAR_RESEARCH if player_class == "gelehrter" else 1.0) * (1.0 + ts("research_save"))   # Talentbaum, Wissen
 
 
 func research_cost(id: String) -> Dictionary:
@@ -1104,6 +1119,8 @@ const TALENT_TREE := {
 }
 ## Forschungen: Mindeststufe und was vorher erforscht sein muss (Holz/Stein -> Kupfer -> Eisen -> Kriegskunst).
 const RESEARCH_REQ := {
+	"watchtowers": {"lv": 2, "req": []}, "crossbow_towers": {"lv": 4, "req": []}, "pitch_noses": {"lv": 4, "req": []}, "catapults": {"lv": 6, "req": []}, "cannons": {"lv": 9, "req": []},
+	"smithy": {"lv": 2, "req": []}, "horses": {"lv": 3, "req": []},
 	"arrow_workshop": {"lv": 2, "req": []}, "fire_arrows": {"lv": 3, "req": ["arrow_workshop"]}, "copper": {"lv": 3, "req": []},
 	"iron_tools": {"lv": 4, "req": []}, "tools": {"lv": 5, "req": ["iron_tools"]}, "whetstone": {"lv": 6, "req": ["tools"]},
 	"iron_weapons": {"lv": 6, "req": ["iron_tools"]}, "iron_armor": {"lv": 7, "req": ["copper", "iron_tools"]}, "warcraft": {"lv": 10, "req": ["iron_weapons", "iron_armor"]},
@@ -1294,7 +1311,7 @@ func learn_node(id: String) -> bool:
 		unlock_blueprint("fine_rod")
 	if n.stat == "xbow_bp":   # Talentbaum: Bauplan der Armbrust
 		unlock_blueprint("crossbow")
-	if n.get("unlock", false):   # nur Opferaltar und Forschungstisch werden im Talentbaum freigeschaltet
+	if n.get("unlock", false):   # nur der Opferaltar wird im Talentbaum freigeschaltet
 		unlock_blueprint(n.station, false)
 	if n.get("magic", false) and n.kind != "hub":
 		var c := node_magic_cost(id)
@@ -1337,8 +1354,9 @@ const CLASSES := {
 }
 var player_class := ""   # "" = noch nicht gewählt (Klassenauswahl erscheint)
 var xp_unlocked := false   # Erfahrung (und die grüne Flasche) erst nach der Einleitung am Totem
-const INTRO_TOTEM := 7     # so viele Aufträge des Totems (totem.gd) gehören zur Einleitung
-const QUEST_VER := 3       # 2 = gekürzte Einleitung, 3 = Totem statt Junge und altem Mann (alte Spielstände werden umgerechnet)
+const INTRO_TOTEM := 3     # so viele Aufträge des Totems (totem.gd) gehören zur Einleitung
+const QUEST_VER := 4   # 4 = nur noch 5 Aufträge, Bauwerke kommen vom Forschungstisch
+# früher:       # 2 = gekürzte Einleitung, 3 = Totem statt Junge und altem Mann (alte Spielstände werden umgerechnet)
 
 
 func intro_stage() -> int:
@@ -1351,7 +1369,7 @@ func intro_done() -> bool:
 
 ## Regel "Tutorial: aus": alles, was die Einleitung gibt, sofort (totem.gd ruft das bei jedem Spieler auf).
 func skip_intro(quests: Array) -> void:
-	for q in quests.slice(intro_stage(), INTRO_TOTEM):
+	for q in quests.slice(intro_stage(), INTRO_TOTEM):   # nur diese drei haben alle Baupläne als Lohn
 		add_money(q.reward.get("gold", 0))
 		for id in (q.reward.blueprint if q.reward.blueprint is Array else [q.reward.blueprint]):
 			unlock_blueprint(id, false)
@@ -2136,6 +2154,12 @@ func load_state(d: Dictionary) -> void:
 		_convert_quests()
 	if int(d.get("quest_ver", 1)) < 3:   # das Totem überspringt selbst, was schon bekannt ist (totem.gd)
 		quests.clear()
+	if int(d.get("quest_ver", 1)) == 3 and npc_progress.has("Totem"):
+		var old := int(npc_progress["Totem"][0])
+		npc_progress["Totem"] = [0 if old < 7 else (3 if old == 7 else (4 if old < 10 else 5)), false]
+		quests.erase("Totem")
+	if int(d.get("quest_ver", 1)) < 4 and "workbench" in blueprints and "research_table" not in blueprints:
+		blueprints.append("research_table")
 	for b in ["hand_axe", "campfire"]:
 		if b not in blueprints:
 			blueprints.append(b)
@@ -2479,14 +2503,14 @@ const HOUSE_BEDS := {"hut": 1, "house": 2, "big_house": 4}
 
 const BLUEPRINT_EXTRAS := {
 	"beam": ["platform"],
-	"workbench": ["sticks", "pebbles", "nails", "planks_hand", "stone_bricks_hand", "path", "fence", "bridge", "shovel", "dirt_block", "hoe", "fur_vest", "fur_boots", "fur_helmet", "fur_legs", "water_barrel", "bucket", "torch", "shield", "heal_staff", "stable"],   # Fackel, Wachturm und Armbrustgeschütz lagen früher in Truhen
+	"workbench": ["sticks", "pebbles", "nails", "planks_hand", "stone_bricks_hand", "path", "shovel", "dirt_block", "hoe", "fur_vest", "fur_boots", "fur_helmet", "fur_legs", "bucket", "torch", "shield", "heal_staff"],   # Fackel, Wachturm und Armbrustgeschütz lagen früher in Truhen
 	"armor": ["iron_helmet", "iron_legs", "iron_boots", "forge", "anvil"],
 	"iron_axe": ["forge", "anvil"],
 	"iron_pickaxe": ["forge", "anvil"],
 	"iron_sword": ["forge", "anvil"],
 	"silver_sword": ["forge", "anvil"],
 	"copper_helmet": ["anvil"],
-	"palisade": ["gate", "archer_tower", "watchtower", "spikes"],
+	"palisade": ["gate"],
 	"pitch_nose": ["pitch_bucket"],
 	"oven": ["iron_bar", "mushroom_soup", "heal_potion", "mana_potion"],
 	"farmhouse": ["fried_egg", "felt"],

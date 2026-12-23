@@ -29,6 +29,7 @@ const STATS := {
 	"fish_speed": ["fish bite faster", "pct", "fish"], "fish_better": ["chance for a second fish", "pct", "fish"],
 	"fish_dur": ["less fishing rod wear", "pct", "stick"], "fish_treasure": ["chance for a treasure (ring, gold)", "pct", "silver_bar"],
 	"atk_speed": ["attack speed", "pct", "sword"], "lifesteal": ["melee life steal", "pct", "@heart"], "melee_dmg": ["melee damage", "pct", "iron_sword"],
+	"research_save": ["cheaper research at the research table", "pct", "research_table"],
 	"xp_all": ["experience", "pct", "@star"], "xp_kill": ["experience from kills", "pct", "silver_sword"], "xp_craft": ["experience from crafting", "pct", "workbench"],
 	"proj_prot": ["protection from projectiles", "pct", "copper_helmet"], "magic_prot": ["protection from magic", "pct", "fur_helmet"], "armor_flat": ["armor", "flat", "copper_armor"],
 	"charge_save": ["chance a spell uses no staff charge", "pct", "@drop"], "altar_cap": ["sacrificial altar capacity", "pct", "@drop"],
@@ -46,7 +47,7 @@ const STAFFS := {"staff1_bp": ["wand_arcane", 60, 30], "staff2_bp": ["wand_fire"
 
 ## Areas. Crafting first (top), Magic in the middle of the list (bottom). Right side: the ones between, left side: the rest.
 ## station: symbol, lv: from level, magic: costs gold and an element.
-## buff: what the workstation node gives (no buildings here); unlock: the node unlocks its building (only Altar and Research Table).
+## buff: what the workstation node gives (no buildings here); unlock: the node unlocks its building (only the Altar).
 ## Branches: [effect, small value, big value, name of the big node] or, for magic, an explicit node list.
 const CLUSTERS := [
 	{"id": "craft", "name": "Crafting", "station": "workbench", "lv": 1, "buff": ["craft_dur", 0.05], "branches": [
@@ -84,8 +85,8 @@ const CLUSTERS := [
 	{"id": "move", "name": "Movement", "station": "", "icon": "fur_boots", "lv": 2, "buff": ["move_speed", 0.02], "branches": [
 		["stam_regen", 0.05, 0.12, "Second Wind"], ["dash_cd", 0.08, 0.0, ""], ["move_speed", 0.02, 0.06, "Light Foot"],
 		["stam_max", 0.04, 0.1, "Enduring"], ["sprint_cost", 0.05, 0.12, "Long-Distance Runner"]]},
-	{"id": "xp", "name": "Knowledge", "station": "research_table", "lv": 5, "unlock": true, "branches": [
-		["xp_all", 0.02, 0.05, "Thirst for Knowledge"], ["xp_craft", 0.03, 0.1, "Workshop Scholar"]]},
+	{"id": "xp", "name": "Knowledge", "station": "research_table", "lv": 5, "buff": ["research_save", 0.1], "branches": [
+		["xp_all", 0.02, 0.05, "Thirst for Knowledge"], ["xp_craft", 0.03, 0.1, "Workshop Scholar"], ["research_save", 0.04, 0.12, "Scholar's Table"]]},
 ]
 ## Werkstättenbaum am Forschungstisch: Mitte, je Werkstatt ein Gebäudeknoten im Kreis, die Verbesserungen als Äste nach außen.
 ## Knoten-Kennung = Forschungs-Kennung; "desc" steht im Hinweis.
@@ -96,7 +97,7 @@ static func build_research(clusters: Array, research: Dictionary) -> Dictionary:
 		var c: Dictionary = clusters[ci]
 		var a := -PI / 2.0 + TAU * ci / clusters.size()
 		var hub: String = c.hub
-		nodes[hub] = {"pos": Vector2.from_angle(a) * 190.0 + Vector2(0, 40), "kind": "hub", "stat": "", "val": 0.0, "name": research[hub].name,
+		nodes[hub] = {"pos": Vector2.from_angle(a) * 250.0 + Vector2(0, 40), "kind": "hub", "stat": "", "val": 0.0, "name": research[hub].name,
 			"cluster": "", "links": [], "icon": c.icon, "station": "", "desc": research[hub].desc}
 		_link(nodes, "start", hub)
 		var nb: int = c.branches.size()
@@ -105,9 +106,9 @@ static func build_research(clusters: Array, research: Dictionary) -> Dictionary:
 			var br: Array = c.branches[bi]
 			for j in br.size():
 				var id: String = br[j]
-				var r := 190.0 + STEP * 1.15 * (j + 1)
+				var r := 250.0 + STEP * 1.15 * (j + 1)
 				var last := j == br.size() - 1
-				nodes[id] = {"pos": Vector2.from_angle(a + (bi - (nb - 1) * 0.5) * 0.5 * 190.0 / r) * r + Vector2(0, 40), "kind": "big" if last else "small",
+				nodes[id] = {"pos": Vector2.from_angle(a + (bi - (nb - 1) * 0.5) * 0.36 * 250.0 / r) * r + Vector2(0, 40), "kind": "big" if last else "small",
 					"stat": "", "val": 0.0, "name": research[id].name, "cluster": "", "links": [], "icon": _research_icon(id, research[id]),
 					"desc": research[id].desc}
 				_link(nodes, prev, id)
@@ -161,7 +162,7 @@ const MAGIC_ELEM := {"prim_dmg": "air", "prim_range": "air", "seek_range": "air"
 
 ## Where the branches of a cluster sit (in branch widths) and how wide the cluster is; default: evenly spaced, one and a half free on each side.
 ## Room for side branches (bow_1, xp_0); melee: Vigor next to Armor, because Bloodthirst links to it.
-const SLOTS := {"bow": [[1.5, 2.5, 5.0], 7.0], "xp": [[3.2, 4.4], 6.0], "melee": [[1.5, 3.5, 2.5], 5.0]}
+const SLOTS := {"bow": [[1.5, 2.5, 5.0], 7.0], "xp": [[3.2, 4.4, 5.6], 7.0], "melee": [[1.5, 3.5, 2.5], 5.0]}
 const HUB_R := 440.0     # distance of the workstations from the middle
 const STEP := 76.0       # distance between nodes along a branch
 const FAN := 0.05        # branches spread further apart towards the end (curved fan)

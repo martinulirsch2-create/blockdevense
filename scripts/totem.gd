@@ -11,79 +11,41 @@ const FOOT := 0.25       # steckt so hoch im Holzstoß
 const HEIGHT := 1.323 * K + FOOT
 const EMBER := Color(1.0, 0.42, 0.1)
 const SPIRIT := Color(0.35, 1.0, 0.45)
-## Alles, was man für den Marktplatz braucht (früher brachte das der Händler mit)
-const MARKET_PLANS := ["market_post", "worker_stall", "hut", "well", "storage", "personal_chest", "food_storage", "fishing_rod", "cooked_fish", "cooked_meat", "copper_bar", "iron_bar"]
+## Nur wenige Aufträge, und als Lohn nur, was man in die Hand nimmt oder isst. Bauwerke erforscht man am Forschungstisch
+## (Game.WORKSHOP_TREE); einzige Ausnahme: Werkbank und Forschungstisch selbst, sonst käme man nicht dorthin.
 ## Die ersten Game.INTRO_TOTEM Aufträge sind die Einleitung, danach gibt es Erfahrung.
 const QUESTS := [
 	{
-		"intro": "So... flesh and blood dares to stand before me. They come for me, little one, every night. Keep me standing, and I will whisper what the dead have built. Feed the fire: 10 wood.",
+		"intro": "So... flesh and blood dares to stand before me. They come for me, little one, every night. Keep me standing, and I will whisper what the dead knew. Feed the fire: 10 wood.",
 		"need": {"wood": 10},
-		"reward": {"gold": 15, "blueprint": ["bread", "baked_potato"]},
-		"thanks": "Mmmh... it burns. The dead remember hunger. Bread. Baked potatoes. Take the food in your hand and left click – eat, before something eats you.",
+		"reward": {"gold": 20, "blueprint": ["bread", "baked_potato", "cooked_meat", "axe", "pickaxe"]},
+		"thanks": "Mmmh... it burns. The dead remember hunger, and stone bound to wood with sinew. Axe and pickaxe – you will need a workbench for both. Ask me for it.",
 	},
 	{
-		"intro": "Your hand axe is a toy. Lay 5 stone and 3 sticks at my claws, and I will show you an edge that bites.",
+		"intro": "Hands alone build nothing that lasts. Lay 5 stone and 3 sticks at my feet.",
 		"need": {"stone": 5, "stick": 3},
-		"reward": {"blueprint": ["pickaxe", "axe"], "gold": 20},
-		"thanks": "Stone, bound to wood with sinew. Axe and pickaxe – you will need a workbench for both. Ask me for it.",
+		"reward": {"gold": 20, "blueprint": ["workbench", "research_table"]},
+		"thanks": "See it in the flames: a workbench, and a table to think at. Whatever you want to build, you will find out there yourself – palisades and spikes first, if you are clever.",
 	},
 	{
-		"intro": "Hands alone build nothing that lasts. 10 wood and 4 stone. Give.",
-		"need": {"wood": 10, "stone": 4},
-		"reward": {"blueprint": ["workbench", "oven"]},
-		"thanks": "See it in the flames: a workbench. And an oven, for those who prefer their meat dead.",
+		"intro": "They will have claws. You have nothing. 14 wood and 7 sticks.",
+		"need": {"wood": 14, "stick": 7},
+		"reward": {"gold": 20, "blueprint": ["sword", "bow", "arrows", "feather_arrows", "fishing_rod", "cooked_fish"]},
+		"thanks": "A blade of hard oak, a bow and arrows. Aim for the eyes. I always did. And a rod, for the quiet hours. There are few.",
 	},
 	{
-		"intro": "You are alone. I can hear it. Bring me 8 wood and 6 stone, and I will show you a place where the living gather and trade.",
-		"need": {"wood": 8, "stone": 6},
-		"reward": {"blueprint": MARKET_PLANS},
-		"thanks": "A market! Plant the market post where you want the square. Raise a trader's stall inside it – one day later he will come and sell you workers. Only huts and a well inside the square let your village grow. And a growing village draws more traders.",
-	},
-	{
-		"intro": "They will have claws. You have nothing. 6 wood and 2 sticks.",
-		"need": {"wood": 6, "stick": 2},
-		"reward": {"blueprint": "sword"},
-		"thanks": "A blade of hard oak. Every fortress began with one stubborn fool and a sword.",
-	},
-	{
-		"intro": "I feel them scratching at the edge of the night. 8 wood, quickly.",
-		"need": {"wood": 8},
-		"reward": {"blueprint": "palisade"},
-		"thanks": "Sharp stakes, deep in the earth, close together – around ME. Leave a gate for your people and set spikes in front of it. Rotate with R.",
-	},
-	{
-		"intro": "The robed ones kill from afar. So shall you. 6 wood and 5 sticks.",
-		"need": {"wood": 6, "stick": 5},
-		"reward": {"blueprint": ["bow", "arrows", "feather_arrows"]},
-		"thanks": "Bow and arrows. The bow at the workbench, arrows anywhere. Aim for the eyes. I always did.",
-	},
-	{
-		"intro": "Two nights, and I still stand. You amuse me. 30 stone, 6 iron and 4 hides – and the walls themselves will shoot.",
+		"intro": "Two nights, and I still stand. You amuse me. 30 stone, 6 iron and 4 hides.",
 		"need": {"stone": 30, "iron": 6, "hide": 4},
-		"reward": {"item": "copper_armor", "gold": 120, "blueprint": "crossbow_tower"},
-		"thanks": "Thick walls below, arrow slits above. The crossbow tower shoots by itself when it has bolts. And this breastplate – its owner no longer needs it.",
+		"reward": {"item": "copper_armor", "gold": 180},
+		"thanks": "Take this breastplate – its owner no longer needs it.",
 		"requires_waves": 2,
-	},
-	{
-		"intro": "Far out, almost at the edge of the world, the earth bleeds black. Bring me 6 pitch. I want to taste it.",
-		"need": {"pitch": 6},
-		"reward": {"blueprint": "pitch_nose"},
-		"thanks": "Hot pitch from the wall... how they will scream. Hold a drawn bow into burning pitch, and your arrow flies as fire.",
-		"requires_waves": 3,
 	},
 	{
 		"intro": "Something large is coming. A feast before the slaughter: 6 cooked meat, 4 bread and 10 feather arrows.",
 		"need": {"cooked_meat": 6, "bread": 4, "feather_arrow": 10},
-		"reward": {"blueprint": "catapult", "gold": 60},
-		"thanks": "Good. Now see: a catapult. It hurls stone far over your walls.",
+		"reward": {"item": "ring_guard", "gold": 300},
+		"thanks": "Good. This ring sat on a king's finger, until I swallowed the hand. I have nothing more to give. Now you are the thing they fear in the night.",
 		"requires_waves": 4,
-	},
-	{
-		"intro": "Their chieftain has fallen, and still they come. One last secret sleeps in me. 15 iron, 8 copper bars and 10 pitch.",
-		"need": {"iron": 15, "copper_bar": 8, "pitch": 10},
-		"reward": {"blueprint": "cannon", "gold": 250},
-		"thanks": "Iron, cast around powder and fire – a cannon! I have nothing more to give. Now you are the thing they fear in the night.",
-		"requires_waves": 5,
 	},
 ]
 
@@ -247,7 +209,9 @@ func _near(r: float) -> bool:
 func _skip_known() -> void:
 	var was := stage
 	while stage < quests.size():
-		var bp = quests[stage].reward.blueprint
+		var bp = quests[stage].reward.get("blueprint", [])
+		if bp is Array and bp.is_empty():   # Gold und Ausrüstung: nie überspringen
+			break
 		if not (bp if bp is Array else [bp]).all(func(id): return id in Game.blueprints):
 			break
 		stage += 1
@@ -298,7 +262,7 @@ func listen(p: Node) -> void:
 	var first := not talked
 	super.interact(p)
 	if stage > was:
-		var bp = quests[was].reward.blueprint
+		var bp = quests[was].reward.get("blueprint", [])
 		var ids: Array = bp if bp is Array else [bp]
 		vision(ids)
 		world.net_send("totem", [ids])
