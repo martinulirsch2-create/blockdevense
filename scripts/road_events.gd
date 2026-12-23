@@ -5,6 +5,7 @@ extends Node
 const Spot := preload("res://scripts/road_spot.gd")
 const NAMES := {"wounded": "Wounded traveller", "wagon": "Ambushed wagon", "treasure": "Buried treasure"}
 const FROM_CAMP := 70.0
+const DEEP := 2          # so viele Erdschichten liegen über der Schatztruhe
 var world: Node
 var events := []         # {id, kind, pos, rot, day, node}
 var wait := 200.0        # Sekunden unterwegs bis zum nächsten Ereignis
@@ -41,7 +42,7 @@ func _seen(at: Vector3) -> bool:
 
 
 ## Ebener, trockener, freier Platz im Ring um p (INF = keiner gefunden).
-func find_place(p: Vector3, r0: float, r1: float) -> Vector3:
+func find_place(p: Vector3, r0: float, r1: float, room := Vector3(4.5, 2.0, 5.5)) -> Vector3:
 	for i in 40:
 		var a := randf() * TAU
 		var r := randf_range(r0, r1)
@@ -51,7 +52,8 @@ func find_place(p: Vector3, r0: float, r1: float) -> Vector3:
 			continue
 		var y: float = world.ground_y(x, z)
 		var ok := true
-		for o in [Vector2(3, 0), Vector2(-3, 0), Vector2(0, 3), Vector2(0, -3)]:
+		var w := maxf(3.0, room.x * 0.5)
+		for o in [Vector2(w, 0), Vector2(-w, 0), Vector2(0, w), Vector2(0, -w)]:
 			var h: float = world.ground_y(x + o.x, z + o.y)
 			if absf(h - y) > 0.7 or world.water_level(x + o.x, z + o.y) > h:
 				ok = false
@@ -59,7 +61,7 @@ func find_place(p: Vector3, r0: float, r1: float) -> Vector3:
 			continue
 		var q := PhysicsShapeQueryParameters3D.new()   # keine Bäume, Felsen, Mauern im Weg
 		var b := BoxShape3D.new()
-		b.size = Vector3(4.5, 2.0, 5.5)
+		b.size = room
 		q.shape = b
 		q.transform.origin = Vector3(x, y + 1.9, z)
 		if world.get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty():
@@ -73,7 +75,7 @@ func start(kind: String, at: Vector3) -> void:
 	Net.world_event("road", ["add", e])
 	if kind == "wagon":
 		guards(at)
-	Game.notify_all({"wounded": "Someone nearby calls for help", "wagon": "You hear fighting nearby", "treasure": "The map shows a buried treasure"}[kind])
+	Game.notify_all({"wounded": "Someone nearby calls for help", "wagon": "You hear fighting nearby", "treasure": "You have a treasure map – open it with %s" % Game.key_text("letter")}[kind])
 
 
 func guards(at: Vector3) -> void:
@@ -86,12 +88,48 @@ func guards(at: Vector3) -> void:
 
 func add(e: Array) -> void:
 	_next_id = maxi(_next_id, e[0] + 1)
+	if e[1] == "treasure":
+		var c := Vector2i(floori(e[2].x), floori(e[2].z))
+		if e[2].y > world.h_at(c.x, c.y) - 0.5 and not world.dug.has(c):   # liegt wirklich zwei Schichten unter der Erde
+			e[2] = Vector3(c.x + 0.5, world.h_at(c.x, c.y) - DEEP, c.y + 0.5)
+		_map_letter(e[0], e[2])
 	var s = Spot.new()
 	s.setup(e[1], e[0])
 	s.position = e[2]
 	s.rotation.y = e[3]
 	world.add_child(s)
 	events.append({"id": e[0], "kind": e[1], "pos": e[2], "rot": e[3], "day": e[4], "node": s})
+
+
+## Jeder Spieler bekommt die Karte als Brief; er behält sie, bis der Schatz gehoben ist.
+func _map_letter(id: int, at: Vector3) -> void:
+	if Game.letters.any(func(l): return l.get("map", 0) == id):
+		return
+	var d := Vector2(at.x, at.z)
+	var dir: String = world.DIR_NAMES[posmod(roundi((d.angle() + PI / 2.0) / (PI / 4.0)), 8)]
+	Game.letter("Treasure map", "The cross lies %s of the totem, about %d steps away. Bring a shovel." % [tr(dir), roundi(d.length() / 10.0) * 10], "Unknown", Color(0.35, 0.2, 0.08))
+	Game.letters[-1].map = id
+	Game.letters[-1].at = at
+
+
+## Hier wurde gegraben (world.gd _dig_apply): in der Nähe eines Schatzes verrät der Boden etwas, tief genug liegt die Truhe frei.
+func dug(c: Vector2i, h: int) -> void:
+	var p: Node3D = world.player
+	if p == null or Vector2(p.global_position.x - c.x, p.global_position.z - c.y).length() > 7.0:
+		return
+	for e in events:
+		if e.kind != "treasure" or e.node.done:
+			continue
+		var o := (Vector2i(floori(e.pos.x), floori(e.pos.z)) - c).abs()
+		var d := maxi(o.x, o.y)
+		if d == 0 and h <= roundi(e.pos.y):
+			Sfx.play("hit_wood", e.pos + Vector3.UP * 0.5, -4.0)
+			Game.notify("Your shovel hits wood – a chest!")
+		elif d == 0:
+			Sfx.play("hit_wood", e.pos + Vector3.UP * 0.5, -14.0)
+			Game.notify("Something hollow is down there – dig deeper")
+		elif d <= 2:
+			Game.notify("The soil here is loose, someone has dug here before")
 
 
 func drop(id: int) -> void:
@@ -101,6 +139,7 @@ func drop(id: int) -> void:
 
 
 func finish(id: int) -> void:
+	Game.letters = Game.letters.filter(func(l): return l.get("map", 0) != id)
 	for e in events:
 		if e.id == id:
 			e.node.finish()
@@ -115,9 +154,19 @@ func solved(id: int, map: bool) -> void:
 
 
 func new_treasure() -> void:
-	var at := find_place(Vector3.ZERO, 90.0, 230.0)
-	if at != Vector3.INF:
-		start("treasure", at)
+	var best := Vector3.INF
+	var most := 0
+	for i in 12:   # die Stelle nehmen, um die es am meisten wiederzuerkennen gibt
+		var at := find_place(Vector3.ZERO, 90.0, 230.0)
+		if at != Vector3.INF and world.terrain_locked(floori(at.x), floori(at.z)) == "" and world.h_at(floori(at.x), floori(at.z)) > DEEP + 1:
+			var kinds := {}
+			for m in preload("res://scripts/treasure_map.gd").sketch(world, at, _next_id):
+				kinds[m[0]] = true
+			if kinds.size() > most:
+				most = kinds.size()
+				best = at
+	if best != Vector3.INF:
+		start("treasure", best)
 
 
 func net(a: Array) -> void:
@@ -132,7 +181,7 @@ func net(a: Array) -> void:
 
 ## Offene Ereignisse für Karte und Kompass (Form wie world.dungeons).
 func marks() -> Array:
-	return events.filter(func(e): return not e.node.done).map(func(e): return {"origin": Vector2i(floori(e.pos.x), floori(e.pos.z)), "fwd": Vector2i.ZERO, "kind": "road", "name": NAMES[e.kind]})
+	return events.filter(func(e): return not e.node.done and e.kind != "treasure").map(func(e): return {"origin": Vector2i(floori(e.pos.x), floori(e.pos.z)), "fwd": Vector2i.ZERO, "kind": "road", "name": NAMES[e.kind]})
 
 
 func save() -> Array:

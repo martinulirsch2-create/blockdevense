@@ -5,6 +5,7 @@ shader_type spatial;
 // Pflaster und andere gebaute Böden nutzen weiter die Kacheln aus dem Atlas.
 render_mode cull_disabled, specular_schlick_ggx;
 
+uniform float grass_k = 1.0;   // Gras-Weite je Grafikstufe (world.gd _grass_reach)
 uniform sampler2D atlas : source_color, filter_nearest, repeat_disable;
 uniform sampler2D pbr : filter_nearest, repeat_disable;
 uniform vec4 albedo_color : source_color = vec4(1.0);
@@ -342,7 +343,7 @@ void fragment() {
 			// Ferne: dort ist das Gras (Karten) schon in den Boden gesunken; der Boden malt es als Bild weiter,
 			// mit Halm-Streifen und Farbe der Gras-Karten (world.gd GRASS_FADE 34-52 m)
 			if (tile == t_grass) {
-				float far = smoothstep(26.0, 48.0, length(VERTEX)) * (1.0 - smoothstep(0.05, 0.4, max(bm.r, bm.g)));
+				float far = smoothstep(26.0 * grass_k, 48.0 * grass_k, length(VERTEX)) * (1.0 - smoothstep(0.05, 0.4, max(bm.r, bm.g)));
 				float streak = vnoise(vec2(wpos.x * 7.0, wpos.z * 7.0)) * 0.6 + vnoise(wpos.xz * 2.3 + 5.0) * 0.4;
 				vec3 gcol = vec3(0.1, 0.17, 0.045) * (0.72 + 0.5 * streak) * mix(vec3(1.0), vec3(1.55, 1.06, 0.62), dryk);
 				col = mix(col, gcol, far * 0.85);

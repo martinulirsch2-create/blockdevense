@@ -25,7 +25,7 @@ func interact(_player: Node) -> void:
 		return
 	if Game.count(key_id) <= 0:
 		Game.notify("The door is locked. You need: %s" % Game.item_name(key_id))
-		Sfx.play("hit_wood_0", global_position + Vector3.UP, -6.0)
+		Sfx.play("hit_wood", global_position + Vector3.UP, -6.0)
 		return
 	Game.remove_items({key_id: 1})
 	open_door(true)

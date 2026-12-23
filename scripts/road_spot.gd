@@ -26,19 +26,11 @@ func setup(k: String, i: int) -> void:
 			add_child(w)
 			size = Vector3(2.4, 2.2, 4.6)
 		"treasure":
-			for s in [-1.0, 1.0]:   # zwei gekreuzte Äste auf frischer Erde
-				var st: Node3D = load("res://assets/models/Stock.glb").instantiate()
-				var bb := AABB()
-				for mi in st.find_children("*", "MeshInstance3D", true, false):
-					bb = mi.get_aabb()
-				var h := Node3D.new()
-				h.scale = Vector3.ONE * (1.1 / maxf(bb.size.x, maxf(bb.size.y, bb.size.z)))
-				st.position = -bb.get_center()
-				h.add_child(st)
-				h.rotation.y = s * 0.8
-				h.position.y = 0.09
-				add_child(h)
-			size = Vector3(1.2, 0.35, 1.2)
+			var ch := Node3D.new()   # die Truhe steckt von Anfang an in der Erde, der Spaten legt sie frei
+			ch.name = "Chest"
+			Net.world()._fit_model(ch, "res://assets/models/Truhe_lod.glb", Vector3(0.8, 0.58, 0.54))
+			add_child(ch)
+			size = Vector3(0.8, 0.58, 0.54)
 	var cs := CollisionShape3D.new()
 	var b := BoxShape3D.new()
 	b.size = size
@@ -58,6 +50,11 @@ func _foes_near() -> bool:
 	return get_tree().get_nodes_in_group("enemies").any(func(e): return e.hp > 0 and e.global_position.distance_to(global_position) < 22.0)
 
 
+## Liegt die Schatztruhe frei (bis auf ihren Boden ausgegraben)?
+func _bare() -> bool:
+	return Net.world().h_at(floori(global_position.x), floori(global_position.z)) <= roundi(global_position.y)
+
+
 func get_prompt() -> String:
 	if done:
 		return ""
@@ -68,7 +65,7 @@ func get_prompt() -> String:
 			return "[E] Help the wounded traveller (Bread)" if Game.count("bread") > 0 else "Wounded traveller – needs a Healing Potion or Bread"
 		"wagon":
 			return "Drive the attackers away first" if _foes_near() else "[E] Search the wagon"
-	return "[E] Dig up the treasure" if Game.count("shovel") > 0 else "Something is buried here – you need a shovel"
+	return "[E] Open the treasure chest" if _bare() else ""
 
 
 func interact(_p: Node) -> void:
@@ -90,12 +87,12 @@ func interact(_p: Node) -> void:
 			got = {"gold": roundi(randf_range(30, 70) * Game.rule("gold")), "plank": randi_range(6, 12), "iron": randi_range(2, 6), "bread": randi_range(1, 3), "heal_potion": randi_range(0, 1)}
 			Sfx.play("hit_wood", global_position + Vector3.UP, -4.0)
 		"treasure":
-			if Game.count("shovel") <= 0:
+			if not _bare():
 				return
-			got = {"gold": roundi(randf_range(70, 150) * Game.rule("gold")), "silver_ore": randi_range(3, 7)}
-			if randf() < 0.25:
+			got = {"gold": roundi(randf_range(120, 220) * Game.rule("gold")), "silver_ore": randi_range(3, 7)}
+			if randf() < 0.35:
 				got[Game.RINGS.keys().pick_random()] = 1
-			Sfx.play("mine", global_position, -4.0)
+			Sfx.play("ui_open", global_position + Vector3.UP, -2.0)
 	for k in got.keys():
 		if got[k] <= 0:
 			got.erase(k)
@@ -109,6 +106,4 @@ func finish() -> void:
 		"wounded":
 			AnimUtil.loop(anim, "idle")
 		"treasure":
-			for c in get_children():
-				if not c is CollisionShape3D:
-					c.queue_free()
+			create_tween().tween_property($Chest, "scale", Vector3(1, 0.86, 1), 0.2)   # leer, bleibt in der Grube stehen

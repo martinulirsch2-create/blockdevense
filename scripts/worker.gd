@@ -1568,7 +1568,7 @@ func _order_tick(delta: float) -> bool:
 				carry.erase(k)
 		carry[order.id] = carry.get(order.id, 0) + 1
 		FxLib.burst(get_parent(), target.global_position + Vector3.UP, Color(1.0, 0.75, 0.4), 12, 1.8, 0.04)
-		Sfx.play("hit_stone", target.global_position, -8.0)
+		Sfx.play("mine", target.global_position, -8.0)
 		order = {}
 		target = null
 		delivering = true
@@ -3322,8 +3322,9 @@ func _work_act() -> String:
 func _act_sound(act: String) -> void:
 	var at := global_position + Vector3.UP
 	match act:
-		"chop", "saw": Sfx.play("hit_wood", at, -10.0 if act == "chop" else -16.0)
-		"mine", "hammer": Sfx.play("hit_stone", at, -10.0 if act == "mine" else -15.0)
+		"chop": Sfx.play("chop", at, -13.0)
+		"saw": Sfx.play("hit_wood", at, -16.0)
+		"mine", "hammer": Sfx.play("mine", at, -14.0 if act == "mine" else -18.0)
 
 
 ## Zum Trinken sind beide Hände frei.
@@ -3647,7 +3648,7 @@ func _work(delta: float) -> void:
 					_refresh_bundle()
 					var stone_work: bool = job in ["mason", "smelt"]
 					FxLib.burst(get_parent(), target.global_position + Vector3(0, 1.0, 0), Color(0.7, 0.7, 0.7) if stone_work else Color(0.8, 0.65, 0.4), 10, 1.5, 0.05)
-					Sfx.play("hit_stone" if stone_work else "hit_wood", target.global_position, -8.0)
+					Sfx.play("mine" if stone_work else "hit_wood", target.global_position, -8.0)
 			if not _bag_has(rc) or _carried() >= CARRY_MAX:
 				for k in bag.contents():   # was nicht mehr gebraucht wird (andere Produktionsart), zurück ins Lager
 					if not rc[2].has(k):

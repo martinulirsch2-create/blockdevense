@@ -13,6 +13,8 @@ FIG = {
     faust=60, clips=GANG, starr=[("chest", lambda x, y, z: (y > .105) & (z > 1.0) & (x < .02))]),
  "troll": dict(n=FEIND, hips=1.13, back=(1.35, 1.58, 1.80), neck=2.0, head=2.08, top=2.5, clav=(.06, 2.05), sh=(.43, 2.05), el=(.73, 1.56), wr=(.935, 1.15), tip=(.98, .74), th=(.27, 1.05), kn=(.41, .56), an=(.53, .23),
     faust=40, clips=GANG, kb=.26, starr=[("chest", lambda x, y, z: (y > .10) & (z > 1.9))]),
+ "golem": dict(n=FEIND, hips=1.65, back=(1.88, 2.14, 2.42), neck=2.74, head=2.82, top=3.16, clav=(.10, 2.74), sh=(.68, 2.72), el=(.90, 2.25), wr=(1.04, 1.70), tip=(1.05, 1.30), th=(.37, 1.52), kn=(.51, .95), an=(.66, .31),
+    faust=0, clips=GANG, kb=.2, starr=[("chest", lambda x, y, z: (abs(x) > .2) & (abs(x) < .62) & (z > 2.85))]),
  "cultist": dict(n=FEIND, hips=1.0, back=(1.10, 1.21, 1.32), neck=1.54, head=1.61, top=1.88, clav=(.035, 1.49), sh=(.19, 1.47), el=(.34, 1.25), wr=(.45, 1.055), tip=(.495, .885), th=(.11, .95), kn=(.195, .50), an=(.30, .11),
     faust=70, clips=GANG, starr=[("head", lambda x, y, z: (y < -.095) & (z > 1.47) & (abs(x) < .10))]),
  "witch": dict(n=FEIND, hips=.98, back=(1.06, 1.16, 1.27), neck=1.45, head=1.52, top=1.85, clav=(.03, 1.42), sh=(.165, 1.41), el=(.345, 1.15), wr=(.46, .97), tip=(.52, .82), th=(.09, .93), kn=(.105, .47), an=(.115, .11),

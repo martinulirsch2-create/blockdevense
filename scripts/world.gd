@@ -304,6 +304,10 @@ var fire_light: OmniLight3D   # sanftes Nachtlicht des Totems
 var pyre: Node3D          # Holzstoß unter dem Totem
 var totem_gold := 0       # Lohn der besiegten Wellen, liegt am Totem bereit
 var road: Node = preload("res://scripts/road_events.gd").new()   # Ereignisse unterwegs
+var bigcave: Node3D = preload("res://scripts/big_cave.gd").new()   # große Höhlen mit See und Boss
+var room: Node3D = preload("res://scripts/house_room.gd").new()   # Wohnstube, in der der Spieler gerade ist
+var film: Node3D = preload("res://scripts/pitch_film.gd").new()   # Pech auf Graben und Boden
+var wildlife: Node = preload("res://scripts/wildlife.gd").new()   # Wolfsrudel und Bären
 var nights: Node = preload("res://scripts/nights.gd").new()   # besondere Nächte, Anführer mit Namen
 var story: Node = preload("res://scripts/story.gd").new()   # Geschichte und Enden
 var pact := ""            # Opfer für diese Nacht (totem.gd PACTS), gilt bis zum Morgen
@@ -599,6 +603,7 @@ func _ready() -> void:
 	pause_menu.set_script(preload("res://scripts/pause_menu.gd"))
 	add_child(pause_menu)
 	Game.settings_changed.connect(apply_quality)
+	add_child(preload("res://scripts/gfx_auto.gd").new())
 	apply_quality()
 	if not save.is_empty():
 		_load_rest(save)
@@ -612,7 +617,7 @@ func _ready() -> void:
 # ---------------------------------------------------------------- Umgebung
 ## Grafikstufe (0 niedrig, 1 mittel, 2 hoch): Schatten, Lichtstrahlen, Leuchten.
 func apply_quality() -> void:
-	var q := int(Game.settings.quality)
+	var q := Game.gfx_quality()
 	env.volumetric_fog_enabled = SUN_RAYS and q > 0
 	env.glow_enabled = q > 0
 	if fire_light:
@@ -622,10 +627,27 @@ func apply_quality() -> void:
 	_terrain_material().set_shader_parameter("relief", [0.0, 0.7, 1.0][q])
 	RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM][q])
 	RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 4096][q], true)
+	_grass_reach()
 	for l in [sun, moon]:
 		l.directional_shadow_max_distance = [22.0, 45.0, 80.0][q]
 		l.light_angular_distance = 0.6 if q == 2 else 0.0   # Hoch: Schatten werden mit dem Abstand weicher (Äste oben weich, Stamm am Fuß scharf)
 		l.directional_shadow_mode = [DirectionalLight3D.SHADOW_ORTHOGONAL, DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS][q]
+
+
+## Gras-Weite je Grafikstufe: Shader und Stücke gemeinsam verkürzen (weniger Halme auf schwachen PCs)
+func _grass_reach() -> void:
+	var k := Game.gfx_grass()
+	_terrain_material().set_shader_parameter("grass_k", k)
+	for gm in grass_mats:
+		if gm.get_shader_parameter("far_card") != null:
+			gm.set_shader_parameter("fade", GRASS_FAR * k)
+			gm.set_shader_parameter("fade_in", Vector2(GRASS_FADE.x * k - 4.0, GRASS_FADE.y * k - 8.0))
+		else:
+			gm.set_shader_parameter("fade", GRASS_FADE * k)
+	for n: MultiMeshInstance3D in get_tree().get_nodes_in_group("grass_mm"):
+		var r: Vector2 = n.get_meta("reach")
+		n.visibility_range_begin = maxf(0.0, (r.x + 28.0) * k - 28.0) if r.x > 0.0 else 0.0
+		n.visibility_range_end = (r.y - 24.0) * k + 24.0
 
 
 func _make_environment() -> void:
@@ -1519,6 +1541,20 @@ func net_apply(kind: String, a: Array) -> void:
 				st.get_node("Horse").set_rider(a[1], a[2], a[3])
 		"road":
 			road.net(a)
+		"wild":
+			wildlife.net(a)
+		"bigcave":
+			bigcave.net(a)
+		"film":
+			film.net(a)
+		"trap":
+			var s = net_struct(a[0])
+			if s and is_instance_valid(s) and s.has_node("Trap"):
+				s.get_node("Trap").net(a[1])
+		"held":
+			var e = net_nodes.get(a[0])
+			if e and is_instance_valid(e) and e.hp > 0:
+				Traps.hold(e, a[1], a[2], a[3])
 		"ehit":   # Mitspieler hat einen Gegner getroffen [id, Schaden, von Peer]
 			var e = net_nodes.get(a[0])
 			if Net.hosting and e and is_instance_valid(e) and not e.puppet and e.hp > 0:
@@ -1804,7 +1840,7 @@ func save_data() -> Dictionary:
 		return {}
 	var d := {"version": 1, "rules": Game.rules.duplicate(), "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "wave_paid": wave_paid, "totem_gold": totem_gold, "fire_out": fire_out, "pact": pact, "nemesis": nights.nemesis, "story": story.save(), "weather": weather,
 		"dig_log": dig_log, "dug": dug, "washed": washed, "wear": wear, "house_paths": house_paths, "fog": fog, "game": Game.save_state(),
-		"player": {"pos": player.global_position, "rot": player.rotation.y, "hp": player.hp},
+		"player": {"pos": bigcave.top_pos(room.save_pos(player.global_position)), "rot": player.rotation.y, "hp": player.hp},
 		"merchant": has_node("Haendler"), "castles_won": castles_won, "trade_sold": trade_sold, "kills": kill_count, "camp_level": camp_level,
 		"research": Game.research, "research_active": Game.research_active, "research_left": Game.research_left, "landmarks_looted": landmarks.map(func(l): return l.looted), "circle_days": landmarks.map(func(l): return l.get("claim_day", -1)), "research_paid": Game.research_paid,
 		"guests": Net.guest_saves.duplicate(true)}
@@ -1819,6 +1855,9 @@ func save_data() -> Dictionary:
 	d.rivals = rivals.save()
 	d.citadel = citadel
 	d.road = road.save()
+	d.wild = wildlife.save()
+	d.bigcave = bigcave.save()
+	d.film = film.save()
 	d.horses = get_tree().get_nodes_in_group("horses").filter(func(h): return not h.get_parent().cells.is_empty()).map(func(h): return [h.get_parent().cells[0], h.global_position, h.rotation.y])
 	d.live_water = live_water.save()
 	d.heat = heating.save()
@@ -1878,7 +1917,7 @@ func save_data() -> Dictionary:
 			e.want = s.get_meta("want").duplicate()
 		if not s.get_meta("herd", {}).is_empty():   # Hühner und Schafe am Bauernhof
 			e.herd = s.get_meta("herd").duplicate()
-		for k in ["furn", "work", "up"]:   # Möbel, Vorrat in Mühle/Räucherei/Bienenstock, hochgezogene Zugbrücke
+		for k in ["furn", "work", "up", "sprung"]:   # Möbel, Vorrat in Mühle/Räucherei/Bienenstock, hochgezogene Zugbrücke
 			if s.has_meta(k):
 				e[k] = s.get_meta(k)
 		if s.id == "altar":   # Altar-Mana und eingelegter Stab
@@ -2110,6 +2149,9 @@ func _load_rest_inner(d: Dictionary) -> void:
 	fire_out = d.get("fire_out", false)
 	pact = d.get("pact", "")
 	road.load_events.call_deferred(d.get("road", []))
+	wildlife.load_state(d.get("wild", {}))
+	bigcave.load_state(d.get("bigcave", []))
+	film.load_state.call_deferred(d.get("film", []))
 	nights.nemesis = d.get("nemesis", {})
 	story.load_from(d.get("story", {}))
 	get_node("Camp/Totem").apply_kind()
@@ -2180,7 +2222,7 @@ func _load_rest_inner(d: Dictionary) -> void:
 	var sts: Array = d.get("structures", []).filter(func(e): return e.id != "platform") + d.get("structures", []).filter(func(e): return e.id == "platform")
 	var old_well := false
 	for e in sts:   # Boden zuletzt: er richtet sich nach seinem Balken
-		if e.id in ["pit_trap", "magic_table"]:   # Fallgrube und Magietisch gibt es nicht mehr
+		if e.id == "magic_table":   # Magietisch gibt es nicht mehr
 			continue
 		if e.id == "well" and maxi(absi(e.cell.x), absi(e.cell.z)) < 7:   # alter Brunnen auf seinem festen Platz am Feuer: zieht unten auf den Markt um
 			old_well = true
@@ -2207,7 +2249,7 @@ func _load_rest_inner(d: Dictionary) -> void:
 			s.set_meta("noline", true)
 		if e.has("herd"):
 			s.set_meta("herd", e.herd)
-		for k in ["furn", "work", "up"]:
+		for k in ["furn", "work", "up", "sprung"]:
 			if e.has(k):
 				s.set_meta(k, e[k])
 		if e.has("amana"):
@@ -3222,6 +3264,8 @@ static func lake_d(l: Dictionary, x: float, z: float) -> float:
 
 
 func water_level(x: float, z: float) -> float:
+	if x > HALF + 2000.0:
+		return bigcave.water(x, z)   # unterirdischer See
 	var sc := Vector2i(floori(x), floori(z))
 	if live_water:
 		var lv: float = live_water.level(sc)
@@ -3761,7 +3805,7 @@ func route(from: Vector3, to: Vector3) -> Vector3:
 ## bis 3 hinab, Mauern nur über Leitern. Bäume, Felsen, Geschütze usw. sind Hindernisse.
 const NAV_BLOCK := -9999
 const WALK_TOP := ["rampart", "stone_wall", "stone_block", "wood_block", "dirt_block", "beam", "bracket"]
-const NAV_PASS := ["wall_step", "railing", "hoarding", "gate", "stone_gate", "spikes", "torch", "brazier", "pit_trap", "ladder", "ammo_box", "pitch_bucket"]
+const NAV_PASS := ["wall_step", "railing", "hoarding", "gate", "stone_gate", "spikes", "torch", "crystal_lamp", "brazier", "pit_trap", "net_trap", "ladder", "ammo_box", "pitch_bucket"]
 var nav_cache := {}    # Vector2i -> Standhöhe (oder NAV_BLOCK)
 var nav_obst := {}     # Vector2i -> true (Bäume, Felsen, Leute)
 var nav_pitch := {}    # Vector2i -> true: Pech (Gegner laufen lieber außen herum)
@@ -3794,6 +3838,9 @@ func _nav_obstacles() -> void:
 				var pc := Vector2i(floori(pp.x) + dx, floori(pp.z) + dz)
 				if Vector2(pc.x + 0.5 - pp.x, pc.y + 0.5 - pp.z).length() < p.radius + 0.6:
 					nav_pitch[pc] = true
+	for fc in film.cells:
+		if film.burning(fc):
+			nav_pitch[fc] = true
 	for ps in pitch_spots:   # Pechquellen: die ganze Grube (plus Rand) meiden, nicht nur die Mitte
 		var pc0: Vector2i = ps.center
 		for dx in range(-4, 5):
@@ -4353,7 +4400,7 @@ func _flee_free(c: Vector2i) -> bool:
 # ---------------------------------------------------------------- Wegfindung der Gegner
 ## Gegner wägen ab: um eine Mauer herumlaufen oder sie zerschlagen. Ein Bauwerk im Weg kostet
 ## so viele Felder, wie der Gegner in der Zeit laufen könnte, die er zum Zerschlagen braucht.
-const ENEMY_PASS := ["railing", "hoarding", "spikes", "torch", "brazier", "pit_trap", "ladder"]
+const ENEMY_PASS := ["railing", "hoarding", "spikes", "torch", "brazier", "pit_trap", "net_trap", "ladder"]
 var enemy_nav := {}   # Vector2i -> [Standhöhe oder NAV_BLOCK, Bauwerk im Weg oder null]
 var path_frame := -1  # pro Physik-Bild rechnet nur ein Gegner einen Weg
 var path_next_ms := 0  # Zeitbudget: nach einer teuren Wegsuche wartet der nächste Gegner kurz
@@ -4844,6 +4891,24 @@ func _heap_down(c: Array, f: Array) -> void:
 		i = m
 
 
+var _mood_place := "day"
+var _mood_wait := 0
+
+
+## Musik je Ort: Höhle, Nacht, Dorf, Wald, sonst offenes Land. Wechselt erst, wenn man 6 s am neuen Ort ist (Höhle und Nacht sofort).
+func _music_mood() -> String:
+	if cave_dim > 0.5 and not room.inside:
+		return "cave"
+	if is_night or player == null:
+		return "night" if is_night else "day"
+	var p := Vector2(player.global_position.x, player.global_position.z)
+	var at := "village" if p.length() < 45.0 else ("forest" if veg_noise.get_noise_2d(p.x, p.y) > FOREST else "day")
+	_mood_wait = 0 if at == _mood_place else _mood_wait + 1
+	if _mood_wait >= 12:
+		_mood_place = at
+	return _mood_place
+
+
 ## Umgebung des Spielers auf der Karte aufdecken und Höhlen dort als entdeckt markieren.
 var cave_dim := 0.0   # 0 = draußen, 1 = tief in der Höhle
 
@@ -4855,6 +4920,10 @@ func _discover_mines() -> void:
 	var im := in_mine(pp)
 	var want := 0.0 if im.is_empty() else clampf((im.h0 - pp.y) / 5.0, 0.0, 1.0)
 	if im.is_empty() and not in_dungeon(pp).is_empty():
+		want = 0.85
+	if room.inside:
+		want = 0.8
+	if bigcave.site_at(pp) >= 0:
 		want = 0.85
 	for lm in landmarks:
 		if lm.kind == "pyramid" and absf(pp.y - lm.h) < 7.0:   # in der Pyramide nur das Licht der Öllampen
@@ -5954,6 +6023,8 @@ func _dig_apply(x: int, z: int, new_h: int) -> void:
 	nav_cache.clear()
 	nav_wet.clear()
 	enemy_nav.clear()
+	if road:
+		road.dug(Vector2i(x, z), new_h)
 
 
 func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
@@ -7745,7 +7816,7 @@ func _make_lakes() -> void:
 	if _biome_n == 0:
 		_build_biomes()
 	water_mat.set_shader_parameter("biome_map", biome_tex)
-	water_mat.set_shader_parameter("mirror", 1.0 if int(Game.settings.quality) == 2 else 0.0)
+	water_mat.set_shader_parameter("mirror", 1.0 if Game.gfx_quality() == 2 else 0.0)
 	for l in lakes:
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -9093,6 +9164,8 @@ func _make_meadows() -> void:
 					var mmi := _add_multimesh(grp[0], [] as Array[Transform3D], [] as Array[Color], Vector3.ZERO, grp[3], grp[1])
 					mmi.visibility_range_begin = grp[4]
 					mmi.visibility_range_end = grp[5]
+					mmi.set_meta("reach", Vector2(grp[4], grp[5]))
+					mmi.add_to_group("grass_mm")
 					mmi.visibility_range_end_margin = 0.0
 					var key: Vector2i = part.key
 					if not _grass_src.has(key):
@@ -12707,6 +12780,18 @@ func _make_camp() -> void:
 	road.world = self
 	road.name = "Road"
 	add_child(road)
+	wildlife.world = self
+	wildlife.name = "Wildlife"
+	add_child(wildlife)
+	bigcave.world = self
+	bigcave.name = "BigCave"
+	add_child(bigcave)
+	room.world = self
+	room.name = "HouseRoom"
+	add_child(room)
+	film.world = self
+	film.name = "PitchFilm"
+	add_child(film)
 	add_child(nights)
 	dusk.world = self
 	dusk.name = "Dusk"
@@ -12730,7 +12815,7 @@ func _make_camp() -> void:
 	fire_light.light_energy = 2.5
 	fire_light.omni_range = 16
 	fire_light.position.y = 1.7
-	fire_light.shadow_enabled = int(Game.settings.quality) > 0
+	fire_light.shadow_enabled = Game.gfx_quality() > 0
 	fire_light.shadow_blur = 2.0
 	fire_light.shadow_caster_mask = 1   # ohne Holzstoß und Totem (Ebene 10, siehe unten): das Licht sitzt mitten darin
 	fire_light.omni_shadow_mode = OmniLight3D.SHADOW_CUBE   # Doppelparaboloid verbiegt große Bodenflächen: alles läge im Schatten
@@ -13653,7 +13738,12 @@ func _cells_for(id: String, cell: Vector3i, rot := 0) -> Array[Vector3i]:
 			for dx in RECT[id].x:
 				for dz in RECT[id].y:
 					cells.append(cell + Vector3i(dx, y, dz))
-	elif id in WORKS:
+	elif id in ["pit_trap", "net_trap"]:   # nur eine Lage, man läuft darüber
+		cells.clear()
+		for dx in 2:
+			for dz in 2:
+				cells.append(cell + Vector3i(dx, 0, dz))
+	elif id in WORKS or id == "log_trap":
 		cells.clear()
 		for y in 2:
 			for dx in BIG[id]:
@@ -14044,6 +14134,10 @@ func _no_build(c: Vector3i, id := "") -> bool:
 	return not dgc.is_empty() and dgc.t != "wall" and c.y < dgc.d.h
 
 
+func mill_at(cell: Vector3i, rot: int) -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, rot * PI / 2), Vector3(cell) + Vector3(3, 0, 3))
+
+
 ## Bauwerke, auf denen man weiterbauen kann und an denen Balken aufliegen.
 const CARRY := ["wood_block", "stone_block", "dirt_block", "stone_wall", "rampart", "palisade", "gate", "beam", "bracket", "round_tower"]
 ## Bauten für oben (Geländer, Treppe, Hängebrücke, Hurde, Wandfackel, Rundturm)
@@ -14236,6 +14330,8 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false, 
 		return beam_anchor(cell)   # die ganze Strecke prüft beam_plan
 	var pc := Vector3i(floori(player_pos.x), floori(player_pos.y + 0.1), floori(player_pos.z))
 	var flat := flattens(id)
+	if id == "watermill" and Works.current(self, mill_at(cell, rot)).is_empty():
+		return false   # das Rad braucht fließendes Wasser
 	if flat and not footprint_ok(id, cell):
 		return false   # große Gebäude nur auf (fast) ebenem Grund
 	for c in _cells_for(id, cell, rot):   # jede Kachel der Grundfläche, nicht nur die unter dem Fadenkreuz
@@ -14294,9 +14390,11 @@ const OLD_PLOTS := {
 	"altar": {"cell": Vector2i(-5, 0), "rot": 1},   # links vom Feuer
 }
 ## Frei baubare Bauwerke, die mehr als ein Feld groß sind (Kantenlänge).
-const BIG := {"storage": 2, "food_storage": 2, "ammo_depot": 2, "round_tower": 3, "worker_stall": 3, "resource_stall": 3, "arms_stall": 3, "well": 2, "hut": 4, "house": 4, "big_house": 4, "windmill": 6, "smokehouse": 3, "beehives": 3}
+const BIG := {"storage": 2, "food_storage": 2, "ammo_depot": 2, "round_tower": 3, "worker_stall": 3, "resource_stall": 3, "arms_stall": 3, "well": 2, "hut": 4, "house": 4, "big_house": 4, "windmill": 6, "watermill": 6, "smokehouse": 3, "beehives": 3, "pit_trap": 2, "net_trap": 2, "log_trap": 3}
 ## Arbeiten von selbst (works.gd)
-const WORKS := ["windmill", "smokehouse", "beehives"]
+const WORKS := ["windmill", "watermill", "smokehouse", "beehives"]
+const TRAPS := ["pit_trap", "net_trap", "log_trap"]   # traps.gd
+const Traps := preload("res://scripts/traps.gd")
 const Works := preload("res://scripts/works.gd")
 const Drawbridge := preload("res://scripts/drawbridge.gd")
 ## Rechteckige Produktionsgebäude: Felder in x und z (2 hoch). Drehen nur um 180°, die Fläche bleibt gleich.
@@ -14566,8 +14664,8 @@ func _pile(kind: String, p: Vector3, sc := 1.0) -> Array:
 				var lg := _part_cyl(0.07 * sc, 0.07 * sc, 0.45 * sc, Color(0.45, 0.3, 0.15), p + Vector3(-0.15 + i * 0.15, 0.07, 0) * sc)
 				lg.rotation.x = PI / 2
 				out.append(lg)
-		"stone", "pebble", "iron", "iron_ore", "copper_ore", "dirt", "silver_ore":
-			var col: Color = {"iron": Color(0.7, 0.5, 0.4), "iron_ore": Color(0.7, 0.5, 0.4), "copper_ore": Color(0.8, 0.5, 0.28), "silver_ore": Color(0.85, 0.88, 0.93), "dirt": Color(0.4, 0.28, 0.16)}.get(kind, Color(0.5, 0.5, 0.52))
+		"stone", "pebble", "iron", "iron_ore", "copper_ore", "dirt", "silver_ore", "crystal":
+			var col: Color = {"iron": Color(0.7, 0.5, 0.4), "iron_ore": Color(0.7, 0.5, 0.4), "copper_ore": Color(0.8, 0.5, 0.28), "silver_ore": Color(0.85, 0.88, 0.93), "crystal": Color(0.5, 0.8, 1.0), "dirt": Color(0.4, 0.28, 0.16)}.get(kind, Color(0.5, 0.5, 0.52))
 			out.append(_part_box(Vector3(0.3, 0.22, 0.3) * sc, col, p + Vector3(0, 0.11, 0) * sc))
 			out.append(_part_box(Vector3(0.18, 0.15, 0.18) * sc, col.lightened(0.08), p + Vector3(0.05, 0.28, 0.02) * sc))
 		"arrow":
@@ -14651,10 +14749,12 @@ func make_visual(id: String, ghost := false) -> Node3D:
 		"drawbridge":
 			_model_parts(root, "res://assets/models/drawbridge.glb")
 			root.add_child(Drawbridge.make())
-		"windmill", "smokehouse", "beehives":
+		"windmill", "watermill", "smokehouse", "beehives":
 			_model_parts(root, "res://assets/models/%s.glb" % id)
 			if id == "windmill":
 				root.add_child(Works.make_sails())
+			elif id == "watermill":
+				root.add_child(Works.make_wheel())
 		"gate" when ResourceLoader.exists("res://assets/models/gate_door.glb"):
 			# Holztor (Modell Tür.glb): Rahmen fest, Türblatt "Door" schwingt für Freunde auf (Angel links)
 			_model_parts(root, "res://assets/models/gate_door.glb")
@@ -14855,16 +14955,12 @@ func make_visual(id: String, ghost := false) -> Node3D:
 				root.add_child(_part_box(Vector3(0.7, 0.42, 0.05), col, Vector3(0, 0.24, sz)))
 			for sx in [-0.33, 0.33]:
 				root.add_child(_part_box(Vector3(0.05, 0.42, 0.6), col.darkened(0.1), Vector3(sx, 0.24, 0)))
-		"pit_trap":
-			# Grube mit Pfählen, dünn mit Ästen abgedeckt
-			root.add_child(_part_box(Vector3(0.96, 0.04, 0.96), Color(0.1, 0.07, 0.05), Vector3(0, 0.02, 0)))
-			for i in 4:
-				var b := _part_box(Vector3(1.0, 0.05, 0.08), col.lightened(0.1), Vector3(0, 0.06, -0.36 + i * 0.24))
-				b.rotation.y = 0.25 if i % 2 == 0 else -0.2
-				root.add_child(b)
-			for px in [-0.25, 0.25]:
-				for pz in [-0.25, 0.25]:
-					root.add_child(_part_cyl(0.0, 0.05, 0.35, Color(0.55, 0.42, 0.25), Vector3(px, 0.17, pz)))
+		"pit_trap", "net_trap":
+			Traps.visual(root, id, _part_box, _part_cyl)
+		"crystal_lamp":
+			bigcave.lamp(root, _part_box)
+		"log_trap":
+			_model_parts(root, "res://assets/models/log_rack.glb")
 		"spikes" when ResourceLoader.exists("res://assets/models/spike_stake.glb"):   # Spieß zwischen Steinen (tools/make_farm_spike.py), bricht in Stufen: spikes.gd
 			_model_parts(root, "res://assets/models/spike_stake.glb")
 			root.find_child("Fallen", true, false).visible = false
@@ -15852,7 +15948,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			s.add_child(_stone_gate_frame())   # Pfeiler und Sturz halten jeden auf
 		"drawbridge":
 			box.size = Vector3(3, 3.4, 1)
-		"windmill", "smokehouse", "beehives":
+		"windmill", "watermill", "smokehouse", "beehives":
 			box.size = Vector3(BIG[id] - 1.0, 2.4, BIG[id] - 1.0)
 		"ballista", "catapult", "cannon":
 			box.size = Vector3(1.0, 1.1, 1.0)
@@ -15914,7 +16010,11 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		"brazier":
 			box.size = Vector3(0.6, 1.1, 0.6)
 			s.collision_layer = 2   # steht auf schmalen Wehrgängen nicht im Weg
-		"spikes", "torch", "pit_trap":
+		"pit_trap", "net_trap":
+			box.size = Vector3(1.8, 0.14, 1.8)
+		"log_trap":
+			box.size = Vector3(2.5, 1.7, 1.1)
+		"spikes", "torch":
 			box.size = Vector3(0.9, 0.8, 0.9)
 			s.collision_layer = 2   # nicht im Weg, aber abreißbar
 		"path":
@@ -15963,7 +16063,12 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		var sl := s.get_node_or_null("Sails")   # Flügel halten niemanden auf
 		if sl:
 			s.remove_child(sl)
+		var wh := s.get_node_or_null("Wheel")
+		if wh:
+			s.remove_child(wh)
 		_mesh_hitbox(s, cs)
+		if wh:
+			s.add_child(wh)
 		if sl:
 			s.add_child(sl)
 	if id in RECT:   # Werkstätten: Hitbox genau nach dem Modell statt eines Kastens über die ganze Grundfläche
@@ -16012,7 +16117,14 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		s.set_meta("axis", 2 + rot % 2 if rot >= 4 else (1 if is_equal_approx(absf(sin(s.rotation.y)), 1.0) else 0))
 		s.set_meta("inner", -1 if (rot >= 6 or (rot >= 2 and rot < 4)) else 1)   # Drehung 2/3: Querlatten (Innenseite) auf der anderen Seite
 		s.rotation.y = 0
-	if id in ["spikes", "pit_trap"]:
+	if id in TRAPS:
+		var tr := Node3D.new()
+		tr.name = "Trap"
+		tr.set_script(Traps)
+		s.add_child(tr)
+		if id != "log_trap":
+			s.collision_layer = 2   # niemand stolpert darüber, aber man kann sie anschauen
+	if id == "spikes":
 		var area := Area3D.new()
 		area.collision_layer = 0
 		area.collision_mask = 4
@@ -16021,6 +16133,15 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		abox.size = Vector3(1.1, 1.0, 1.1)
 		acs.shape = abox
 		acs.position.y = 0.5
+		var up := clampf(water_level(cell.x + 0.5, cell.z + 0.5) - s.position.y - 0.5, 0.0, 1.6) if id == "spikes" else 0.0
+		if up > 0.0:   # im Burggraben: Spieß auf einem Pfahl, die Spitze ragt aus dem Wasser
+			for n in s.get_children():
+				if n is Node3D and not n is CollisionShape3D:
+					n.position.y += up
+			var pole := _part_cyl(0.07, 0.09, up + 0.5, Color(0.33, 0.24, 0.15), Vector3(0, (up + 0.1) / 2.0, 0.1))
+			s.add_child(pole)
+			abox.size.y += up
+			acs.position.y = abox.size.y / 2.0
 		area.add_child(acs)
 		s.add_child(area)
 		s.spike_area = area
@@ -17479,7 +17600,7 @@ func _process(delta: float) -> void:
 		if Net.hosting and Game.wave_text != _wtext_sent:   # Wellen-Ansage ("Heute Nacht: ...") auch beim Mitspieler
 			_wtext_sent = Game.wave_text
 			net_send("wtext", [Game.wave_text])
-		Sfx.set_mood("boss" if _boss_fight() else ("battle" if fighting else ("night" if is_night else "day")))
+		Sfx.set_mood("boss" if _boss_fight() else ("battle" if fighting else _music_mood()))
 	_update_waves(delta)
 	_swim_fish(delta)
 	animal_t -= delta

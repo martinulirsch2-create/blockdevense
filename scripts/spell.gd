@@ -108,6 +108,7 @@ func _apply(b: Node, at: Vector3) -> void:
 	if kind == "fire":   # Explosion: alle Gegner im Umkreis, nach außen schwächer
 		var r := 2.2 * (1.0 + Game.ts("fire_radius"))   # Talentbaum: größere Explosion
 		Sfx.play("explosion", at, -2.0, 0.1, 0.05)
+		Net.world().film.light(at, r)
 		for g in ["enemies", "animals", "foe_guns"]:
 			for e in get_tree().get_nodes_in_group(g):
 				if not (e is Node3D) or e.get("hp") == null or e.hp <= 0:

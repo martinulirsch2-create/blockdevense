@@ -8,11 +8,12 @@ extends Node
 
 const DIR := "res://assets/sounds/"
 const BUSES := {"Music": -14.0, "SFX": 0.0, "Ambience": -8.0}
-const MOODS := {"menu": "music_day", "day": "music_day", "night": "music_night", "battle": "music_battle", "boss": "music_boss"}
-const AMB := {"menu": "amb_day", "day": "amb_day", "night": "amb_night", "battle": "amb_day", "boss": "amb_day"}
+const MOODS := {"menu": "music_day", "day": "music_day", "village": "music_village", "forest": "music_forest", "cave": "music_forest", "night": "music_night", "battle": "music_battle", "boss": "music_boss"}
+const AMB := {"menu": "amb_day", "day": "amb_day", "village": "amb_day", "forest": "amb_day", "cave": "amb_cave", "night": "amb_night", "battle": "amb_day", "boss": "amb_day"}
 const CFG_NAME := "audio.cfg"
 
 var sounds := {}         # name -> Array[AudioStream]
+var _last_var := {}      # name -> zuletzt gespielte Variante
 var last_play := {}      # name -> Zeit (gegen Dauerfeuer)
 var pool: Array[AudioStreamPlayer3D] = []
 var ui_player: AudioStreamPlayer
@@ -106,7 +107,11 @@ func get_stream(name: String) -> AudioStream:
 	var arr: Array = sounds.get(name, [])
 	if arr.is_empty():
 		return null
-	return arr[randi() % arr.size()]
+	var i := randi() % arr.size()
+	if arr.size() > 1 and i == int(_last_var.get(name, -1)):   # nie zweimal hintereinander dieselbe Aufnahme (klingt sonst wie ein Maschinengewehr)
+		i = (i + 1) % arr.size()
+	_last_var[name] = i
+	return arr[i]
 
 
 func _limited(name: String, gap: float) -> bool:
@@ -182,7 +187,7 @@ func set_mood(m: String) -> void:
 		track = "music_battle"
 		pitch = 1.2
 	_fade(music, track, 0.0, 3.0 if m in ["battle", "boss"] else (6.0 if was_fight else 4.0), pitch)   # in den Kampf zügig, danach langsam zurück
-	_fade(amb, AMB[m], -14.0 if m == "menu" else 0.0, 4.0)   # Hauptmenü: Vögel leiser
+	_fade(amb, AMB[m], -14.0 if m == "menu" else (-5.0 if m == "village" else 0.0), 4.0)   # Hauptmenü: Vögel leiser
 
 
 func _fade(pair: Array, name: String, target_db: float, t: float, pitch := 1.0) -> void:

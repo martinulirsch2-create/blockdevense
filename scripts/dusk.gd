@@ -145,7 +145,7 @@ func _torch(p: Vector3, at: float, rng: RandomNumberGenerator) -> void:
 		n.add_child(mi)
 	var f := TorchFlame.new()
 	f.size = 1.4
-	f.with_light = int(Game.settings.quality) > 0
+	f.with_light = Game.gfx_quality() > 0
 	f.light_range = 12.0
 	f.light_energy = 3.5
 	f.position.y = 2.2

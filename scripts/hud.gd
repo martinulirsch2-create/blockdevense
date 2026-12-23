@@ -1504,6 +1504,9 @@ func _map_places() -> Array:
 	for ps in world.pitch_spots:
 		if ps.found or seen.call(ps.center):
 			add.call("pitch", Vector2(ps.center), "Pitch Spring", Color(1, 0.8, 0.55))
+	for bc in world.bigcave.sites:
+		if seen.call(Vector2i(floori(bc.at.x), floori(bc.at.z))):
+			add.call("mine", Vector2(bc.at.x, bc.at.z), "Deep Cave", Color(0.6, 0.85, 1.0), bc.dead)
 	for lm in world.landmarks:
 		if seen.call(lm.center):
 			add.call(lm.kind if lm.kind != "rival" else "rival%d" % world.rivals.number(lm.center), Vector2(lm.center), {"circle": "Stone Circle", "pyramid": "Pyramid", "tomb": "Desert Tomb", "rival": world.rivals.title(lm.center)}.get(lm.kind, "Old Well"), Color(0.95, 0.9, 0.75) if lm.kind != "rival" else world.rivals.color(lm.center).lightened(0.55), world.place_done(lm))
@@ -1954,7 +1957,7 @@ func _draw_map() -> void:
 	# Spieler als Pfeil in Blickrichtung
 	var pl = world.player
 	if pl:
-		var pp := _world_to_map(Vector2(pl.global_position.x, pl.global_position.z))
+		var pp := _world_to_map(Vector2(pl.world.bigcave.top_pos(pl.global_position).x, pl.world.bigcave.top_pos(pl.global_position).z))
 		var fwd: Vector3 = -pl.global_transform.basis.z
 		var f := Vector2(fwd.x, fwd.z).normalized()
 		_sym_arrow(v, pp, f, Color(0.96, 0.94, 0.88), 1.1)
@@ -4040,7 +4043,7 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 ## Werkzeuge, Waffen und Bauwerke mit eigenem Modell: gerenderte Bilder der Modelle
 ## (tests/make_icons.tscn rendert sie nach assets/icons).
 const MODEL_ICONS := ["shield", "heal_staff", "stable", "campfire", "heal_potion", "mana_potion", "bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
-	"windmill", "smokehouse", "beehives", "drawbridge", "flour", "smoked_meat", "smoked_fish", "honey", "wax", "candle", "straw_bed", "wood_bed", "canopy_bed", "stump_table", "dining_table", "feast_table", "stick_shelf", "clothes_chest", "wardrobe", "hide_rug", "wool_carpet", "chandelier",
+	"windmill", "watermill", "pit_trap", "net_trap", "log_trap", "crystal", "crystal_lamp", "smokehouse", "beehives", "drawbridge", "flour", "smoked_meat", "smoked_fish", "honey", "wax", "candle", "straw_bed", "wood_bed", "canopy_bed", "stump_table", "dining_table", "feast_table", "stick_shelf", "clothes_chest", "wardrobe", "hide_rug", "wool_carpet", "chandelier",
 	"hut", "house", "big_house", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
 	"market_post", "worker_stall", "resource_stall", "arms_stall", "palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
 	"stone_block", "plank", "stone_brick", "bread", "baked_potato", "food_storage", "ammo_box", "gate", "stone", "iron", "copper_bar", "iron_ore", "copper_ore", "torch", "mushroom", "wood", "silver_ore", "silver_bar", "silver_sword", "silver_arrow", "spikes", "wand_arcane", "wand_fire", "wand_frost", "altar", "hide", "pitch", "magic_table", "charcoal_kiln", "foundry", "coal", "cobble", "stone_tip", "anvil"]
@@ -5183,7 +5186,8 @@ func _draw_minimap() -> void:
 	var sz := Vector2(MINI_PX, MINI_PX)
 	var c := sz * 0.5
 	var rad := MINI_PX * 0.5
-	var pp := Vector2(pl.global_position.x, pl.global_position.z)
+	var top: Vector3 = pl.world.bigcave.top_pos(pl.global_position)
+	var pp := Vector2(top.x, top.z)
 	var k: float = rad / MINI_R   # Bildpunkte je Meter
 	# rund: Kreis als Vieleck, die Karte als Textur darauf (UV = Weltpunkt in der Kartentextur)
 	var pts := PackedVector2Array()
@@ -5597,7 +5601,7 @@ func _draw_compass() -> void:
 		else:
 			c.draw_line(Vector2(x, 12), Vector2(x, 18), Color(0.85, 0.8, 0.7, 0.55 * fade), 1.5)
 	# Lagerfeuer-Symbol: am Rand festhalten, wenn es hinter einem liegt
-	var to_camp: Vector3 = Vector3(0, 0, 0) - p.global_position
+	var to_camp: Vector3 = -(p.world.bigcave.top_pos(p.global_position) as Vector3)
 	to_camp.y = 0
 	if to_camp.length() > 1.5:
 		var rel := clampf(wrapf(_bearing(to_camp) - heading, -180.0, 180.0), -COMPASS_SPAN / 2.0 + 4.0, COMPASS_SPAN / 2.0 - 4.0)
@@ -6354,7 +6358,7 @@ func _make_book() -> void:
 				return
 			book_mode = mm
 			book_sel = {"talents": "crafting", "magic": "spell_power"}.get(mm, "") if mm != "research" else _first_open_research()
-			Sfx.ui("click", -10.0)
+			Sfx.ui("ui_click", -10.0)
 			_refresh_book())
 		tabs.add_child(tb)
 	book_head = _label("", 15, tabs)
@@ -6456,7 +6460,7 @@ func _refresh_book() -> void:
 		b.tooltip_text = _book_name(id)
 		b.pressed.connect(func():
 			book_sel = id
-			Sfx.ui("click", -10.0)
+			Sfx.ui("ui_click", -10.0)
 			_refresh_book())
 		book_nodes.add_child(b)
 		var st := _book_state(id)

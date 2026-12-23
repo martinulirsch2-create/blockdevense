@@ -10,7 +10,7 @@ var extras: VBoxContainer
 var mp_box: VBoxContainer      # Mehrspieler: Adresse zum Weitergeben (Klick kopiert)
 var ach_box: VBoxContainer     # Erfolge (aufklappbar)
 const ENEMY_NAMES := {"orc": "Orc", "orc_archer": "Orc Archer", "dwarf": "Dwarf", "cultist": "Cultist", "skeleton": "Skeleton", "witch": "Witch", "skeleton_small": "Bone Wight",
-	"troll": "Troll", "wolf": "Wolf", "ice_wolf": "Ice Wolf", "spider": "Spider", "scorpion": "Desert Scorpion", "wraith": "Ghost", "rat": "Rat", "ram": "Battering Ram", "ladder": "Ladder Carrier", "siege_tower": "Siege Tower", "siege_catapult": "Orc Catapult", "chief": "Chieftain (boss)", "dark_knight": "Black Knight (boss)"}
+	"troll": "Troll", "wolf": "Shadow Wolf", "wild_wolf": "Wolf", "bear": "Bear", "golem": "Crystal Golem", "ice_wolf": "Ice Wolf", "spider": "Spider", "scorpion": "Desert Scorpion", "wraith": "Ghost", "rat": "Rat", "ram": "Battering Ram", "ladder": "Ladder Carrier", "siege_tower": "Siege Tower", "siege_catapult": "Orc Catapult", "chief": "Chieftain (boss)", "dark_knight": "Black Knight (boss)"}
 
 
 var death_button: Button
@@ -310,7 +310,7 @@ func _give_ak47() -> void:
 ## "Alles bekommen": alles, was Baupläne, Werkstätten, Küche, Feld und Waffen heute brauchen (der Rucksack scrollt).
 ## Nicht dabei: Schlüssel, Ringe und die AK-47 (eigener Knopf).
 const CHEAT_STUFF := ["wood", "stick", "plank", "beam", "stone", "pebble", "stone_brick", "iron", "nail", "copper_bar", "silver_bar",
-	"iron_ore", "copper_ore", "silver_ore", "coal", "pitch", "dirt", "hide", "feather", "wool", "flour", "wax", "candle",
+	"iron_ore", "copper_ore", "silver_ore", "crystal", "coal", "pitch", "dirt", "hide", "feather", "wool", "flour", "wax", "candle",
 	"wheat", "potato", "carrot", "mushroom", "egg", "meat", "fish", "seed_wheat", "seed_potato", "seed_carrot", "sapling",
 	"arrow", "feather_arrow", "silver_arrow", "stone_ball"]
 const CHEAT_MEALS := ["honey", "smoked_meat", "smoked_fish", "bread", "baked_potato", "cooked_meat", "cooked_fish", "fried_egg", "mushroom_soup", "heal_potion", "mana_potion", "water_bucket"]

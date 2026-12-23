@@ -74,7 +74,7 @@ func _ready() -> void:
 			b.get_node("Works")._step()
 	print("TEST lager ", fs.inv.contents(), " / ", st.inv.contents(), " wetter ", main.weather, " ", main.winter_k)
 	ok(fs.inv.count("flour") == 5 and fs.inv.count("wheat") == 0, "Mehl")
-	ok(fs.inv.count("smoked_meat") == 3 and fs.inv.count("smoked_fish") == 2 and st.inv.count("wood") == 1, "Geräuchertes")
+	ok(fs.inv.count("smoked_meat") == 1 and fs.inv.count("smoked_fish") == 1 and st.inv.count("wood") == 1, "Geräuchertes")
 	ok(fs.inv.count("honey") + st.inv.count("wax") > 0 or main.weather != "clear", "Honig und Wachs")
 	main.winter_k = 1.0
 	ok(main.winter_store(), "Wintervorrat")

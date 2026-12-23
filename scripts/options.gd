@@ -164,6 +164,7 @@ func _graphics(p: Control) -> void:
 	_slider(g, "Frame limit", 0, FPS.size() - 1, 1, maxi(0, FPS.find(int(Game.settings.fps))), func(x): Game.set_setting("fps", float(FPS[int(x)])),
 		func(x): return "None" if x < 1 else "%d FPS" % FPS[int(x)])
 	_slider(g, "V-Sync", 0, 1, 1, Game.settings.vsync, func(x): Game.set_setting("vsync", x), func(x): return "On" if x > 0.5 else "Off")
+	_slider(g, "Adapt automatically", 0, 1, 1, Game.settings.auto, func(x): Game.set_setting("auto", x), func(x): return "On" if x > 0.5 else "Off")
 	var full := _small("Fullscreen on/off (F11)", Game.toggle_fullscreen, 300)
 	full.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	p.add_child(full)

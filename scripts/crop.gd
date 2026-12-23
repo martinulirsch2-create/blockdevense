@@ -16,6 +16,9 @@ var sprout: Node3D
 var wet := 0.0   # Sekunden, die das Gießen noch wirkt (Wassereimer): wächst dann schneller
 const WET_TIME := 300.0
 const WET_BOOST := 1.6
+const DITCH := 2         # so weit reicht das Wasser aus einem Graben, Bach oder See in den Acker
+var ditch := false
+var _ditch_t := randf() * 4.0
 
 
 func _ready() -> void:
@@ -116,9 +119,23 @@ static func _shared(kind: String) -> MeshInstance3D:
 func get_prompt() -> String:
 	if ripe:
 		return "[E] Harvest %s" % Game.item_name(item)
+	if ditch:
+		return "%s is growing (watered by the ditch) ..." % Game.item_name(item)
 	if wet > 0.0:
 		return "%s is growing (watered) ..." % Game.item_name(item)
 	return "%s is growing ...  (water with a bucket: faster)" % Game.item_name(item)
+
+
+## Steht Wasser im Boden daneben? (Graben, Bach, See; höchstens 1,5 m tiefer als das Beet)
+func _by_water() -> bool:
+	var w := Net.world()
+	if w == null or not w.has_method("water_level"):
+		return false
+	for dx in range(-DITCH, DITCH + 1):
+		for dz in range(-DITCH, DITCH + 1):
+			if w.water_level(global_position.x + dx, global_position.z + dz) > global_position.y - 1.5:
+				return true
+	return false
 
 
 func interact(_player: Node) -> void:
@@ -158,6 +175,12 @@ func _process(delta: float) -> void:
 	if ripe:
 		return
 	var boost := 1.0
+	_ditch_t -= delta
+	if _ditch_t <= 0.0:
+		_ditch_t = 4.0
+		ditch = planted and _by_water()
+	if ditch:
+		wet = maxf(wet, 8.0)
 	if wet > 0.0:
 		wet -= delta
 		boost = WET_BOOST

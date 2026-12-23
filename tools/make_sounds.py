@@ -549,6 +549,31 @@ def music():
             drum=[(0, 1.0), (0.5, 0.6), (1, 0.9), (1.5, 0.5), (2, 1.0), (2.5, 0.6), (3, 0.9), (3.25, 0.5), (3.5, 0.7)], seed=33, base_oct=-1)
 
 
+def lage():
+    """Musik je Lage (Dorf, Wald, Boss), Mühlrad und rollende Stämme."""
+    compose("music_village", 80, 32, [0, 3, 2, -1, 0, 4, 3, 0], 1, 0.32, 0.16, 0.05, drum=[(0, 0.22), (2, 0.14), (3, 0.1)], seed=57, swing=0.16)
+    compose("music_forest", 50, 20, [0, 4, 2, 0, -1, 2, 3, 0], 2, 0.2, 0.15, 0.13, seed=71)
+    compose("music_boss", 108, 24, [0, -2, -1, -2, 0, 3, -1, -2], 1, 0.34, 0.10, 0.24,
+            drum=[(0, 1.0), (0.5, 0.6), (1, 0.9), (1.5, 0.5), (2, 1.0), (2.5, 0.6), (3, 0.9), (3.25, 0.5), (3.5, 0.7)], seed=33, base_oct=-1)
+    d = 9.0   # Mühlrad: Wasser rauscht, alle 0,75 s platscht eine Schaufel, das Holz ächzt tief
+    n = int(d * SR)
+    x = shaped(noise(d), 150, 1800, tilt=-3) * 0.35
+    for k in range(12):
+        s = shaped(noise(0.6), 200, 2200, tilt=-3) * env(int(0.6 * SR), 0.05, 0.16)
+        x += at(s * rng.uniform(0.7, 1.0), k * 0.75, n)
+        if k % 4 == 1:
+            f = 92 + 9 * np.sin(np.linspace(0, 3, int(0.7 * SR)))
+            x += at(shaped(saw(f, 0.7), 80, 500) * np.sin(np.pi * np.linspace(0, 1, int(0.7 * SR))) * 0.12, k * 0.75, n)
+    save_loop("mill_loop", x, peak=0.4, xf=0.75)
+    d = 3.4   # Stämme: tiefes Rollen mit dumpfen Schlägen
+    n = int(d * SR)
+    x = shaped(noise(d), 35, 220, tilt=-3) * np.interp(np.arange(n) / SR, [0, 0.5, 2.0, d], [0.2, 1, 0.8, 0]) * 1.2
+    for k in range(20):
+        tt = 0.05 + 3.1 * (k / 20) + rng.uniform(0, 0.08)
+        x += at(mix(thump(rng.uniform(65, 120), 0.3, 0.08), shaped(noise(0.3), 200, 1200) * env(int(0.3 * SR), 0.002, 0.03) * 0.5) * rng.uniform(0.4, 1.0), tt, n)
+    save("logs", x, peak=0.8)
+
+
 def totem():
     """Stimme des Totems: tiefes, warmes Summen wie ein alter Baum, dazu Holzklänge. Freundlich, kein Gebrüll."""
     def summ(noten, d):   # noten: [(Zeit 0..1, Hz)]
@@ -569,7 +594,9 @@ if __name__ == "__main__" or True:
     import sys
     if "totem" in sys.argv:   # nur die Totemstimme
         totem()
-    else:
+    elif "lage" in sys.argv:   # nur Musik je Lage, Mühlrad, Stämme (danach zu OGG wandeln)
+        lage()
+    else:   # Achtung: Schritte, Hacken, Graben, amb_day und viele Stimmen sind inzwischen Aufnahmen und würden überschrieben
         sfx()
         music()
         totem()

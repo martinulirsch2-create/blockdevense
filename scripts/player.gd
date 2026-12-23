@@ -97,15 +97,15 @@ func _ready() -> void:
 	cam = Camera3D.new()
 	cam.position.y = 1.6
 	cam.fov = Game.settings.fov
-	cam.far = Game.settings.view
+	cam.far = Game.gfx_view()
 	add_child(cam)
-	get_viewport().scaling_3d_scale = Game.settings.res3d
+	get_viewport().scaling_3d_scale = Game.gfx_res()
 	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR   # hochgerechnetes Bild bleibt scharf statt pixelig
 	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA   # Kanten ohne Treppen
 	Game.settings_changed.connect(func():
 		cam.fov = Game.settings.fov
-		cam.far = Game.settings.view
-		get_viewport().scaling_3d_scale = Game.settings.res3d)
+		cam.far = Game.gfx_view()
+		get_viewport().scaling_3d_scale = Game.gfx_res())
 	cam.current = true
 	ray = RayCast3D.new()
 	ray.target_position = Vector3(0, 0, -BUILD_REACH)
@@ -307,6 +307,7 @@ func _hand_axe_stone(root: Node3D) -> void:
 	# breite Seite in Fingerrichtung (wie ein Messerheft), der runde Rücken steckt in der Faust, Spitze ragt nach vorn heraus
 	st.transform = Transform3D(Basis(Vector3.RIGHT, -0.4), Vector3(-0.006, 0, 0.015)) * Transform3D(Basis(Vector3.UP, PI / 2).scaled(Vector3.ONE * 0.59), Vector3(0, 0.038, -0.0253))   # nur die Spitze kippt nach vorn
 	root.get_node("GripR").set_meta("hand", ["wrap", 0.0378, 0.5])
+	root.get_node("GripR").translate_object_local(Vector3(-0.0045, 0, 0))   # Finger liegen auf dem Stein, nicht darin
 	root.add_child(st)
 
 
@@ -420,7 +421,7 @@ func _bucket_model(fill: String) -> Node3D:
 	sw.name = "Swing"
 	n.add_child(sw)
 	sw.add_child(AnimUtil.bucket(fill))
-	_add_grip(sw, "GripPour", Vector3(-0.02, -0.27, -0.133), Basis(Vector3(-0.8, 0.6, 0), Vector3.BACK, Vector3(0.6, 0.8, 0)), ["tray", 0.0, 0.5])   # gekippt trägt die linke Hand die Unterseite
+	_add_grip(sw, "GripPour", Vector3(-0.08, -0.35, -0.15), Basis(Vector3(-0.8, 0.6, 0), Vector3.BACK, Vector3(0.6, 0.8, 0)), ["tray", 0.0, 0.5])   # gekippt trägt die linke Hand die Unterseite
 	return n
 
 
@@ -470,9 +471,9 @@ func _bucket_move(what: String, from: String, to: String) -> void:
 	var tw := _busy_start(what, SECS, -0.85 if what == "dip" else -0.45)
 	var a: Node3D = tools[from]
 	var b: Node3D = tools[to]
-	var low := Vector3(0.12, -0.2, -0.82) if what == "dip" else Vector3(0.18, -0.35, -0.7)
+	var low := Vector3(0.12, -0.28, -0.82) if what == "dip" else Vector3(0.18, -0.43, -0.7)
 	tw.tween_property(a, "position", low, SECS * 0.35).set_trans(Tween.TRANS_SINE)
-	tw.parallel().tween_property(self, "_tilt", -0.78 if what == "dip" else -0.95, SECS * 0.35).set_trans(Tween.TRANS_SINE)
+	tw.parallel().tween_property(self, "_tilt", -0.7 if what == "dip" else -0.86, SECS * 0.35).set_trans(Tween.TRANS_SINE)
 	var fill: Node3D = a.find_child("Fill", true, false)
 	if fill:   # der Spiegel sinkt, während es herausläuft
 		tw.tween_callback(func(): Fx.pour(world, a.get_node("Swing").to_global(Vector3(0, AnimUtil.BUCKET_TOP, -0.1)), -global_transform.basis.z * 1.5 - global_transform.basis.x * 0.3 + Vector3(0, 0.35, 0), AnimUtil.WATER if from == "water_bucket" else AnimUtil.PITCH))
@@ -804,6 +805,9 @@ func _unhandled_input(e: InputEvent) -> void:
 		var target = _target() if busy == "" else null
 		if target:
 			target.interact(self)
+		elif busy == "" and _cold_pitch() != Vector3.INF:
+			world.film.light(_cold_pitch(), 1.0)
+			_show_act("shot", 0.3)
 		elif busy == "" and _can_drink():
 			_drink()
 	elif e is InputEventKey and e.pressed and not e.echo:
@@ -829,7 +833,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		if ghost_id == "":   # abgerissen wird mit X (gedrückt halten), nicht mehr mit Rechtsklick
 			var it := Game.selected_item()
 			if it in ["water_bucket", "pitch_bucket_full"] and Game.count(it) > 0 and not Game.ui_open and busy == "":   # Rechtsklick: Eimer ausschütten
-				_bucket_done(it, "Bucket emptied", "splash" if it == "water_bucket" else "pitch_pour")
+				if it == "water_bucket" or not _pour_pitch():
+					_bucket_done(it, "Bucket emptied", "splash" if it == "water_bucket" else "pitch_pour")
 		elif line_active and ghost_id == "palisade":
 			line_flip = not line_flip   # Rechtsklick beim Ziehen: Innenseite wechseln
 		elif line_active:
@@ -955,7 +960,7 @@ func _strike(item: String) -> void:
 	if n.has_method("chop"):
 		if not item.ends_with("sword"):   # mit Schwertern fällt man keine Bäume
 			if n.fits(item):
-				Sfx.play("chop" if n.item == "wood" else "mine", ray.get_collision_point(), -9.0 if n.item == "wood" else -3.0)
+				Sfx.play("chop" if n.item == "wood" else "mine", ray.get_collision_point(), -10.0 if n.item == "wood" else -8.0, 0.06)
 			else:   # falsches Werkzeug: nur ein dumpfes Klopfen, kein Abbau-Geräusch
 				Sfx.play("hit_wood" if n.item == "wood" else "step_stone", ray.get_collision_point(), -6.0)
 			var sk: String = "wood" if n.item == "wood" else "mining"
@@ -1113,7 +1118,7 @@ func _dig_now(p: Vector3) -> void:
 	_use_stamina(SWING_COST * 0.5)
 	var dug_items := {"dirt": 1}
 	Game.use_tool("shovel")
-	Sfx.play("mine", p, -6.0, 0.2)
+	Sfx.play("dig", p, -9.0)
 	Game.add_xp("digging", 0.2 / Game.XP_RATE)   # 0,2 XP je Erde (add_xp rechnet XP_RATE wieder hinein)
 	# Gras abgegraben: kleine Chance auf Samen
 	if world.last_dig_grass and randf() < 0.1 + 0.15 * Game.ts("dig_speed"):
@@ -1267,8 +1272,8 @@ func _update_xbow(delta: float) -> void:
 	var pull := smoothstep(0.15, 0.55, q)
 	AnimUtil.bend(xbow, pull)
 	xbow_bolt.visible = q > 0.65
-	var way := [[0.0, XBOW_HOLD], [0.05, Transform3D(XBOW_HOLD.basis, Vector3(0.1, -0.07, 0.08))], [0.11, Transform3D(XBOW_STRING, Vector3(0.09, 0.08, -0.2))], [0.15, Transform3D(XBOW_STRING, Vector3(0.06, 0.078, -0.212))],
-		[0.55, Transform3D(XBOW_STRING, Vector3(0.055, 0.05, -0.1))], [0.58, Transform3D(XBOW_STRING, Vector3(0.09, 0.08, -0.12))], [0.581, Transform3D(XBOW_PINCH, Vector3(0.066, 0.051, -0.12))], [0.65, Transform3D(XBOW_PINCH, Vector3(0.17, -0.1, 0.02))],
+	var way := [[0.0, XBOW_HOLD], [0.05, Transform3D(XBOW_HOLD.basis, Vector3(0.1, -0.07, 0.08))], [0.11, Transform3D(XBOW_STRING, Vector3(0.09, 0.08, -0.2))], [0.15, Transform3D(XBOW_STRING, Vector3(0.069, 0.078, -0.204))],
+		[0.55, Transform3D(XBOW_STRING, Vector3(0.06, 0.05, -0.1))], [0.58, Transform3D(XBOW_STRING, Vector3(0.09, 0.08, -0.12))], [0.581, Transform3D(XBOW_PINCH, Vector3(0.066, 0.051, -0.12))], [0.65, Transform3D(XBOW_PINCH, Vector3(0.17, -0.1, 0.02))],
 		[0.73, Transform3D(XBOW_PINCH, Vector3(0.02, 0.1, -0.13))], [0.79, Transform3D(XBOW_PINCH, Vector3(0, 0.062, -0.145))], [0.84, Transform3D(XBOW_PINCH, Vector3(0.03, 0.11, -0.12))],
 		[0.93, Transform3D(XBOW_HOLD.basis, Vector3(0.1, -0.07, 0.08))], [1.0, XBOW_HOLD]]
 	var i := 0
@@ -1543,6 +1548,8 @@ func _place() -> void:
 		var why: String = world.high.block(ghost_id, ghost_hb.cell, ghost_hb.rot, global_position) if not ghost_hb.is_empty() else ("Platforms go on beams and brackets" if ghost_id == "platform" else (world.high.NEED_DECK if world.bare_beam(ghost_cell + Vector3i.DOWN) else ""))
 		if ghost_id in world.STALLS or ghost_id == world.MARKET:
 			why = world.stall_block(ghost_id, ghost_cell)
+		elif ghost_id == "watermill" and world.Works.current(world, world.mill_at(ghost_cell, build_rot)).is_empty():
+			why = "The wheel needs flowing water: turn the shaft to a stream or a ditch"
 		if why != "":
 			Game.notify(why)
 		return
@@ -2634,7 +2641,7 @@ func _step_sounds(delta: float, sprinting: bool) -> void:
 	if step_t <= 0.0:
 		step_t = 0.3 if sprinting else 0.45
 		var gk := _ground_kind()
-		Sfx.play("step_" + gk, global_position, -18.0 if not sprinting else -15.0, 0.1, 0.0)
+		Sfx.play("step_" + gk, global_position, -20.0 if not sprinting else -17.0, 0.06, 0.0)
 		# Staub bzw. Spritzer bei jedem Schritt (beim Rennen mehr)
 		Fx.puff(self, global_position + Vector3.UP * 0.04 - global_transform.basis.z * 0.2, _dust_color(gk), 9 if sprinting else 6, 1.3 if sprinting else 0.8, 0.13)
 
@@ -2642,7 +2649,7 @@ func _step_sounds(delta: float, sprinting: bool) -> void:
 ## Farbe der Bodenpartikel je Untergrund.
 func _dust_color(kind: String) -> Color:
 	return {"grass": Color(0.55, 0.52, 0.34), "dirt": Color(0.5, 0.38, 0.25), "stone": Color(0.55, 0.55, 0.56),
-		"wood": Color(0.6, 0.47, 0.3), "water": Color(0.75, 0.88, 1.0)}.get(kind, Color(0.5, 0.42, 0.3))
+		"wood": Color(0.6, 0.47, 0.3), "water": Color(0.75, 0.88, 1.0), "snow": Color(0.92, 0.95, 1.0), "sand": Color(0.83, 0.69, 0.45)}.get(kind, Color(0.5, 0.42, 0.3))
 
 
 ## Worauf der Spieler gerade steht: grass, dirt, stone, wood oder water.
@@ -2654,6 +2661,8 @@ func _ground_kind() -> String:
 	q.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	var c: Node = hit.get("collider")
+	if world and world.room.inside:
+		return "wood"
 	while c != null and not c.is_in_group("structures") and c != world:
 		c = c.get_parent()
 	if c != null and c.is_in_group("structures"):   # Gebautes: Holz oder Stein je nach Baustoff
@@ -2669,6 +2678,10 @@ func _ground_kind() -> String:
 		return "stone"   # Höhle/Steinschicht
 	if world.dug.has(Vector2i(x, z)) or world.pitch_soil(x, z) >= 2:
 		return "dirt"
+	if world.biome_amount(p.x, p.z, world.BIOME_SNOW) > 0.5:
+		return "snow"
+	if world.biome_amount(p.x, p.z, world.BIOME_DESERT) > 0.5:
+		return "sand"
 	return "grass"
 
 
@@ -2793,6 +2806,8 @@ func _physics_process(delta: float) -> void:
 	if hud:
 		var t = _target()
 		var pr: String = t.get_prompt() if t else ""
+		if pr == "" and _cold_pitch() != Vector3.INF:
+			pr = "[E] Set the pitch on fire"
 		if pr == "" and Game.thirst + Game.drink_left < 99.0 and _can_drink():
 			pr = "[E] Drink water"
 		hud.set_prompt(pr if route_for == null else route_text())
@@ -2826,7 +2841,7 @@ func _ice_slide(v: Vector3, sprinting: bool, delta: float) -> Vector3:
 func _slip() -> void:
 	slip_t = 1.2
 	take_damage(4.0)
-	Sfx.play("hit_0", global_position, -4.0)
+	Sfx.play("hit", global_position, -4.0)
 	var tw := create_tween()
 	tw.tween_property(cam, "rotation:z", 0.45, 0.12)
 	tw.tween_property(cam, "rotation:z", 0.0, 0.7)
@@ -2851,7 +2866,7 @@ func _swim_tick(delta: float) -> bool:
 	else:
 		air = minf(AIR_MAX, air + delta * 8.0)
 	var gp := global_position
-	var ground: float = world.h_at(floori(gp.x), floori(gp.z)) if maxf(absf(gp.x), absf(gp.z)) < world.HALF else world.SEA_FLOOR
+	var ground: float = world.h_at(floori(gp.x), floori(gp.z)) if maxf(absf(gp.x), absf(gp.z)) < world.HALF else (world.bigcave.bed(gp) if world.bigcave.site_at(gp) >= 0 else world.SEA_FLOOR)
 	if gp.y >= wl or wl - ground < 1.5:
 		return false   # flach oder über Wasser: normal laufen
 	var float_y := wl - 1.35   # Kopf knapp über Wasser
@@ -2992,7 +3007,36 @@ func _use_bucket(item: String) -> bool:
 	if item == "bucket" and (global_position.y + 0.4 < world.water_level(global_position.x, global_position.z) or _water_point(3.5) != Vector3.INF):
 		_bucket_fill("water_bucket", "splash")
 		return true
+	if item == "pitch_bucket_full" and _pour_pitch():
+		return true
 	return false
+
+
+## Pech auf Wasser oder Boden vor den Füßen gießen: bleibt dort liegen, bis man es anzündet.
+func _pour_pitch() -> bool:
+	var at := _film_point()
+	if at == Vector3.INF or not world.film.pour(at):
+		return false
+	_bucket_done("pitch_bucket_full", "The pitch spreads. A torch or a fire arrow sets it alight.", "pitch_pour")
+	return true
+
+
+func _film_point() -> Vector3:
+	var p := _water_point(5.0)
+	if p == Vector3.INF and ray.is_colliding() and _hit_distance() < 5.0 and ray.get_collision_normal().y > 0.6 and not ray.get_collider().is_in_group("structures"):
+		p = ray.get_collision_point()
+	return p
+
+
+## Kaltes Pech vor dem Spieler, das er mit einer Fackel anzünden kann (sonst INF).
+func _cold_pitch() -> Vector3:
+	if world == null or world.film.cells.is_empty() or Game.count("torch") <= 0:
+		return Vector3.INF
+	var p := _film_point()
+	if p == Vector3.INF:
+		return p
+	var e = world.film.cells.get(Vector2i(floori(p.x), floori(p.z)))
+	return p if e != null and e.burn < 0.0 else Vector3.INF
 
 
 func _bucket_done(full: String, text: String, snd: String) -> void:
@@ -3249,7 +3293,7 @@ func _shielded(from: Vector3) -> bool:
 
 
 func _parry(from: Vector3) -> void:
-	Sfx.play("hit_stone", global_position + Vector3.UP, 0.0, 0.1, 0.0)
+	Sfx.play("mine", global_position + Vector3.UP, -6.0, 0.1, 0.0)
 	preload("res://scripts/fx.gd").burst(world, global_position + Vector3.UP * 1.3 - global_transform.basis.z * 0.7, Color(1.0, 0.85, 0.5), 14, 3.5, 0.035)
 	shake = maxf(shake, 0.12)
 	for e in get_tree().get_nodes_in_group("enemies"):

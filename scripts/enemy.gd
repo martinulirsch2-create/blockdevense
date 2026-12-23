@@ -25,6 +25,10 @@ const STATS := {
 		"base": "wolf", "tint": Color(0.86, 0.9, 0.97), "skin": "res://assets/models/wolf_ice.jpg", "chill": true, "blood": Color(0.55, 0.75, 0.95)},
 	"scorpion": {"hp": 75.0, "speed": 4.0, "damage": 10.0, "height": 1.1, "radius": 0.6, "scale": 1.35, "scene": "res://assets/models/spider.glb", "name": "Desert Scorpion", "reach": 2.1,
 		"base": "spider", "tint": Color(1.9, 1.35, 0.7), "shape": Vector3(1.15, 0.7, 1.35), "blood": Color(0.55, 0.45, 0.15)},
+	# Wild (scripts/wildlife.gd): kein Heer des Totems, sondern Rudel und Bären mit eigenem Leben
+	"wild_wolf": {"hp": 34.0, "speed": 6.8, "damage": 6.0, "height": 1.1, "radius": 0.4, "scale": 0.92, "scene": "res://assets/models/wolf.glb", "name": "Wolf", "reach": 1.6, "base": "wolf", "tint": Color(1.5, 1.35, 1.15)},
+	"golem": {"hp": 1500.0, "speed": 2.2, "damage": 34.0, "height": 3.4, "radius": 1.0, "scale": 1.45, "scene": "res://assets/models/golem.glb", "name": "Crystal Golem", "tint": Color(1.9, 1.8, 1.8), "reach": 3.2, "heavy": true, "boss": true, "blood": Color(0.5, 0.75, 0.9)},   # große Höhle (big_cave.gd)
+	"bear": {"hp": 240.0, "speed": 5.6, "damage": 22.0, "height": 1.35, "radius": 0.6, "scale": 1.0, "scene": "res://assets/models/bear.glb", "name": "Bear", "reach": 2.0, "heavy": true},
 	"spider": {"hp": 55.0, "speed": 4.2, "damage": 8.0, "height": 1.0, "radius": 0.5, "scale": 1.0, "scene": "res://assets/models/spider.glb", "name": "Giant Spider", "reach": 1.8, "blood": Color(0.35, 0.5, 0.1)},
 	"wraith": {"hp": 70.0, "speed": 3.4, "damage": 10.0, "height": 2.2, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/wraith.glb", "name": "Wraith", "reach": 1.9, "blood": Color(0.5, 0.95, 0.85)},
 	"king": {"hp": 6000.0, "speed": 2.0, "damage": 42.0, "height": 5.4, "radius": 1.2, "scale": 2.18, "scene": "res://assets/models/orc_chief.glb", "name": "Orc King", "reach": 3.6, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
@@ -55,7 +59,7 @@ const STATS := {
 	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.55, "radius": 0.25, "scale": 0.7, "scene": "res://assets/models/rat.glb", "name": "Giant Rat", "reach": 1.3},
 }
 const CAST_RANGE := 12.0       # Kultisten zaubern aus dieser Entfernung
-const NO_DIG := ["wraith", "rival_king", "rival_worker", "rival_scout"]   # graben sich nicht durch Erdstufen
+const NO_DIG := ["wraith", "golem", "bear", "rival_king", "rival_worker", "rival_scout"]   # graben sich nicht durch Erdstufen
 const SLOW := 0.8             # alle Gegner etwas gemächlicher als in STATS
 const GIVE_UP := 60.0          # so weit weg verlieren ausgelöste Wächter den Spieler
 const SKELETON_PARTS := [      # Knochen, in die ein Skelett zerfällt: [Knochen, Endknochen, Dicke]
@@ -86,6 +90,7 @@ var label: Label3D
 var player: Node3D
 ## Wächter: bleiben bei home, bis der Spieler näher als aggro_range kommt.
 var guard := false
+var wild = null   # Rudel oder Bärenhöhle (wildlife.gd), sonst null
 var sentry := false   # Schütze auf Turm/Mauer: bleibt auf seinem Posten
 var home := Vector3.ZERO
 var aggro_range := 20.0
@@ -180,7 +185,7 @@ func setup(k: String, the_player: Node3D) -> void:
 	hp = s.hp * Game.rule("rv_hp" if rv else "hp") * bs   # Spielregeln: Gegnerleben und -schaden
 	speed = s.speed * SLOW * randf_range(0.9, 1.1) * (1.0 if rv else Game.rule("speed"))
 	damage = s.damage * Game.rule("rv_dmg" if rv else "dmg") * bs
-	if base_kind == "wolf" and randf() < 0.4:   # Wolfsrudel kündigt sich an
+	if base_kind == "wolf" and kind != "wild_wolf" and randf() < 0.4:   # Wolfsrudel kündigt sich an
 		Sfx.get_tree().create_timer(randf_range(0.5, 4.0)).timeout.connect(func(): if is_instance_valid(self) and hp > 0: Sfx.play("howl", global_position + Vector3.UP, 0.0, 0.1, 2.0))
 	if s.get("ram", false):
 		_make_ram(s)
@@ -865,6 +870,7 @@ const SPECIALS := {
 	"king": [["sp_rain", 4.0, 18.0], ["sp_quake", 0.0, 9.0], ["sp_leap", 6.0, 14.0]],
 	"dark_knight": [["sp_dash", 4.0, 11.0], ["sp_whirl", 0.0, 5.0]],
 	"troll": [["sp_boulder", 6.0, 18.0]],
+	"golem": [["sp_boulder", 6.0, 20.0], ["sp_quake", 0.0, 9.0]],
 }
 var _busy := false          # führt gerade einen Sonderangriff aus
 var special_t := 5.0
@@ -959,7 +965,7 @@ func _hurt_ring(at: Vector3, r0: float, r1: float, dmg: float, jump := false) ->
 		var d := Vector2(p.global_position.x - at.x, p.global_position.z - at.z).length()
 		if d < r0 or d > r1 or absf(p.global_position.y - at.y) > 3.0:
 			continue
-		if jump and p.global_position.y - get_parent().ground_y(p.global_position.x, p.global_position.z) > 0.45 and p.global_position.y > at.y + 0.45:
+		if jump and (p.global_position.y < at.y - 90.0 or absf(p.global_position.y - get_parent().ground_y(p.global_position.x, p.global_position.z)) > 0.45) and p.global_position.y > at.y + 0.45:
 			continue
 		p.take_damage(dmg, at)
 		if "knock" in p:
@@ -1230,6 +1236,8 @@ func _pick_target() -> Node3D:
 func _pick_target_raw() -> Node3D:
 	var me := _near_player()
 	var pd := me.global_position.distance_to(global_position) if me else INF
+	if wild != null:
+		return get_parent().wildlife.target(self)
 	if guard:
 		if not alerted and pd < aggro_range and (not (has_meta("mine") or has_meta("dungeon")) or absf(me.global_position.y - global_position.y) < 4.0):
 			alerted = true   # Höhlenwächter merken nichts von jemandem, der oben drüber läuft
@@ -1370,7 +1378,10 @@ func _physics_process(delta: float) -> void:
 	if regroup != Vector3.INF:   # sammeln oder zurückziehen: kein Ziel, direkt dorthin
 		target = null
 		goal = regroup
-	var walk_speed := speed * (0.3 if slowed > 0.0 else 1.0) * (0.0 if stun > 0.0 else 1.0)
+	var stuck := has_node("Held")   # Fallgrube oder Netz: kommt nicht vom Fleck und schlägt nicht zu
+	if stuck:
+		attack_cd = maxf(attack_cd, 0.4)
+	var walk_speed := speed * (0.3 if slowed > 0.0 else 1.0) * (0.0 if stun > 0.0 or stuck else 1.0)
 	if kind == "wraith":
 		_update_cloak(delta, target)
 		if cloak_t > 0.0:
@@ -1392,6 +1403,11 @@ func _physics_process(delta: float) -> void:
 		if rv != Vector3.INF:
 			goal = rv
 			reach = 0.3
+	elif wild != null and target == null:
+		var g: Array = get_parent().wildlife.goal(self)
+		goal = g[0]
+		walk_speed = speed * g[1]
+		reach = 0.7
 	elif guard and target == null:
 		# Herumwandern: zu zufälligen Punkten in/an der Ruine, dort kurz verweilen
 		goal = _wander(delta)
@@ -1494,6 +1510,8 @@ func _physics_process(delta: float) -> void:
 	else:
 		velocity.x += knock.x
 		velocity.z += knock.z
+	if stuck:
+		velocity = Vector3(0, minf(velocity.y, 0.0), 0)
 	knock = knock.move_toward(Vector3.ZERO, 18.0 * delta)
 	if moving:
 		# nicht ineinanderlaufen: Abstand zu anderen Gegnern halten
@@ -2017,8 +2035,8 @@ func _shatter() -> void:
 ## Kopfgeld: so viel Gold bringt ein besiegter Gegner.
 ## Gold je Abschuss im Mittel (0.4 = in 4 von 10 Fällen 1 Gold). Abgestimmt mit dem Wellenlohn:
 ## Kills + Wellen + Raubzüge bringen etwa 1–2 Arbeiter alle 2 Tage.
-const BOUNTY := {"siege_tower": 6.0, "siege_catapult": 4.0, "ice_wolf": 0.6, "scorpion": 0.7, "ladder": 0.4, "rat": 0.3, "wolf": 0.4, "orc": 0.4, "orc_archer": 0.5, "skeleton": 0.5, "cultist": 1.0, "spider": 0.5, "dwarf": 1.0, "wraith": 1.0, "witch": 2.0, "skeleton_small": 0.1, "ram": 2.0, "troll": 3.0, "chief": 25.0, "dark_knight": 40.0, "king": 150.0}
-const VOICE := {"ladder": "grunt", "orc": "grunt", "orc_archer": "grunt", "dwarf": "grunt", "chief": "roar", "dark_knight": "knight", "king": "roar", "troll": "roar", "wolf": "growl", "spider": "hiss", "rat": "squeak", "wraith": "whisper", "skeleton": "bones", "skeleton_small": "bones", "witch": "whisper"}
+const BOUNTY := {"siege_tower": 6.0, "siege_catapult": 4.0, "ice_wolf": 0.6, "scorpion": 0.7, "ladder": 0.4, "rat": 0.3, "wolf": 0.4, "wild_wolf": 0.0, "bear": 0.0, "orc": 0.4, "orc_archer": 0.5, "skeleton": 0.5, "cultist": 1.0, "spider": 0.5, "dwarf": 1.0, "wraith": 1.0, "witch": 2.0, "skeleton_small": 0.1, "ram": 2.0, "troll": 3.0, "chief": 25.0, "dark_knight": 40.0, "king": 150.0}
+const VOICE := {"ladder": "grunt", "orc": "grunt", "orc_archer": "grunt", "dwarf": "grunt", "chief": "roar", "dark_knight": "knight", "king": "roar", "troll": "roar", "wolf": "growl", "bear": "bear", "spider": "hiss", "rat": "squeak", "wraith": "whisper", "skeleton": "bones", "skeleton_small": "bones", "witch": "whisper"}
 
 
 ## Stimme beim Angriff (nicht jedes Mal, damit es nicht nervt).
@@ -2036,7 +2054,18 @@ static func _girth(target: Node) -> float:
 	return target.girth if "girth" in target else 0.0
 
 
+## Einzelne Bewegung zeigen, auch beim Mitspieler ("" = aufwachen).
+func act(clip: String) -> void:
+	if clip == "":
+		clip = "idle"
+	AnimUtil.once(anim, clip)
+	act_n += 1
+	act_anim = clip
+
+
 func _attack(target: Node) -> void:
+	if target is Node3D and target.global_position.y < global_position.y - 20.0:
+		return   # Spieler sitzt drinnen in der Stube
 	if STATS[kind].get("ram", false):
 		_ram_hit(target)
 		return
@@ -2127,7 +2156,9 @@ func take_damage(amount: float, trap := false) -> void:
 		FxLib.burst(self, chest, STATS[kind].get("blood", Color(0.45, 0.03, 0.02)), 16 if hp > 0 else 40, 3.5 if hp > 0 else 5.0)
 		_stain()
 		_damage_number(amount, chest)
-	if guard and not trap and not alerted:
+	if wild != null and hp > 0:
+		get_parent().wildlife.hurt.call_deferred(self)
+	elif guard and not trap and not alerted:
 		alerted = true   # angeschossen/angegriffen: verfolgt den Spieler, Kameraden in der Nähe auch
 		provoked = 15.0
 		for o in get_tree().get_nodes_in_group("enemies"):
@@ -2755,6 +2786,10 @@ func _path_goal(delta: float, target: Node3D, reach: float, at := Vector3.INF) -
 		wall_goal = null
 		return Vector3.INF
 	var dest := target.global_position if target else at
+	if w.bigcave.site_at(global_position) >= 0:   # große Höhle: Wegpunkte statt Gelände
+		path_pts.clear()
+		wall_goal = null
+		return w.bigcave.step(global_position, dest, target != null and _sees(delta, target))
 	var flat := Vector2(dest.x - global_position.x, dest.z - global_position.z).length()
 	var open := target == null or _sees(delta, target)
 	path_t -= delta

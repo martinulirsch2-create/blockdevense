@@ -43,6 +43,7 @@ func _ready() -> void:
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	Sfx.set_mood("menu")
+	get_tree().create_timer(0.8).timeout.connect(func(): preload("res://scripts/loading_screen.gd").warm())
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	var grad := Gradient.new()
 	grad.set_color(0, Color(0.32, 0.5, 0.72))

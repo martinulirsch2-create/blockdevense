@@ -209,7 +209,7 @@ func _ready() -> void:
 		await _dump(id + " ruhe", [n], p.view_grips())
 		var keys := []
 		if "bucket" in id:
-			for w in [["dip", Vector3(0.12, -0.2, -0.82), -0.78], ["pour", Vector3(0.18, -0.35, -0.7), -0.95]]:
+			for w in [["dip", Vector3(0.12, -0.28, -0.82), -0.7], ["pour", Vector3(0.18, -0.43, -0.7), -0.86]]:
 				for k in [0.5, 1.0]:
 					n.position = p.BUCKET_POS.lerp(w[1], k)
 					p._tilt = w[2] * k

@@ -515,7 +515,7 @@ func _click(id: String) -> void:
 		return
 	if lock != "":
 		Game.notify(lock)
-		Sfx.ui("click", -14.0)
+		Sfx.ui("ui_click", -14.0)
 		return
 	if _learn(id):
 		anim[id] = 1.0

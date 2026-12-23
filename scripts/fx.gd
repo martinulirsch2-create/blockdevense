@@ -297,8 +297,8 @@ static func mine_hit(at: Node, pos: Vector3, mat: String, big := true, sparks :=
 		"dirt":
 			_chips(at, pos, [Color(0.42, 0.3, 0.18), Color(0.33, 0.24, 0.14), Color(0.35, 0.5, 0.2)], int(12 * n), 2.2, 0.07)
 			_dust(at, pos, Color(0.5, 0.4, 0.28, 0.55), int(8 * n), 0.5)
-		"iron", "iron_ore", "copper_ore", "silver_ore":
-			var ore := Color(0.62, 0.4, 0.3) if mat in ["iron", "iron_ore"] else (Color(0.88, 0.92, 0.98) if mat == "silver_ore" else Color(0.85, 0.5, 0.25))
+		"iron", "iron_ore", "copper_ore", "silver_ore", "crystal":
+			var ore := Color(0.62, 0.4, 0.3) if mat in ["iron", "iron_ore"] else (Color(0.6, 0.85, 1.0) if mat == "crystal" else Color(0.88, 0.92, 0.98) if mat == "silver_ore" else Color(0.85, 0.5, 0.25))
 			_chips(at, pos, [Color(0.45, 0.44, 0.45), ore, Color(0.32, 0.31, 0.33)], int(12 * n), 2.8, 0.055)
 			_dust(at, pos, Color(0.6, 0.58, 0.56, 0.4), int(5 * n), 0.4)
 			_sparks(at, pos, int(10 * n) + (8 if sparks else 0))

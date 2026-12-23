@@ -19,6 +19,21 @@ var _view: Control
 var _word: Label
 
 
+## Im Hauptmenü aufgerufen: Skripte, Modelle und Bilder der Welt schon im Hintergrund laden, dann startet die Welt viel schneller.
+## Godot hält fertig geladene Anfragen fest, bis sie abgeholt werden; der Weltaufbau findet sie im Zwischenspeicher.
+static func warm() -> void:
+	if DisplayServer.get_name() == "headless" or _warmed:
+		return
+	_warmed = true
+	ResourceLoader.load_threaded_request("res://main.tscn")
+	for f in preload("res://scripts/warm_list.gd").LIST:
+		if ResourceLoader.exists(f):
+			ResourceLoader.load_threaded_request(f)
+
+
+static var _warmed := false
+
+
 static func go(tree: SceneTree, scene := "res://main.tscn", in_background := true) -> void:
 	var ls = load("res://scripts/loading_screen.gd").new()
 	ls.path = scene

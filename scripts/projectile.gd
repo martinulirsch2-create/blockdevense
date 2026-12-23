@@ -235,6 +235,8 @@ func _on_body(b: Node) -> void:
 	# kurz nach dem Abschuss nur Spieler und Bewohner treffen, nicht die Mauer, hinter der der Schütze steht
 	if clear_dist > 0.0 and global_position.distance_to(start) < clear_dist 			and not (b.is_in_group("player") or b.is_in_group("inhabitants") or b.is_in_group("workers")):
 		return
+	if burn > 0.0 and Net.world() and not visual:   # Brandpfeil ins Pech
+		Net.world().film.light(global_position)
 	if visual:
 		_impact_fx(b)
 		queue_free()

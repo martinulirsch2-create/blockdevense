@@ -65,7 +65,7 @@ func _pick_shadow() -> void:
 	_casters = _casters.filter(func(c): return is_instance_valid(c) and c != self)
 	var near := func(c: Node3D) -> float: return c.global_position.distance_to(cam.global_position)
 	var on := false
-	if cam and int(Game.settings.quality) == 2 and is_visible_in_tree() and near.call(self) < 14.0:
+	if cam and Game.gfx_quality() == 2 and is_visible_in_tree() and near.call(self) < 14.0:
 		if _casters.size() < 3:
 			on = true
 		else:

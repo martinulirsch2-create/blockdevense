@@ -27,7 +27,7 @@ const HOLD := {}   # die neuen Figuren bekommen ihre Waffen in die Faust (enemy.
 ## Diese Figuren passen schon genau so, wie sie sind: keine Bodenkorrektur
 const AS_IS := ["orc"]
 ## Neue Figuren (tools/rig_figure.py): bringen Gehen, Rennen, Hieb und Sterben im Modell mit, nur der Rest wird berechnet.
-const OWN := ["player", "dwarf", "orc_archer", "orc_chief", "troll", "cultist", "witch", "skeleton", "skeleton_small", "dark_knight",
+const OWN := ["player", "golem", "dwarf", "orc_archer", "orc_chief", "troll", "cultist", "witch", "skeleton", "skeleton_small", "dark_knight",
 	"worker_lumber", "worker_stone", "worker_farmer", "worker_idle", "worker_mason", "worker_chef", "worker_angler", "worker_warrior", "worker_hunter", "worker_sawyer", "worker_fletcher", "worker_archer", "worker_coal", "worker_knight", "worker_healer", "black_market", "trader", "king"]
 ## Zauberer: so lange dauert ihr Zauber (Sekunden)
 const CASTS := {"cultist": 1.25, "witch": 1.25, "orc_chief": 1.3}
@@ -545,6 +545,12 @@ const STYLES := {
 			[0.66, {"hips": [6, 30, 0], "hp": Vector3(0, -0.1, 0.12), "chest": [16, 62, -8], "head": [-12, -60, 0], "lL": [30, 0, 36, 0], "lR": [-22, 0, 20, -12], "aL": [-20, 50, 40], "aR": [66, -30, 20], "wR": 70}],
 			[1.3, _STAND]],
 		_SLAM],
+	"golem": [_SLAM,
+		[[0.0, _STAND],   # Schwinger: die rechte Faust holt weit aus und fegt waagrecht nach links
+			[0.3, {"hips": [2, -30, 0], "hp": Vector3(0, -0.06, -0.06), "chest": [6, -44, 4], "head": [-4, 60, 0], "lL": [18, 8, 26, 0], "lR": [-12, -8, 24, 0], "aL": [40, 20, 60], "aR": [70, 80, 40], "wR": 0}],
+			[0.47, {"hips": [8, 10, 0], "hp": Vector3(0, -0.12, 0.14), "chest": [16, 20, -4], "head": [-12, -24, 0], "lL": [36, 4, 44, 0], "lR": [-20, -4, 18, -10], "aL": [10, 40, 50], "aR": [82, 20, 10], "wR": 0}],
+			[0.68, {"hips": [8, 26, 0], "hp": Vector3(0, -0.12, 0.14), "chest": [16, 48, -6], "head": [-10, -50, 0], "lL": [36, 0, 44, 0], "lR": [-20, 0, 20, -12], "aL": [0, 44, 50], "aR": [66, -30, 30], "wR": 0}],
+			[1.3, _STAND]]],
 	"orc_chief": [
 		[[0.0, _STAND],   # Aufwärtsschlag von rechts unten nach links oben
 			[0.3, {"hips": [10, -26, 0], "hp": Vector3(0, -0.16, -0.06), "chest": [22, -44, 10], "head": [-20, 54, 0], "lL": [34, 0, 52, 0], "lR": [-6, -10, 46, 0], "aL": [40, 30, 60], "aR": [-46, 34, 10], "wR": 36}],
@@ -613,7 +619,7 @@ const SPECIALS := {
 		[1.3, {"hips": [16, -18, 0], "hp": Vector3(0, -0.12, 0.18), "chest": [28, -40, 0], "head": [-22, 44, 0], "lL": [40, 0, 48, 0], "lR": [-26, 0, 14, -14], "aL": [20, -20, 10], "aR": [-10, 40, 40], "wR": 30}],
 		[1.8, _STAND]],
 }
-const SPECIAL_FOR := {"orc_chief": ["sp_leap", "sp_quake", "sp_rain"], "dark_knight": ["sp_dash", "sp_whirl"], "troll": ["sp_boulder"]}
+const SPECIAL_FOR := {"orc_chief": ["sp_leap", "sp_quake", "sp_rain"], "dark_knight": ["sp_dash", "sp_whirl"], "troll": ["sp_boulder"], "golem": ["sp_boulder", "sp_quake"]}
 
 
 static func _style_pose(keys: Array, s: float) -> Dictionary:
@@ -805,7 +811,9 @@ static func _quad(lib: AnimationLibrary, r: Dictionary) -> void:
 				p["tail"] = [0, 20.0 * sin(t * TAU * 2.0), 0]
 			return p
 		_bake(lib, r, "graze", 3.0, graze, true)
-	if lib.has_animation("attack"):   # ducken, dann nach vorn schnappen
+	if r.key == "bear":
+		_bear(lib, r)
+	elif lib.has_animation("attack"):   # ducken, dann nach vorn schnappen
 		var bite := func(t: float) -> Dictionary:
 			var dip := sin(PI * minf(t / 0.4, 1.0)) if t < 0.4 else 0.0
 			var lunge := sin(PI * clampf((t - 0.35) / 0.4, 0.0, 1.0))
@@ -817,6 +825,32 @@ static func _quad(lib: AnimationLibrary, r: Dictionary) -> void:
 			p["head"] = [-10 * dip + 20 * lunge, 0, 0]
 			return p
 		_bake(lib, r, "attack", 0.75, bite, false)
+
+
+## Bär: richtet sich brüllend auf, schlägt mit der Tatze von oben und schläft zusammengerollt.
+static func _bear(lib: AnimationLibrary, r: Dictionary) -> void:
+	var up_pose := func(up: float) -> Dictionary:
+		return {"hips": [-64.0 * up, 0, 0], "hip_pos": Vector3(0, 0, -0.25 * up), "chest": [-8.0 * up, 0, 0], "neck": [28.0 * up, 0, 0], "head": [22.0 * up, 0, 0],
+			"hl_up.L": [-60.0 * up, 4.0 * up, 0], "hl_up.R": [-60.0 * up, 4.0 * up, 0], "fl_up.L": [-22.0 * up, 8.0 * up, 46.0 * up], "fl_up.R": [-22.0 * up, 8.0 * up, 46.0 * up]}
+	_bake(lib, r, "rear", 3.0, func(t: float) -> Dictionary:
+		var up := smoothstep(0.0, 0.22, t) * (1.0 - smoothstep(0.82, 1.0, t))
+		var p: Dictionary = up_pose.call(up)
+		p.head = [22.0 * up - 16.0 * sin(PI * clampf((t - 0.24) / 0.4, 0.0, 1.0)), 10.0 * up * sin(t * TAU * 2.0), 0]
+		return p, false)
+	for side in ["R", "L"]:
+		var o := "L" if side == "R" else "R"
+		_bake(lib, r, "attack" if side == "R" else "attack2", 1.05, func(t: float) -> Dictionary:
+			var up := smoothstep(0.0, 0.32, t) * (1.0 - smoothstep(0.36, 0.52, t))
+			var hit := smoothstep(0.36, 0.46, t) * (1.0 - smoothstep(0.55, 1.0, t))
+			var p: Dictionary = up_pose.call(up * 0.5)
+			p["fl_up." + side] = [70.0 * up + 34.0 * hit, 26.0 * up - 8.0 * hit, 40.0 * up]
+			p["fl_up." + o] = [-8.0 * up - 6.0 * hit, 0, 24.0 * up]
+			p.hip_pos = Vector3(0, -0.06 * hit, -0.12 * up + 0.2 * hit)
+			p.head = [10.0 * up - 8.0 * hit, (14.0 if side == "R" else -14.0) * (up - hit), 0]
+			return p, false)
+	_bake(lib, r, "sleep", 2.0, func(t: float) -> Dictionary:
+		return {"hips": [4, 0, 0], "hip_pos": Vector3(0, -0.52, 0), "lie": 0.48, "chest": [4, 8, 0], "neck": [26, 26, 0], "head": [6, 20, 0], "tail": [10, 0, 0],
+			"fl_up.L": [62, 0, 74], "fl_up.R": [62, 0, 74], "hl_up.L": [58, 16, -96], "hl_up.R": [58, 16, -96]}, true)
 
 
 # ------------------------------------------------------------------ Huhn (zwei Beine)

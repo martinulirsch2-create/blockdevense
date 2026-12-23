@@ -55,11 +55,7 @@ func _physics_process(delta: float) -> void:
 	var now := {}
 	for b in spike_area.get_overlapping_bodies():
 		if b.is_in_group("enemies") and b.hp > 0:
-			if id == "pit_trap":
-				b.slowed = 0.4   # Fallgrube: kaum vorwärts, etwas Schaden
-				b.take_damage(5.0 * delta)
-				take_damage(1.5 * delta)
-			else:
+			if b.kind != "":
 				# Spitzpfähle: Stich beim Hineinlaufen, drinnen bluten und kaum vorwärts.
 				# Jeder neue Gegner bricht Pfähle ab; nach USES Gegnern sind sie hin.
 				var k: int = b.get_instance_id()
@@ -153,6 +149,8 @@ func get_prompt() -> String:
 		return "[E] Cook / smelt at the oven"
 	if has_node("Works") and hp >= max_hp - 0.5:
 		return get_node("Works").prompt()
+	if has_node("Trap"):
+		return get_node("Trap").prompt()
 	if id == "drawbridge" and (hp >= max_hp - 0.5 or repair_wait() > 0.0):   # im Kampf geht vor: hochziehen, nicht flicken
 		return "[E] Lower the drawbridge" if get_meta("up", false) else "[E] Raise the drawbridge"
 	if id in get_parent().STALLS and hp >= max_hp - 0.5:
@@ -173,7 +171,7 @@ func get_prompt() -> String:
 		if hp < max_hp - 0.5:
 			t += "\n" + _repair_line()
 		else:
-			t += "\n[E] Furnish and upgrade"
+			t += "\n[E] Go inside" if _by_door() else "\n[E] Furnish and upgrade"
 		return t
 	if id == "water_barrel":
 		if Game.count("water_bucket") > 0 and get_meta("water", 0) <= BARREL_MAX - 4:
@@ -354,6 +352,9 @@ func interact(p: Node) -> void:
 	if has_node("Works") and hp >= max_hp - 0.5:
 		get_node("Works").use()
 		return
+	if has_node("Trap"):
+		get_node("Trap").use()
+		return
 	if id == "drawbridge" and (hp >= max_hp - 0.5 or repair_wait() > 0.0):
 		if get_node("Draw").busy():
 			Game.notify("Someone is standing on the drawbridge")
@@ -436,6 +437,9 @@ func interact(p: Node) -> void:
 			get_node("Horse").home()
 			get_node("Horse").tell()
 			Sfx.play("hit_wood", global_position, -8.0)
+		if id in Game.HOUSE_BEDS and _by_door():
+			get_parent().room.enter(self)
+			return
 		if id in Game.HOUSE_BEDS and p.get("hud"):
 			p.hud.open_building(self)
 		return
@@ -920,6 +924,12 @@ func _shade() -> void:
 		elif c.material_override is ShaderMaterial and c.material_override.shader == preload("res://shaders/block.gdshader"):
 			var base: Color = c.get_meta("base", Color.WHITE)
 			c.material_override.set_shader_parameter("albedo_color", Color(base.r * k, base.g * k, base.b * k))
+
+
+## Schaut der Spieler die Haustür dieses Hauses an? Dann führt E hinein statt ins Hausfenster.
+func _by_door() -> bool:
+	var w := get_parent()
+	return not has_meta("rival") and w.player != null and w.room.at_door(self, w.player)
 
 
 ## Eingerichtete Möbel: Art -> Gegenstand (game.gd FURNITURE).

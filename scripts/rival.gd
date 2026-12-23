@@ -1093,7 +1093,7 @@ func plunder(s: Node) -> void:
 		Game.notify("Nothing left – it fills up again over the next days" if not camps[i].dead else "Nothing left")
 		return
 	w.drop_items(s.global_position + Vector3.UP * 1.2, got)
-	Sfx.play("chest", s.global_position + Vector3.UP, -4.0)
+	Sfx.play("ui_open", s.global_position + Vector3.UP, -4.0)
 	took(i, k, _now())
 	w.net_send("rloot", [i, k, _now()])
 	if not Net.is_client():

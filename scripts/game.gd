@@ -85,6 +85,7 @@ const ITEM_NAMES := {
 	"wool": "Wool",
 	"copper_bar": "Copper Bars",
 	"silver_ore": "Silver Ore",
+	"crystal": "Cave Crystal",
 	"silver_bar": "Silver Bars",
 	"beam": "Beams",
 	"stone_tip": "Stone Tips",
@@ -154,7 +155,7 @@ const EDIBLE := {"mushroom_soup": 18.0, "mushroom": 0.0, "carrot": 6.0, "potato"
 ## Wie satt das Essen macht (Hunger 0-100)
 ## Tränke (player.gd _quaff): Heiltrank = Leben, Manatrank = Anteil des Manas, den jeder Stab zurückbekommt.
 const POTIONS := {"heal_potion": 50.0, "mana_potion": 0.5}
-const NUTRITION := {"mushroom_soup": 35.0, "mushroom": 4.0, "carrot": 10.0, "potato": 8.0, "baked_potato": 30.0, "bread": 40.0, "fish": 8.0, "cooked_fish": 35.0, "meat": 10.0, "cooked_meat": 45.0, "egg": 6.0, "fried_egg": 30.0, "smoked_meat": 60.0, "smoked_fish": 50.0, "honey": 15.0}
+const NUTRITION := {"mushroom_soup": 35.0, "mushroom": 4.0, "carrot": 10.0, "potato": 8.0, "baked_potato": 30.0, "bread": 40.0, "fish": 8.0, "cooked_fish": 35.0, "meat": 10.0, "cooked_meat": 45.0, "egg": 6.0, "fried_egg": 30.0, "smoked_meat": 48.0, "smoked_fish": 38.0, "honey": 15.0}
 ## Was der Koch (und der Ofen) daraus macht: roh -> [gekocht, so viele rohe für 1 Stück]
 const COOK := {"flour": ["bread", 1], "fish": ["cooked_fish", 1], "meat": ["cooked_meat", 1], "potato": ["baked_potato", 1], "wheat": ["bread", 3], "egg": ["fried_egg", 1]}
 const FOOD_ITEMS := ["fish", "cooked_fish", "meat", "cooked_meat", "potato", "baked_potato", "wheat", "bread", "carrot", "mushroom", "mushroom_soup", "egg", "fried_egg", "flour", "smoked_meat", "smoked_fish", "honey"]
@@ -273,7 +274,10 @@ const BLUEPRINTS := {
 	"ladder": {"name": "Ladder", "cat": "Walls & Gates", "cost": {"wood": 4, "stick": 8}, "hp": 60.0, "color": Color(0.55, 0.38, 0.2)},
 	"stone_gate": {"name": "Stone Gate", "cat": "Walls & Gates", "cost": {"stone": 30, "stone_brick": 10, "plank": 10, "iron": 4, "nail": 8}, "hp": 1500.0, "color": Color(0.52, 0.52, 0.54)},   # großes Tor, 3 Felder breit
 	"gate": {"name": "Wooden Gate", "cat": "Walls & Gates", "cost": {"wood": 4, "plank": 8, "iron": 2, "nail": 4}, "hp": 260.0, "color": Color(0.5, 0.34, 0.17)},
-	"pit_trap": {"name": "Pit Trap", "cat": "Traps & Pitch", "cost": {"wood": 4, "stick": 6}, "hp": 90.0, "color": Color(0.32, 0.22, 0.12)},
+	"pit_trap": {"name": "Pit Trap", "cat": "Traps & Pitch", "cost": {"stick": 12, "wood": 6}, "hp": 150.0, "color": Color(0.32, 0.22, 0.12)},
+	"net_trap": {"name": "Net Trap", "cat": "Traps & Pitch", "cost": {"stick": 6, "wool": 4}, "hp": 100.0, "color": Color(0.6, 0.5, 0.35)},
+	"crystal_lamp": {"name": "Crystal Lamp", "cat": "Settlement", "cost": {"crystal": 2, "stone": 4}, "hp": 90.0, "color": Color(0.5, 0.5, 0.55)},
+	"log_trap": {"name": "Log Trap", "cat": "Traps & Pitch", "cost": {"wood": 24, "stick": 8, "nail": 4}, "hp": 260.0, "color": Color(0.45, 0.32, 0.18)},
 	"hut": {"name": "Hut", "cat": "Settlement", "cost": {"wood": 36, "stone": 12, "nail": 8}, "hp": 500.0, "color": Color(0.55, 0.38, 0.2)},
 	"house": {"name": "House", "cat": "Settlement", "cost": {"wood": 30, "plank": 20, "stone_brick": 12, "nail": 14}, "hp": 1200.0, "color": Color(0.58, 0.42, 0.24)},
 	"big_house": {"name": "Town House", "cat": "Settlement", "cost": {"wood": 30, "plank": 40, "stone_brick": 24, "nail": 24, "iron": 4}, "hp": 2500.0, "color": Color(0.6, 0.45, 0.26)},
@@ -396,10 +400,11 @@ const BLUEPRINTS := {
 	"candle": {"name": "Candles", "cat": "Material", "cost": {"wax": 1}, "item": "candle", "amount": 2, "bench": true},
 	# Arbeiten von selbst (works.gd): Vorräte aus dem Lebensmittellager, Ware dorthin zurück
 	"windmill": {"name": "Windmill", "cat": "Workshops", "cost": {"wood": 30, "plank": 24, "stone_brick": 20, "nail": 12}, "hp": 600.0, "color": Color(0.7, 0.66, 0.58)},
+	"watermill": {"name": "Watermill", "cat": "Workshops", "cost": {"wood": 26, "plank": 28, "stone_brick": 24, "nail": 14}, "hp": 650.0, "color": Color(0.6, 0.6, 0.6)},
 	"smokehouse": {"name": "Smokehouse", "cat": "Workshops", "cost": {"wood": 20, "stone": 12, "nail": 6}, "hp": 350.0, "color": Color(0.42, 0.3, 0.2)},
 	"beehives": {"name": "Beehives", "cat": "Workshops", "cost": {"plank": 8, "wheat": 10, "nail": 4}, "hp": 150.0, "color": Color(0.8, 0.62, 0.3)},
 	"drawbridge": {"name": "Drawbridge", "cat": "Walls & Gates", "cost": {"beam": 6, "plank": 24, "iron": 8, "nail": 16}, "hp": 900.0, "color": Color(0.45, 0.31, 0.18)},   # Torrahmen mit Klappbrücke über den Graben
-	"flour_bread": {"name": "Bread (Flour)", "cat": "Food", "cost": {"flour": 2, "wood": 1}, "item": "bread", "oven": true},
+	"flour_bread": {"name": "Bread (Flour)", "cat": "Food", "cost": {"flour": 3, "wood": 1}, "item": "bread", "oven": true},
 	"honey_potion": {"name": "Healing Potion (Honey)", "cat": "Food", "cost": {"honey": 2, "mushroom": 1, "water_bucket": 1}, "item": "heal_potion", "amount": 2, "oven": true, "returns": {"bucket": 1}},
 	"watchtower": {"name": "Watchtower", "cat": "Walls & Gates", "cost": {"wood": 12, "plank": 12, "stone": 8, "nail": 8}, "hp": 300.0, "color": Color(0.5, 0.34, 0.17)},
 }
@@ -2141,7 +2146,6 @@ func load_state(d: Dictionary) -> void:
 		blueprints.erase("fire_arrows")
 		if "brazier" not in blueprints:
 			blueprints.append("brazier")
-	blueprints.erase("pit_trap")   # Fallgrube gibt es nicht mehr
 	for pair in [["sawmill", "charcoal_kiln"], ["copper_helmet", "foundry"]]:   # ältere Spielstände: neue Gebäude der schon erforschten Pläne
 		if pair[0] in blueprints and pair[1] not in blueprints:
 			blueprints.append(pair[1])
@@ -2546,9 +2550,10 @@ const BLUEPRINT_EXTRAS := {
 	"silver_sword": ["forge", "anvil"],
 	"copper_helmet": ["anvil"],
 	"palisade": ["gate"],
+	"spikes": ["pit_trap", "net_trap", "log_trap"],
 	"pitch_nose": ["pitch_bucket"],
 	"oven": ["iron_bar", "mushroom_soup", "heal_potion", "mana_potion"],
-	"farmhouse": ["fried_egg", "felt", "beehives", "smokehouse", "windmill"],
+	"farmhouse": ["fried_egg", "felt", "beehives", "smokehouse", "windmill", "watermill"],
 	"windmill": ["flour_bread"],
 	"beehives": ["candle", "honey_potion"],
 	"hut": ["straw_bed", "stump_table", "stick_shelf", "hide_rug"],
@@ -2575,7 +2580,7 @@ func research_blueprint(id: String) -> bool:
 
 
 func unlock_blueprint(id: String, share := true) -> bool:
-	if id != "" and id != "pit_trap" and id not in blueprints:
+	if id != "" and id not in blueprints:
 		blueprints.append(id)
 		if share:
 			Net.send("bp", [id])   # Mehrspieler: Baupläne gehören allen (außer aus Forschungen)
@@ -2665,8 +2670,9 @@ var letters: Array = []   # ungelesene Briefe
 
 func letter(title: String, text: String, from: String, seal := Color(0.6, 0.12, 0.1)) -> void:
 	letters.append({"title": title, "text": text, "from": from, "seal": seal})
-	while letters.size() > 5:   # nur die neuesten
-		letters.pop_front()
+	while letters.size() > 5:   # nur die neuesten, Schatzkarten bleiben
+		var old := letters.find_custom(func(l): return not l.has("map"))
+		letters.remove_at(maxi(old, 0))
 	letter_came.emit()
 
 
@@ -2694,7 +2700,29 @@ func announce_all(text: String) -> void:
 signal settings_changed
 signal language_changed
 var language := ""   # "en" oder "de", anfangs wie das Betriebssystem
-var settings := {"quality": 1.0, "vsync": 1.0, "fps": 0.0, "master": 1.0, "sens": 1.0, "view": 300.0, "fov": 75.0, "res3d": 0.85}   # res3d: 3D-Auflösung (Leistung), Oberfläche bleibt scharf
+var settings := {"quality": 1.0, "vsync": 1.0, "fps": 0.0, "master": 1.0, "sens": 1.0, "view": 300.0, "fov": 75.0, "res3d": 0.85, "auto": 1.0}   # res3d: 3D-Auflösung (Leistung), Oberfläche bleibt scharf
+
+
+## Automatische Anpassung (gfx_auto.gd): [3D-Auflösung, Gras-Weite, Grafikstufe tiefer, Sichtweite höchstens]
+const GFX_STEPS := [[1.0, 1.0, 0, 999.0], [0.88, 0.85, 0, 260.0], [0.78, 0.65, 1, 220.0], [0.7, 0.5, 2, 180.0], [0.6, 0.35, 2, 140.0]]
+var gfx_step := 0
+
+
+func gfx_quality() -> int:
+	return maxi(0, int(settings.quality) - GFX_STEPS[gfx_step][2])
+
+
+func gfx_res() -> float:
+	return maxf(0.45, settings.res3d * GFX_STEPS[gfx_step][0])
+
+
+func gfx_view() -> float:
+	return minf(settings.view, GFX_STEPS[gfx_step][3])
+
+
+## Wie weit Gras steht (1 = voll): auf der niedrigen Stufe kürzer
+func gfx_grass() -> float:
+	return (0.6 if int(settings.quality) == 0 else 1.0) * GFX_STEPS[gfx_step][1]
 
 
 func load_settings() -> void:
