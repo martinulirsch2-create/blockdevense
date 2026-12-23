@@ -10,7 +10,7 @@ const DIR := "res://assets/sounds/"
 const BUSES := {"Music": -14.0, "SFX": 0.0, "Ambience": -8.0}
 const MOODS := {"menu": "music_day", "day": "music_day", "night": "music_night", "battle": "music_battle", "boss": "music_boss"}
 const AMB := {"menu": "amb_day", "day": "amb_day", "night": "amb_night", "battle": "amb_day", "boss": "amb_day"}
-const CFG := "user://audio.cfg"
+const CFG_NAME := "audio.cfg"
 
 var sounds := {}         # name -> Array[AudioStream]
 var last_play := {}      # name -> Zeit (gegen Dauerfeuer)
@@ -215,12 +215,12 @@ func set_volume(bus: String, v: float) -> void:
 	for b in volumes:
 		c.set_value("audio", b, volumes[b])
 	c.set_value("audio", "version", 2)
-	c.save(CFG)
+	c.save(Game.Profile.file(CFG_NAME))
 
 
 func _load_cfg() -> void:
 	var c := ConfigFile.new()
-	c.load(CFG)
+	c.load(Game.Profile.file(CFG_NAME))
 	var old: bool = int(c.get_value("audio", "version", 1)) < 2   # alte Einstellungen: neuer Standard 50 %
 	for b in BUSES:
 		volumes[b] = 0.5 if old else float(c.get_value("audio", b, 0.5))

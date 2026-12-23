@@ -353,7 +353,7 @@ func _draw() -> void:
 				draw_circle(c, r * 0.62, Color(0.08, 0.06, 0.05, 0.92) if st != "done" else cc.darkened(0.55))
 				_symbol(TreeData.icon_of(n), c, r * 1.1, sym_col)
 			if n.kind == "hub":
-				var t := String(n.name)
+				var t := tr(n.name)
 				var fs := int(clampf(15.0 * zoom, 9.0, 20.0))
 				var tw := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 				var lp := c - Vector2(tw * 0.5, -(r + 8.0 + fs))

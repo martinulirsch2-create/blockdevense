@@ -584,18 +584,18 @@ func _input(e: InputEvent) -> void:
 
 
 func _unhandled_input(e: InputEvent) -> void:
-	if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_Z and not Game.ui_open:   # die Taste, auf der Z steht
+	if e.is_action_pressed("news") and not Game.ui_open:   # die Taste, auf der Z steht
 		hud.toggle_news()
 		get_viewport().set_input_as_handled()
 		return
-	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_T and Net.active and not Game.ui_open:
+	if e.is_action_pressed("chat") and Net.active and not Game.ui_open:
 		hud.open_chat()
 		get_viewport().set_input_as_handled()
 		return
 	if downed > 0.0 or game_ended:
 		return
 	# Stab in der Hand: R halten öffnet das Zauberrad (nur Zauber, die dieser Stab kann), Maus zeigt, loslassen wählt
-	if e is InputEventKey and e.physical_keycode == KEY_R and not e.echo and (Game.SPELLS.has(Game.selected_item()) or spell_wheel):
+	if e.is_action("wheel") and not e.is_echo() and (Game.SPELLS.has(Game.selected_item()) or spell_wheel):
 		if e.pressed and not Game.ui_open and not wheel_open:
 			wheel_open = true
 			spell_wheel = true
@@ -611,7 +611,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	# Pfeilwahl: R halten, Maus in eine Richtung, R loslassen
-	if e is InputEventKey and e.physical_keycode == KEY_R and not e.echo:
+	if e.is_action("wheel") and not e.is_echo():
 		if e.pressed and not Game.ui_open and not wheel_open:
 			wheel_open = true
 			hud.open_arrow_wheel()
@@ -644,10 +644,10 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e.is_action_pressed("production"):
 		hud.toggle_production()
 		return
-	if e is InputEventKey and e.pressed and e.physical_keycode == KEY_Q and hud.inv_panel.visible:   # Inventar: ein Stück unter der Maus fallen lassen
+	if e.is_action_pressed("drop", true) and hud.inv_panel.visible:   # Inventar: ein Stück unter der Maus fallen lassen
 		hud.drop_one()
 		return
-	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_Q and not Game.ui_open:
+	if e.is_action_pressed("drop") and not Game.ui_open:
 		var q = _target()
 		if q and q.is_in_group("workers") and q.has_method("idle_reason") and q.idle_reason() != "":
 			Game.say("%s: %s" % [q.worker_name, q.idle_reason()])
@@ -1905,7 +1905,7 @@ func _repair_row_end(why: String) -> void:
 
 func _demolish_hold(delta: float) -> void:
 	var t: Node = null
-	if Input.is_physical_key_pressed(KEY_X) and not Game.ui_open and ghost_id == "" and manning == null 			and ray.is_colliding() and _hit_distance() <= BUILD_REACH:
+	if Input.is_action_pressed("tear_down") and not Game.ui_open and ghost_id == "" and manning == null 			and ray.is_colliding() and _hit_distance() <= BUILD_REACH:
 		var n = ray.get_collider()
 		if n and n.is_in_group("structures"):
 			t = n
@@ -2146,11 +2146,11 @@ func _update_ghost() -> void:
 
 
 ## from: Position des Angreifers (für den Rückstoß), INF = keiner.
-## Essen aus der Hand: macht sofort satt, die Heilung steigt langsam an (_food_tick).
+## Essen aus der Hand: Sättigung und Heilung steigen nach und nach (_food_tick).
 func _eat(item: String) -> void:
 	if attack_cd > 0:
 		return
-	if hp + food_heal >= Game.hp_max() and Game.hunger >= 98.0:
+	if hp + food_heal >= Game.hp_max() and Game.hunger + Game.food_left >= 98.0:
 		attack_cd = 0.4
 		Game.notify("You are full")
 		return
@@ -2159,7 +2159,7 @@ func _eat(item: String) -> void:
 	var heal: float = Game.EDIBLE[item] * (1.0 + Game.ts("food_hp"))
 	var food: float = Game.NUTRITION.get(item, 5.0) * (1.0 + Game.ts("food_eff"))
 	food_heal = minf(Game.hp_max(), food_heal + heal)
-	Game.hunger = minf(100.0, Game.hunger + food)
+	Game.food_left = minf(100.0 - Game.hunger, Game.food_left + food)
 	Game.remove_items({item: 1})
 	Sfx.play("eat", global_position, -4.0)
 	if item == "mushroom":   # rohe Pilze sind giftig: erst mit Wasser zur Suppe kochen
@@ -2167,10 +2167,17 @@ func _eat(item: String) -> void:
 
 
 const FOOD_HEAL_RATE := 2.5   # Leben je Sekunde aus dem Essen
+const FILL_RATE := 4.0        # Hunger- und Durstpunkte je Sekunde aus Essen und Trinken
 var food_heal := 0.0          # Heilung, die noch aussteht
 
 
 func _food_tick(delta: float) -> void:
+	var f := minf(Game.food_left, FILL_RATE * delta)
+	Game.food_left -= f
+	Game.hunger = minf(100.0, Game.hunger + f)
+	f = minf(Game.drink_left, FILL_RATE * delta)
+	Game.drink_left -= f
+	Game.thirst = minf(100.0, Game.thirst + f)
 	if food_heal <= 0.0:
 		return
 	if hp <= 0.0 or downed > 0.0 or hp >= Game.hp_max():
@@ -2330,6 +2337,8 @@ func _respawn() -> void:
 	hp = 100
 	Game.hunger = 100.0   # nach dem Tod satt und ohne Durst neu anfangen
 	Game.thirst = 100.0
+	Game.food_left = 0.0
+	Game.drink_left = 0.0
 	Game.player_stamina = Game.STAMINA_MAX
 	global_position = SPAWN
 	velocity = Vector3.ZERO
@@ -2571,7 +2580,7 @@ func _physics_process(delta: float) -> void:
 	if hud:
 		var t = _target()
 		var pr: String = t.get_prompt() if t else ""
-		if pr == "" and Game.thirst < 99.0 and _can_drink():
+		if pr == "" and Game.thirst + Game.drink_left < 99.0 and _can_drink():
 			pr = "[E] Drink water"
 		hud.set_prompt(pr if route_for == null else route_text())
 
@@ -2830,10 +2839,10 @@ func _drink() -> bool:
 	if attack_cd > 0:
 		return false
 	attack_cd = 0.5
-	if Game.thirst >= 99.0:
+	if Game.thirst + Game.drink_left >= 99.0:
 		return false
 	attack_cd = DRINK_TIME
-	Game.thirst = minf(100.0, Game.thirst + 35.0)
+	Game.drink_left = minf(100.0 - Game.thirst, Game.drink_left + 35.0)
 	view.visible = false   # beide Hände schöpfen, das Werkzeug ist so lange weg
 	var tw := _busy_start("drink", DRINK_TIME, -0.8)
 	tw.tween_interval(DRINK_TIME * 0.3)
@@ -3039,7 +3048,7 @@ func _block_pose(t: Node3D, on: bool) -> void:
 func _block_tick(delta: float) -> void:
 	var item := Game.selected_item()
 	var want: bool = item.ends_with("sword") and tools.has(item) and tools[item].visible and ghost_id == "" and manning == null \
-		and not Game.ui_open and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+		and not Game.ui_open and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_action_pressed("demolish")
 	if want != blocking:
 		blocking = want
 		if tools.has(item):

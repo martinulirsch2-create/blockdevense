@@ -553,7 +553,7 @@ func _build_player_gear() -> void:
 	var th := Control.new()   # Thermometer
 	th.custom_minimum_size = Vector2(14, 26)
 	th.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	th.draw.connect(func(): _draw_thermo(th, Vector2(7, 2), (Game.body_temp - 30.0) / 7.0))
+	th.draw.connect(func(): _draw_thermo(th, Vector2(7, 2)))
 	def.add_child(th)
 	var wl := _label("+%d°" % roundi(Game.player_warmth()), 16, def)
 	wl.add_theme_color_override("font_color", Color(1.0, 0.72, 0.5))
@@ -580,14 +580,26 @@ func _armor_tip(id: String) -> String:
 	return "\nArmor %d · warmth +%d°" % [Game.ARMOR_POINTS[id], Game.WARMTH.get(id, 0)]
 
 
-## Thermometer (oben Mitte bei top, Füllstand 0..1: rot warm, blau kalt).
-func _draw_thermo(c: CanvasItem, top: Vector2, fill: float) -> void:
-	var col := Color(0.9, 0.25, 0.15).lerp(Color(0.35, 0.6, 1.0), clampf(1.0 - fill, 0.0, 1.0))
+## Abweichung von der Normaltemperatur: -1 eiskalt, 0 = 37 °C, 1 überhitzt.
+func _warm() -> float:
+	return clampf((Game.body_temp - 37.0) / 4.0, -1.0, 1.0)
+
+
+## Farbe dazu: am Strich blass, nach oben immer röter, nach unten immer blauer.
+func _temp_col(k: float) -> Color:
+	return Color(0.86, 0.8, 0.66).lerp(Color(0.95, 0.12, 0.05) if k > 0.0 else Color(0.1, 0.4, 1.0), pow(absf(k), 0.6))
+
+
+## Kleines Thermometer (oben Mitte bei top): Strich in der Mitte = 37 °C.
+func _draw_thermo(c: CanvasItem, top: Vector2) -> void:
+	var col := _temp_col(_warm())
+	var fill := 0.5 + 0.5 * _warm()
 	c.draw_rect(Rect2(top + Vector2(-3, 0), Vector2(6, 17)), Color(0.9, 0.9, 0.88))
 	c.draw_circle(top + Vector2(0, 19), 5.0, Color(0.9, 0.9, 0.88))
 	var h := 13.0 * clampf(fill, 0.0, 1.0)
 	c.draw_rect(Rect2(top + Vector2(-1.5, 16 - h), Vector2(3, h + 2)), col)
 	c.draw_circle(top + Vector2(0, 19), 3.5, col)
+	c.draw_line(top + Vector2(-4, 9.5), top + Vector2(4, 9.5), Color(0.1, 0.07, 0.05), 1.0)
 
 
 ## Mülleimer: Gegenstand hineinziehen = wegwerfen (der ganze Stapel).
@@ -876,16 +888,21 @@ func close_menus() -> void:
 
 
 # ------------------------------------------------------------ Tastenübersicht (Inventar, drei Striche)
-const KEY_HELP := [["W A S D", "walk"], ["Space", "jump"], ["Shift", "sprint"], ["E", "use, talk, open"],
-	["Left click", "hit, mine, build"], ["Right click", "rotate building / empty bucket"], ["1 – 9, mouse wheel", "choose hotbar slot"], ["Press mouse wheel", "zoom minimap (3 steps)"],
-	["Tab", "Inventory"], ["F", "Build menu (look at warrior: follow/stay)"], ["G", "Workers"], ["M", "Map"], ["K", "Talent tree"], ["V", "Dash (learn in the talent tree)"],
-	["H", "Production"], ["Q", "look at a worker: why they are idle"], ["R", "choose arrow type / spell (hold)"],
-	["X (hold)", "demolish"], ["T", "Chat (multiplayer)"], ["Esc", "Menu / close"], ["F11", "Fullscreen"]]
+## Links die Aktion (Game.BINDS) oder ein fester Text
+const KEY_HELP := [["move_forward", "Forward"], ["move_left", "Left"], ["move_back", "Backward"], ["move_right", "Right"], ["jump", "jump"], ["sprint", "sprint"], ["interact", "use, talk, open"],
+	["attack", "hit, mine, build"], ["demolish", "rotate building / empty bucket"], ["1 – 9, mouse wheel", "choose hotbar slot"], ["Press mouse wheel", "zoom minimap (3 steps)"],
+	["inventory", "Inventory"], ["build_menu", "Build menu (look at warrior: follow/stay)"], ["workers_menu", "Workers"], ["map", "Map"], ["skill_book", "Talent tree"], ["dash", "Dash (learn in the talent tree)"],
+	["production", "Production"], ["drop", "look at a worker: why they are idle"], ["wheel", "choose arrow type / spell (hold)"], ["tear_down", "demolish (hold)"],
+	["news", "Latest news"], ["letter", "Open letter"], ["chat", "Chat (multiplayer)"], ["Esc", "Menu / close"], ["F11", "Fullscreen"]]
 var keys_panel: PanelContainer
 
 
 func _toggle_keys() -> void:
-	if keys_panel == null:
+	var show := keys_panel == null or not keys_panel.visible
+	if keys_panel:   # neu aufbauen: die Belegung kann sich geändert haben
+		keys_panel.queue_free()
+		keys_panel = null
+	if show:
 		keys_panel = _panel(520, 560)
 		var v := VBoxContainer.new()
 		keys_panel.add_child(v)
@@ -895,16 +912,16 @@ func _toggle_keys() -> void:
 		g.add_theme_constant_override("h_separation", 18)
 		v.add_child(g)
 		for k in KEY_HELP:
-			_label(k[0], 15, g).add_theme_color_override("font_color", Color(1, 0.85, 0.5))
+			_label(Game.key_text(k[0]) if InputMap.has_action(k[0]) else k[0], 15, g).add_theme_color_override("font_color", Color(1, 0.85, 0.5))
 			_label(k[1], 15, g)
 		var close := Button.new()
 		close.text = "Close"
 		close.focus_mode = Control.FOCUS_NONE
 		close.pressed.connect(func(): keys_panel.hide())
 		v.add_child(close)
-		inv_panel.visibility_changed.connect(func(): if not inv_panel.visible: keys_panel.hide())
-	keys_panel.visible = not keys_panel.visible
-	move_child(keys_panel, -1)
+		inv_panel.visibility_changed.connect(keys_panel.hide)
+		keys_panel.show()
+		move_child(keys_panel, -1)
 
 
 # ------------------------------------------------------------ Produktion (H): was die Arbeiter je Tag ins Lager brachten
@@ -1712,6 +1729,7 @@ func _map_label(v: Control, at: Vector2, off: Vector2, text: String, _align: int
 ## Name rechts neben dem Zeichen; passt er dort nicht mehr auf die Karte, klappt er nach links.
 func _map_text(v: Control, at: Vector2, off: Vector2, text: String, size: int, col: Color) -> void:
 	var font := ThemeDB.fallback_font
+	text = tr(text)
 	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 	var p := at + off
 	if p.x + w > MAP_PX - 4.0:
@@ -2544,6 +2562,71 @@ func set_spectate(text: String, frac := -1.0) -> void:
 	spectate_bar.value = clampf(frac, 0.0, 1.0)
 
 
+## Text zum Ausgang unter der Überschrift.
+func end_note(text: String, col: Color) -> void:
+	var v := end_panel.get_child(0)
+	var l := _label(text, 18, v)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size.x = 620
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_color_override("font_color", col)
+	v.move_child(l, 1)
+
+
+## Was dieses Spiel für künftige Welten gebracht hat.
+func end_echoes(fresh: Array) -> void:
+	var P := Game.Profile
+	var n := P.next()
+	var s := "Echoes: %d" % P.echoes() if n.is_empty() else "Echoes: %d  ·  next at %d: %s" % [P.echoes(), n[2], tr(n[3])]
+	for u in fresh:
+		s = tr("Unlocked for new worlds: %s") % tr(u[3]) + "\n" + tr(s)
+	var v := end_panel.get_child(0)
+	var l := _label(s, 18, v)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_color_override("font_color", Color(0.6, 1.0, 0.65))
+	v.move_child(l, v.get_child_count() - 2)
+
+
+## Die Wahl am Ende: füttern, zerbrechen oder wachen.
+func open_choice(tot: Node) -> void:
+	close_menus()
+	if pact_panel:
+		pact_panel.queue_free()
+	pact_panel = _panel(620, 380)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	pact_panel.add_child(v)
+	var st: Node = tot.world.story
+	for r in [["The totem is waiting for your answer", 24, Color(0.6, 1.0, 0.65)], ["Offerings on %d of %d evenings" % [st.given, st.seen], 16, Color.WHITE]]:
+		var l := _label(r[0], r[1], v)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.add_theme_color_override("font_color", r[2])
+	for id in st.ENDINGS:
+		var why: String = st.why_not(id)
+		var b := Button.new()
+		b.text = st.ENDINGS[id].choice
+		b.disabled = why != ""
+		b.custom_minimum_size.y = 44
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_color_override("font_color", st.ENDINGS[id].color)
+		b.pressed.connect(func():
+			close_menus()
+			st.choose(id))
+		v.add_child(b)
+		var w := _label(why if why != "" else ("Ends the story at once" if id == "watch" else "One last, terrible night"), 14, v)
+		w.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		w.modulate.a = 0.75
+	var later := Button.new()
+	later.text = "Not yet"
+	later.focus_mode = Control.FOCUS_NONE
+	later.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	later.pressed.connect(close_menus)
+	v.add_child(later)
+	move_child(pact_panel, -1)
+	pact_panel.show()
+	Game.set_ui_open(true)
+
+
 func close_end() -> void:
 	if end_panel and is_instance_valid(end_panel):
 		end_panel.queue_free()
@@ -2744,7 +2827,7 @@ func _store_filter(g: GridContainer, box) -> void:
 	var f := store_find.strip_edges().to_lower()
 	for i in g.get_child_count():
 		var id: String = box.slots[i].get("id", "") if i < box.size() else ""
-		g.get_child(i).visible = f == "" or id != "" and (f in Game.item_name(id).to_lower() or f in id)
+		g.get_child(i).visible = f == "" or id != "" and (f in Game.item_name(id).to_lower() or f in tr(Game.item_name(id)).to_lower() or f in id)
 
 
 ## Munitionslager: wie viele Werkzeuge immer da sein sollen. Ein Handwerker ohne Werkstatt stellt sie her.
@@ -4531,7 +4614,7 @@ func _refresh_build() -> void:
 
 # ------------------------------------------------------------ Laufende Anzeige
 func set_prompt(text: String) -> void:
-	prompt.text = text
+	prompt.text = Game.fit_keys(tr(text))
 
 
 var _slot_boxes := []
@@ -4831,11 +4914,11 @@ func _draw_arrow_wheel() -> void:
 			c.draw_set_transform(sat - Vector2(24, 24))
 			_draw_icon(c, wheel_spell)
 			c.draw_set_transform(Vector2.ZERO)
-			var sn: String = Game.SPELL_DEFS[sid].name
+			var sn := tr(Game.SPELL_DEFS[sid].name)
 			var sw := font.get_string_size(sn, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
 			c.draw_string_outline(font, sat + Vector2(-sw / 2.0, 50), sn, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 3, Color(0, 0, 0, 0.9))
 			c.draw_string(font, sat + Vector2(-sw / 2.0, 50), sn, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1, 0.9, 0.6) if ssel else Color.WHITE)
-		var cur: String = Game.SPELL_DEFS[pick if pick != "" else Game.spell_pick].name
+		var cur := tr(Game.SPELL_DEFS[pick if pick != "" else Game.spell_pick].name)
 		var cw := font.get_string_size(cur, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
 		c.draw_string_outline(font, Vector2(-cw / 2.0, 6), cur, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 4, Color(0, 0, 0, 0.9))
 		c.draw_string(font, Vector2(-cw / 2.0, 6), cur, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.85, 0.7, 1.0))
@@ -4857,7 +4940,7 @@ func _draw_arrow_wheel() -> void:
 		c.draw_string_outline(font, at + Vector2(10, 30), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 3, Color(0, 0, 0, 0.9))
 		c.draw_string(font, at + Vector2(10, 30), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color.WHITE if n > 0 else Color(1, 0.5, 0.4))
 	# Mitte: Name der Wahl, darunter ein Punkt in Mausrichtung
-	var name: String = "Automatic" if pick == "auto" else Game.item_name(pick)
+	var name := tr("Automatic" if pick == "auto" else Game.item_name(pick))
 	var tw := font.get_string_size(name, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
 	c.draw_string_outline(font, Vector2(-tw / 2.0, 6), name, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 4, Color(0, 0, 0, 0.9))
 	c.draw_string(font, Vector2(-tw / 2.0, 6), name, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1, 0.9, 0.6))
@@ -5057,10 +5140,11 @@ func _draw_needs() -> void:
 	_flask(_flask_c(0), Game.thirst, 634.0)
 	if Game.xp_unlocked:
 		_flask(_flask_c(1), _xp_shown, 933.0)
-	var tf := clampf((Game.body_temp - 30.0) / 7.0, 0.0, 1.0)
-	var tc := Color(0.9, 0.25, 0.15).lerp(Color(0.35, 0.6, 1.0), 1.0 - tf)
+	var tf := _warm()
+	var tc := _temp_col(tf)
+	var ty := lerpf(181.0, 141.0 if tf > 0.0 else 236.0, absf(tf))   # der gemalte Strich bei 181 ist die Normaltemperatur
 	needs.draw_circle(Vector2(30.2, 246), 12.0, tc)
-	needs.draw_rect(Rect2(24, 238 - 96 * tf, 13, 4 + 96 * tf), tc)
+	needs.draw_rect(Rect2(24, ty, 13, 242 - ty), tc)
 	needs.draw_texture(tex, Vector2.ZERO)
 	# Brote: sinken hinter den vorderen Korbrand, je hungriger man ist
 	if Game.hunger > 0.0:
@@ -5088,11 +5172,11 @@ func _draw_needs() -> void:
 	var tt := "%.1f°" % Game.body_temp
 	at = Vector2(30.2 * UI_K - font.get_string_size(tt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x / 2, 274 * UI_K)
 	needs.draw_string_outline(font, at, tt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 4, Color(0, 0, 0, 0.85))
-	needs.draw_string(font, at, tt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.72, 0.5) if Game.body_temp >= 36.5 else Color(0.6, 0.8, 1.0))
+	needs.draw_string(font, at, tt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, _temp_col(tf).lightened(0.35))
 	if not Game.xp_unlocked:
 		return
 	_need_number(Vector2(_flask_c(1).x, 114) * UI_K, int(_xp_shown), Color(0.75, 1, 0.6))   # Erfahrung bis zur nächsten Stufe
-	var txt := "Level %d" % _xp_lv_shown + (" (+%d)" % Game.talent_points if Game.talent_points > 0 else "")
+	var txt := tr("Level %d") % _xp_lv_shown + (" (+%d)" % Game.talent_points if Game.talent_points > 0 else "")
 	at = Vector2(_flask_c(1).x * UI_K - font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x / 2, 0)
 	if Game.CLASS_BADGES.has(Game.player_class):   # eigenes Klassenabzeichen vor der Stufe
 		at.x += 10
@@ -5235,6 +5319,15 @@ func _active_effects() -> Array:
 	var pact: String = get_parent().pact if "pact" in get_parent() else ""
 	if pact != "":   # Segen oder Fluch dieser Nacht
 		out.append(["curse" if pact == "greed" else "bless", get_parent().get_node("Camp/Totem").PACTS[pact].name, -1.0, Color(1, 0.55, 0.45) if pact == "greed" else Color(0.65, 1, 0.7)])
+	if Game.food_left > 0.0 or p.food_heal > 0.0:   # was Essen und Trinken noch bringen
+		var bits := []
+		if Game.food_left > 0.0:
+			bits.append("+%d %%" % ceili(Game.food_left))
+		if p.food_heal > 0.0:
+			bits.append("+%d ♥" % ceili(p.food_heal))
+		out.append(["eat", "  ".join(PackedStringArray(bits)), clampf(maxf(Game.food_left / 40.0, p.food_heal / 40.0), 0.0, 1.0), Color(1, 0.85, 0.55)])
+	if Game.drink_left > 0.0:
+		out.append(["drink", "+%d %%" % ceili(Game.drink_left), clampf(Game.drink_left / 40.0, 0.0, 1.0), Color(0.65, 0.88, 1)])
 	if p.dash_cd > 0.0:   # Sprint-Stoß lädt nach
 		out.append(["dash", "Dash %.1fs" % p.dash_cd, clampf(p.dash_cd / p.dash_time(), 0.0, 1.0), Color(1, 0.93, 0.7)])
 	var b = p.get_node_or_null("Burning")
@@ -5279,6 +5372,7 @@ func _draw_effects() -> void:
 	var font := UiStyle.body_font()
 	var x := 0.0
 	for e in _active_effects():
+		e[1] = tr(e[1])
 		var tw := font.get_string_size(e[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
 		var cw := maxf(46.0, tw + 6.0)   # Platz für den Text darunter
 		var c := Vector2(x + cw / 2.0, 24)
@@ -5309,6 +5403,11 @@ func _effect_icon(kind: String, c: Vector2) -> void:
 			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-9, 6), c + Vector2(-8, -3), c + Vector2(-5, -9 - flick2), c + Vector2(-2, -2), c + Vector2(0, -17 - flick), c + Vector2(3, -4), c + Vector2(6, -10 + flick2), c + Vector2(8, -2), c + Vector2(9, 6)]), Color(0.95, 0.35, 0.05))
 			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-6, 6), c + Vector2(-3, -3), c + Vector2(0, -10 - flick), c + Vector2(3, -3), c + Vector2(6, 6)]), Color(1, 0.65, 0.15))
 			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-3, 6), c + Vector2(0, -4 - flick2 * 0.5), c + Vector2(3, 6)]), Color(1, 0.95, 0.6))
+		"eat":
+			effects.draw_texture_rect(preload("res://assets/icons/bread.png"), Rect2(c - Vector2(16, 16), Vector2(32, 32)), false)
+		"drink":   # Wassertropfen mit Glanz
+			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -16), c + Vector2(5, -7), c + Vector2(9, 1), c + Vector2(9, 6), c + Vector2(6, 11), c + Vector2(0, 13), c + Vector2(-6, 11), c + Vector2(-9, 6), c + Vector2(-9, 1), c + Vector2(-5, -7)]), Color(0.2, 0.55, 0.95))
+			effects.draw_arc(c + Vector2(0, 4), 5.5, PI * 0.55, PI * 0.95, 8, Color(0.85, 0.95, 1, 0.9), 2.0, true)
 		"bless", "curse":   # Geisterflamme mit zwei Augen: grün = Segen, rot = Fluch
 			var gc := Color(0.25, 0.85, 0.35) if kind == "bless" else Color(0.9, 0.16, 0.1)
 			effects.draw_circle(c, 17, Color(gc, 0.14))
@@ -5321,13 +5420,13 @@ func _effect_icon(kind: String, c: Vector2) -> void:
 			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-6, 10), c + Vector2(-2, -4), c + Vector2(1, -9 - flick), c + Vector2(5, 0), c + Vector2(6, 10)]), Color(1, 0.75, 0.25))
 		"cold":   # Eiskristall mit Thermometer daneben
 			_snowflake(c + Vector2(-4, 0), 11.0, Color(0.75, 0.92, 1.0))
-			_draw_thermo(effects, c + Vector2(10, -13), (Game.body_temp - 30.0) / 7.0)
+			_draw_thermo(effects, c + Vector2(10, -13))
 		"heat":   # Sonne mit Thermometer daneben
 			effects.draw_circle(c + Vector2(-4, 0), 7, Color(1, 0.78, 0.25))
 			for i in 8:
 				var a := i * PI / 4.0 + time * 0.6
 				effects.draw_line(c + Vector2(-4, 0) + Vector2(cos(a), sin(a)) * 9.5, c + Vector2(-4, 0) + Vector2(cos(a), sin(a)) * 13.0, Color(1, 0.7, 0.2), 2.0, true)
-			_draw_thermo(effects, c + Vector2(10, -13), (Game.body_temp - 30.0) / 7.0)
+			_draw_thermo(effects, c + Vector2(10, -13))
 		"chill":   # Hauch eines Geists: Schneeflocke, bläulich verschwommen
 			effects.draw_circle(c, 14, Color(0.5, 0.75, 1, 0.15))
 			_snowflake(c, 12.0, Color(0.85, 0.95, 1.0))
@@ -5387,7 +5486,7 @@ func _draw_compass() -> void:
 	var px_per_deg := COMPASS_HALF * 2.0 / COMPASS_SPAN
 	var font := UiStyle.body_font()
 	# Striche alle 15°, Himmelsrichtungen alle 90°
-	var names := {0: "N", 90: "O", 180: "S", 270: "W", 45: "NO", 135: "SO", 225: "SW", 315: "NW"}
+	var names := {0: "N", 90: "E", 180: "S", 270: "W", 45: "NE", 135: "SE", 225: "SW", 315: "NW"}
 	for deg in range(0, 360, 15):
 		var rel := wrapf(deg - heading, -180.0, 180.0)
 		if absf(rel) > COMPASS_SPAN / 2.0 - 2.0:
@@ -5396,7 +5495,7 @@ func _draw_compass() -> void:
 		var fade := 1.0 - smoothstep(0.7, 1.0, absf(rel) / (COMPASS_SPAN / 2.0))
 		if names.has(deg):
 			var big: bool = deg % 90 == 0
-			var txt: String = names[deg]
+			var txt := tr(names[deg], "compass")
 			var fs := 20 if big else 14
 			var col := Color(0.88, 0.36, 0.26) if deg == 0 else Color(0.88, 0.78, 0.58)
 			col.a = fade
@@ -5441,7 +5540,7 @@ func _draw_compass() -> void:
 			var dc := Vector2(xd, y)
 			c.draw_colored_polygon(PackedVector2Array([dc + Vector2(0, -8), dc + Vector2(6, 0), dc + Vector2(0, 8), dc + Vector2(-6, 0)]), dcol)
 			c.draw_polyline(PackedVector2Array([dc + Vector2(0, -8), dc + Vector2(6, 0), dc + Vector2(0, 8), dc + Vector2(-6, 0), dc + Vector2(0, -8)]), Color(0.1, 0.06, 0.04), 1.5)
-			var dtxt := "%s %d m" % [dg.name, roundi(to_d.length())]
+			var dtxt := "%s %d m" % [tr(dg.name), roundi(to_d.length())]
 			var dtw := font.get_string_size(dtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
 			c.draw_string_outline(font, Vector2(xd - dtw / 2.0, 70), dtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color(0, 0, 0, 0.8))
 			c.draw_string(font, Vector2(xd - dtw / 2.0, 70), dtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, dcol.lightened(0.3))
@@ -5470,8 +5569,8 @@ func _draw_compass() -> void:
 		var b := Vector2(xw, y)
 		c.draw_colored_polygon(PackedVector2Array([b + Vector2(-7, 6), b + Vector2(-5, -4), b + Vector2(0, -8), b + Vector2(5, -4), b + Vector2(7, 6)]), Color(0.95, 0.2, 0.15, pulse))
 		c.draw_circle(b + Vector2(0, 8), 2.5, Color(0.95, 0.2, 0.15, pulse))
-		c.draw_string_outline(font, Vector2(xw - 20, 70), "Wave!", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.8))
-		c.draw_string(font, Vector2(xw - 20, 70), "Wave!", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 0.4, 0.3))
+		c.draw_string_outline(font, Vector2(xw - 20, 70), tr("Wave!"), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0, 0, 0, 0.8))
+		c.draw_string(font, Vector2(xw - 20, 70), tr("Wave!"), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 0.4, 0.3))
 	# Mittelmarke: kleines Messing-Dreieck oben
 	var tri := PackedVector2Array([Vector2(mid - 7, 0), Vector2(mid + 7, 0), Vector2(mid, 10)])
 	c.draw_colored_polygon(tri, BRASS)
@@ -5537,7 +5636,7 @@ func _draw_boss_bar() -> void:
 	_life_bar(bar, frac, _boss_lag, Color(0.85, 0.12, 0.08))
 	# Name in der Schrift des HUD, darunter klein die Phase
 	var font := UiStyle.body_font()
-	var txt: String = b.get_meta("boss_name", b.STATS[b.kind].name)
+	var txt := tr(b.get_meta("boss_name", b.STATS[b.kind].name))
 	var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x
 	boss_bar.draw_string_outline(font, Vector2((w - tw) / 2, 12), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, 5, Color(0, 0, 0, 0.9))
 	boss_bar.draw_string(font, Vector2((w - tw) / 2, 12), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 0.85, 0.6))

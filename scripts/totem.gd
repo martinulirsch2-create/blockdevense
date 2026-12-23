@@ -116,6 +116,7 @@ func _ready() -> void:
 	regen = REGEN
 	done_text = "I have shown you everything. Search the ruins and caves – others have died there with their secrets."
 	super()
+	apply_kind()
 	var model: Node3D = load("res://assets/models/totem.glb").instantiate()
 	model.scale = Vector3.ONE * K
 	model.position.y = FOOT
@@ -140,6 +141,21 @@ func _ready() -> void:
 	eye_light.position = Vector3(0, 0.74 * HEIGHT, 1.5)
 	add_child(eye_light)
 	_make_pile()
+
+
+## Freigeschaltetes Totem (Regel "totem", profile.gd): Leben und Augenfarbe.
+const KINDS := {"stone": [1.5, 0.5, Color(0.6, 0.8, 1.0)], "blood": [0.8, 1.0, Color(1.0, 0.08, 0.05)], "gold": [1.0, 1.0, Color(1.0, 0.85, 0.2)]}
+var ember := EMBER
+var kind := ""
+
+
+func apply_kind() -> void:
+	kind = Game.rules.get("totem", "")
+	var k: Array = KINDS.get(kind, [1.0, 1.0, EMBER])
+	var full := hp >= max_hp
+	max_hp = HP * k[0]
+	hp = max_hp if full else minf(hp, max_hp)
+	ember = k[2]
 
 
 ## Leuchtpunkt, der immer zur Kamera schaut.
@@ -190,14 +206,16 @@ func _make_pile() -> void:
 
 
 func _process(delta: float) -> void:
-	regen = REGEN * (1.5 if world.pact == "blood" else 1.0)
+	regen = REGEN * (1.5 if world.pact == "blood" else 1.0) * (0.5 if kind == "stone" else 1.0)
 	super(delta)
 	_soak = minf(BURST, _soak + delta * MAX_DPS)
 	pile.visible = world.totem_gold > 0
 	t += delta
 	vision_t = maxf(0.0, vision_t - delta)
 	var wave: bool = world.wave_alive > 0 or world.is_night
-	var c := SPIRIT if vision_t > 0.0 else EMBER
+	var c := SPIRIT if vision_t > 0.0 else (Color(1.0, 0.05, 0.02) if world.story.ending == "feed" else ember)
+	if world.story.ending == "burn":   # die Toten sind fort: die Augen sind erloschen
+		c = Color.BLACK
 	var a := 0.55 + 0.12 * sin(t * 5.0) + 0.08 * sin(t * 13.0)
 	if vision_t > 0.0:
 		a = 1.0
@@ -210,6 +228,8 @@ func _process(delta: float) -> void:
 	_tick -= delta
 	if _tick <= 0.0:
 		_tick = 1.0
+		if Game.rule("intro") == 0.0 and Game.intro_stage() < Game.INTRO_TOTEM:
+			Game.skip_intro(quests)
 		_skip_known()
 	_whisper_t -= delta
 	if _whisper_t <= 0.0:   # nachts flüstert es, wenn man danebensteht
@@ -244,6 +264,10 @@ func get_prompt() -> String:
 		return ""
 	if world.totem_gold > 0:
 		return "[E] Take the gold: %d" % world.totem_gold
+	if world.story.has_lore():
+		return "[E] The totem wants to tell you something"
+	if world.story.ready_to_choose():
+		return "[E] Give the totem your answer"
 	if talked and stage < quests.size() and Game.has_items(quests[stage].need):
 		return "[E] Offer: %s" % Game.cost_text(quests[stage].need)
 	if world.pact_open() and (talked or stage >= quests.size()):
@@ -254,6 +278,14 @@ func get_prompt() -> String:
 func interact(p: Node) -> void:
 	if is_alive() and world.totem_gold > 0:   # erst der Lohn der Nacht, dann erlischt das Feuer
 		world.take_totem_gold()
+		return
+	if is_alive() and world.story.has_lore():
+		vision_t = 2.0
+		Sfx.play("whisper", global_position + Vector3.UP * 3.0, 0.0)
+		world.story.tell()
+		return
+	if is_alive() and world.story.ready_to_choose():
+		p.hud.open_choice(self)
 		return
 	if world.pact_open() and (stage >= quests.size() or talked and not Game.has_items(quests[stage].need)):
 		p.hud.open_pact(self)

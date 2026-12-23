@@ -2,6 +2,7 @@ extends Node
 ## Globaler Spielzustand (Autoload "Game"): Inventar, Geld, Hotbar,
 ## Baupläne, Aufträge, Leben des Spielers und Meldungen.
 
+const Profile := preload("res://scripts/profile.gd")
 signal inventory_changed
 signal hotbar_changed
 signal message(text: String)       # jemand spricht -> Dialogfeld
@@ -775,6 +776,8 @@ func research_cost_text(cost: Dictionary) -> String:
 const RULE_DEFS := [
 	{"key": "tempo", "tab": "game", "name": "Game Speed", "desc": "How fast days and nights pass",
 		"opts": [["Leisurely", 0.6], ["Normal", 1.0], ["Brisk", 1.4], ["Rapid", 2.0]]},
+	{"key": "intro", "tab": "game", "name": "Tutorial", "desc": "The totem's first tasks teach the basics. Off: you get their blueprints and a hand axe at once and gain experience from the start",
+		"opts": [["Off", 0.0], ["On", 1.0]]},
 	{"key": "count", "tab": "foes", "name": "Enemy Count", "desc": "How many enemies each wave brings",
 		"opts": [["Few", 0.6], ["Fewer", 0.8], ["Normal", 1.0], ["More", 1.25], ["Hordes", 1.6], ["Hosts", 2.0]]},
 	{"key": "hp", "tab": "foes", "name": "Enemy Health", "desc": "How much the enemies can take",
@@ -871,10 +874,13 @@ func difficulty_name(r: Dictionary = rules) -> String:
 
 const PLANT_SPEED := 0.2   # alle Pflanzen (Feldfrüchte, Setzlinge) wachsen nur 0.2-mal so schnell
 var growth_mult := 1.0   # Wetter: bei Regen wachsen Pflanzen schneller
+var food_left := 0.0    # schon gegessen, macht nach und nach satt (player.gd: _food_tick)
+var drink_left := 0.0   # schon getrunken
 var hunger := 100.0   # 100 = satt, 0 = verhungert (kostet Leben)
 var body_temp := 37.0   # Körpertemperatur (°C): unter 35 kostet es Leben
 var felt_temp := 15.0   # gefühlte Temperatur samt Kleidung (Anzeige)
 var save_path := "user://save.dat"   # Tests nutzen eine eigene Datei
+var again := false          # nach einer Niederlage: Hauptmenü öffnet gleich die Auswahl für die neue Welt
 var load_pending := false   # Hauptmenü "Spiel fortsetzen": die Welt lädt den Spielstand
 var load_path := ""         # welcher Spielstand geladen wird ("" = save_path)
 var load_data := {}         # Mehrspieler: Welt-Paket vom Host (statt aus einer Datei)
@@ -1319,6 +1325,20 @@ func intro_done() -> bool:
 	return intro_stage() >= INTRO_TOTEM
 
 
+## Regel "Tutorial: aus": alles, was die Einleitung gibt, sofort (totem.gd ruft das bei jedem Spieler auf).
+func skip_intro(quests: Array) -> void:
+	for q in quests.slice(intro_stage(), INTRO_TOTEM):
+		add_money(q.reward.get("gold", 0))
+		for id in (q.reward.blueprint if q.reward.blueprint is Array else [q.reward.blueprint]):
+			unlock_blueprint(id, false)
+	npc_progress["Totem"] = [INTRO_TOTEM, false]
+	set_quest("Totem", {})
+	if not has_axe:
+		give_axe()
+	check_intro(true)
+	quest_changed.emit()
+
+
 ## Nach jedem erledigten Auftrag: ist die Einleitung geschafft, gibt es ab jetzt Erfahrung.
 func check_intro(quiet := false) -> void:
 	if xp_unlocked or not intro_done():
@@ -1539,28 +1559,28 @@ func add_xp(id: String, amount := 1.0) -> void:
 
 
 func _ready() -> void:
-	_add_action("move_forward", KEY_W)
-	_add_action("move_back", KEY_S)
-	_add_action("move_left", KEY_A)
-	_add_action("move_right", KEY_D)
-	_add_action("jump", KEY_SPACE)
-	_add_action("sprint", KEY_SHIFT)
-	_add_action("interact", KEY_E)
-	_add_action("inventory", KEY_TAB)
-	_add_action("build_menu", KEY_F)
-	_add_action("workers_menu", KEY_G)
-	_add_action("map", KEY_M)
-	_add_action("skill_book", KEY_K)
-	_add_action("dash", KEY_V)
-	_add_action("production", KEY_H)
-	_add_mouse_action("attack", MOUSE_BUTTON_LEFT)
-	_add_mouse_action("demolish", MOUSE_BUTTON_RIGHT)
+	for b in BINDS:
+		if not InputMap.has_action(b[0]):
+			InputMap.add_action(b[0])
+	reset_keys(false)
+	_words = preload("res://scripts/lang.gd").new()
+	TranslationServer.add_translation(_words)
+	settings_changed.connect(_apply_settings)
 	load_settings()
+	add_child(preload("res://scripts/pad.gd").new())
+	DisplayServer.window_set_title(TITLE)   # der Projektname bleibt: an ihm hängt der Ordner der Spielstände
 	var ui := preload("res://scripts/ui_style.gd")
 	ThemeDB.fallback_font = ui.body_font()   # Buchschrift für alle Texte
 	ThemeDB.get_default_theme().merge_with(ui.make_theme())   # mittelalterlicher Look überall (auch in CanvasLayern)
 	get_tree().root.theme = ui.make_theme()
 	reset()
+
+
+var _words: Translation
+
+
+func _exit_tree() -> void:
+	TranslationServer.remove_translation(_words)   # sonst fragt die Engine beim Beenden ein schon gelöschtes Skript
 
 
 ## Eigene Truhe im Lager: ein Inhalt je Spieler, gehört zu seinem Spielstand (geht nicht verloren, wenn die Truhe zerstört wird).
@@ -1615,6 +1635,8 @@ func reset() -> void:
 	player_hp = 100.0
 	player_stamina = STAMINA_MAX
 	hunger = 100.0
+	food_left = 0.0
+	drink_left = 0.0
 	body_temp = 37.0
 	thirst = 100.0
 	wave_dir = Vector3.INF
@@ -1634,24 +1656,73 @@ func reset() -> void:
 	wave_text = ""
 	ui_open = false
 	letters = []
+	achievements = []
 
 
-func _add_action(action: String, key: Key) -> void:
-	if InputMap.has_action(action):
-		return
-	InputMap.add_action(action)
-	var ev := InputEventKey.new()
-	ev.physical_keycode = key
+const TITLE := "The Totem Hungers"
+
+## Belegbare Tasten: [Aktion, Beschreibung, Taste oder Maustaste]
+const BINDS := [["move_forward", "Forward", KEY_W], ["move_back", "Backward", KEY_S], ["move_left", "Left", KEY_A], ["move_right", "Right", KEY_D],
+	["jump", "jump", KEY_SPACE], ["sprint", "sprint", KEY_SHIFT], ["interact", "use, talk, open", KEY_E], ["dash", "Dash", KEY_V],
+	["attack", "hit, mine, build", -MOUSE_BUTTON_LEFT], ["demolish", "rotate building, block", -MOUSE_BUTTON_RIGHT], ["tear_down", "demolish (hold)", KEY_X], ["wheel", "arrows, spells (hold)", KEY_R],
+	["inventory", "Inventory", KEY_TAB], ["build_menu", "Build menu", KEY_F], ["workers_menu", "Workers", KEY_G], ["map", "Map", KEY_M],
+	["skill_book", "Talent tree", KEY_K], ["production", "Production", KEY_H], ["drop", "drop one, ask worker", KEY_Q], ["news", "Latest news", KEY_Z], ["letter", "Open letter", KEY_B], ["chat", "Chat", KEY_T]]
+
+
+func reset_keys(keep := true) -> void:
+	for b in BINDS:
+		var ev: InputEvent
+		if b[2] < 0:
+			ev = InputEventMouseButton.new()
+			ev.button_index = -b[2]
+		else:
+			ev = InputEventKey.new()
+			ev.set("keycode" if b[0] == "news" else "physical_keycode", b[2])   # Neuigkeiten: die Taste, auf der Z steht
+		_set_key(b[0], ev)
+	if keep:
+		_save_settings()
+
+
+func _set_key(action: String, ev: InputEvent) -> void:
+	InputMap.action_erase_events(action)
 	InputMap.action_add_event(action, ev)
 
 
-func _add_mouse_action(action: String, button: MouseButton) -> void:
-	if InputMap.has_action(action):
-		return
-	InputMap.add_action(action)
-	var mb := InputEventMouseButton.new()
-	mb.button_index = button
-	InputMap.action_add_event(action, mb)
+## Neue Taste für eine Aktion; ist sie schon vergeben, bekommt die andere Aktion die bisherige.
+func bind_key(action: String, ev: InputEvent) -> void:
+	var old: InputEvent = InputMap.action_get_events(action)[0]
+	for b in BINDS:
+		if b[0] != action and key_of(ev) == key_of(InputMap.action_get_events(b[0])[0]):
+			_set_key(b[0], old)
+	_set_key(action, ev)
+	_save_settings()
+
+
+## Kennzahl einer Taste, auf die Tastatur des Spielers bezogen (Maus negativ).
+static func key_of(ev: InputEvent) -> int:
+	if ev is InputEventMouseButton:
+		return -ev.button_index
+	if ev.keycode != KEY_NONE:
+		return ev.keycode
+	var k := DisplayServer.keyboard_get_label_from_physical(ev.physical_keycode) if DisplayServer.get_name() != "headless" else KEY_NONE
+	return k if k != KEY_NONE else ev.physical_keycode
+
+
+func key_text(action: String) -> String:
+	var k := key_of(InputMap.action_get_events(action)[0])
+	if k < 0:
+		return {1: "Left click", 2: "Right click", 3: "Middle click"}.get(-k, "Mouse %d" % -k)
+	return OS.get_keycode_string(k)
+
+
+## Tastenhinweise wie [E] auf die eigene Belegung umschreiben (Text ist dann schon übersetzt).
+func fit_keys(text: String) -> String:
+	for p in [["[E]", "interact"], ["[F]", "build_menu"], ["[Q]", "drop"]]:
+		if p[0] in text:
+			text = text.replace(p[0], "\u0001" + p[1])
+	for p in ["interact", "build_menu", "drop"]:
+		text = text.replace("\u0001" + p, "[%s]" % tr(key_text(p)))
+	return text
 
 
 # ------------------------------------------------------------ Inventar
@@ -1906,6 +1977,20 @@ const ACHIEVEMENTS := [
 	["doors", "Keymaster", "Unlock three dungeon doors."],
 	["temple", "Temple Cleanser", "Defeat the High Priest in the cultist temple."],
 	["dwarf", "Kingslayer of the Deep", "Defeat the Dwarf King in the dwarven mine."],
+	["nights20", "Twenty Dawns", "Survive 20 nights in one world."],
+	["moons", "Four Moons", "Survive every kind of special night."],
+	["nemesis", "Third Time Lucky", "Kill a leader who has already escaped twice."],
+	["level20", "Seasoned", "Reach level 20."],
+	["rich5000", "Dragon's Hoard", "Own 5000 gold at once."],
+	["castles3", "Lord of Three Castles", "Conquer three castles in one world."],
+	["royal", "Crown in the Mud", "Defeat the Orc King."],
+	["offer10", "Good Servant", "Make ten offerings to the totem."],
+	["refuse10", "Not One Crumb", "Survive ten nights without a single offering."],
+	["winter5", "Frostbitten", "Survive five nights in the Endless Winter."],
+	["moon5", "Red Sky", "Survive five nights under the Eternal Blood Moon."],
+	["end_feed", "The Devourer Wakes", "Feed the totem one last time."],
+	["end_burn", "The Dead Go Home", "Break the totem and set the dead free."],
+	["end_watch", "The Long Watch", "Stand guard forever."],
 ]
 var achievements: Array = []   # freigeschaltete Kennungen (pro Spieler, im Spielstand)
 
@@ -1914,15 +1999,19 @@ func unlock_achievement(id: String) -> void:
 	if id in achievements:
 		return
 	achievements.append(id)
+	if Profile.d().ach.has(id):   # schon in einer anderen Welt geschafft
+		return
+	Profile.d().ach[id] = true
+	Profile.save()
 	for a in ACHIEVEMENTS:
 		if a[0] == id:
-			notify("🏆 Achievement: %s" % a[1])   # dezent am Rand statt großem Banner
+			notify("🏆 Achievement: %s" % tr(a[1]))   # dezent am Rand statt großem Banner
 	Sfx.ui("notify", -12.0)
 
 
 func save_state() -> Dictionary:
 	return {"stats": stats.duplicate(), "inventory": inventory.duplicate(), "money": money, "has_axe": has_axe, "blueprints": Array(blueprints),
-		"hotbar": Array(hotbar), "selected": selected, "quests": quests.duplicate(true), "hunger": hunger, "thirst": thirst,
+		"hotbar": Array(hotbar), "selected": selected, "quests": quests.duplicate(true), "hunger": minf(100.0, hunger + food_left), "thirst": minf(100.0, thirst + drink_left),
 		"skill_xp": skill_xp.duplicate(), "skill_lv": skill_lv.duplicate(), "waves_done": waves_done,
 		"level": level, "xp": xp, "talent_points": talent_points, "talents": talents.duplicate(), "tree": tree.keys(), "spell_pick": spell_pick, "magic_research": magic_research.keys(), "player_class": player_class, "research_points": research_points, "elements": elements.duplicate(), "sacrificed": sacrificed.keys(),
 		"xp_unlocked": xp_unlocked, "scholar_paid": scholar_paid, "quest_ver": QUEST_VER,
@@ -1965,6 +2054,8 @@ func load_state(d: Dictionary) -> void:
 	waves_done = d.get("waves_done", 0)
 	opened_chests = d.get("chests", []).duplicate()
 	achievements = d.get("achievements", []).duplicate()
+	for a in achievements:   # ältere Spielstände: ins Profil übernehmen
+		Profile.d().ach[a] = true
 	inv_order = d.get("inv_order", []).duplicate()
 	inv_n = d.get("inv_n", []).duplicate()
 	cheat_carry = d.get("cheat_carry", false)
@@ -2502,16 +2593,24 @@ func announce_all(text: String) -> void:
 
 # ------------------------------------------------------------ Einstellungen (user://settings.cfg)
 signal settings_changed
-const SETTINGS_CFG := "user://settings.cfg"
-var settings := {"sens": 1.0, "view": 300.0, "fov": 75.0, "res3d": 0.85}   # res3d: 3D-Auflösung (Leistung), Oberfläche bleibt scharf
+signal language_changed
+var language := ""   # "en" oder "de", anfangs wie das Betriebssystem
+var settings := {"quality": 1.0, "vsync": 1.0, "fps": 0.0, "master": 1.0, "sens": 1.0, "view": 300.0, "fov": 75.0, "res3d": 0.85}   # res3d: 3D-Auflösung (Leistung), Oberfläche bleibt scharf
 
 
 func load_settings() -> void:
 	var c := ConfigFile.new()
-	if c.load(SETTINGS_CFG) != OK:
-		return
+	var ok := c.load(Profile.file("settings.cfg")) == OK
+	set_language(c.get_value("game", "language", "de" if OS.get_locale_language() == "de" else "en"), false)
 	for k in settings:
 		settings[k] = float(c.get_value("game", k, settings[k]))
+	for b in BINDS:
+		var ev = c.get_value("keys", b[0], null)
+		if ev is InputEvent:
+			_set_key(b[0], ev)
+	_apply_settings()
+	if not ok:
+		return
 	if bool(c.get_value("game", "fullscreen", false)) and not Engine.is_embedded_in_editor():
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 
@@ -2522,12 +2621,32 @@ func set_setting(k: String, v) -> void:
 	settings_changed.emit()
 
 
+func set_language(l: String, keep := true) -> void:
+	language = l
+	TranslationServer.set_locale(l)
+	language_changed.emit()
+	if keep:
+		_save_settings()
+
+
+func _apply_settings() -> void:
+	Engine.max_fps = int(settings.fps)
+	if DisplayServer.get_name() != "headless":
+		var want := DisplayServer.VSYNC_ENABLED if settings.vsync > 0.5 else DisplayServer.VSYNC_DISABLED
+		if DisplayServer.window_get_vsync_mode() != want:
+			DisplayServer.window_set_vsync_mode(want)
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(settings.master, 0.0001)))
+
+
 func _save_settings() -> void:
 	var c := ConfigFile.new()
+	c.set_value("game", "language", language)
+	for b in BINDS:
+		c.set_value("keys", b[0], InputMap.action_get_events(b[0])[0])
 	for k in settings:
 		c.set_value("game", k, settings[k])
 	c.set_value("game", "fullscreen", DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN)
-	c.save(SETTINGS_CFG)
+	c.save(Profile.file("settings.cfg"))
 
 
 func toggle_fullscreen() -> void:

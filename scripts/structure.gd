@@ -127,7 +127,7 @@ func repair_cost() -> Dictionary:
 
 ## Am Brunnen: mit leerem Eimer und ohne Durst schöpft man Wasser statt zu trinken.
 func _fill_bucket_wanted() -> bool:
-	return Game.count("bucket") > 0 and Game.thirst >= 90.0
+	return Game.count("bucket") > 0 and Game.thirst + Game.drink_left >= 90.0
 
 
 func get_prompt() -> String:

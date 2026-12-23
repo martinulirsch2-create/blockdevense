@@ -33,6 +33,7 @@ const TITLE_RECT := Rect2(540, 105, 270, 66)
 ## Deine Knopftafeln (tools/cut_menu_buttons.gd aus Hauptmenü_Buttons.png), liegen über den gemalten Knöpfen
 const BTN_TEX := [preload("res://assets/ui/menu_btn_0.png"), preload("res://assets/ui/menu_btn_1.png"), preload("res://assets/ui/menu_btn_2.png"),
 	preload("res://assets/ui/menu_btn_3.png"), preload("res://assets/ui/menu_btn_4.png")]
+const BTN_BLANK := preload("res://assets/ui/menu_btn_leer.png")   # leere Tafel: die Beschriftung der anderen ist deutsch gemalt
 ## Größe der Tafeln: Breite und Höhe getrennt (1 = Breite des gemalten Knopfs, Höhe nach Seitenverhältnis der Tafel)
 const BTN_FACE := Vector2(1.04, 1.0)
 
@@ -62,7 +63,7 @@ func _ready() -> void:
 	board = Control.new()   # liegt deckungsgleich über dem Bild (gleiche Pixel wie das Bild)
 	board.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(board)
-	var title_l := UI.title("Blockdevense", 40, Color(1, 0.85, 0.5))
+	var title_l := UI.title(Game.TITLE, 30, Color(1, 0.85, 0.5))
 	title_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	title_l.position = TITLE_RECT.position
@@ -81,6 +82,10 @@ func _ready() -> void:
 		load_b.add_child(shade)
 	_board_button(3, "Settings", _open_settings)
 	_board_button(4, "Quit", _quit)
+	var rec := _small(UI.button("Achievements", _open_records))
+	rec.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 20)
+	rec.grow_horizontal = Control.GROW_DIRECTION_BEGIN   # deutscher Text ist breiter
+	add_child(rec)
 	resized.connect(_layout_board)
 	_layout_board()
 
@@ -132,6 +137,9 @@ func _ready() -> void:
 	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	col.add_child(back)
 	_side_update()
+	if Game.again:
+		Game.again = false
+		_open_setup(false, Game.rules)
 
 
 ## Ein unsichtbarer Knopf genau über dem gemalten Knopf Nr. i (leuchtet beim Darüberfahren auf).
@@ -158,7 +166,7 @@ func _board_button(i: int, tip: String, cb: Callable) -> Button:
 	# Animation: der gemalte Knopf (Ausschnitt aus dem Hintergrund, Ränder weich ausgeblendet) hebt sich beim
 	# Darüberfahren leicht an, wird heller und größer; beim Klick drückt er sich kurz ein.
 	var face := TextureRect.new()
-	var tex: Texture2D = BTN_TEX[i]
+	var tex: Texture2D = BTN_TEX[i] if Game.language == "de" else BTN_BLANK
 	face.texture = tex
 	face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	face.stretch_mode = TextureRect.STRETCH_SCALE   # Breite und Höhe getrennt ziehbar (BTN_FACE)
@@ -170,6 +178,16 @@ func _board_button(i: int, tip: String, cb: Callable) -> Button:
 	face.set_meta("y0", face.position.y)
 	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b.add_child(face)
+	var word := UI.title(tip, 31, Color(0.93, 0.78, 0.5))
+	word.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	word.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	word.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	word.visible = Game.language != "de"
+	face.add_child(word)
+	Game.language_changed.connect(func():
+		face.texture = BTN_TEX[i] if Game.language == "de" else BTN_BLANK
+		word.visible = Game.language != "de")
 	b.mouse_entered.connect(func(): _btn_anim(face, 1.06, -3.0, 1.18, 0.12))
 	b.mouse_exited.connect(func(): _btn_anim(face, 1.0, 0.0, 1.0, 0.18))
 	b.button_down.connect(func(): _btn_anim(face, 1.01, 0.0, 0.78, 0.05))
@@ -249,9 +267,10 @@ func _start() -> void:
 
 
 ## Neues Spiel: erst Schwierigkeit und Regeln wählen, dann starten (Einzelspieler oder als Host).
-func _open_setup(host: bool) -> void:
+func _open_setup(host: bool, from := {}) -> void:
 	setup_host = host
 	setup_rules = Game.default_rules()
+	setup_rules.merge(from, true)
 	if setup_panel:
 		setup_panel.queue_free()
 	var dim := ColorRect.new()   # abgedunkelter Hintergrund, fängt Klicks ab
@@ -270,8 +289,10 @@ func _open_setup(host: bool) -> void:
 	panel.add_child(v)
 	v.add_child(UI.title("New game" if not host else "Host new world", 54))
 	rules_panel = preload("res://scripts/rules_panel.gd").new()   # Schwierigkeit und Reiter mit Reglern
+	rules_panel.reserve = 480.0
 	v.add_child(rules_panel)
 	rules_panel.setup(setup_rules)
+	_unlock_row(v)
 	var brow := HBoxContainer.new()
 	brow.alignment = BoxContainer.ALIGNMENT_CENTER
 	brow.add_theme_constant_override("separation", 16)
@@ -280,6 +301,76 @@ func _open_setup(host: bool) -> void:
 	back.custom_minimum_size.x = 200
 	brow.add_child(back)
 	brow.add_child(UI.button("Start game", _begin_game))
+
+
+## Startausrüstung, Totem und Welt: was in früheren Spielen freigeschaltet wurde (profile.gd).
+func _unlock_row(v: VBoxContainer) -> void:
+	var P := Game.Profile
+	v.add_child(HSeparator.new())
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 14)
+	v.add_child(row)
+	var info := UI.label("", 15, Color(0.9, 0.85, 0.75, 0.9))
+	for kind in ["kit", "totem", "world"]:
+		var o := OptionButton.new()
+		o.custom_minimum_size = Vector2(270, 40)
+		o.focus_mode = Control.FOCUS_NONE
+		o.add_theme_font_size_override("font_size", 17)
+		o.add_item(P.NONE[kind][0])
+		var ids := [""]
+		var texts := [P.NONE[kind][1]]
+		for u in P.UNLOCKS:
+			if u[1] != kind:
+				continue
+			var ok: bool = P.echoes() >= u[2]
+			o.add_item(tr(u[3]) if ok else tr("%s – at %d echoes") % [tr(u[3]), u[2]])
+			o.set_item_disabled(ids.size(), not ok)
+			if ok and setup_rules.get(kind, "") == u[0]:
+				o.select(ids.size())
+			ids.append(u[0])
+			texts.append(u[4])
+		o.item_selected.connect(func(i):
+			setup_rules[kind] = ids[i]
+			info.text = texts[i])
+		row.add_child(o)
+	var n := P.next()
+	info.text = "Echoes: %d" % P.echoes() if n.is_empty() else tr("Echoes: %d  ·  next at %d: %s") % [P.echoes(), n[2], tr(n[3])]
+	info.tooltip_text = "Echoes stay with you when a world ends: 1 per night, 4 per castle, 3 for a lost camp, 10 per ending."
+	info.mouse_filter = Control.MOUSE_FILTER_PASS
+	v.add_child(info)
+
+
+## Erfolge und Statistik über alle Welten.
+func _open_records() -> void:
+	_close_settings()
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.6)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(dim)
+	settings_panel = dim
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UI.frame(Color(0.17, 0.12, 0.08), 0.98, 22))
+	center.add_child(panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	panel.add_child(v)
+	v.add_child(UI.title("Achievements", 44))
+	var sc := ScrollContainer.new()
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.custom_minimum_size = Vector2(760, minf(560.0, size.y - 240.0))
+	v.add_child(sc)
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 8)
+	sc.add_child(box)
+	Game.Profile.fill(box)
+	var back := UI.button("Back", _close_settings)
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	v.add_child(back)
 
 
 func _close_setup() -> void:
@@ -411,64 +502,11 @@ func _toggle_slots() -> void:
 	_side_update()
 
 
-## Einstellungen: Lautstärke, Maus, Sichtweite, Sichtfeld, Vollbild (werden gespeichert).
 func _open_settings() -> void:
 	_close_settings()
-	var dim := ColorRect.new()
-	dim.color = Color(0, 0, 0, 0.55)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(dim)
-	settings_panel = dim
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.add_child(center)
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", UI.frame(Color(0.17, 0.12, 0.08), 0.97, 22))
-	center.add_child(panel)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 14)
-	panel.add_child(v)
-	v.add_child(UI.title("Settings", 54))
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.add_theme_constant_override("h_separation", 14)
-	grid.add_theme_constant_override("v_separation", 10)
-	v.add_child(grid)
-	for b in [["Music", "Music"], ["SFX", "Sounds"], ["Ambience", "Ambience"]]:
-		var bus: String = b[0]
-		_setting_row(grid, b[1], 0.0, 1.0, 0.05, Sfx.volumes[bus], func(x): Sfx.set_volume(bus, x), func(x): return "%d %%" % roundi(x * 100))
-	for st in [["sens", "Mouse", 0.3, 3.0, 0.05, "%.2f"], ["view", "View distance", 120.0, 500.0, 20.0, "%d m"], ["fov", "Field of view", 60.0, 100.0, 1.0, "%d°"], ["res3d", "3D resolution", 0.5, 1.0, 0.05, "%.2f"]]:
-		var key: String = st[0]
-		var fmt: String = st[5]
-		_setting_row(grid, st[1], st[2], st[3], st[4], Game.settings[key], func(x): Game.set_setting(key, x),
-			func(x): return fmt % (x if fmt.contains("f") else roundi(x)))
-	var full := UI.button("Fullscreen on/off (F11)", Game.toggle_fullscreen)
-	full.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	v.add_child(full)
-	var back := UI.button("Back", _close_settings)
-	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	v.add_child(back)
-
-
-func _setting_row(grid: GridContainer, title: String, lo: float, hi: float, step: float, val: float, set_cb: Callable, txt: Callable) -> void:
-	var l := UI.label(title, 21, Color(0.95, 0.8, 0.6))
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	l.custom_minimum_size.x = 150
-	grid.add_child(l)
-	var sl := HSlider.new()
-	sl.custom_minimum_size = Vector2(300, 28)
-	sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	sl.min_value = lo
-	sl.max_value = hi
-	sl.step = step
-	sl.value = val
-	grid.add_child(sl)
-	var vl := UI.label(txt.call(val), 19, Color(1, 0.85, 0.45))
-	vl.custom_minimum_size.x = 80
-	grid.add_child(vl)
-	sl.value_changed.connect(func(x):
-		set_cb.call(x)
-		vl.text = txt.call(x))
+	settings_panel = preload("res://scripts/options.gd").new()
+	settings_panel.closed.connect(func(): settings_panel = null)
+	add_child(settings_panel)
 
 
 func _close_settings() -> void:

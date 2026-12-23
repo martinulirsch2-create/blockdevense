@@ -9,7 +9,7 @@ var slots_mode := 0            # 0 = zu, 1 = speichern, 2 = laden
 var extras: VBoxContainer
 var mp_box: VBoxContainer      # Mehrspieler: Adresse zum Weitergeben (Klick kopiert)
 var ach_box: VBoxContainer     # Erfolge (aufklappbar)
-const ENEMY_NAMES := {"orc": "Ork", "orc_archer": "Orc Archer", "dwarf": "Dwarf", "cultist": "Cultist", "skeleton": "Skeleton", "witch": "Witch", "skeleton_small": "Bone Wight",
+const ENEMY_NAMES := {"orc": "Orc", "orc_archer": "Orc Archer", "dwarf": "Dwarf", "cultist": "Cultist", "skeleton": "Skeleton", "witch": "Witch", "skeleton_small": "Bone Wight",
 	"troll": "Troll", "wolf": "Wolf", "ice_wolf": "Ice Wolf", "spider": "Spider", "scorpion": "Desert Scorpion", "wraith": "Ghost", "rat": "Rat", "ram": "Battering Ram", "ladder": "Ladder Carrier", "siege_tower": "Siege Tower", "siege_catapult": "Orc Catapult", "chief": "Chieftain (boss)", "dark_knight": "Black Knight (boss)"}
 
 
@@ -57,7 +57,12 @@ func _ready() -> void:
 	row.add_child(UI.button("Save game", _show_slots.bind(true)))
 	row.add_child(UI.button("Load game", _show_slots.bind(false)))
 	col.add_child(row)
-	col.add_child(UI.button("Game settings", _open_rules))
+	var srow := HBoxContainer.new()
+	srow.add_theme_constant_override("separation", 10)
+	srow.alignment = BoxContainer.ALIGNMENT_CENTER
+	srow.add_child(UI.button("Settings", func(): root.add_child(preload("res://scripts/options.gd").new())))
+	srow.add_child(UI.button("Game settings", _open_rules))
+	col.add_child(srow)
 	slots_box = VBoxContainer.new()
 	slots_box.add_theme_constant_override("separation", 6)
 	col.add_child(slots_box)
@@ -70,34 +75,6 @@ func _ready() -> void:
 	extras.add_theme_constant_override("separation", 14)
 	col.add_child(extras)
 	col = extras
-	# Lautstärke: Musik, Geräusche, Umgebung (wird gespeichert)
-	var vol := GridContainer.new()
-	vol.columns = 2
-	vol.add_theme_constant_override("h_separation", 12)
-	for b in [["Music", "Music"], ["SFX", "Sounds"], ["Ambience", "Ambience"]]:
-		vol.add_child(UI.label(b[1], 18, Color(0.95, 0.8, 0.6)))
-		var sl := HSlider.new()
-		sl.custom_minimum_size = Vector2(220, 24)
-		sl.min_value = 0.0
-		sl.max_value = 1.0
-		sl.step = 0.05
-		sl.value = Sfx.volumes[b[0]]
-		sl.value_changed.connect(func(v): Sfx.set_volume(b[0], v))
-		vol.add_child(sl)
-	# Steuerung und Bild (wird gespeichert)
-	for s in [["sens", "Mouse", 0.3, 3.0, 0.05], ["view", "View distance", 120.0, 500.0, 20.0], ["fov", "Field of view", 60.0, 100.0, 1.0], ["res3d", "3D resolution (less = more FPS)", 0.5, 1.0, 0.05]]:
-		vol.add_child(UI.label(s[1], 18, Color(0.95, 0.8, 0.6)))
-		var sl2 := HSlider.new()
-		sl2.custom_minimum_size = Vector2(220, 24)
-		sl2.min_value = s[2]
-		sl2.max_value = s[3]
-		sl2.step = s[4]
-		sl2.value = Game.settings[s[0]]
-		var key: String = s[0]
-		sl2.value_changed.connect(func(v): Game.set_setting(key, v))
-		vol.add_child(sl2)
-	col.add_child(vol)
-	col.add_child(UI.button("Fullscreen on/off (F11)", Game.toggle_fullscreen))
 	# Spielregel "Beim Tod" auch im laufenden Spiel ändern (im Mehrspieler nur der Host, gilt dann für alle)
 	var death_b := UI.button("", func(): pass)
 	death_b.pressed.connect(func():
@@ -372,20 +349,4 @@ func _show_achievements() -> void:
 	slots_mode = 0
 	for c in slots_box.get_children():
 		c.queue_free()
-	# kurze Statistik dieses Spiels
-	var w := Net.world()
-	var st: Dictionary = Game.stats
-	var line := "Day %d  ·  %d trees  ·  %d stones  ·  %d built  ·  %d waves repelled  ·  %d enemies defeated" % [
-		int(w.get("day_count")) if w else 1, st.get("trees", 0), st.get("stones", 0), st.get("built", 0),
-		Game.waves_done, int(w.get("kill_count")) if w and w.get("kill_count") != null else 0]
-	ach_box.add_child(UI.label(line, 15, Color(0.85, 0.9, 1.0)))
-	ach_box.add_child(UI.label("%d of %d done" % [Game.achievements.size(), Game.ACHIEVEMENTS.size()], 18, Color(1, 0.85, 0.5)))
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 16)
-	grid.add_theme_constant_override("v_separation", 2)
-	for a in Game.ACHIEVEMENTS:
-		var got: bool = a[0] in Game.achievements
-		grid.add_child(UI.label(("🏆 " if got else "·  ") + a[1], 16, Color(1, 0.82, 0.35) if got else Color(0.6, 0.58, 0.55)))
-		grid.add_child(UI.label(a[2], 15, Color(0.9, 0.88, 0.8) if got else Color(0.55, 0.53, 0.5)))
-	ach_box.add_child(grid)
+	Game.Profile.fill(ach_box)

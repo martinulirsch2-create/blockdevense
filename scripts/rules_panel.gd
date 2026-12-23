@@ -15,6 +15,7 @@ var pages: Array = []
 var sliders := {}              # Regel -> HSlider
 var values := {}               # Regel -> Label mit dem Wert
 var diff_label: Label
+var reserve := 370.0          # so viel Höhe braucht das Fenster rundherum
 var _busy := false             # Regler werden gerade gesetzt
 
 
@@ -63,7 +64,7 @@ func setup(r: Dictionary, lock := false) -> void:
 	var h := stack.get_combined_minimum_size().y
 	for p in pages:   # höchste Seite bestimmt die Höhe
 		h = maxf(h, p.get_combined_minimum_size().y)
-	scroll.custom_minimum_size = Vector2(W, minf(h + 4.0, get_viewport_rect().size.y - 370.0))
+	scroll.custom_minimum_size = Vector2(W, minf(h + 4.0, get_viewport_rect().size.y - reserve))
 
 
 func _button(text: String, cb: Callable, w: float, px: int) -> Button:

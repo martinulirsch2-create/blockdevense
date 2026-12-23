@@ -29,6 +29,10 @@ var _bolt_t := 8.0
 ## Besonderheit der kommenden bzw. laufenden Nacht ("" = gewöhnlich). Der Tag zählt erst um 6 Uhr weiter.
 func tonight() -> String:
 	var n: int = world.day_count
+	if world.story.ending == "burn":
+		return ""
+	if world.story.finale != "" or Game.rules.get("world", "") == "moon" and n >= FROM and not world.boss_wave(n):
+		return "blood"
 	if n < FROM or world.boss_wave(n) or world.boss_wave(world.wave + (1 if world.hour >= 12.0 else 0)):
 		return ""
 	var block := n / 3
@@ -162,6 +166,9 @@ func _leader_down(e: Node) -> void:
 		return
 	var gold := 20 + 15 * int(nemesis.get("rank", 0))
 	world.drop_items(e.global_position + Vector3.UP * 0.8, {"gold": gold})
+	if nemesis.get("rank", 0) >= 2:
+		Game.unlock_achievement("nemesis")
+		world.net_send("ach", ["nemesis"])
 	if nemesis.get("rank", 0) > 0:
 		e._drop_ring(["ring_strength", "ring_guard", "ring_life"].pick_random())
 	nemesis = {}

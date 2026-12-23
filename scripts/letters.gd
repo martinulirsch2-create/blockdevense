@@ -115,11 +115,11 @@ func put_away() -> void:
 
 
 func _unhandled_input(e: InputEvent) -> void:
-	if not e is InputEventKey or not e.pressed or e.echo or Game.ui_open:
+	if not e.is_pressed() or e.is_echo() or Game.ui_open:
 		return
-	if e.physical_keycode == KEY_B and not is_open() and not Game.letters.is_empty():
+	if e.is_action("letter") and not is_open() and not Game.letters.is_empty():
 		open()
-	elif e.physical_keycode in [KEY_ENTER, KEY_KP_ENTER] and is_open():
+	elif e is InputEventKey and e.physical_keycode in [KEY_ENTER, KEY_KP_ENTER] and is_open():
 		put_away()
 	else:
 		return

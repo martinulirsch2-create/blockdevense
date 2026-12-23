@@ -300,6 +300,7 @@ var pyre: Node3D          # Holzstoß unter dem Totem
 var _fire_snd: AudioStreamPlayer3D
 var totem_gold := 0       # Lohn der besiegten Wellen, liegt am Totem bereit
 var nights: Node = preload("res://scripts/nights.gd").new()   # besondere Nächte, Anführer mit Namen
+var story: Node = preload("res://scripts/story.gd").new()   # Geschichte und Enden
 var pact := ""            # Opfer für diese Nacht (totem.gd PACTS), gilt bis zum Morgen
 var fire_out := false     # Gold geholt: das Feuer bleibt bis zum nächsten Abend aus
 var player
@@ -379,7 +380,7 @@ const QUARRY_MASK := [
 	"654321o+++####################++o1123456",
 	"654321ooo+##################+++oo1234456",
 	"65432111o+++###++++++++++#+++ooo1123456.",
-	"65443221ooo+++++oooooooo+++ooo111234456.",
+	"65443221ooo++++++++++++++++ooo111234456.",
 	".654432111ooooooo111111ooooo1112234456..",
 	".6654432211111111122221111111223344566..",
 	"..66544332222222223333222222233444566...",
@@ -584,14 +585,29 @@ func _ready() -> void:
 	pause_menu = CanvasLayer.new()
 	pause_menu.set_script(preload("res://scripts/pause_menu.gd"))
 	add_child(pause_menu)
+	Game.settings_changed.connect(apply_quality)
+	apply_quality()
 	if not save.is_empty():
 		_load_rest(save)
+	elif not Net.is_client() and Game.rules.get("kit", "") != "":
+		Game.Profile.give_kit(Game.rules.kit)
 	if Net.hosting:
 		var ips: Array = Net.local_ips()
 		get_tree().create_timer(2.5).timeout.connect(func(): Game.announce("Your game is open for players!\nAddress: %s" % (", ".join(ips) if not ips.is_empty() else "127.0.0.1")))
 
 
 # ---------------------------------------------------------------- Umgebung
+## Grafikstufe (0 niedrig, 1 mittel, 2 hoch): Schatten, Lichtstrahlen, Leuchten.
+func apply_quality() -> void:
+	var q := int(Game.settings.quality)
+	env.volumetric_fog_enabled = SUN_RAYS and q > 0
+	env.glow_enabled = q > 0
+	RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 4096][q], true)
+	for l in [sun, moon]:
+		l.directional_shadow_max_distance = [22.0, 45.0, 80.0][q]
+		l.directional_shadow_mode = [DirectionalLight3D.SHADOW_ORTHOGONAL, DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS][q]
+
+
 func _make_environment() -> void:
 	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
@@ -989,6 +1005,8 @@ var _winter_warned := -1
 
 ## Stelle im Jahr in Tagen (0 = Frühlingsbeginn); der Tag beginnt um 6 Uhr.
 func year_pos() -> float:
+	if Game.rules.get("world", "") == "winter":   # Endloser Winter
+		return 3.0 * SEASON_DAYS + 1.0
 	return fposmod(day_count - 1 + fposmod(hour - 6.0, 24.0) / 24.0, YEAR_DAYS)
 
 
@@ -1106,8 +1124,8 @@ func _update_weather(delta: float) -> void:
 			set_weather("clear" if r < 0.65 else ("rain" if weather == "storm" else "storm"))
 		weather_t = rng.randf_range(150.0, 260.0) if weather == "clear" else rng.randf_range(80.0, 160.0)
 	var wet := 0.0 if weather == "clear" else 1.0
-	weather_k = move_toward(weather_k, wet, delta * 0.1)
-	weather_storm_k = move_toward(weather_storm_k, 1.0 if weather == "storm" else 0.0, delta * 0.1)
+	weather_k = move_toward(weather_k, wet, delta * 0.04)   # 25 s: der Himmel zieht langsam zu
+	weather_storm_k = move_toward(weather_storm_k, 1.0 if weather == "storm" else 0.0, delta * 0.04)
 	Game.growth_mult = 1.0 + weather_k * 1.5
 	_rain_water_t -= delta
 	if weather_k > 0.5 and _rain_water_t <= 0.0:   # Regen gießt die Felder (wie ein Wassereimer)
@@ -1457,6 +1475,16 @@ func net_apply(kind: String, a: Array) -> void:
 				ask_pact(a[0], a[1])
 		"pact":   # [Opfer, wer bezahlt]: gilt heute Nacht für alle
 			_set_pact(a[0], a[1] == multiplayer.get_unique_id())
+		"choose":   # Mitspieler antwortet dem Totem
+			if Net.hosting:
+				net_quiet = false
+				story.choose(a[0])
+		"finale":   # die letzte Nacht steht bevor
+			story.set_finale(a[0], a[1])
+		"ending":
+			story.show(a[0])
+		"ach":   # Erfolg für alle
+			Game.unlock_achievement(a[0])
 		"totemtake":   # Mitspieler holt den Lohn ab
 			if Net.hosting:
 				net_quiet = false
@@ -1680,7 +1708,7 @@ func apply_snap(foes: Array, ws: Array) -> void:
 func save_data() -> Dictionary:
 	if game_over or player == null:
 		return {}
-	var d := {"version": 1, "rules": Game.rules.duplicate(), "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "wave_paid": wave_paid, "totem_gold": totem_gold, "fire_out": fire_out, "pact": pact, "nemesis": nights.nemesis, "weather": weather,
+	var d := {"version": 1, "rules": Game.rules.duplicate(), "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "wave_paid": wave_paid, "totem_gold": totem_gold, "fire_out": fire_out, "pact": pact, "nemesis": nights.nemesis, "story": story.save(), "weather": weather,
 		"dig_log": dig_log, "dug": dug, "washed": washed, "wear": wear, "house_paths": house_paths, "fog": fog, "game": Game.save_state(),
 		"player": {"pos": player.global_position, "rot": player.rotation.y, "hp": player.hp},
 		"merchant": has_node("Haendler"), "castles_won": castles_won, "trade_sold": trade_sold, "kills": kill_count, "camp_level": camp_level,
@@ -1972,6 +2000,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 	fire_out = d.get("fire_out", false)
 	pact = d.get("pact", "")
 	nights.nemesis = d.get("nemesis", {})
+	story.load_from(d.get("story", {}))
+	get_node("Camp/Totem").apply_kind()
 	pyre.power = -1.0
 	Game.waves_done = maxi(Game.waves_done, wave)
 	weather = d.get("weather", "clear")
@@ -2168,7 +2198,13 @@ func _advance_time(delta: float) -> void:
 	if before < 6.0 and hour >= 6.0:
 		if not Net.is_client():
 			wave_dawn()
+		if nights.tonight() != "" and Game.has_axe:
+			Game.add_stat("sn_" + nights.tonight())
+		if Game.intro_done():
+			story.seen += 1
 		day_count += 1
+		if Game.has_axe and not game_over:
+			Game.Profile.bank(self)
 		Game.announce("Day %d dawns" % day_count)
 		if not Net.is_client():
 			_day_report()
@@ -7163,14 +7199,24 @@ func _quarry_bank(faces: PackedVector3Array) -> ArrayMesh:
 				if p.y > ground + 0.06:
 					var j := posmod(roundi(atan2(p.z, p.x) / TAU * SEG), SEG)
 					foot[j] = maxf(foot[j], Vector2(p.x, p.z).length())
+	var rock := PackedFloat32Array()   # 1 = Fels in dieser Richtung, 0 = offene Einfahrt: dort taucht die Böschung unter den Boden
+	for j in SEG:
+		rock.append(1.0 if foot[j] > 0.0 else 0.0)
+	for j in SEG:
+		var o := 1
+		while rock[j] == 0.0 and foot[j] == 0.0 and o < SEG / 2:
+			foot[j] = maxf(foot[posmod(j - o, SEG)] * rock[posmod(j - o, SEG)], foot[(j + o) % SEG] * rock[(j + o) % SEG])
+			o += 1
 	var ring := func(j: int, k: int) -> Vector3:
 		var r := 0.0
+		var w := 1.0
 		for d in range(-2, 3):   # geglättet
 			r += foot[posmod(j + d, SEG)] / 5.0
+			w = minf(w, rock[posmod(j + d, SEG)])
 		var t: float = [0.0, 0.0, 0.3, 0.65, 1.0][k]
 		r += -0.9 if k == 0 else t * (2.3 + 0.45 * sin(j * TAU * 6.0 / SEG) + 0.3 * sin(j * TAU * 17.0 / SEG + 1.0))
 		var a := (j % SEG) * TAU / SEG
-		return Vector3(cos(a) * r, lerpf(ground + 0.3, ground - 0.1, smoothstep(0.0, 1.0, t)), sin(a) * r)
+		return Vector3(cos(a) * r, lerpf(ground - 0.1 + 0.4 * w, ground - 0.1, smoothstep(0.0, 1.0, t)), sin(a) * r)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_smooth_group(0)
@@ -7442,7 +7488,14 @@ func _make_lakes() -> void:
 				elif dl < l.r + 2.5:
 					# Uferring: Wasserfläche genau bis zur Höhenlinie des glatten Geländes zuschneiden –
 					# die Uferlinie ist dann rund und folgt dem Hang statt den Rasterkanten
-					_clip_water4(st, x, z, cell_corners(x, z), PackedFloat32Array([y, y, y, y]), Color(edge, edge, edge), lc)
+					var gc := cell_corners(x, z)
+					var wy := PackedFloat32Array([y, y, y, y])
+					for k in 4:   # Außenkante des Rings unter dem Boden (keine schwebende Platte)
+						for o in [Vector2(0.5, 0.5), Vector2(-0.5, 0.5), Vector2(0.5, -0.5), Vector2(-0.5, -0.5)]:
+							var g: Vector2 = Vector2(x, z) + Vector2(_CORNERS[k]) + o
+							if lake_d(l, g.x, g.y) >= l.r + 2.5 and not _by_stream(Vector2i(x, z) + _CORNERS[k]):
+								wy[k] = minf(y, gc[k] - 0.03)
+					_clip_water4(st, x, z, gc, wy, Color(edge, edge, edge), lc)
 		var mi := MeshInstance3D.new()
 		mi.mesh = st.commit()
 		mi.material_override = water_mat
@@ -7670,7 +7723,7 @@ func _imp_tick(delta: float) -> void:
 			d.mm.set_instance_color(i, Color(1, 1, 1, 1.0 if tm.has_meta("snow") else 0.0))
 
 ## Neue Baummodelle (vereinfacht, *_lod.glb): ersetzen Eiche, Birke und Fichte; die Buche wird zur Eiche.
-const NEW_TREES := {0: "eiche", 1: "birke3", 2: "fichte", 3: "eiche"}
+const NEW_TREES := {0: "eiche", 1: "birke3", 2: "fichte2", 3: "eiche"}
 # Rinde je Baumart leicht umgefärbt: Eiche warm graubraun, Birke kühles Weiß, Fichte rötlich, Buche silbergrau
 const BARK_TINT := {0: Color(0.86, 0.8, 0.72), 1: Color(1.0, 0.99, 0.96), 2: Color(1.7, 1.42, 1.25), 3: Color(0.92, 0.94, 0.98)}
 const NEW_TREE_STANDIN := {0: 1, 3: 2}   # Eiche fehlt noch: Eichen werden Birken, Buchen Fichten
@@ -7710,14 +7763,13 @@ func _new_tree_model(kind: int) -> Mesh:
 	if not ResourceLoader.exists(path) and NEW_TREE_STANDIN.has(kind):
 		path = "res://assets/models/baum_%s.glb" % NEW_TREES[NEW_TREE_STANDIN[kind]]
 	var lp := path.replace(".glb", "_lp.glb")   # vereinfachte Fassung (tools/make_tree_lp.py): deutlich weniger Dreiecke
-	# Fichte nicht: dezimiert sehen ihre Zweige zerfleddert aus (Godots LOD spart in der Ferne trotzdem)
-	if ResourceLoader.exists(lp) and OS.get_environment("BD_TREE_FULL") == "" and (not path.ends_with("fichte.glb") or OS.get_environment("BD_SPRUCE_LP") != ""):
+	if ResourceLoader.exists(lp) and OS.get_environment("BD_TREE_FULL") == "":
 		path = lp
 	var out: Mesh = null
 	var bark_surfs := []
 	if ResourceLoader.exists(path):
 		out = _glb_mesh(path)   # unverändert lassen: Godots Detailstufen (LOD) aus dem Import bleiben erhalten
-		if "birke3" in path:
+		if "birke3" in path or "fichte2" in path:
 			out = _join_far(out)
 		elif out != null and not path.contains(NEW_TREES[kind]):
 			out = out.duplicate()   # Ersatzmodell: eigene Kopie, damit die Rinde ihre eigene Tönung bekommt
@@ -7730,9 +7782,8 @@ func _new_tree_model(kind: int) -> Mesh:
 					bm.set_shader_parameter("atlas", mat.albedo_texture)
 					bm.set_shader_parameter("bark", load("res://assets/textures/bark_birch2.png" if "birke" in path else "res://assets/textures/bark_oak.png"))   # bark_oak: tools/make_bark_blender.py
 					bm.set_shader_parameter("scale", 9.0 if "birke" in path else 7.0)
-					bm.set_shader_parameter("brown_mask", not "birke" in path)
-					if "fichte" in path:   # neuer Stamm: alle Punkte liegen auf dieser einen Stelle des Atlas (tools/fix_spruce_trunk.py)
-						bm.set_shader_parameter("trunk_uv", Vector2(0.01015, 0.72275))
+					bm.set_shader_parameter("brown_mask", not ("birke" in path or "fichte2" in path))
+					bm.set_shader_parameter("depth", 0.035 if "birke" in path else 0.075)
 					bm.set_shader_parameter("tint", BARK_TINT.get(kind, Color.WHITE))
 					out.surface_set_material(i, bm)
 					bark_surfs.append(i)
@@ -7744,12 +7795,19 @@ func _new_tree_model(kind: int) -> Mesh:
 					continue
 				if mat:
 					mat.roughness = 0.9
-					if mat.resource_name.begins_with("Leaf") and not "fichte" in path and mat.albedo_texture:
+					if mat.resource_name.begins_with("Leaf") and mat.albedo_texture:
 						# Laub: Herbstfarben, wo der Winter hingewandert ist kahl (shaders/tree_leaf_card.gdshader)
 						var lc := ShaderMaterial.new()
 						lc.shader = preload("res://shaders/tree_leaf_card.gdshader")
 						lc.set_shader_parameter("albedo_tex", mat.albedo_texture)
 						lc.set_shader_parameter("albedo", mat.albedo_color)
+						if "fichte" in path:   # immergrün: kein Herbst, im Winter Schnee auf den Zweigen
+							lc.set_shader_parameter("evergreen", 1.0)
+							var ls := lc.duplicate() as ShaderMaterial
+							ls.set_shader_parameter("snow", 1.0)
+							if not _tree_snow.has(kind):
+								_tree_snow[kind] = {}
+							_tree_snow[kind][i] = ls
 						out.surface_set_material(i, lc)
 						continue
 					if mat.resource_name.begins_with("Leaf"):   # Laubkarten: ausgestanzt, beidseitig, kein Sortieren
@@ -9664,6 +9722,7 @@ func _carve_stream(a: Dictionary, b: Dictionary) -> void:
 	for c in plan:
 		if stream_cells.has(c):
 			return   # kreuzt einen anderen Bach
+	plan = _reach_lakes(plan, hi, lo, p0, p1, dir)
 	for c in plan:
 		stream_cells[c] = plan[c]
 		stream_dir[c] = tang.get(c, dir)
@@ -9686,10 +9745,48 @@ func _carve_stream(a: Dictionary, b: Dictionary) -> void:
 						_set_h(n, sv)   # nur auf Wasserhöhe kappen (tiefer gibt 2-Block-Wände = eckige Treppen), nie aufschütten
 					continue
 				var top := sv - 1 + d
+				if not ml.is_empty():
+					top = maxi(top, ml.h)   # den Damm eines höheren Sees nicht abtragen
 				if h > top:
 					_set_h(n, top)
 				elif d == 1 and h < sv:
 					_set_h(n, sv)
+
+
+## Seen sind buchtig (lake_d), der Lauf oben rechnet mit runden: hier reicht er wirklich bis ans Ufer. In einer Einbuchtung
+## fehlende Felder kommen dazu, Felder mitten im See fallen weg (dort klaffte ein Loch im Seespiegel).
+func _reach_lakes(plan: Dictionary, hi: Dictionary, lo: Dictionary, p0: Vector2, p1: Vector2, dir: Vector2) -> Dictionary:
+	var out := {}
+	var ends := [[hi, p0, -dir, hi.h], [lo, p1, dir, plan.values()[-1]]]
+	for e in 2:
+		var l: Dictionary = ends[e][0]
+		var add := {}
+		var q: Vector2 = ends[e][1]
+		var ok := true
+		while lake_d(l, q.x, q.y) > l.r - 1.0:
+			for dx in [-1, 0, 1]:
+				for dz in [-1, 0, 1]:
+					var c := Vector2i(floori(q.x) + dx, floori(q.y) + dz)
+					var m := Vector2(c.x + 0.5, c.y + 0.5)
+					if plan.has(c) or m.distance_to(q) > 0.95 or lake_d(l, m.x, m.y) < l.r - 0.4:
+						continue
+					if stream_cells.has(c) or not _wild_free(c, 0.0):
+						ok = false
+					add[c] = ends[e][3]
+			q += ends[e][2] * 0.3
+		if e == 0:   # Reihenfolge = Fließrichtung
+			var keys := add.keys()
+			keys.reverse()
+			if ok:
+				for c in keys:
+					out[c] = add[c]
+			for c in plan:
+				var m := Vector2(c.x + 0.5, c.y + 0.5)
+				if lake_d(hi, m.x, m.y) >= hi.r - 0.4 and lake_d(lo, m.x, m.y) >= lo.r - 0.4:
+					out[c] = hi.h if plan[c] == hi.h - 1 and lake_d(hi, m.x, m.y) < hi.r + 0.8 else plan[c]   # Abfluss auf Seehöhe
+		elif ok:
+			out.merge(add)
+	return out
 
 
 func landmark_looted(i: int, quiet := false) -> void:
@@ -10499,6 +10596,9 @@ func _make_streams() -> void:
 			if not FLAT_STREAM:
 				w4[k] = minf(w4[k], rc[k] + depth_at.call(n.x + pts[k].x, n.y + pts[k].y))
 		var mr: Array = mouth.call(n, w4, ry)
+		for k in 4:   # Außenkante des Uferfelds immer unter dem Boden: sonst endet das Wasser als Platte in der Luft
+			if not _by_stream(n + pts[k]):
+				mr[0][k] = minf(mr[0][k], rc[k] - 0.03)
 		_clip_water4(st, n.x, n.y, rc, mr[0], _flow_col(n), mr[1])
 	for c in stream_cells:
 		var s: int = stream_cells[c]
@@ -10560,6 +10660,11 @@ func _make_streams() -> void:
 	for at in foams:
 		add_child(_spray(at))
 	MountainStreams.dress(self)
+
+
+## Liegt an diesem Gitterpunkt eine Bachzelle?
+func _by_stream(p: Vector2i) -> bool:
+	return stream_cells.has(p) or stream_cells.has(p - Vector2i(1, 0)) or stream_cells.has(p - Vector2i(0, 1)) or stream_cells.has(p - Vector2i.ONE)
 
 
 func lake_h_at(c: Vector2i) -> int:
@@ -12116,6 +12221,8 @@ func _make_camp() -> void:
 	camp.add_child(fire)
 	pyre = fire
 	nights.world = self
+	story.world = self
+	add_child(story)
 	nights.name = "Nights"
 	add_child(nights)
 	pyre.power = -1.0   # beim ersten Bild gleich auf den richtigen Stand
@@ -12242,12 +12349,15 @@ func _royal_won() -> void:
 	if royal_done:
 		return
 	royal_done = true
+	Game.unlock_achievement("royal")
 	Game.announce("The Orc King is defeated!
 The land is free – you are the new rulers!")
 	Sfx.ui("victory", 0.0)
 	if player and player.hud:
 		player.hud.show_end("Victory! The land is free", end_stats(), func(): player.hud.close_end(), "Keep playing")
-		player.hud.add_end_row(Net.my_name if Net.active else "Du", Game.stats)
+		if story.ending == "":
+			player.hud.end_note("The totem has gone quiet. It is waiting for you at the fire.", Color(0.6, 1.0, 0.65))
+		player.hud.add_end_row(Net.my_name if Net.active else "You", Game.stats)
 	Net.share_stats()
 
 
@@ -16795,7 +16905,7 @@ func _cloud_puff_tex() -> ImageTexture:
 func _update_waves(delta: float) -> void:
 	if Net.is_client():
 		return   # Mitspieler: Ansage kommt vom Host ("wtext")
-	if game_over or not Game.has_axe:
+	if game_over or not Game.has_axe or story.ending == "burn":
 		Game.set_wave_text("")
 		return
 	# abends (18-24 Uhr) ansagen, welche Sippen heute Nacht kommen
@@ -17073,7 +17183,7 @@ func camp_season_theme() -> String:
 ## schwache Trupps sind viele kleine Gegner, starke wenige zähe.
 func _wave_troops(n: int) -> Array:
 	var ids := wave_themes(n)
-	var power: float = (6.0 + 3.2 * (n - 1) + 0.12 * (n - 1) * (n - 1)) * Game.rule("count") * 0.75 * {"mist": 0.9, "greed": 1.5}.get(pact, 1.0) * (1.3 if nights.tonight() == "blood" else 1.0)
+	var power: float = (6.0 + 3.2 * (n - 1) + 0.12 * (n - 1) * (n - 1)) * Game.rule("count") * 0.75 * {"mist": 0.9, "greed": 1.5}.get(pact, 1.0) * (1.3 if nights.tonight() == "blood" else 1.0) * story.wave_mult() * (1.25 if Game.rules.get("totem", "") == "gold" else 1.0)
 	var share := {1: 0.8, 2: 1.0, 3: 1.2}
 	var total := 0.0
 	for id in ids:
@@ -17106,6 +17216,8 @@ func _wave_troops(n: int) -> Array:
 
 
 func _start_wave() -> void:
+	if story.ending == "burn":   # niemand ruft sie mehr
+		return
 	wave += 1
 	var boss := boss_wave(wave)
 	var a0 := next_angle()
@@ -17211,7 +17323,7 @@ const DIR_NAMES := ["north", "northeast", "east", "southeast", "south", "southwe
 
 ## Wachturm: zwei Stunden vor Mitternacht läutet die Glocke und verrät die Richtung.
 func _ring_bell() -> void:
-	if Net.is_client() or nights.tonight() == "calm":
+	if Net.is_client() or nights.tonight() == "calm" or story.ending == "burn":
 		return   # Ansage und Richtung kommen vom Host (announce, wdir)
 	var towers := get_tree().get_nodes_in_group("watchtowers")
 	if towers.is_empty():   # ohne Wachturm keine Glocke und keine Richtung, aber die Warnung kommt (sonst überrascht die erste Welle)
@@ -17263,6 +17375,9 @@ var wave_paid := 0   # bis zu welcher Welle die Belohnung schon ausgezahlt ist (
 
 func _on_wave_enemy_killed(e: Node) -> void:
 	wave_alive -= 1
+	var tot = get_node("Camp/Totem")
+	if tot.kind == "blood" and tot.is_alive():
+		tot.hp = minf(tot.max_hp, tot.hp + 3.0)
 	if wave_alive <= 0:
 		if wave_paid < wave and not game_over and not e.has_meta("escaped") and player and e.global_position.distance_to(player.global_position) < 60.0:
 			Game.slow_motion([[0.25, 1.0], [0.55, 0.35]])   # der letzte Gegner der Nacht fällt
@@ -17273,12 +17388,13 @@ func _on_wave_enemy_killed(e: Node) -> void:
 func _pay_wave() -> void:
 	if wave_paid < wave and not game_over:
 		wave_paid = wave
-		var gold := roundi((60 + wave * 3) * Game.rule("gold") * (1.5 if pact == "greed" else 1.0) * {"blood": 1.5, "calm": 0.5}.get(nights.tonight(), 1.0))   # Wellenlohn (Tage sind 1,5x so lang: Lohn 1,5x): mit Abschüssen etwa 75–180 Gold je Nacht
+		var gold := roundi((60 + wave * 3) * Game.rule("gold") * (1.5 if pact == "greed" else 1.0) * {"blood": 1.5, "calm": 0.5}.get(nights.tonight(), 1.0) * (1.4 if Game.rules.get("totem", "") == "gold" else 1.0) * (1.4 if story.ending == "feed" else 1.0))   # Wellenlohn (Tage sind 1,5x so lang: Lohn 1,5x): mit Abschüssen etwa 75–180 Gold je Nacht
 		_set_totem_gold(totem_gold + gold, false)   # liegt am Totem, bis es jemand holt (gemeinsame Kasse)
 		Game.waves_done = maxi(Game.waves_done, wave)
 		if wave_title == "":   # mitten in der Nacht geladen
 			wave_title = " + ".join(wave_themes(wave).map(func(id): return TROOPS[id].name))
 		announce_all("Night %d repelled! %s\nThe totem holds %d gold for you." % [wave, wave_title, gold], "victory", -3.0)
+		story.night_paid()
 
 
 ## Wie stark das Totem gerade brennen soll: tagsüber gar nicht, ab der Dämmerung immer mehr, von Mitternacht an lodert es,
@@ -17313,7 +17429,7 @@ const PACT_FROM := 16.0   # ab dieser Stunde bis Mitternacht nimmt das Totem ein
 
 
 func pact_open() -> bool:
-	return pact == "" and hour >= PACT_FROM and Game.intro_done() and not game_over
+	return story.ending != "burn" and pact == "" and hour >= PACT_FROM and Game.intro_done() and not game_over
 
 
 ## Opfer für die Nacht: der Host entscheidet (nur eines je Nacht), bezahlen muss, wer gefragt hat (peer, 0 = der Host selbst).
@@ -17327,6 +17443,7 @@ func ask_pact(id: String, peer := 0) -> void:
 
 func _set_pact(id: String, mine: bool) -> void:
 	pact = id
+	story.given += 1
 	var tot := get_node("Camp/Totem")
 	if mine:
 		Game.remove_items(tot.price(id))
@@ -17370,8 +17487,11 @@ func _show_end(who: String, ws: Dictionary) -> void:
 	game_over = true
 	Game.announce("The %s has fallen!\nThe camp is lost..." % who)
 	if player and player.hud:
-		player.hud.show_end("The camp is lost", ws, _end_continue)
-		player.hud.add_end_row(Net.my_name if Net.active else "Du", Game.stats)
+		var fresh: Array = Game.Profile.bank(self, {"lost": 1})
+		player.hud.show_end("The camp is lost", ws, _end_continue, "New world")
+		player.hud.end_note("The totem broke, and what it had swallowed ran back into the hills. But an echo of you stays in the wood.", Color(1, 0.9, 0.8))
+		player.hud.end_echoes(fresh)
+		player.hud.add_end_row(Net.my_name if Net.active else "You", Game.stats)
 		# Übersicht gleich zeigen; „Zuschauen“ blendet sie aus, Enter holt sie wieder
 		player.game_ended = true
 		player.start_spectating(-1.0, false)
@@ -17385,7 +17505,8 @@ func _end_continue() -> void:
 		Net.leave_reason = "The camp is lost."
 		get_tree().change_scene_to_file("res://menu.tscn")
 		return
-	get_tree().reload_current_scene()
+	Game.again = true   # gleich zur Auswahl: neue Freischaltungen warten dort
+	get_tree().change_scene_to_file("res://menu.tscn")
 
 
 # ---------------------------------------------------------------- Dungeons
@@ -18009,6 +18130,10 @@ func _check_achievements() -> void:
 		"workers5": get_tree().get_nodes_in_group("workers").size() >= 5, "camp3": Game.camp_level >= 3,
 		"castle": not castles_won.is_empty(),
 		"doors": dungeon_doors.filter(func(o): return o.opened).size() >= 3,
+		"nights20": Game.waves_done >= 20, "moons": ["blood", "fog", "thunder", "calm"].all(func(k): return st.get("sn_" + k, 0) > 0),
+		"level20": Game.level >= 20, "rich5000": Game.money >= 5000, "castles3": castles_won.size() >= 3,
+		"offer10": story.given >= 10, "refuse10": story.given == 0 and story.seen >= 10,
+		"winter5": Game.rules.get("world", "") == "winter" and Game.waves_done >= 5, "moon5": Game.rules.get("world", "") == "moon" and Game.waves_done >= 5,
 	}
 	for dg in dungeons:
 		if dg.get("cleared", false):
