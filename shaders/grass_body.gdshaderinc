@@ -184,7 +184,8 @@ void fragment() {
 	}
 	col = mix(col, vec3(0.62, 0.58, 0.3), step(0.88, hue) * 0.55);   // einzelne strohige Halme
 	col = mix(col, vec3(0.34, 0.52, 0.26), step(hue, 0.18) * 0.6);   // und bläulich-grüne
-	col *= bv * mix(0.45, 1.0, sqrt(UV.y));   // unten im Rasen dunkel (Eigenschatten), Spitzen hell
+	col *= bv * mix(mix(0.45, 0.8, far_card), 1.0, sqrt(UV.y));   // Fernkarten kaum dunkel am Fuß: sonst Streifen wie gestapelte Scheiben
+	// unten im Rasen dunkel (Eigenschatten), Spitzen hell
 	NORMAL = normalize(mix(NORMAL, (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz, 0.6));   // beleuchtet wie eine Wiese, nicht wie eine Wand
 #endif
 #if CURRENT_RENDERER != RENDERER_COMPATIBILITY
@@ -194,7 +195,7 @@ void fragment() {
 #endif
 	if (shade > 0.5) {
 		col *= gtint;
-		col = mix(vec3(dot(col, vec3(0.3, 0.59, 0.11))), col, 0.82);   // Naturgrün statt Giftgrün
+		col = mix(vec3(dot(col, vec3(0.3, 0.59, 0.11))), col, 0.94) * vec3(0.6, 0.7, 0.56);   // sattes Wiesengrün: hellere Töne bleicht der Tonemapper zu Stroh aus
 	}
 	float k = mix(1.0, mix(0.5, 1.18, hgt), shade);
 	ALBEDO = col * k;
@@ -203,11 +204,11 @@ void fragment() {
 		ALBEDO = col * mix(0.72, 1.12, UV.y);
 		ALBEDO = mix(ALBEDO, vec3(0.92, 0.68, 0.12), UV.x);
 	}
-	ALBEDO = mix(ALBEDO, ALBEDO * vec3(1.25, 0.95, 0.5), autumn * 0.6);   // Herbst: gelb-braun
+	ALBEDO = mix(ALBEDO, ALBEDO * vec3(1.7, 0.98, 0.5), autumn * 0.8);   // Herbst: gelb-braun
 	ALBEDO = mix(ALBEDO, vec3(0.82, 0.86, 0.9) * (0.7 + 0.3 * hgt), wk * 0.75);   // Winter: bereift
 	ROUGHNESS = mix(0.95, 0.6, hgt * shade);   // Spitzen glänzen leicht
 	// Gegenlicht: die Sonne scheint warm durch Halme und Blüten, an den dünnen Spitzen am stärksten (Subsurface-Ersatz)
-	BACKLIGHT = col * vec3(1.15, 1.0, 0.55) * mix(0.18, 0.75, hgt);
+	BACKLIGHT = col * vec3(1.15, 1.0, 0.55) * mix(0.15, 0.5, hgt);
 	float cs = cloud_shade(wpos.xz);
 	ALBEDO *= 1.0 - cs * 0.45;
 	BACKLIGHT *= 1.0 - cs;   // im Wolkenschatten scheint nichts durch

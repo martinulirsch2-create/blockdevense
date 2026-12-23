@@ -152,6 +152,8 @@ func _finish(has_model: bool) -> void:
 	label.font_size = 48
 	label.pixel_size = 0.004
 	label.outline_size = 10
+	label.add_to_group("name_tags")   # nur beim Hinschauen (world._name_tags)
+	label.set_meta("wide", 1.6)
 	label.modulate = Color(1.0, 0.85, 0.45)
 	label.position.y = 4.4 if has_model else 2.6
 	add_child(label)

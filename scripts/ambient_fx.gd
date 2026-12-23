@@ -31,7 +31,10 @@ var _shaft_k := 0.0
 var stars: MultiMeshInstance3D
 var star_mat: StandardMaterial3D
 var moon_disc: MeshInstance3D
-var moon_mat: StandardMaterial3D
+var moon_mat: ShaderMaterial
+var milky: MeshInstance3D
+var milky_mat: ShaderMaterial
+const MILKY := Vector3(0.55, 0.35, -0.76)   # Achse der Milchstraße (gleich in shaders/night_sky.gdshader)
 const BUTTERFLY_MAX := 14
 var butterflies: Array = []   # {"n": Node3D, "l": wing, "r": wing, "home": Vector3, "ph": float, "spd": float}
 var birds: Array = []         # {"n": Node3D, "wings": [..], "vel": Vector3, "life": float}
@@ -374,17 +377,23 @@ func _make_stars() -> void:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
 	mm.mesh = qm
-	mm.instance_count = 700
+	mm.instance_count = 3200
 	for i in mm.instance_count:
 		# gleichmäßig auf der oberen Halbkugel (etwas unter dem Horizont beginnend)
 		var y := r.randf_range(0.05, 1.0)
 		var a := r.randf() * TAU
 		var dir := Vector3(cos(a) * sqrt(1.0 - y * y), y, sin(a) * sqrt(1.0 - y * y))
-		var sz := (0.8 + pow(r.randf(), 6.0) * 2.4) * 0.0045   # wenige helle, viele schwache
+		if i % 2 == 0:   # jeder zweite Stern sammelt sich zur Milchstraße hin
+			var ax := MILKY.normalized()
+			dir = (dir - ax * dir.dot(ax) * r.randf_range(0.7, 1.0)).normalized()
+			if dir.y < 0.05:
+				dir = Vector3(dir.x, 0.05 - dir.y, dir.z).normalized()
+		var lum := pow(r.randf(), 9.0)   # wenige helle, viele schwache
+		var sz := 0.0026 + lum * 0.0042
 		var t := Transform3D(Basis.looking_at(-dir, Vector3.UP if absf(dir.y) < 0.99 else Vector3.FORWARD).scaled(Vector3.ONE * sz), dir)
 		mm.set_instance_transform(i, t)
 		var tint := Color(0.85, 0.9, 1.0).lerp(Color(1.0, 0.9, 0.75), r.randf())
-		mm.set_instance_color(i, Color(tint, r.randf_range(0.35, 1.0)))
+		mm.set_instance_color(i, Color(tint, lerpf(r.randf_range(0.16, 0.6), 1.0, lum)))
 	stars = MultiMeshInstance3D.new()
 	stars.multimesh = mm
 	star_mat = StandardMaterial3D.new()
@@ -414,27 +423,25 @@ func _make_stars() -> void:
 	qm2.size = Vector2.ONE
 	moon_disc = MeshInstance3D.new()
 	moon_disc.mesh = qm2
-	moon_mat = StandardMaterial3D.new()
-	moon_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	moon_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	moon_mat.disable_fog = true
+	moon_mat = ShaderMaterial.new()
+	moon_mat.shader = preload("res://shaders/moon.gdshader")
 	moon_mat.render_priority = -9
-	moon_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var mt := GradientTexture2D.new()   # Mondscheibe mit hellem Hof
-	mt.fill = GradientTexture2D.FILL_RADIAL
-	mt.fill_from = Vector2(0.5, 0.5)
-	mt.fill_to = Vector2(0.5, 0.0)
-	var mg := Gradient.new()
-	mg.offsets = PackedFloat32Array([0.0, 0.28, 0.33, 1.0])
-	mg.colors = PackedColorArray([Color(0.95, 0.96, 1.0, 1), Color(0.88, 0.9, 0.98, 1), Color(0.7, 0.8, 1.0, 0.25), Color(0.6, 0.7, 1.0, 0)])
-	mt.gradient = mg
-	mt.width = 64
-	mt.height = 64
-	moon_mat.albedo_texture = mt
 	moon_disc.material_override = moon_mat
 	moon_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	moon_disc.visible = false
 	add_child(moon_disc)
+	milky_mat = ShaderMaterial.new()
+	milky_mat.shader = preload("res://shaders/night_sky.gdshader")
+	milky_mat.render_priority = -11
+	milky = MeshInstance3D.new()
+	var dome := SphereMesh.new()
+	dome.radius = 1.0
+	dome.height = 2.0
+	milky.mesh = dome
+	milky.material_override = milky_mat
+	milky.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	milky.visible = false
+	add_child(milky)
 
 
 ## Sterne und Mond: sichtbar je dunkler es ist, ausgeblendet bei Regen und unter der Erde.
@@ -450,13 +457,17 @@ func _update_sky(cam: Camera3D) -> void:
 	_sky_k = k
 	stars.visible = k > 0.01
 	moon_disc.visible = k > 0.01
+	milky.visible = k > 0.01
 	if not stars.visible:
 		return
 	stars.visibility_range_end = 0.0   # die Sparregel der Welt (kleine Teile ab 70 m weg) löschte Mond und Sterne
 	moon_disc.visibility_range_end = 0.0
+	milky.visibility_range_end = 0.0
 	var rad := cam.far * 0.96   # hinter allem, was man sieht
 	var at := cam.global_position
 	stars.global_transform = Transform3D(Basis.from_euler(Vector3(0, hour / 24.0 * TAU * 0.25, 0)).scaled(Vector3.ONE * rad), at)
+	milky.global_transform = Transform3D(stars.global_basis.scaled(Vector3.ONE * 1.01), at)
+	milky_mat.set_shader_parameter("strength", k)
 	var tw := 0.85 + 0.15 * sin(Time.get_ticks_msec() / 700.0)
 	star_mat.albedo_color = Color(1, 1, 1, k * tw)
 	var ml = world.get("moon")
@@ -467,7 +478,9 @@ func _update_sky(cam: Camera3D) -> void:
 			mdir = Vector3(mdir.x, 0.15, mdir.z).normalized()
 	var mp := at + mdir * rad * 0.9
 	moon_disc.global_transform = Transform3D(Basis.looking_at(at - mp, Vector3.UP).scaled(Vector3.ONE * rad * 0.16), mp)
-	moon_mat.albedo_color = Color(Color.WHITE.lerp(Color(1.0, 0.25, 0.15), world.nights.strength() if world.get("nights") and world.nights.tonight() == "blood" else 0.0), k)
+	var blood: float = world.nights.strength() if world.get("nights") and world.nights.tonight() == "blood" else 0.0
+	moon_mat.set_shader_parameter("tint", Vector3.ONE.lerp(Vector3(1.0, 0.2, 0.1), blood))
+	moon_mat.set_shader_parameter("strength", k)
 
 
 func _daylight_k() -> float:

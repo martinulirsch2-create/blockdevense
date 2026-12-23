@@ -26,6 +26,7 @@ void fragment() {
 	if (c.a < 0.5 || fade < 0.5) {
 		discard;
 	}
-	vec3 cc = c.rgb;   // Herbstlaub steckt schon im Bild (world.gd _imp_season nimmt es neu auf)
+	vec3 cc = mix(vec3(dot(c.rgb, vec3(0.3, 0.59, 0.11))), c.rgb, 1.3) * mix(0.72, 1.12, 1.0 - UV.y);   // kräftiger, Krone oben heller als unten
+	//   // Herbstlaub steckt schon im Bild (world.gd _imp_season nimmt es neu auf)
 	ALBEDO = mix(cc, vec3(0.9, 0.93, 0.98) * max(max(c.r, c.g), c.b) * 1.4, max(COLOR.a, scov) * 0.5) * light;   // Schneegebiet/Winter: weißlich
 }

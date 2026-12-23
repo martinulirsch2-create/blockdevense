@@ -293,6 +293,7 @@ func _ready() -> void:
 	label.font_size = 44
 	label.pixel_size = 0.004
 	label.outline_size = 10
+	label.add_to_group("name_tags")   # nur beim Hinschauen (world._name_tags)
 	label.position.y = 2.1
 	add_child(label)
 	_make_hp_bar()

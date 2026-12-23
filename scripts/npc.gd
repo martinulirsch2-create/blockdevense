@@ -48,6 +48,7 @@ func _ready() -> void:
 	label.font_size = 48
 	label.pixel_size = 0.004
 	label.outline_size = 10
+	label.add_to_group("name_tags")   # nur beim Hinschauen (world._name_tags)
 	label.no_depth_test = true
 	add_child(label)
 	_update_label()

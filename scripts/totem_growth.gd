@@ -6,7 +6,7 @@ extends Node3D
 const RUNES := 14
 const BLOOMS := 110
 const NIGHTS := 12        # so viele Opferabende bis zur vollen Größe
-const REACH := 13.0       # so weit kommen die Ranken (m)
+const REACH := 6.0        # so weit kommen die Ranken (m), höchstens bis zur Baulinie (world.SAFE_ZONE)
 const RUNE_COL := Color(0.45, 1.0, 0.5)
 const PETALS := [Color(0.95, 0.93, 0.88), Color(0.93, 0.6, 0.72), Color(0.98, 0.83, 0.35), Color(0.62, 0.68, 0.98)]
 
@@ -223,7 +223,8 @@ func _vine(st: SurfaceTool, rng: RandomNumberGenerator, at: Vector2, dir: float,
 	var prev: Array = []
 	var last := INF
 	var phase := rng.randf() * TAU
-	while way < until:
+	var edge: float = totem.world.SAFE_ZONE - 0.25   # nie über die Baulinie hinaus
+	while way < until and maxf(absf(totem.global_position.x + at.x), absf(totem.global_position.z + at.y)) < edge:
 		var y: float = totem.world.ground_y(totem.global_position.x + at.x, totem.global_position.z + at.y) - totem.global_position.y
 		if last != INF and absf(y - last) > 0.5:   # Kante oder Grube: hier endet sie
 			return

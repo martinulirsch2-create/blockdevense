@@ -684,7 +684,7 @@ func _make_environment() -> void:
 	moon.light_color = Color(0.55, 0.65, 1.0)
 	moon.light_energy = 0.0
 	moon.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY   # die Mondscheibe malt ambient_fx.gd
-	moon.rotation_degrees = Vector3(-60, 150, 0)
+	moon.rotation_degrees = Vector3(-36, 150, 0)   # tief genug, dass man ihn beim Umsehen sieht
 	moon.shadow_enabled = true   # Mondschatten: nur nachts, dann ruht der Sonnenschatten
 	moon.directional_shadow_max_distance = 45
 	moon.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
@@ -1063,8 +1063,34 @@ func season_amount(x: float, z: float, kind: int) -> float:
 	return maxf(_biome_sand[k], smoothstep(0.35, 0.65, clampf((e - sand_front) / 45.0 + 0.5 + pn * 0.9, 0.0, 1.0)))
 
 
+const SeasonDeco := preload("res://scripts/season_deco.gd")
+var season_deco: SeasonDeco
 var _snow_cap: ShaderMaterial
 var _cap_t := 0.0
+
+
+## Namen und "Zzz" (Gruppe "name_tags") nur zeigen, wenn man die Figur oder das Haus aus der Nähe ansieht.
+## Über die Durchsichtigkeit statt visible: das schalten die Figuren selbst.
+const TAG_DIST := 14.0
+var _tag_t := 0.0
+func _name_tags(delta: float) -> void:
+	_tag_t -= delta
+	if _tag_t > 0.0:
+		return
+	_tag_t = 0.1
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var from := cam.global_position
+	var look := -cam.global_basis.z
+	for l: Label3D in get_tree().get_nodes_in_group("name_tags"):
+		var foot: Vector3 = l.get_parent().global_position
+		var flat := Vector2(foot.x - from.x, foot.z - from.z).length()
+		var y := clampf(from.y + look.y / maxf(Vector2(look.x, look.z).length(), 0.05) * flat, foot.y, maxf(foot.y, l.global_position.y))   # Blickhöhe an der Figur
+		var to := Vector3(foot.x, y, foot.z) - from
+		var hide := 0.0 if to.length() < TAG_DIST and look.angle_to(to) < atan2(l.get_meta("wide", 0.55), maxf(flat, 0.3)) else 1.0
+		if l.transparency != hide:
+			l.transparency = hide
 
 
 ## Schnee auf Dächern, Mauern, Ruinen und Burgen in der Nähe, sobald dort Schnee liegt (zweite Materialschicht).
@@ -1079,13 +1105,15 @@ func _snow_caps(delta: float) -> void:
 	if _snow_cap == null:
 		_snow_cap = ShaderMaterial.new()
 		_snow_cap.shader = preload("res://shaders/snow_cap.gdshader")
+		_snow_cap.set_shader_parameter("village_r", season_deco.VILLAGE_R)
+	_snow_cap.set_shader_parameter("village", season_deco.frost)
 	var all: Array = get_tree().get_nodes_in_group("structures")
 	for c in get_children():
 		if c is Node3D and (c.name.begins_with("Burg") or c.name.begins_with("Feindlager") or c.name.contains("Ruin")):
 			all.append(c)
 	for s: Node3D in all:
 		var p := s.global_position
-		var on := cam.global_position.distance_to(p) < 110.0 and season_amount(p.x, p.z, BIOME_SNOW) > 0.02
+		var on := cam.global_position.distance_to(p) < 110.0 and (season_amount(p.x, p.z, BIOME_SNOW) > 0.02 or season_deco.frost > 0.02 and p.length() < season_deco.VILLAGE_R)
 		if on == s.has_meta("snowcap"):
 			continue
 		if on:
@@ -7752,7 +7780,7 @@ var _tree_models := {}
 ## Jede Baumart wird einmal von der Seite gerendert; ab IMP_NEAR zeigt ein MultiMesh das Bild (ein Zeichenaufruf je Art)
 ## statt tausender Einzelmodelle – so reichen Bäume bis zur vollen Sichtweite.
 const IMP_NEAR := 60.0
-const IMP_TEX_W := 256
+const IMP_TEX_W := 384
 var _imp := {}       # Mesh -> {"mm": MultiMesh, "mat": ShaderMaterial, "base": Vector3}
 var _imp_t := 0.0
 var _imp_n := -1
@@ -12613,6 +12641,9 @@ func _make_camp() -> void:
 	dusk.world = self
 	dusk.name = "Dusk"
 	add_child(dusk)
+	season_deco = SeasonDeco.new()
+	season_deco.world = self
+	add_child(season_deco)
 	pyre.power = -1.0   # beim ersten Bild gleich auf den richtigen Stand
 	var fire_body := StaticBody3D.new()
 	var fcs := CollisionShape3D.new()
@@ -12659,32 +12690,64 @@ func _make_camp() -> void:
 	boy.done_text = "I have no more tasks right now. Look after us!"
 
 
-## Rand der Schutzzone: nur eine feine, helle Linie am Boden.
+## Rand der Schutzzone: kleine Feldsteine und Holzpflöcke im Gras.
 ## Innerhalb darf nichts gebaut werden (außer auf den festen Plätzen für Lager und Werkstätten).
 func _make_safe_zone_marker() -> void:
-	var zone := Node3D.new()
-	zone.name = "SafeZone"
-	add_child(zone)
-	var e := float(SAFE_ZONE)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.95, 0.92, 0.75, 0.35)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	for i in range(-SAFE_ZONE, SAFE_ZONE):
-		var t := i + 0.5
-		for p in [Vector2(t, -e), Vector2(t, e), Vector2(-e, t), Vector2(e, t)]:
-			var cx := clampi(floori(p.x), -SAFE_ZONE, SAFE_ZONE - 1)
-			var cz := clampi(floori(p.y), -SAFE_ZONE, SAFE_ZONE - 1)
-			var mi := MeshInstance3D.new()
-			var bm := BoxMesh.new()
-			bm.size = Vector3(1.0, 0.01, 0.05)
-			bm.material = mat
-			mi.mesh = bm
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mi.position = Vector3(p.x, ground_y(p.x, p.y) + 0.015, p.y)
-			if absf(p.x) == e:
-				mi.rotation.y = PI / 2
-			zone.add_child(mi)
+	_stone_border(Vector3.ZERO, float(SAFE_ZONE), 1.0).name = "SafeZone"
+
+
+## Quadratischer Rand aus Steinen (unregelmäßig, mit Lücken) und Pflöcken an den Ecken und alle paar Meter.
+func _stone_border(c: Vector3, r: float, big: float) -> Node3D:
+	var root := Node3D.new()
+	add_child(root)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector2i(roundi(c.x), roundi(c.z))) + 31
+	var stones: Array[Transform3D] = []
+	var pegs: Array[Transform3D] = []
+	var at := func(s: int, d: float, off: float) -> Vector3:
+		var o := Vector2(d, r + off).rotated(s * PI / 2) + Vector2(c.x, c.z)
+		return Vector3(o.x, ground_y(o.x, o.y), o.y)
+	for s in 4:
+		var d := -r + 0.3
+		while d < r - 0.2:
+			var k := rng.randf_range(0.55, 1.25) * big
+			var b := Basis.from_euler(Vector3(rng.randf_range(-0.3, 0.3), rng.randf() * TAU, rng.randf_range(-0.3, 0.3))) * Basis.from_scale(Vector3(k * 1.1, k * 0.75, k))
+			stones.append(Transform3D(b, at.call(s, d, rng.randf_range(-0.07, 0.07)) - Vector3.UP * 0.035 * k))
+			d += (0.24 * k + rng.randf_range(0.1, 0.42)) if rng.randf() < 0.85 else rng.randf_range(0.6, 0.9)
+		var n := maxi(1, roundi(r * 2.0 / 2.5))
+		for i in n:
+			var tilt := Basis.from_euler(Vector3(rng.randf_range(-0.12, 0.12), rng.randf() * TAU, rng.randf_range(-0.12, 0.12)))
+			pegs.append(Transform3D(tilt.scaled(Vector3(big, rng.randf_range(0.8, 1.15) * (2.5 if big > 1.0 else 1.0), big)), at.call(s, -r + i * r * 2.0 / n, 0.0)))
+	var sm := _glb_mesh("res://assets/models/pebble.glb")
+	var smat := (sm.surface_get_material(0) as BaseMaterial3D).duplicate() as BaseMaterial3D
+	smat.albedo_color = Color(0.5, 0.48, 0.44)   # Feldstein statt weißer Kiesel
+	smat.roughness_texture = null   # stumpf: glänzte im Mondlicht wie nass
+	smat.roughness = 0.95
+	smat.metallic_specular = 0.25
+	var pm := CylinderMesh.new()
+	pm.top_radius = 0.032
+	pm.bottom_radius = 0.045
+	pm.height = 0.5
+	pm.radial_segments = 7
+	pm.rings = 1
+	var pmat := StandardMaterial3D.new()
+	pmat.albedo_texture = load("res://assets/textures/bark_oak.png")
+	pmat.albedo_color = Color(0.9, 0.7, 0.52)
+	pmat.uv1_triplanar = true
+	pmat.uv1_scale = Vector3.ONE * 3.0
+	for part in [[sm, smat, stones, 0.0], [pm, pmat, pegs, 0.12]]:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = part[0]
+		mm.instance_count = part[2].size()
+		for i in part[2].size():
+			mm.set_instance_transform(i, part[2][i].translated_local(Vector3.UP * part[3]))
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = part[1]
+		mi.visibility_range_end = 80.0
+		root.add_child(mi)
+	return root
 
 
 ## Der seltsame Händler taucht am Lager auf (nach dem letzten Auftrag des alten Mannes).
@@ -12880,14 +12943,14 @@ func _trader_arrives(s: Node, quiet: bool) -> void:
 		_trader_letter(s.id, "Fresh trade at your market", "Good day!\n\nI have unpacked my crates in the stall you built. Bring me wood, stone, ore and whatever else you can spare – I pay in gold.\n\nYour market is growing. Word gets around!")
 
 
-## Rand des Marktplatzes: feine helle Linie am Boden wie an der Schutzzone, am Marktschild schaltbar.
+## Rand des Marktplatzes: Steine und Pflöcke wie an der Schutzzone, am Marktschild schaltbar.
 func _draw_market(c: Vector3) -> void:
 	var old := get_node_or_null("Market")
 	if old:
 		old.name = "Weg"
 		old.queue_free()
 	if c != Vector3.INF:
-		_market_ring(c, 0.5).name = "Market"   # knapp in den Halmen, sonst verdeckt das Gras die Linie
+		_stone_border(c, MARKET_R, 1.5).name = "Market"   # hohe Pflöcke: ragen aus den Halmen
 
 
 var _preview: Node3D
@@ -15805,6 +15868,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		zz.font_size = 56
 		zz.pixel_size = 0.004
 		zz.outline_size = 10
+		zz.add_to_group("name_tags")
+		zz.set_meta("wide", 1.4)
 		zz.modulate = Color(0.75, 0.85, 1.0)
 		zz.position.y = 4.0
 		zz.visible = false
@@ -17214,6 +17279,7 @@ func _process(delta: float) -> void:
 	_advance_time(delta)
 	_update_weather(delta)
 	_snow_caps(delta)
+	_name_tags(delta)
 	if int(t * 2.0) != int((t - delta) * 2.0):   # Musik passend zur Lage (halbe Sekunde reicht)
 		if not Net.is_client():
 			_update_wave_left()

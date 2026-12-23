@@ -45,6 +45,7 @@ func _ready() -> void:
 	label.font_size = 48
 	label.pixel_size = 0.004
 	label.outline_size = 10
+	label.add_to_group("name_tags")   # nur beim Hinschauen (world._name_tags)
 	label.modulate = color
 	label.position.y = 2.95 if stall else 2.4
 	add_child(label)
