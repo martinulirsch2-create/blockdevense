@@ -2,24 +2,23 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c57w2cypcyonq"
-path.s3tc="res://.godot/imported/worker_knight_dark_knight_3d_model_rm.jpg-207dbd1b39fd7572e343bc9cf3c70603.s3tc.ctex"
+uid="uid://du3drabku16pe"
+path="res://.godot/imported/well_model_rm.jpg-e64c59bbb2e9624310d719b4a150a127.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
-"vram_texture": true
+"vram_texture": false
 }
 generator_parameters={
-"md5": "5b4ce90469f8d8f7eb8c3e5c27aa337a"
+"md5": "5a62f3a0804c89fd0709538994d247c1"
 }
 
 [deps]
 
-source_file="res://assets/models/worker_knight_dark_knight_3d_model_rm.jpg"
-dest_files=["res://.godot/imported/worker_knight_dark_knight_3d_model_rm.jpg-207dbd1b39fd7572e343bc9cf3c70603.s3tc.ctex"]
+source_file="res://assets/models/well_model_rm.jpg"
+dest_files=["res://.godot/imported/well_model_rm.jpg-e64c59bbb2e9624310d719b4a150a127.ctex"]
 
 [params]
 
-compress/mode=2
+compress/mode=0
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -41,4 +40,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=0
+detect_3d/compress_to=1

@@ -2,24 +2,23 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://byr064ucwd6ap"
-path.s3tc="res://.godot/imported/black_market_Image_1.jpg-0ebcc0d7c13907a4c210946751cb3a60.s3tc.ctex"
+uid="uid://oirhnk2jjn6p"
+path="res://.godot/imported/well_model_normal.jpg-cb642f6e052a15260680f9d8b289d40f.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
-"vram_texture": true
+"vram_texture": false
 }
 generator_parameters={
-"md5": "a214c27d48b3c2041234b9b092534acb"
+"md5": "4fe7df2c35a39de06e7e52b423d94bf2"
 }
 
 [deps]
 
-source_file="res://assets/models/black_market_Image_1.jpg"
-dest_files=["res://.godot/imported/black_market_Image_1.jpg-0ebcc0d7c13907a4c210946751cb3a60.s3tc.ctex"]
+source_file="res://assets/models/well_model_normal.jpg"
+dest_files=["res://.godot/imported/well_model_normal.jpg-cb642f6e052a15260680f9d8b289d40f.ctex"]
 
 [params]
 
-compress/mode=2
+compress/mode=0
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -41,4 +40,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=0
+detect_3d/compress_to=1

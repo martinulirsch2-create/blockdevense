@@ -1761,6 +1761,7 @@ const D := {
 	"The Dark Knight": "Der Schwarze Ritter",
 	"The Orc Chieftain": "Der Orkhäuptling",
 	"Ice Lake %d": "Eissee %d",
+	"Oasis %d": "Oase %d",
 	"Orc ladder at the wall!": "Orkleiter an der Mauer!",
 	"%s found! On the map (M) you can send workers there.": "%s gefunden! Auf der Karte (M) kannst du Arbeiter hinschicken.",
 	"Pitch spring marked on the map": "Pechquelle auf der Karte eingetragen",

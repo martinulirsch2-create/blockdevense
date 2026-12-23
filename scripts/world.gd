@@ -485,6 +485,9 @@ func _ready() -> void:
 	_plan_pitch()
 	_plan_dungeons()
 	_add_silver_mine()
+	oasis = save.is_empty() or save.get("oasis", false)   # Spielstand von früher: keine neuen Seen
+	if oasis:
+		_add_oasis_lakes()
 	_make_environment()
 	var amb := Node3D.new()   # fallende Blätter, Glühwürmchen (nur Optik)
 	amb.name = "AmbientFx"
@@ -1836,6 +1839,7 @@ func save_data() -> Dictionary:
 	d.bank_keep = bank_keep
 	d.mount_streams = mount_streams
 	d.high_lake = high_lake
+	d.oasis = oasis
 	d.bracket_decks = true
 	d.decks = true   # Balken tragen ihren Boden als eigene Bauten (siehe load)
 	var crops := []
@@ -3089,6 +3093,25 @@ func _add_snow_lakes() -> void:
 			continue
 		lakes.append({"center": p, "r": r.randf_range(9.0, 14.0), "name": "Ice Lake %d" % (have + 1), "frozen": true})
 		have += 1
+
+
+## In der Wüste liegen immer zwei Seen mit Palmen (eigener Zufall wie bei den Eisseen).
+func _add_oasis_lakes() -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = world_seed + 7070
+	var have := lakes.filter(func(l): return biome_amount(l.center.x, l.center.y, BIOME_DESERT) > 0.5).size()
+	for t in 400:
+		if have >= 2:
+			return
+		var p := Vector2(r.randf_range(-HALF + 40, HALF - 40), r.randf_range(150.0, HALF - 40))
+		if biome_amount(p.x, p.y, BIOME_DESERT) < 0.9 or coast_d(p.x, p.y) > HALF - SEA_KEEP - 10:
+			continue
+		if (ruins + caves + camps + lakes + mines + dungeons + pitch_spots + quarries).any(func(o):
+				var extra := 16.0 if o in mines or o in dungeons else (14.0 if o in caves else (6.0 if o in camps else 0.0))
+				return o.has("center") and Vector2(o.center).distance_to(p) < 40.0 + extra):
+			continue
+		have += 1
+		lakes.append({"center": p, "r": r.randf_range(8.0, 12.0), "name": "Oasis %d" % have, "frozen": false})
 
 
 func _free_spot(rmin: float, rmax: float, gap: float) -> Vector2:
@@ -6795,6 +6818,73 @@ func _make_cacti(taken: Dictionary) -> void:
 
 
 var cacti_count := 0
+var palm_count := 0
+
+
+## Oase: Palmen in lockeren Gruppen rund um die Wüstenseen. Feste Plätze aus dem Hash, kein Welt-Zufall.
+func _make_palms(taken: Dictionary, built: Array) -> void:
+	var mesh := _glb_mesh("res://assets/models/palm.glb")
+	if mesh == null:
+		return
+	for si in mesh.get_surface_count():   # Wedel: Fiedern ausgestanzt, von beiden Seiten sichtbar, Sonne scheint durch
+		var fm := mesh.surface_get_material(si) as BaseMaterial3D
+		if fm and fm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+			fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			fm.alpha_scissor_threshold = 0.35
+			fm.cull_mode = BaseMaterial3D.CULL_DISABLED
+			fm.backlight_enabled = true
+			fm.backlight = Color(0.25, 0.3, 0.1)
+	var shape := CylinderShape3D.new()
+	shape.radius = 0.28
+	shape.height = 5.0
+	for l in lakes:
+		if l.get("frozen", false) or biome_amount(l.center.x, l.center.y, BIOME_DESERT) < 0.5:
+			continue
+		var at := Vector3(l.center.x, l.h, l.center.y)
+		var list: Array[Transform3D] = []
+		var rr := ceili(l.r * LAKE_WOB) + 7
+		for z in range(floori(l.center.y) - rr, floori(l.center.y) + rr + 1):
+			for x in range(floori(l.center.x) - rr, floori(l.center.x) + rr + 1):
+				var ld: float = lake_d(l, x + 0.5, z + 0.5) - l.r
+				# Büschel: Zellen von 7 m mit viel oder wenig Palmen; am Ufer dichter als weiter weg
+				var thick := 0.03 + 0.2 * _hash01(floori(x / 7.0), 101, floori(z / 7.0))
+				if ld < 1.4 or ld > 7.0 or _hash01(x, 102, z) > thick * (1.0 - ld / 9.0):
+					continue
+				if not is_grass(x, z) or _near_ruin(x, z, 6) or _near_site(x, z, false) or road_cells.has(Vector2i(x, z)):
+					continue
+				if range(-1, 2).any(func(a): return range(-1, 2).any(func(b): return taken.has(Vector2i(x + a, z + b)))):
+					continue
+				if built.any(func(s): return Vector2(s.cell.x - x, s.cell.z - z).length() < 4.0):
+					continue   # Spielstand von früher: nicht in Bauten hinein
+				taken[Vector2i(x, z)] = true
+				var pos := Vector3(x + 0.5, top_y(x + 0.5, z + 0.5), z + 0.5)
+				var to_lake := atan2(at.x - pos.x, at.z - pos.z)
+				var b := Basis(Vector3.UP, _hash01(x, 103, z) * TAU).scaled(Vector3.ONE * (0.75 + 0.5 * _hash01(x, 104, z)))
+				b = Basis(Vector3(cos(to_lake), 0, -sin(to_lake)), 0.16 * _hash01(x, 105, z)) * b   # neigt sich leicht zum Wasser
+				list.append(Transform3D(b, pos - at - Vector3(0, 0.08, 0)))
+				var body := StaticBody3D.new()
+				body.add_to_group("palms")
+				var cs := CollisionShape3D.new()
+				cs.shape = shape
+				cs.position.y = 2.5
+				body.add_child(cs)
+				add_child(body)
+				body.global_position = pos
+		if list.is_empty():
+			continue
+		palm_count += list.size()
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = list.size()
+		for i in list.size():
+			mm.set_instance_transform(i, list[i])
+		var mi := MultiMeshInstance3D.new()
+		mi.name = "Palms"
+		mi.multimesh = mm
+		mi.position = at
+		mi.visibility_range_end = 280.0
+		add_child(mi)
 
 
 func biome_edge(x: float, z: float) -> float:
@@ -8572,6 +8662,7 @@ func _make_trees_and_rocks(save := {}) -> void:
 		if not hurt.is_empty():
 			for t in get_tree().get_nodes_in_group("harvest_wood"):
 				t.hp = mini(t.hp, hurt.get(Vector2i(floori(t.position.x), floori(t.position.z)), t.hp))
+	_make_palms(taken, save.get("structures", []))
 	_make_cacti(taken)
 	# Felsbrocken: jeder Steinwürfel ist einzeln mit der Spitzhacke abbaubar
 	var rocks := 0
@@ -9615,6 +9706,7 @@ var bank_cells := {}           # Felder direkt am Bach: genau auf Uferhöhe, nic
 var bank_keep := {}            # Felder an Bauten aus älteren Spielständen: Ufer dort nicht anheben
 var streams: Array = []         # je Bach {"cells": Feld -> Wasserspiegel, "hi", "lo": Seenummern}
 var mount_streams := true        # Quellen am Hang mit einem Bach zum See (mountain_streams.gd)
+var oasis := true                # in der Wüste liegen immer zwei Oasen (nur neue Welten)
 var high_lake := true            # der See am Dorf liegt höher als das Dorf (nur neue Welten)
 var live_water: Node3D          # lebendiges Wasser, sobald jemand am Ufer gräbt (live_water.gd)
 var stream_dir := {}           # Bachzelle -> Fließrichtung (Vector2, vom höheren zum tieferen See)
@@ -14312,11 +14404,7 @@ func make_visual(id: String, ghost := false) -> Node3D:
 				for d in _depot_details():
 					root.add_child(d)
 		"well":
-			# Brunnen (Modell des Spielers, Brunnen.glb verkleinert; altes well.glb bleibt als Ersatz)
-			if ResourceLoader.exists("res://assets/models/well_model.glb"):
-				_fit_model(root, "res://assets/models/well_model.glb", Vector3(2.9, 4.0, 2.9))
-			else:
-				_model_parts(root, "res://assets/models/well.glb")
+			_fit_model(root, "res://assets/models/well_model.glb", Vector3(3.0, 4.0, 3.0))   # Feldsteine und Schindeldach (Meshy)
 		"market_post":   # Pfahl mit Querbalken, zwei Tüchern und Marktschild auf einem Steinsockel
 			root.add_child(_part_cyl(0.36, 0.44, 0.22, Color(0.46, 0.45, 0.43), Vector3(0, 0.11, 0)))
 			root.add_child(_part_cyl(0.26, 0.31, 0.16, Color(0.52, 0.51, 0.48), Vector3(0, 0.3, 0)))

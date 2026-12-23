@@ -2,24 +2,23 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c26k5bwuly07n"
-path.s3tc="res://.godot/imported/trader_Image_1.jpg-74c4a77bb9ead93d7cf87448d60052f2.s3tc.ctex"
+uid="uid://hgmdvo83ksl4"
+path="res://.godot/imported/worker_knight_rm.jpg-68c256a7e27b534531699dcc480982f7.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
-"vram_texture": true
+"vram_texture": false
 }
 generator_parameters={
-"md5": "79c1f9b98d06b92c0277c34c9efbb9a3"
+"md5": "49e4cfccf032adc5217931d4be2d487c"
 }
 
 [deps]
 
-source_file="res://assets/models/trader_Image_1.jpg"
-dest_files=["res://.godot/imported/trader_Image_1.jpg-74c4a77bb9ead93d7cf87448d60052f2.s3tc.ctex"]
+source_file="res://assets/models/worker_knight_rm.jpg"
+dest_files=["res://.godot/imported/worker_knight_rm.jpg-68c256a7e27b534531699dcc480982f7.ctex"]
 
 [params]
 
-compress/mode=2
+compress/mode=0
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -41,4 +40,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=0
+detect_3d/compress_to=1

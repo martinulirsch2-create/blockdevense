@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://6vduh0t70djq"
-path="res://.godot/imported/well_model_Image_2.png-3e6957b6c959304fa448e36d5d5c601e.ctex"
+uid="uid://duy0ftwg1ay0d"
+path="res://.godot/imported/trader_rm.jpg-48fefbf2a6fa64274a365bad3c3fcdc9.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "78d5e117b03a9f541369e68347764e9c"
+"md5": "ae8deba04ef549bfa7126faedaa06ea8"
 }
 
 [deps]
 
-source_file="res://assets/models/well_model_Image_2.png"
-dest_files=["res://.godot/imported/well_model_Image_2.png-3e6957b6c959304fa448e36d5d5c601e.ctex"]
+source_file="res://assets/models/trader_rm.jpg"
+dest_files=["res://.godot/imported/trader_rm.jpg-48fefbf2a6fa64274a365bad3c3fcdc9.ctex"]
 
 [params]
 

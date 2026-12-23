@@ -80,7 +80,7 @@ func _ready() -> void:
 	var lead: Node3D = load("res://assets/models/trader.glb").instantiate()
 	lead.position = Vector3(1.9, 0, 1.6) if has_model else Vector3(0, 0, 1.7)
 	add_child(lead)
-	anims.append(AnimUtil.setup(lead))
+	anims.append(AnimUtil.setup(lead, "worker"))
 	for s in [-1.0, 1.0]:   # zwei Begleiter
 		var g: Node3D = load("res://assets/models/worker_knight.glb").instantiate()
 		g.position = Vector3(2.1 * s, 0, -2.2) if has_model else Vector3(1.3 * s, 0, -1.6)

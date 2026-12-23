@@ -26,9 +26,9 @@ func _ready() -> void:
 	for i in 0 if stall else 3:   # Kisten mit Waren
 		add_child(_box(Vector3(0.45, 0.4, 0.45), wood.darkened(0.1 * i), Vector3(-1.4 + i * 0.05, 0.2 + i * 0.4, -0.3)))
 	var figure: Node3D = load(model).instantiate()
-	figure.position = Vector3(0, 0, -0.2)
+	figure.position = Vector3(0, -0.24 if stall else 0.0, -0.2)   # im Stand etwas tiefer, sonst hängt das Vordach vor dem Gesicht
 	add_child(figure)
-	AnimUtil.setup(figure)
+	AnimUtil.setup(figure, "worker")
 	if stall:   # Laterne unterm Dach: sonst steht er im Dunkeln
 		var lamp := OmniLight3D.new()
 		lamp.light_color = Color(1.0, 0.75, 0.4)

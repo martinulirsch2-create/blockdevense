@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bo1c8vbhnvtod"
-path="res://.godot/imported/well_model_Image_1.png-9bfaa796dd5d112dd455ba144aca0b84.ctex"
+uid="uid://drjro2cdntput"
+path="res://.godot/imported/black_market_farbe.jpg-0c22871171c92e4fb79f65d61d2802f7.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "1e4cb2915ac15f4bb99db98ee5cb11bc"
+"md5": "c4f42e6f196717fa45d392aafe92839e"
 }
 
 [deps]
 
-source_file="res://assets/models/well_model_Image_1.png"
-dest_files=["res://.godot/imported/well_model_Image_1.png-9bfaa796dd5d112dd455ba144aca0b84.ctex"]
+source_file="res://assets/models/black_market_farbe.jpg"
+dest_files=["res://.godot/imported/black_market_farbe.jpg-0c22871171c92e4fb79f65d61d2802f7.ctex"]
 
 [params]
 

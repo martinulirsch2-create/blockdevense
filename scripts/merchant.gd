@@ -13,10 +13,8 @@ const NAMES := ["Hagen", "Berthold", "Gunda", "Ida", "Otto", "Wigand", "Hilde", 
 	"Wendelin", "Wilburg", "Wolfram", "Yrsa", "Zeno", "Kriemhild", "Gunther", "Ute", "Rüdiger", "Hildegard"]
 const STAT_KEYS := ["accuracy", "speed", "wood", "stone", "farm", "fish", "cook", "fight", "craft"]
 const STAT_NAMES := {"accuracy": "Accuracy", "speed": "Speed", "wood": "Wood", "stone": "Stone", "farm": "Farming", "fish": "Fishing", "cook": "Cooking", "fight": "Combat", "craft": "Crafting"}
-const WOOD := Color(0.45, 0.3, 0.15)
 const OFFER_COUNT := 6
 const RESTOCK_TIME := 180.0   # alle 3 Minuten neue Arbeiter
-const COUNTER_Y := 0.88   # Höhe der Tischplatte (im Stand)
 
 ## true: er sitzt in seinem Marktstand (Bauwerk "worker_stall" des Spielers, world.gd _market_tick), nur der Stand ist angreifbar.
 ## false: wie früher am Lagerfeuer, mit Leben, und fällt er, ist das Spiel verloren.
@@ -37,7 +35,6 @@ var hud: Node   # HUD des Spielers, der zuletzt den Laden geöffnet hat
 
 ## Vorne (+Z) ist die Kundenseite mit der Theke, der Händler steht dahinter.
 func _ready() -> void:
-	var dz := 0.0 if USE_STALL else 0.6   # ohne Stand: Hocker und Figur in die Mitte des Körpers
 	if USE_STALL:
 		# Laterne am Pfosten (den Stand selbst stellt das Bauwerk)
 		add_child(_box(Vector3(0.14, 0.2, 0.14), Color(1.0, 0.75, 0.35), Vector3(1.1, 1.75, 0.75)))
@@ -49,19 +46,15 @@ func _ready() -> void:
 		add_child(lantern)
 	else:
 		add_to_group("inhabitants")   # wird wie die anderen Bewohner angegriffen und verteidigt
-	# Der Händler: sitzt mit Hut, Umhang und Tasche auf einem hohen Hocker (am Feuer: Baumstumpf wie der alte Mann)
-	if USE_STALL:
-		add_child(_cyl(0.2, 0.22, 0.75, WOOD.darkened(0.15), Vector3(0, 0.375, -0.6 + dz)))   # Hocker
-	else:
+	# Der Händler steht wie die anderen hinter dem Tresen
+	if not USE_STALL:
 		add_child(_elder_stump())
 	var figure := Node3D.new()
-	figure.position = Vector3(0, 0.28, -0.42 + dz) if USE_STALL else Vector3(0, STUMP_SEAT - 0.47, -0.25)
+	figure.position = Vector3(0, -0.2, -0.2) if USE_STALL else Vector3(0, STUMP_SEAT - 0.47, -0.25)
 	add_child(figure)
 	var model: Node3D = load("res://assets/models/black_market.glb").instantiate()
 	figure.add_child(model)
-	if USE_STALL:
-		_cut_below(model, COUNTER_Y)   # was im Tresen steckt (Schoß, Beine), wegschneiden
-	AnimUtil.setup(model)
+	AnimUtil.setup(model, "worker")
 	var label := Label3D.new()
 	label.text = npc_name
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -238,17 +231,6 @@ func _box(size: Vector3, c: Color, pos: Vector3) -> MeshInstance3D:
 	return _apply(mi, c, pos)
 
 
-func _cyl(top: float, bottom: float, h: float, c: Color, pos: Vector3) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = top
-	cm.bottom_radius = bottom
-	cm.height = h
-	cm.radial_segments = 10
-	mi.mesh = cm
-	return _apply(mi, c, pos)
-
-
 func _sphere(r: float, c: Color, pos: Vector3) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var sm := SphereMesh.new()
@@ -297,30 +279,3 @@ func _elder_stump() -> Node3D:
 	src.queue_free()
 	return Node3D.new()
 const STUMP_FRONT := 0.1   # vorne liegen die Füße des alten Mannes
-
-
-## Entfernt alle Dreiecke eines Modells, die ganz unter der Höhe y (im Stand) liegen.
-## Die Netze werden in Ruhehaltung gemessen; die Haut (Skin) bleibt, der Rest bewegt sich weiter.
-func _cut_below(model: Node3D, y: float) -> void:
-	for mi in model.find_children("*", "MeshInstance3D", true, false):
-		var am := mi.mesh as ArrayMesh
-		if am == null:
-			continue
-		var xf: Transform3D = global_transform.affine_inverse() * mi.global_transform
-		var out := ArrayMesh.new()
-		for si in am.get_surface_count():
-			var arr := am.surface_get_arrays(si)
-			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(vs.size()))
-			var keep := PackedInt32Array()
-			for t in range(0, idx.size(), 3):
-				var top := -INF
-				for k in 3:
-					top = maxf(top, (xf * vs[idx[t + k]]).y)
-				if top >= y:
-					keep.append_array([idx[t], idx[t + 1], idx[t + 2]])
-			arr[Mesh.ARRAY_INDEX] = keep
-			var flags := am.surface_get_format(si) & ~Mesh.ARRAY_FORMAT_INDEX & (Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS | Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE)
-			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, flags)
-			out.surface_set_material(si, am.surface_get_material(si))
-		mi.mesh = out
