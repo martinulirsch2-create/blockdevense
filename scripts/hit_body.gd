@@ -19,7 +19,7 @@ var _n := randi() % 20
 ## Anlegen, wenn es Maße für dieses Modell gibt; sonst zählt die Kapsel auch für Treffer.
 static func add(owner_: CollisionObject3D, model: Node, scene: String) -> void:
 	var list: Array = Data.D.get(scene.get_file().get_basename(), [])
-	var skel := model.find_children("*", "Skeleton3D", true, false) if model else []
+	var skel: Array = model.find_children("*", "Skeleton3D", true, false) if model else []
 	if list.is_empty() or skel.is_empty() or skel[0].find_bone(list[0][0]) < 0:
 		owner_.collision_layer |= LAYER
 		return

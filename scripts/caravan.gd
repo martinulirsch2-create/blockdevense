@@ -25,12 +25,12 @@ const ROADS := {
 
 ## Kauft jede Karawane an; ROADS "buy" zahlt für das, was am Ziel gefragt ist, mehr. Immer weniger als irgendein Verkaufspreis.
 const BUY_ALL := {
-	"stone_brick": 0.9, "stone": 0.8, "cobble": 0.7, "pebble": 0.6, "stone_ball": 1.0, "stone_tip": 0.8, "dirt": 0.6, "coal": 1.5,
-	"wood": 0.5, "plank": 0.9, "beam": 2.0, "stick": 0.6, "sapling": 1.0, "pitch": 5.0, "nail": 1.8,
+	"stone_brick": 0.9, "stone": 0.8, "cobble": 0.25, "pebble": 0.15, "stone_ball": 1.0, "stone_tip": 0.25, "dirt": 0.3, "coal": 1.5,
+	"wood": 0.5, "plank": 0.9, "beam": 2.0, "stick": 0.12, "sapling": 1.0, "pitch": 5.0, "nail": 1.8,
 	"iron": 6.0, "iron_ore": 2.5, "copper_ore": 3.0, "copper_bar": 9.0, "silver_ore": 7.0, "silver_bar": 20.0, "crystal": 6.0,
 	"wheat": 1.0, "potato": 1.0, "carrot": 1.0, "mushroom": 1.0, "egg": 1.2, "fish": 1.5, "meat": 1.5, "wool": 4.0, "hide": 3.5, "feather": 1.0,
 	"bread": 3.0, "baked_potato": 2.0, "mushroom_soup": 2.5, "heal_potion": 5.0, "mana_potion": 12.0, "cooked_fish": 3.0, "cooked_meat": 3.0, "fried_egg": 1.8, "smoked_meat": 4.0, "smoked_fish": 4.0, "honey": 4.0, "wax": 2.5, "candle": 1.5, "flour": 1.2,
-	"arrow": 0.8, "feather_arrow": 1.2, "silver_arrow": 5.0,
+	"arrow": 0.35, "feather_arrow": 1.2, "silver_arrow": 5.0,
 	"fur_boots": 16.0, "fur_vest": 32.0, "fur_helmet": 12.0, "fur_legs": 24.0,
 	"copper_boots": 38.0, "copper_helmet": 38.0, "copper_legs": 57.0, "copper_armor": 57.0,
 	"iron_boots": 40.0, "iron_helmet": 53.0, "iron_legs": 80.0, "armor": 105.0,

@@ -4,9 +4,9 @@ extends StaticBody3D
 
 const AnimUtil := preload("res://scripts/anim_util.gd")
 ## Grundpreis in Gold pro Stück
-const PRICES := {"wood": 0.6, "stone": 0.6, "dirt": 0.3, "stick": 0.3, "pebble": 0.3, "iron": 6.0, "iron_ore": 2.5, "copper_ore": 3.0,
+const PRICES := {"wood": 0.6, "stone": 0.6, "dirt": 0.3, "stick": 0.15, "pebble": 0.15, "iron": 6.0, "iron_ore": 2.5, "copper_ore": 3.0,
 	"copper_bar": 8.0, "wheat": 1.0, "potato": 1.0, "carrot": 1.0, "fish": 1.5, "meat": 1.5, "hide": 3.0, "egg": 1.2, "wool": 4.0,
-	"pitch": 5.0, "sapling": 0.5, "arrow": 0.5, "stone_ball": 0.8, "nail": 1.8,
+	"pitch": 5.0, "sapling": 0.5, "arrow": 0.3, "stone_ball": 0.8, "nail": 1.8,
 	"silver_ore": 7.0, "silver_bar": 20.0, "crystal": 6.0}
 var BASE: Dictionary = PRICES   # das HUD liest dieses Feld (Waffenhändler und Karawane: eigene Ware)
 const DROP := 0.99      # jedes verkaufte Stück senkt den Preis dieser Ware um 1 %

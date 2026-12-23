@@ -1542,6 +1542,7 @@ func _physics_process(delta: float) -> void:
 		if stuck_t > 0.6 and blocker == null and unstick_t <= 0.0:   # zur wirklich freien Seite ausweichen
 			unstick = _free_side(goal)
 			unstick_t = 0.7
+			_hang_check(to)
 		if stuck_t > 1.2 and path_t > 0.3:   # Weg passt nicht mehr: gleich neu planen
 			path_t = 0.0
 	else:
@@ -1637,6 +1638,26 @@ func _dig_bank(c: Vector2i) -> void:
 	w._dig_apply(c.x, c.y, h)
 	FxLib.burst(w, Vector3(c.x + 0.5, h + 1.0, c.y + 0.5), Color(0.36, 0.25, 0.14), 16, 2.5, 0.09)
 	path_t = maxf(path_t, 0.3)
+
+
+## Weicht er immer wieder an derselben Stelle aus (jedes Ausweichen setzt stuck_t zurück), dann um die Stelle herum planen;
+## hilft das auch nicht, auf den nächsten Wegpunkt setzen.
+var _hang_at := Vector3.INF
+var _hang_n := 0
+
+
+func _hang_check(to: Vector3) -> void:
+	if _hang_at.distance_to(global_position) > 1.5:
+		_hang_at = global_position
+		_hang_n = 0
+	_hang_n += 1
+	if _hang_n < 2 or not get_parent().has_method("nav_bump"):
+		return
+	get_parent().nav_bump(global_position + Vector3(to.x, 0, to.z).normalized() * 0.7)
+	if _hang_n >= 6 and not path_pts.is_empty() and path_walls[0] == null and path_pts[0].distance_to(global_position) < 2.5:
+		global_position = path_pts[0] + Vector3.UP * 0.4
+		_hang_at = Vector3.INF
+	path_t = 0.0
 
 
 ## Ausweichrichtung, wenn er festhängt: eine Seite (oder schräg zurück), die wirklich frei ist,
@@ -2313,7 +2334,7 @@ func circle_mark(i: int) -> void:
 	eyes.position = Vector3(0, s.height * 0.86, minf(s.radius, 0.5) * 0.55)
 	var spots := [Vector3(-0.08, 0, 0) * maxf(s.height / 1.8, 0.8), Vector3(0.08, 0, 0) * maxf(s.height / 1.8, 0.8)]
 	var rad := 0.045 * maxf(s.height / 1.8, 0.8)
-	var sks := model.find_children("*", "Skeleton3D", true, false) if model else []
+	var sks: Array = model.find_children("*", "Skeleton3D", true, false) if model else []
 	if CIRCLE_EYES.has(kind) and not sks.is_empty() and sks[0].find_bone("head") >= 0:   # sitzen im Schädel und gehen mit jeder Bewegung mit
 		var ba := BoneAttachment3D.new()
 		ba.bone_name = "head"
@@ -2782,7 +2803,7 @@ func _straight(delta: float, dest: Vector3, flat: float) -> bool:
 ## at: ohne Ziel zu diesem Punkt laufen (Wächter auf dem Heimweg).
 func _path_goal(delta: float, target: Node3D, reach: float, at := Vector3.INF) -> Vector3:
 	var w := get_parent()
-	if (target == null and at == Vector3.INF) or not w.has_method("enemy_path") or STATS[kind].get("ram", false):
+	if (target == null and at == Vector3.INF) or not w.has_method("enemy_path"):
 		path_pts.clear()
 		wall_goal = null
 		return Vector3.INF

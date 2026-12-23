@@ -4,7 +4,7 @@ extends RefCounted
 ## Je Raum und Art ein MultiMesh, ohne eigene Körper (nur Säulen und große Stücke sind fest).
 
 const TINT := {"hall": Color(0.86, 1.0, 0.74), "nest": Color(0.92, 0.92, 0.88), "wood": Color(0.72, 0.98, 0.84), "crypt": Color(0.84, 0.9, 1.0),
-	"mine": Color(1.0, 0.86, 0.68), "vault": Color(1.0, 0.9, 0.66), "lava": Color(1.0, 0.62, 0.46), "lake": Color(0.8, 0.95, 1.0)}
+	"mine": Color(1.0, 0.86, 0.68), "vault": Color(1.0, 0.9, 0.66), "lava": Color(1.0, 0.62, 0.46), "lake": Color(0.8, 0.95, 1.0), "mine_c": Color(0.75, 0.74, 0.76)}
 ## Was wo wächst: Raum -> [Boden, Decke, Wand], jeweils Art und Anteil
 const MIX := {
 	"hall": [{"fern": 5, "rock": 3, "spike": 1}, {"liane": 6, "root": 3, "drop": 1}, {"shelf": 3, "fern": 2, "root": 1}],
@@ -67,6 +67,11 @@ static func dress(cave: Node3D, i: int, root: Node3D) -> void:
 				s.pts[str(c.name)] = c.global_position
 				continue
 		c.queue_free()
+	_emit(root, lots, s.rock)
+	_rooms(cave, i, root)
+
+
+static func _emit(root: Node3D, lots: Dictionary, rock: Material, far := 50.0) -> void:
 	for k: String in lots:
 		var a := k.split("|")
 		var mm := MultiMesh.new()
@@ -79,14 +84,93 @@ static func dress(cave: Node3D, i: int, root: Node3D) -> void:
 			mm.set_instance_color(n, TINT.get(a[0], Color.WHITE))
 		var mi := MultiMeshInstance3D.new()
 		mi.multimesh = mm
-		mi.material_override = s.rock if _mat[a[1]] == null else _mat[a[1]]
+		mi.material_override = rock if _mat[a[1]] == null else _mat[a[1]]
 		if a[1] in ["crate", "reeds"]:
 			mi.material_override = null
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if a[0] != "crys":
-			mi.visibility_range_end = 50.0   # weiter sieht man aus keinem Raum
+			mi.visibility_range_end = far   # weiter sieht man aus keinem Raum
 		root.add_child(mi)
-	_rooms(cave, i, root)
+
+
+static var _rock: ShaderMaterial
+
+
+## Fels der kleinen Höhlen (auch ihre Decke in world._make_mine).
+static func rock() -> ShaderMaterial:
+	if _rock == null:
+		_rock = ShaderMaterial.new()
+		_rock.shader = preload("res://shaders/cave_rock.gdshader")
+		for t in ["rock_c", "rock_n", "moss_c"]:
+			_rock.set_shader_parameter(t, load("res://assets/ground/%s.webp" % t))
+	return _rock
+
+
+## Die kleinen Höhlen (world.mines): am Eingang Lianen und Wurzeln, drinnen Tropfsteine, Geröll, Knochen, leuchtende Schwämme und Erz.
+## Stellen per Strahl gesucht, darum erst bauen, wenn der Spieler nahe ist und der Fels steht.
+static func dress_mine(world: Node3D, m: Dictionary) -> void:
+	_materials()
+	var space := world.get_world_3d().direct_space_state
+	var ray := func(from: Vector3, dir: Vector3, far: float) -> Dictionary:
+		return space.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + dir * far, 1))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(m.start)
+	var lots := {}
+	var lights := []
+	var lid: Dictionary = world._mine_lid(m)
+	var path: Array = m.path
+	var ore: String = m.get("ore", "stone")
+	var mouth := -1
+	for j in path.size():
+		if not lid.has(path[j]):
+			continue
+		if mouth < 0:
+			mouth = j
+		var in_m := j - mouth       # Schritte seit dem Eingang
+		var room := "hall" if in_m < 16 else ("nest" if ore == "copper" else "mine_c")
+		var c: Vector3 = world._cell_point(m, path[j]) + Vector3.UP * 1.1
+		var fwd := Vector2(path[mini(j + 2, path.size() - 1)] - path[maxi(j - 2, 0)]).normalized()
+		var side := Vector3(-fwd.y, 0, fwd.x) * (1.0 if j % 2 == 0 else -1.0)
+		for t in 2:
+			var off := side * rng.randf_range(0.2, 1.1) * (1.0 if t == 0 else -1.0)
+			var up: Dictionary = ray.call(c + off, Vector3.UP, 5.0)
+			if up:
+				var kind: String = "liane" if in_m < 4 else _pick({"root": 4, "drop": 3, "liane": 2} if in_m < 16 else {"drop": 7, "root": 1, "silk": 4 if ore == "copper" else 0}, rng)
+				_place(lots, room, kind, "C", Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * (rng.randf_range(0.6, 0.8) if kind == "liane" else rng.randf_range(0.4, 0.9) * (1.0 if off.length() > 0.6 else 0.6))), up.position), rng)
+		if in_m > 10 and in_m % 13 == 0:   # Leuchtpilze und Kristalle weisen den Weg
+			var gw: Dictionary = ray.call(c - Vector3.UP * 0.5, side, 4.0)
+			if gw and absf(gw.normal.y) < 0.6:
+				var gx := Vector3.UP.cross(gw.normal).normalized()
+				for t in 3:
+					_place(lots, room, "shelf" if t < 2 and ore != "silver" else "gem", "W", Transform3D(Basis(gx, gw.normal, gx.cross(gw.normal)).scaled(Vector3.ONE * rng.randf_range(0.8, 1.2)),
+						gw.position + gx * (t - 1) * 0.35 + Vector3.UP * rng.randf_range(-0.3, 0.5)), rng)
+				var li := OmniLight3D.new()
+				li.light_color = Color(0.35, 0.8, 0.7)
+				li.light_energy = 0.7
+				li.omni_range = 5.0
+				li.distance_fade_enabled = true
+				li.distance_fade_begin = 22.0
+				li.distance_fade_length = 8.0
+				li.position = gw.position + gw.normal * 0.6
+				lights.append(li)
+		for sd: Vector3 in [side, -side]:
+			if rng.randf() > 0.55:
+				continue
+			var w: Dictionary = ray.call(c, sd, 4.0)
+			if w and absf(w.normal.y) < 0.6:
+				var n: Vector3 = w.normal
+				var x := Vector3.UP.cross(n).normalized()
+				_place(lots, room, _pick({"shelf": 3, "root": 2, "fern": 3} if in_m < 16 else {"shelf": 4, "spike": 2, "ore": 0 if ore == "stone" else 3, "web": 5 if ore == "copper" else 1}, rng), "W",
+					Transform3D(Basis(x, n, x.cross(n)).scaled(Vector3.ONE * rng.randf_range(0.6, 1.0)), w.position), rng)
+				var dn: Dictionary = ray.call(w.position + n * 0.45, Vector3.DOWN, 3.0)   # am Wandfuß, die Mitte bleibt frei
+				if dn and dn.normal.y > 0.6:
+					_place(lots, room, _pick({"fern": 5, "rock": 3} if in_m < 16 else {"rock": 4, "spike": 4, "bones": 2}, rng), "D", Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * rng.randf_range(0.45, 0.8)), dn.position), rng)
+	var root := Node3D.new()
+	root.name = "MineDeco"
+	for li in lights:
+		root.add_child(li)
+	world.add_child(root)
+	_emit(root, lots, rock(), 60.0)
 
 
 static func _pick(m: Dictionary, rng: RandomNumberGenerator) -> String:

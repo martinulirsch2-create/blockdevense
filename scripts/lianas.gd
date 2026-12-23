@@ -1,5 +1,5 @@
 extends Node3D
-## Lianen an den alten Eichen und Buchen tief im Wald (nur Schmuck). Sie hängen am Baum selbst: fällt er, fallen sie mit.
+## Schmuck, der erst in der Nähe entsteht: Tropfsteine und Wurzeln in den kleinen Höhlen und Lianen an den alten Eichen und Buchen tief im Wald (nur Schmuck). Sie hängen am Baum selbst: fällt er, fallen sie mit.
 ## Welcher Baum welche trägt, folgt aus dem Platz, also ist es bei allen Mitspielern gleich. Gebaut wird nur in der Nähe.
 const Deco := preload("res://scripts/cave_deco.gd")
 const NEAR := 46.0
@@ -15,6 +15,10 @@ func _process(delta: float) -> void:
 		return
 	_t = 0.8
 	_at = cam.global_position
+	for m in world.mines:
+		if not m.has("dressed") and Vector2(_at.x, _at.z).distance_to(m.center) < 42.0:
+			m.dressed = true
+			Deco.dress_mine(world, m)
 	Deco._materials()
 	for t: Node3D in get_tree().get_nodes_in_group("harvest_wood"):
 		if t.has_meta("liane") or t.global_position.distance_squared_to(_at) > NEAR * NEAR:

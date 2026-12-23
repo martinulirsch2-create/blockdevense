@@ -426,7 +426,24 @@ func _send_snaps(delta: float) -> void:
 		var r = remotes.get(id)
 		var at: Vector3 = r.global_position if r and is_instance_valid(r) else Vector3.ZERO
 		var s: Array = w.snap_for(at)
-		snap.rpc_id(id, s[0], s[1], camp, w.wave_alive)
+		_send_parts(id, s[0], s[1], camp, w.wave_alive)
+
+
+## Die Lage in Stücken unter 1200 Bytes: größere Pakete zerlegt das Netz, und geht ein Teil verloren, fehlt alles.
+func _send_parts(id: int, foes: Array, ws: Array, camp: Array, wave_alive: int) -> void:
+	var part := [[], []]
+	var size := var_to_bytes(camp).size() + 60
+	for q in 2:
+		for e in [foes, ws][q]:
+			var b := var_to_bytes(e).size()
+			if size + b > 1200:
+				snap.rpc_id(id, part[0], part[1], camp, wave_alive)
+				camp = []
+				part = [[], []]
+				size = 60
+			part[q].append(e)
+			size += b
+	snap.rpc_id(id, part[0], part[1], camp, wave_alive)
 
 
 @rpc("authority", "unreliable_ordered")

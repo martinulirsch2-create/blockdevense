@@ -12458,7 +12458,7 @@ func _make_mine(mine: Dictionary, index: int) -> void:
 	_warp_on = false
 	var mi := MeshInstance3D.new()
 	mi.mesh = _tri_mesh(_smooth_cave_normals(st.commit_to_arrays()))
-	mi.material_override = mat
+	mi.material_override = preload("res://scripts/cave_deco.gd").rock()   # vorher Blockmuster: sah wie Mosaik aus
 	body.add_child(mi)
 	var tmi := MeshInstance3D.new()
 	tmi.mesh = top_st.commit()
