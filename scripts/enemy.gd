@@ -38,12 +38,12 @@ const STATS := {
 	"witch": {"hp": 80.0, "speed": 2.5, "damage": 9.0, "height": 1.9, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/witch.glb", "name": "Witch", "ranged": true, "range": 15.0, "blood": Color(0.3, 0.05, 0.35)},
 	"skeleton_small": {"hp": 24.0, "speed": 3.6, "damage": 4.0, "height": 1.2, "radius": 0.3, "scale": 0.66, "scene": "res://assets/models/skeleton_small.glb", "name": "Bone Wight", "reach": 1.3, "blood": Color(0.8, 0.77, 0.65)},
 	# Leute der fremden Lager (scripts/rival.gd): rot (r0) und blau (r1), dieselben Figuren wie die eigenen Arbeiter und Krieger
-	"r0_king": {"hp": 450.0, "speed": 0.1, "damage": 0.0, "height": 1.4, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/elder.glb", "name": "Crimson King", "base": "rival_king", "tint": Color(0.75, 0.07, 0.05), "rival": true, "still": true, "crown": 1.29},
+	"r0_king": {"hp": 450.0, "speed": 0.1, "damage": 0.0, "height": 1.4, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/king.glb", "name": "Crimson King", "base": "rival_king", "tint": Color(0.75, 0.07, 0.05), "rival": true, "still": true},
 	"r0_worker": {"hp": 50.0, "speed": 3.0, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_lumber.glb", "name": "Crimson Worker", "base": "rival_worker", "tint": Color(0.75, 0.07, 0.05), "rival": true, "hand": "axe"},
 	"r0_miner": {"hp": 50.0, "speed": 3.0, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_stone.glb", "name": "Crimson Miner", "base": "rival_worker", "tint": Color(0.75, 0.07, 0.05), "rival": true, "hand": "pickaxe"},
 	"r0_scout": {"hp": 40.0, "speed": 4.6, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_hunter.glb", "name": "Crimson Scout", "base": "rival_scout", "tint": Color(0.75, 0.07, 0.05), "rival": true},
 	"r0_warrior": {"hp": 95.0, "speed": 3.4, "damage": 10.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_warrior.glb", "name": "Crimson Warrior", "base": "rival_warrior", "tint": Color(0.75, 0.07, 0.05), "rival": true, "hand": "sword"},
-	"r1_king": {"hp": 450.0, "speed": 0.1, "damage": 0.0, "height": 1.4, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/elder.glb", "name": "Azure King", "base": "rival_king", "tint": Color(0.08, 0.2, 0.8), "rival": true, "still": true, "crown": 1.29},
+	"r1_king": {"hp": 450.0, "speed": 0.1, "damage": 0.0, "height": 1.4, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/king.glb", "name": "Azure King", "base": "rival_king", "tint": Color(0.08, 0.2, 0.8), "rival": true, "still": true},
 	"r1_worker": {"hp": 50.0, "speed": 3.0, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_lumber.glb", "name": "Azure Worker", "base": "rival_worker", "tint": Color(0.08, 0.2, 0.8), "rival": true, "hand": "axe"},
 	"r1_miner": {"hp": 50.0, "speed": 3.0, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_stone.glb", "name": "Azure Miner", "base": "rival_worker", "tint": Color(0.08, 0.2, 0.8), "rival": true, "hand": "pickaxe"},
 	"r1_scout": {"hp": 40.0, "speed": 4.6, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_hunter.glb", "name": "Azure Scout", "base": "rival_scout", "tint": Color(0.08, 0.2, 0.8), "rival": true},
@@ -195,7 +195,7 @@ func setup(k: String, the_player: Node3D) -> void:
 		add_child(model)
 		if s.has("tint"):
 			if s.get("rival", false):
-				preload("res://scripts/rival.gd").dress(model, s.tint)
+				preload("res://scripts/rival.gd").dress(model, s.tint, s.base == "rival_king")
 			else:
 				_tint(model, s.tint, s.get("skin", ""))
 		var own := _own_anims(model)   # Modell mit eigenen Animationen (Walking, Running, RunFast, Attack, Skill_01, Dead)
@@ -206,12 +206,14 @@ func setup(k: String, the_player: Node3D) -> void:
 		_arm(ARMS[String(s.scene).get_file().get_basename()])
 	if kind == "orc" and not s.get("ladder", false):   # Leiterträger ziehen sie erst, wenn die Leiter steht
 		_give_club(model)
-	if kind == "king" or s.has("crown"):
+	if kind == "king":
 		_give_crown(s)
 	if s.get("base", "") == "rival_king":
 		_king_bow = AnimUtil.item_model("bow", Vector3(0, 0.3, 0), 1.05, PI / 2, 0.95)
+		AnimUtil.setup(model, "king")   # sitzt auf dem Baumstumpf (anim bleibt leer: er läuft nie)
+		add_child(_scene("res://assets/models/stump.glb").instantiate())
 		var hold := Node3D.new()
-		hold.position = Vector3(0.2, 0.74, 0.6)
+		hold.position = Vector3(0.3, 0.64, 0.36)   # Griff in der linken Faust (0,30 / 0,76 / 0,54)
 		hold.add_child(_king_bow)
 		add_child(hold)
 	if s.has("hand"):
@@ -365,11 +367,8 @@ func _give_crown(s: Dictionary) -> void:
 	gold.emission = Color(0.35, 0.25, 0.02)
 	var crown := Node3D.new()
 	crown.position.y = s.height - 0.15
-	if s.has("crown"):   # alter Mann mit Krone
-		crown.position = Vector3(0, s.crown, 0.07)
-		crown.scale = Vector3.ONE * 0.36
 	var sks := model.find_children("*", "Skeleton3D", true, false)
-	if s.has("crown") or sks.is_empty() or sks[0].find_bone("head") < 0:
+	if sks.is_empty() or sks[0].find_bone("head") < 0:
 		add_child(crown)
 	else:   # am Kopf, sonst schwebt sie beim Bücken in der Luft
 		var ba := BoneAttachment3D.new()
@@ -2214,7 +2213,12 @@ func _death_fx() -> void:
 			get_tree().create_timer(0.1).timeout.connect(queue_free)
 			return
 		var tw := create_tween()
-		if kind == "rat":
+		if base_kind == "rival_king":   # fällt vom Baumstumpf, der bleibt stehen: rückwärts oder zur Seite
+			if _king_bow:
+				_king_bow.hide()
+			tw.tween_property(model, ["rotation:x", "rotation:z"].pick_random(), -PI / 2, 0.55).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+			tw.parallel().tween_property(model, "position:y", 0.24, 0.55)
+		elif kind == "rat":
 			tw.tween_property(self, "rotation:z", PI / 2, 0.3)   # kippt auf die Seite
 		else:
 			tw.tween_property(self, "rotation:x", -PI / 2, 0.4)

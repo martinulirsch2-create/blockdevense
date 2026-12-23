@@ -28,7 +28,7 @@ const HOLD := {}   # die neuen Figuren bekommen ihre Waffen in die Faust (enemy.
 const AS_IS := ["orc"]
 ## Neue Figuren (tools/rig_figure.py): bringen Gehen, Rennen, Hieb und Sterben im Modell mit, nur der Rest wird berechnet.
 const OWN := ["player", "dwarf", "orc_archer", "orc_chief", "troll", "cultist", "witch", "skeleton", "skeleton_small", "dark_knight",
-	"worker_lumber", "worker_stone", "worker_farmer", "worker_idle", "worker_mason", "worker_chef", "worker_angler", "worker_warrior", "worker_hunter", "worker_sawyer", "worker_fletcher", "worker_archer", "worker_coal", "worker_knight", "black_market", "trader"]
+	"worker_lumber", "worker_stone", "worker_farmer", "worker_idle", "worker_mason", "worker_chef", "worker_angler", "worker_warrior", "worker_hunter", "worker_sawyer", "worker_fletcher", "worker_archer", "worker_coal", "worker_knight", "black_market", "trader", "king"]
 ## Zauberer: so lange dauert ihr Zauber (Sekunden)
 const CASTS := {"cultist": 1.25, "witch": 1.25, "orc_chief": 1.3}
 
@@ -361,6 +361,12 @@ static func _leg(p: float, amp: float, stance := 0.6, lift := 55.0) -> Array:
 # ------------------------------------------------------------------ Menschen und Orks
 static func _humanoid(lib: AnimationLibrary, r: Dictionary, kind: String) -> void:
 	var arms: bool = r.b.has("upper.L") and r.b.has("upper.R")
+	if kind == "king":   # fremder König: sitzt breitbeinig auf dem Baumstumpf, links der Bogen, rechte Hand auf dem Knie
+		_bake(lib, r, "idle", 4.0, func(t: float) -> Dictionary:
+			var b := sin(t * TAU)
+			return {"hips": [0, 0, 0], "hip_pos": Vector3.ZERO, "chest": [5.0 + 1.2 * b, 0, 0], "head": [-3.0 - b, 7.0 * sin(t * TAU), 0],
+				"leg.L": [82, 16, 84, 0], "leg.R": [80, -16, 82, 0], "arm.L": [58 + b, 4, 14], "arm.R": [34 + b, 12, 42]}, true)
+		return
 	var idle := func(t: float) -> Dictionary:
 		var b := sin(t * TAU)
 		var sway := sin(t * TAU + 0.6)

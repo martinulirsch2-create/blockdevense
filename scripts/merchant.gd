@@ -50,7 +50,9 @@ func _ready() -> void:
 	if not USE_STALL:
 		add_child(_elder_stump())
 	var figure := Node3D.new()
-	figure.position = Vector3(0, -0.2, -0.2) if USE_STALL else Vector3(0, STUMP_SEAT - 0.47, -0.25)
+	if USE_STALL:
+		figure.scale = Vector3.ONE * 0.9   # wie trader.gd
+	figure.position = Vector3(0, 0.03, -0.28) if USE_STALL else Vector3(0, STUMP_SEAT - 0.47, -0.25)
 	add_child(figure)
 	var model: Node3D = load("res://assets/models/black_market.glb").instantiate()
 	figure.add_child(model)

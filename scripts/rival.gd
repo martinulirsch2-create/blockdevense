@@ -438,7 +438,7 @@ static var _cloth := {}      # [Textur, Farbe] -> Material
 static var _masked := {}     # Netz -> Netz mit Maske in den Eckpunktfarben
 
 
-static func dress(model: Node, c: Color) -> void:
+static func dress(model: Node, c: Color, white_only := false) -> void:
 	for mi in model.find_children("*", "MeshInstance3D", true, false):
 		var m = mi.get_active_material(0)
 		if not m is BaseMaterial3D or m.albedo_texture == null or mi.mesh.get_surface_count() != 1:
@@ -450,6 +450,7 @@ static func dress(model: Node, c: Color) -> void:
 			sm.set_shader_parameter("tex", m.albedo_texture)
 			sm.set_shader_parameter("normal_tex", m.normal_texture)
 			sm.set_shader_parameter("cloth", c)
+			sm.set_shader_parameter("white_only", white_only)
 			_cloth[key] = sm
 		if not _masked.has(mi.mesh):
 			_masked[mi.mesh] = _mask(mi)
