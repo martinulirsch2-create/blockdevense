@@ -269,7 +269,7 @@ func _start() -> void:
 ## Neues Spiel: erst Schwierigkeit und Regeln wählen, dann starten (Einzelspieler oder als Host).
 func _open_setup(host: bool, from := {}) -> void:
 	setup_host = host
-	setup_rules = Game.default_rules()
+	setup_rules = Game.new_rules()
 	setup_rules.merge(from, true)
 	if setup_panel:
 		setup_panel.queue_free()

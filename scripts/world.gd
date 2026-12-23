@@ -12904,6 +12904,9 @@ func _make_camp() -> void:
 	season_deco = SeasonDeco.new()
 	season_deco.world = self
 	add_child(season_deco)
+	var lianas: Node3D = preload("res://scripts/lianas.gd").new()
+	lianas.world = self
+	add_child(lianas)
 	pyre.power = -1.0   # beim ersten Bild gleich auf den richtigen Stand
 	var fire_body := StaticBody3D.new()
 	var fcs := CollisionShape3D.new()

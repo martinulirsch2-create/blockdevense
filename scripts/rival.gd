@@ -18,10 +18,10 @@ const BUILD := 200.0          # so nah werden die Bauwerke wirklich hingestellt 
 const WAR_AT := 3.2           # ab diesem Bautag gibt es Kundschafter und Angriffe
 const WAR_DAY := 4            # und frühestens an diesem Spieltag (neue Lager beginnen schon auf mittlerem Stand)
 const START_AGE := 3.3        # neue Welt: so weit ist das Lager am ersten Tag (Ring, Tor, erste Steinmauer, zwei Bogentürme)
-const GARRISON := 7           # so viele Krieger hat ein Lager, sobald die Schmiede steht (Normal; Regler "rv_size")
+const GARRISON := 7           # so viele Krieger hat ein Lager, sobald die Schmiede steht (Fortgeschritten; Regler "rv_size")
 const ARMY_AT := 2.6          # ab hier (Schmiede steht) werden Krieger ausgebildet
-const ATTACK_EVERY := 3       # Tage zwischen zwei Angriffen (Normal; Regler "rv_often")
-const MARCH_MAX := 24         # (Normal; Regler "rv_size") so viele Krieger kommen höchstens (vorher 8)
+const ATTACK_EVERY := 3       # Tage zwischen zwei Angriffen (Fortgeschritten; Regler "rv_often")
+const MARCH_MAX := 24         # (Fortgeschritten; Regler "rv_size") so viele Krieger kommen höchstens (vorher 8)
 const GUARDS_MAX := 10        # so viele Krieger stehen höchstens zugleich im Lager; Gefallene rücken aus dem Heer nach
 const LETTER_AFTER := 0.6     # Stunden vom Mord an einem Arbeiter bis zum Drohbrief (0,6 = 45 s)
 const REVENGE_AFTER := 2.0    # Stunden vom Brief bis zur Rachewelle (frühestens, nur tagsüber)

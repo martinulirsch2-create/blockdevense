@@ -1,5 +1,5 @@
 extends VBoxContainer
-## Spielregeln: oben Leicht / Normal / Schwer, darunter Reiter (Game.RULE_TABS) mit Schiebereglern.
+## Spielregeln: oben Leicht / Normal / Fortgeschritten / Schwer, darunter Reiter (Game.RULE_TABS) mit Schiebereglern.
 ## Benutzt vom Hauptmenü (neues Spiel) und vom Pausenmenü (laufendes Spiel). Ändert `rules` direkt.
 
 signal changed

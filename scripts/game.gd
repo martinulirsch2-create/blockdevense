@@ -847,15 +847,15 @@ const RULE_DEFS := [
 	{"key": "intro", "tab": "game", "name": "Tutorial", "desc": "The totem's first tasks teach the basics. Off: you get their blueprints and a hand axe at once and gain experience from the start",
 		"opts": [["Off", 0.0], ["On", 1.0]]},
 	{"key": "count", "tab": "foes", "name": "Enemy Count", "desc": "How many enemies each wave brings",
-		"opts": [["Few", 0.6], ["Fewer", 0.8], ["Normal", 1.0], ["More", 1.25], ["Hordes", 1.6], ["Hosts", 2.0]]},
+		"opts": [["Few", 0.6], ["Fewer", 0.8], ["Normal", 0.9], ["Advanced", 1.0], ["More", 1.25], ["Hordes", 1.6], ["Hosts", 2.0]]},
 	{"key": "hp", "tab": "foes", "name": "Enemy Health", "desc": "How much the enemies can take",
-		"opts": [["Fragile", 0.6], ["Soft", 0.8], ["Normal", 1.0], ["Tough", 1.3], ["Armored", 1.6], ["Unyielding", 2.0]]},
+		"opts": [["Fragile", 0.6], ["Soft", 0.8], ["Normal", 0.9], ["Advanced", 1.0], ["Tough", 1.3], ["Armored", 1.6], ["Unyielding", 2.0]]},
 	{"key": "dmg", "tab": "foes", "name": "Enemy Damage", "desc": "How hard the enemies hit",
-		"opts": [["Gentle", 0.5], ["Mild", 0.75], ["Normal", 1.0], ["Hard", 1.3], ["Brutal", 1.6], ["Deadly", 2.0]]},
+		"opts": [["Gentle", 0.5], ["Mild", 0.75], ["Normal", 0.88], ["Advanced", 1.0], ["Hard", 1.3], ["Brutal", 1.6], ["Deadly", 2.0]]},
 	{"key": "roam", "tab": "foes", "name": "Stragglers", "desc": "Enemies that appear at night between the waves",
-		"opts": [["None", 0.0], ["Few", 0.5], ["Normal", 1.0], ["Many", 1.6]]},
+		"opts": [["None", 0.0], ["Few", 0.5], ["Normal", 0.75], ["Advanced", 1.0], ["Many", 1.6]]},
 	{"key": "gold", "tab": "game", "name": "Rewards", "desc": "Gold for kills, waves and raids",
-		"opts": [["Meager", 0.6], ["Scarce", 0.8], ["Normal", 1.0], ["Rich", 1.3], ["Lavish", 1.7]]},
+		"opts": [["Meager", 0.6], ["Scarce", 0.8], ["Advanced", 1.0], ["Normal", 1.15], ["Rich", 1.3], ["Lavish", 1.7]]},
 	{"key": "grow", "tab": "life", "name": "Plant Growth", "desc": "How fast crops and saplings ripen",
 		"opts": [["Very slow", 0.5], ["Normal", 1.0], ["Faster", 2.0], ["Fast", 4.0]]},
 	{"key": "death", "tab": "game", "name": "On Death", "desc": "What happens to your inventory when you die (equipped armor and rings stay)",
@@ -867,21 +867,21 @@ const RULE_DEFS := [
 	{"key": "boss", "tab": "foes", "name": "Boss Strength", "desc": "Health and damage of chieftains and other bosses, on top of the values above",
 		"opts": [["Weak", 0.6], ["Weaker", 0.8], ["Normal", 1.0], ["Strong", 1.3], ["Mighty", 1.6]]},
 	{"key": "rv_often", "tab": "rivals", "name": "Aggression: how often", "desc": "Days between two attacks of the same king. They never attack during a night wave",
-		"opts": [["Never", 0.0], ["Rarely (5 days)", 0.6], ["Normal (3 days)", 1.0], ["Often (2 days)", 1.5], ["Constantly (daily)", 3.0]]},
-	{"key": "rv_size", "tab": "rivals", "name": "Aggression: how many", "desc": "Warriors per attack (Normal: 13 on day 5, one more each day). Killing the workers of a king brings an even bigger revenge",
-		"opts": [["Few (max. 12)", 0.5], ["Normal (max. 24)", 1.0], ["Many (max. 36)", 1.5], ["Army (max. 48)", 2.0]]},
+		"opts": [["Never", 0.0], ["Rarely (5 days)", 0.6], ["Normal (4 days)", 0.75], ["Advanced (3 days)", 1.0], ["Often (2 days)", 1.5], ["Constantly (daily)", 3.0]]},
+	{"key": "rv_size", "tab": "rivals", "name": "Aggression: how many", "desc": "Warriors per attack (Advanced: 13 on day 5, one more each day). Killing the workers of a king brings an even bigger revenge",
+		"opts": [["Few (max. 12)", 0.5], ["Normal (max. 18)", 0.75], ["Advanced (max. 24)", 1.0], ["Many (max. 36)", 1.5], ["Army (max. 48)", 2.0]]},
 	{"key": "rv_grow", "tab": "rivals", "name": "Building Speed", "desc": "How fast the rival villages grow compared with your own camp",
-		"opts": [["Slow", 0.6], ["Slower", 0.8], ["Like you", 1.0], ["Faster", 1.25], ["Fast", 1.5]]},
+		"opts": [["Slow", 0.6], ["Slower", 0.8], ["Normal", 0.9], ["Like you", 1.0], ["Faster", 1.25], ["Fast", 1.5]]},
 	{"key": "rv_hp", "tab": "rivals", "name": "Warrior Health", "desc": "How much the people of the rival kings can take",
-		"opts": [["Fragile", 0.6], ["Soft", 0.8], ["Normal", 1.0], ["Tough", 1.3], ["Armored", 1.6]]},
+		"opts": [["Fragile", 0.6], ["Soft", 0.8], ["Normal", 0.9], ["Advanced", 1.0], ["Tough", 1.3], ["Armored", 1.6]]},
 	{"key": "rv_dmg", "tab": "rivals", "name": "Warrior Damage", "desc": "How hard the warriors of the rival kings hit",
-		"opts": [["Gentle", 0.5], ["Mild", 0.75], ["Normal", 1.0], ["Hard", 1.3], ["Brutal", 1.6]]},
+		"opts": [["Gentle", 0.5], ["Mild", 0.75], ["Normal", 0.88], ["Advanced", 1.0], ["Hard", 1.3], ["Brutal", 1.6]]},
 	{"key": "xp", "tab": "game", "name": "Experience", "desc": "How fast you gain levels",
 		"opts": [["Slow", 0.6], ["Normal", 1.0], ["Faster", 1.5], ["Fast", 2.5]]},
 	{"key": "hunger", "tab": "life", "name": "Hunger and Thirst", "desc": "How fast you get hungry and thirsty",
-		"opts": [["Slow", 0.5], ["Slower", 0.75], ["Normal", 1.0], ["Faster", 1.25], ["Fast", 1.6]]},
+		"opts": [["Slow", 0.5], ["Slower", 0.75], ["Normal", 0.88], ["Advanced", 1.0], ["Faster", 1.25], ["Fast", 1.6]]},
 	{"key": "cold", "tab": "life", "name": "Cold and Heat", "desc": "Damage from freezing and overheating",
-		"opts": [["Off", 0.0], ["Mild", 0.5], ["Normal", 1.0], ["Harsh", 1.5]]},
+		"opts": [["Off", 0.0], ["Mild", 0.5], ["Normal", 0.75], ["Advanced", 1.0], ["Harsh", 1.5]]},
 ]
 ## Reiter im Fenster der Spielregeln (rules_panel.gd): [Kennung, Name].
 const RULE_TABS := [["foes", "Enemies"], ["rivals", "AI Rivals"], ["game", "Game"], ["life", "Survival"]]
@@ -889,7 +889,9 @@ const RULE_TABS := [["foes", "Enemies"], ["rivals", "AI Rivals"], ["game", "Game
 const DIFFICULTIES := [
 	["Easy", {"count": 0.8, "hp": 0.8, "dmg": 0.75, "roam": 0.5, "gold": 1.3, "map": 0.0, "speed": 1.0, "boss": 1.0,   # leicht: Karte aufgedeckt
 		"rv_often": 0.6, "rv_size": 0.5, "rv_grow": 0.8, "rv_hp": 0.8, "rv_dmg": 0.75, "hunger": 0.75, "cold": 0.5}],
-	["Normal", {"count": 1.0, "hp": 1.0, "dmg": 1.0, "roam": 1.0, "gold": 1.0, "map": 1.0, "speed": 1.0, "boss": 1.0,
+	["Normal", {"count": 0.9, "hp": 0.9, "dmg": 0.88, "roam": 0.75, "gold": 1.15, "map": 1.0, "speed": 1.0, "boss": 1.0,   # Mitte zwischen leicht und dem früheren Normal
+		"rv_often": 0.75, "rv_size": 0.75, "rv_grow": 0.9, "rv_hp": 0.9, "rv_dmg": 0.88, "hunger": 0.88, "cold": 0.75}],
+	["Advanced", {"count": 1.0, "hp": 1.0, "dmg": 1.0, "roam": 1.0, "gold": 1.0, "map": 1.0, "speed": 1.0, "boss": 1.0,
 		"rv_often": 1.0, "rv_size": 1.0, "rv_grow": 1.0, "rv_hp": 1.0, "rv_dmg": 1.0, "hunger": 1.0, "cold": 1.0}],
 	["Hard", {"count": 1.25, "hp": 1.3, "dmg": 1.3, "roam": 1.6, "gold": 0.8, "map": 1.0, "speed": 1.0, "boss": 1.0,
 		"rv_often": 1.5, "rv_size": 1.5, "rv_grow": 1.25, "rv_hp": 1.3, "rv_dmg": 1.3, "hunger": 1.25, "cold": 1.5}],
@@ -899,7 +901,8 @@ const DIFFICULTIES := [
 const DIFFICULTIES_HIDDEN := ["Nightmare"]   # nicht zur Wahl (alte Welten damit laufen weiter)
 const DIFFICULTY_TEXT := {
 	"Easy": "Easy – weaker enemies, small and rare attacks, the whole map is visible",
-	"Normal": "Normal – the intended challenge: hard work, but it can be won",
+	"Normal": "Normal – a fair challenge: the waves grow steadily, mistakes are forgiven",
+	"Advanced": "Advanced – hard work, but it can be won: every wave needs good defenses",
 	"Hard": "Hard – more and tougher enemies, the rival kings attack often and with many warriors",
 }
 var rules := default_rules()
@@ -912,7 +915,14 @@ static func default_rules() -> Dictionary:
 	return r
 
 
-## Faktor einer Regel (1.0 = Normal).
+## Regeln für eine neue Welt: Stufe Normal.
+static func new_rules() -> Dictionary:
+	var r := default_rules()
+	r.merge(DIFFICULTIES[1][1], true)
+	return r
+
+
+## Faktor einer Regel (1.0 = Fortgeschritten).
 func rule(key: String) -> float:
 	return float(rules.get(key, 1.0))
 

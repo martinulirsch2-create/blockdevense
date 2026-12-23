@@ -37,7 +37,7 @@ func _ready() -> void:
 	Game.letter_all("A spy at our camp", "Test", "The Boy, on lookout", Color(0.5, 0.36, 0.16))
 	main.pause_menu.open()   # im laufenden Spiel auf schwer
 	main.pause_menu._open_rules()
-	main.pause_menu.rules_box.find_child("Rules", true, false).pick(Game.DIFFICULTIES[2][1])
+	main.pause_menu.rules_box.find_child("Rules", true, false).pick(Game.DIFFICULTIES[3][1])
 	main.pause_menu.close()
 	print("TEST host regeln=", Game.difficulty_name())
 	rv.camps[0].age = 6.2   # weitergebaut

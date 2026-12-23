@@ -1,6 +1,7 @@
 extends Node3D
 ## Große Höhlen: zwei je Welt. Oben ein Felsen mit Gang (wildlife.gd den_node), unten ein eigenes Modell (tools/make_bigcave.py) mit
-## Eingangshalle, Rampe um die Kristallhalle, Grotte, unterirdischem See und Bosshalle.
+## Eingangshalle, Spinnennest, Rampe um die Kristallhalle, Grotte, Pilzwald, Gruft, Mine mit Schatzkammer, See, Bosshalle und
+## Glutkammer. Schmuck und Licht der Räume: cave_deco.gd.
 ## Das Innere liegt weit außerhalb der Karte (x > HALF + 100): so stören Flüsse, Seen und Hügel darüber nicht.
 ## Gebaut wird es erst, wenn jemand hineingeht, bei jedem Spieler für sich; Gegner erzeugt nur der Host.
 
@@ -8,14 +9,25 @@ const COUNT := 2
 const Y := -42.0
 const MODELS := ["res://assets/models/bigcave.glb", "res://assets/models/bigcave2.glb"]   # das zweite ist gespiegelt
 const BACK := 5        # Tage, bis Wächter und Kristalle wieder da sind
+const Fx := preload("res://scripts/fx.gd")
 const Wild := preload("res://scripts/wildlife.gd")
 const Spot := preload("res://scripts/big_cave_spot.gd")
-const FOES := ["spider", "skeleton", "spider", "wraith", "spider", "troll"]
-## Baum der Wege: jeder Punkt kennt den nächsten zur Kristallhalle hin
-const UP := {"start": "hall", "hall": "gate", "gate": "r0", "r0": "r1", "r1": "r2", "r2": "r3", "r3": "r4", "r4": "r5", "r5": "mid",
-	"grot": "grot0", "grot0": "mid", "boss": "b1", "b1": "b0", "b0": "shore", "shore": "lake", "lake": "lk1", "lk1": "lk0", "lk0": "mid"}
+const Deco := preload("res://scripts/cave_deco.gd")
+## Wer in welchem Raum haust ("" = Kristallhalle)
+const FOES := {"": ["spider", "skeleton", "spider", "wraith", "troll"], "nest": ["spider", "spider", "rat"], "wood": ["wraith", "spider", "witch"],
+	"crypt": ["skeleton", "skeleton_small", "skeleton", "wraith", "skeleton_small"], "mine": ["troll", "dwarf", "dwarf"], "lava": ["cultist", "troll", "cultist"],
+	"vault": ["dark_knight"]}
+## Wege: jede Zeile eine Kette von Punkten; zusammen ein Netz mit zwei Rundwegen (Gruft und Mine)
+const WAYS := ["start hall gate r0 r1 r2 r3 r4 r5 mid grot0 grot f0 f1 f2 wood u0 u1 u2 crypt t0 t1 t2 t3 t4 boss b1 b0 shore lake lk1 lk0 mid",
+	"hall n0 n1 n2 n3 nest", "mid m0 m1 m2 m3 mine d0 d1 d2 d3 d4 d5 d6 lake", "mine w0 w1 w2 vault", "b0 v0 v1 v2 lava"]
+## Räume mit Namen: Punkt -> [Reichweite, Name]
+const ROOMS := {"P_nest": [8.0, "The Spider Nest"], "P_mid": [11.0, "The Crystal Hall"], "P_wood": [11.0, "The Glowing Grove"], "P_crypt": [8.0, "The Forgotten Crypt"],
+	"P_mine": [9.0, "The Lost Mine"], "P_vault": [5.0, "The Dwarven Vault"], "X_water": [13.0, "The Silent Lake"], "P_boss": [10.0, "The Golem's Den"], "P_lava": [8.0, "The Ember Chamber"]}
+const NEAR := 34.0    # so nah muss jemand sein, damit ein Gegner da ist
+const FAR := 52.0
 var world: Node3D
 var sites := []        # {at, rot, dead (Boss besiegt), back (Tag), cut: {Kristall-Nr: Tag}, node, pts, live}
+var _seen := {}        # Räume, deren Name schon dran war
 var _t := 3.0
 var _busy := false
 
@@ -35,6 +47,12 @@ func _process(delta: float) -> void:
 			_build(i)
 		if not Net.is_client():
 			_keep(i, who)
+	var here := site_at(world.player.global_position)
+	if here >= 0 and here < sites.size() and sites[here].node != null:
+		for k in ROOMS:
+			if not _seen.has([here, k]) and world.player.global_position.distance_to(sites[here].pts[k]) < ROOMS[k][0]:
+				_seen[[here, k]] = true
+				Game.announce(ROOMS[k][1])
 
 
 # ------------------------------------------------------------ Orte
@@ -52,7 +70,7 @@ func _settle() -> void:
 
 
 func add_site(a: Array) -> void:
-	sites.append({"at": a[0], "rot": a[1], "dead": false, "back": 0, "cut": {}, "node": null, "pts": {}, "live": []})
+	sites.append({"at": a[0], "rot": a[1], "dead": false, "back": 0, "cut": {}, "node": null, "pts": {}, "live": [], "foes": {}, "fell": {}})
 	var n: StaticBody3D = Wild.den_node(a[0], a[1], 1.45)
 	world.add_child(n)
 	var c := Vector2i(floori(a[0].x), floori(a[0].z))
@@ -166,24 +184,13 @@ func _put(at: Vector3, rot: float) -> void:
 
 
 # ------------------------------------------------------------ Bau
-static var _rock: StandardMaterial3D
 static var _crys: Array = []
 static var _wet: StandardMaterial3D
 
 
 static func _materials() -> void:
-	if _rock:
+	if _wet:
 		return
-	_rock = StandardMaterial3D.new()
-	_rock.albedo_texture = load("res://assets/ground/rock_c.webp")
-	_rock.normal_enabled = true
-	_rock.normal_texture = load("res://assets/ground/rock_n.webp")
-	_rock.normal_scale = 1.5
-	_rock.uv1_triplanar = true
-	_rock.uv1_scale = Vector3.ONE * 0.3
-	_rock.vertex_color_use_as_albedo = true
-	_rock.albedo_color = Color(0.95, 0.93, 0.95)
-	_rock.roughness = 0.82
 	for c in [Color(0.55, 0.85, 1.0), Color(0.85, 0.6, 1.0), Color(0.55, 1.0, 0.85)]:
 		_crys.append(crystal_material(c))
 	_wet = StandardMaterial3D.new()
@@ -260,11 +267,18 @@ func _build(i: int) -> void:
 	root.position = origin(i)
 	add_child(root)
 	s.node = root
-	for c in root.find_children("*", "Node3D", true, false):
-		if not c is MeshInstance3D:
-			s.pts[str(c.name)] = c.global_position
 	var mi: MeshInstance3D = root.find_children("*", "MeshInstance3D", true, false)[0]
-	mi.material_override = _rock
+	s.rock = ShaderMaterial.new()
+	s.rock.shader = preload("res://shaders/cave_rock.gdshader")
+	for t in ["rock_c", "rock_n", "moss_c"]:
+		s.rock.set_shader_parameter(t, load("res://assets/ground/%s.webp" % t))
+	var lk: Vector3 = root.get_node("X_water").global_position
+	s.rock.set_shader_parameter("lake", Vector4(lk.x, lk.y, lk.z, 17.0))
+	lk = root.get_node("X_lava").global_position
+	s.rock.set_shader_parameter("fire", Vector4(lk.x, lk.y, lk.z, 21.0))
+	Deco.dress(self, i, root)
+	s.net = _net(s.pts)
+	mi.material_override = s.rock
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
@@ -287,6 +301,10 @@ func _build(i: int) -> void:
 			n += 1
 		elif k.begins_with("M_"):
 			_shroom(root, s.pts[k], n)
+			n += 1
+		elif k.begins_with("O_"):
+			_ore(i, k, n)
+			n += 1
 	root.add_child(_spot("out", i, root.to_local(s.pts.P_start) + Vector3(0, 1.4, 2.6), Vector3(4.0, 3.0, 0.6)))
 	root.add_child(_shaft(root.to_local(s.pts.P_start) + Vector3(0, 0, 2.4)))
 	root.add_child(_spot("climb", i, root.to_local(s.pts.X_out) + Vector3(0, 1.2, 0), Vector3(1.6, 2.4, 1.6)))
@@ -298,6 +316,10 @@ func _build(i: int) -> void:
 		l.global_position = s.pts[k] + Vector3.UP * (7.5 if k != "P_shore" else 5.0)
 	# Truhen: Schlüssel ist der Ort, jeder Spieler öffnet sie einmal für sich
 	world._make_chest(s.pts.X_chest, {"gold": 90, "crystal": 5, "silver_ore": 6}, "crystal_lamp")
+	world._make_chest(s.pts.X_nestchest, {"gold": 70, "hide": 8, "feather_arrow": 20}, "")
+	world._make_chest(s.pts.X_wood, {"gold": 80, "crystal": 6, "pitch": 6}, "")
+	world._make_chest(s.pts.X_crypt, {"gold": 130, "silver_bar": 4, "iron": 14}, "")
+	world._make_chest(s.pts.X_vault, {"gold": 380, "silver_bar": 10, "copper_bar": 14, "iron": 24}, "")
 	world._make_chest(s.pts.X_hoard, {"gold": 420, "crystal": 14, "silver_bar": 8, "ring_strength" if i == 0 else "ring_life": 1}, "")
 
 
@@ -346,11 +368,24 @@ func _crystal(i: int, k: String, n: int) -> void:
 	b.global_position = s.pts[k] - Vector3.UP * 0.06
 
 
+## Erzbrocken der alten Mine: Kupfer, Eisen und Silber, wachsen wie die Kristalle nach.
+func _ore(i: int, k: String, n: int) -> void:
+	var s: Dictionary = sites[i]
+	if s.cut.has(k) and world.day_count < s.cut[k]:
+		return
+	var b: StaticBody3D = world._rock_lump(world._block_material(), s.pts[k] - Vector3.UP * 0.08, 0.75 + 0.3 * fposmod(n * 0.381, 1.0), ["copper", "iron", "silver"][n % 3], n * 2.4)
+	b.remove_from_group("harvest_" + b.item)   # Bergleute der Siedlung kommen hier nicht her
+	b.tree_exiting.connect(func():
+		if b.hp <= 0:
+			s.cut[k] = world.day_count + BACK)
+
+
 func _shroom(root: Node3D, at: Vector3, n: int) -> void:
 	var mm := MeshInstance3D.new()
 	mm.mesh = world._glb_mesh("res://assets/models/glow_shroom.glb")
 	mm.scale = Vector3.ONE * (0.45 + 0.75 * fposmod(n * 0.71 + at.x, 1.0))
 	mm.rotation.y = at.z
+	mm.visibility_range_end = 48.0
 	root.add_child(mm)
 	mm.global_position = at - Vector3.UP * 0.03
 
@@ -364,38 +399,83 @@ func _keep(i: int, who: bool) -> void:
 				if is_instance_valid(e) and e.hp > 0:
 					e.queue_free()
 			s.live = []
+			s.foes = {}
 			s.out = false
 		return
 	if s.get("out", false):
+		_wake(s, i)
 		if s.boss != null and (not is_instance_valid(s.boss) or s.boss.hp <= 0):
 			s.boss = null
 			s.dead = true
 			Net.world_event("bigcave", ["dead", i])
-		if s.back <= world.day_count and s.live.all(func(e): return not is_instance_valid(e) or e.hp <= 0):
-			s.back = world.day_count + BACK
 		return
 	s.out = true
 	s.boss = null
-	if world.day_count >= s.back:
-		var n := 0
-		for k: String in s.pts:
-			if k.begins_with("E_"):
-				s.live.append(_foe(FOES[(n + i) % FOES.size()], s.pts[k]))
-				n += 1
-		for k in ["P_hall", "P_grot", "P_shore", "P_b1"]:
-			s.live.append(_foe(FOES[(n + i) % FOES.size()], s.pts[k]))
-			n += 1
+	_wake(s, i)
 	if not s.dead:
 		s.boss = _foe("golem", s.pts.X_boss)
 		s.boss.set_meta("drops", {"crystal": 8, "silver_bar": 4})
 		s.live.append(s.boss)
 
 
-func _foe(kind: String, at: Vector3) -> Node3D:
+## Gegner gibt es nur um die Spieler herum; wer fiel, bleibt BACK Tage weg. Spinneneier platzen auf, wenn jemand nahe kommt.
+func _wake(s: Dictionary, i: int) -> void:
+	var who: Array = world.players().filter(func(p): return is_instance_valid(p) and site_at(p.global_position) == i).map(func(p): return p.global_position)
+	var n := 0
+	for k: String in s.pts:
+		var nest := k.begins_with("G_nest")
+		if not (nest or k.begins_with("E_") or k in ["P_gate", "P_grot", "P_shore", "P_b1", "P_f1", "P_u1", "P_m1", "P_d3", "P_v1"]):
+			continue
+		n += 1
+		if s.fell.get(k, 0) > world.day_count:
+			continue
+		var at: Vector3 = s.pts[k]
+		var d: float = who.reduce(func(a, p): return minf(a, p.distance_to(at)), INF)
+		if nest:
+			if d < 4.5:
+				s.fell[k] = world.day_count + BACK
+				Fx.burst(world, at + Vector3.UP * 0.8, Color(0.8, 0.85, 0.6), 26, 3.5, 0.09)
+				for a in 2:
+					var e: Node3D = _foe("spider", at + Vector3(1.3 - 2.6 * a, 0.3, 1.2), 1)
+					e.alerted = true
+					s.live.append(e)
+			continue
+		if s.foes.has(k):
+			var e = s.foes[k]
+			if not is_instance_valid(e) or e.hp <= 0:
+				s.foes.erase(k)
+				s.fell[k] = world.day_count + BACK
+			elif d > FAR and who.all(func(p): return p.distance_to(e.global_position) > FAR):
+				s.live.erase(e)
+				s.foes.erase(k)
+				e.queue_free()
+		elif d < (NEAR if not k.begins_with("E_vault") else 17.0):   # der Ritter erst in Sichtweite: seine Lebensleiste zeigt sich sonst durch die Wand
+			var room = k.get_slice("_", 1) if k.count("_") > 1 else ({"f": "wood", "u": "crypt", "m": "mine", "d": "mine", "v": "lava"}.get(k[2], "") if k.length() == 4 and k != "P_b1" else "")
+			var from: Array = FOES[room]
+			s.foes[k] = _foe(from[(n + i) % from.size()], at)
+			s.live.append(s.foes[k])
+
+
+func _foe(kind: String, at: Vector3, lv := 3) -> Node3D:
 	var e = world._guard_at(kind, at + Vector3.UP * 0.4)
-	e.set_level(3)
+	e.set_level(lv)
 	e.set_meta("mine", true)   # merkt nur, wer auf seiner Ebene ist
 	return e
+
+
+static func _net(pts: Dictionary) -> AStar3D:
+	var net := AStar3D.new()
+	var id := {}
+	for w: String in WAYS:
+		var last := -1
+		for k in w.split(" "):
+			if not id.has(k):
+				id[k] = id.size()
+				net.add_point(id[k], pts["P_" + k])
+			if last >= 0:
+				net.connect_points(last, id[k])
+			last = id[k]
+	return net
 
 
 ## Nächster Wegpunkt für einen Gegner von a nach b.
@@ -403,28 +483,11 @@ func step(a: Vector3, b: Vector3, seen: bool) -> Vector3:
 	var i := site_at(a)
 	if seen or i < 0 or i >= sites.size() or site_at(b) != i or sites[i].node == null:
 		return b
-	var pts: Dictionary = sites[i].pts
-	var near := func(p: Vector3) -> String:
-		var best := "mid"
-		for k in UP:
-			if pts["P_" + k].distance_squared_to(p) < pts["P_" + best].distance_squared_to(p):
-				best = k
-		return best
-	var up := [near.call(a)]
-	while UP.has(up[-1]):
-		up.append(UP[up[-1]])
-	var down := [near.call(b)]
-	while UP.has(down[-1]):
-		down.append(UP[down[-1]])
-	while up.size() > 1 and down.size() > 1 and up[-2] == down[-2]:   # gemeinsames Stück zur Kristallhalle weglassen
-		up.pop_back()
-		down.pop_back()
-	down.reverse()
-	var way: Array = up + down.slice(1)
+	var way: PackedVector3Array = sites[i].net.get_point_path(sites[i].net.get_closest_point(a), sites[i].net.get_closest_point(b))
 	if way.size() < 2:
 		return b
-	var p0: Vector3 = pts["P_" + way[0]]
-	var p1: Vector3 = pts["P_" + way[1]]
+	var p0: Vector3 = way[0]
+	var p1: Vector3 = way[1]
 	return p1 if a.distance_to(p1) < p0.distance_to(p1) + 0.5 or a.distance_to(p0) < 1.3 else p0
 
 
@@ -437,7 +500,7 @@ func net(a: Array) -> void:
 
 
 func save() -> Array:
-	return sites.map(func(s): return [s.at, s.rot, s.dead, s.back, s.cut])
+	return sites.map(func(s): return [s.at, s.rot, s.dead, s.back, s.cut, s.fell])
 
 
 func load_state(d: Array) -> void:
@@ -446,3 +509,5 @@ func load_state(d: Array) -> void:
 		sites[-1].dead = x[2]
 		sites[-1].back = x[3]
 		sites[-1].cut = x[4]
+		if x.size() > 5:
+			sites[-1].fell = x[5]

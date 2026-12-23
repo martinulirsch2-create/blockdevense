@@ -4,12 +4,17 @@ render_mode cull_disabled;
 // CUSTOM0.w = Weg vom Totem bis hierher (m). Was die Ranke noch nicht erreicht hat, ist auf die Mitte geschrumpft.
 uniform float grow = 0.0;
 uniform float dead = 0.0;
+uniform float sway = 0.0;   // Lianen und Farne (cave_deco.gd): schwingen, je weiter vom Ansatz (y = 0) weg
 varying float leaf;
 
 void vertex() {
 	float k = smoothstep(0.0, 1.6, grow - CUSTOM0.w);
 	VERTEX -= CUSTOM0.xyz * (1.0 - k);
 	leaf = COLOR.a;
+	if (sway > 0.0) {
+		vec3 o = MODEL_MATRIX[3].xyz;
+		VERTEX.xz += vec2(sin(TIME * 0.8 + o.x * 1.7 + VERTEX.y), cos(TIME * 0.63 + o.z * 1.3 + VERTEX.y * 0.8)) * sway * abs(VERTEX.y);
+	}
 }
 
 void fragment() {

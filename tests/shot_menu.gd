@@ -18,7 +18,7 @@ func _ready() -> void:
 	for b in menu.rules_panel.diff_buttons:
 		if b.button_pressed:
 			normal_pressed = b.text == "Normal"
-	menu.rules_panel.pick(Game.DIFFICULTIES[2][1])   # schwer
+	menu.rules_panel.pick(Game.DIFFICULTIES[3][1])   # schwer
 	menu.rules_panel.sliders.tempo.value += 1
 	menu.rules_panel.sliders.grow.value -= 1
 	await get_tree().create_timer(0.3).timeout

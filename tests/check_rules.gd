@@ -55,7 +55,7 @@ func _part_ui() -> void:
 		await _click(P.tab_buttons[i].get_global_rect().get_center())
 		print("TEST reiter ", P.tab_buttons[i].text, " offen=", P.pages.map(func(p): return p.visible), " passt=", get_viewport().get_visible_rect().encloses(menu.rules_panel.get_parent().get_parent().get_global_rect()), " rollt=", P.pages[i].size.y > P.pages[i].get_parent().get_parent().size.y + 1.0)
 		await _shot("menu%d" % i)
-	for d in ["Hard", "Easy", "Normal"]:
+	for d in ["Hard", "Easy", "Advanced", "Normal"]:
 		for b in P.diff_buttons:
 			if b.text == d:
 				await _click(b.get_global_rect().get_center())
@@ -90,7 +90,7 @@ func _part_ui() -> void:
 		await get_tree().process_frame
 		print("TEST esc ", k + 1, " regeln offen=", is_instance_valid(main.pause_menu.rules_box), " pause offen=", main.pause_menu.is_open(), " angehalten=", get_tree().paused)
 	# Wirkung auf neue Gegner
-	for d in ["Easy", "Normal", "Hard"]:
+	for d in ["Easy", "Normal", "Advanced", "Hard"]:
 		Game.rules.merge(_diff(d), true)
 		var o = main._spawn_enemy("orc", Vector3(70, 20, 0))
 		var r = main._spawn_enemy("r0_warrior", Vector3(74, 20, 0))
