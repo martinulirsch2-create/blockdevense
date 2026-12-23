@@ -69,7 +69,7 @@ func ammo_id() -> String:
 		if b.inv.count("arrow") > 0:
 			return "arrow"
 	for d in get_tree().get_nodes_in_group("ammo_depots"):
-		if d.inv.count("feather_arrow") > 0:
+		if d.spare("feather_arrow") > 0:
 			return "feather_arrow"
 	return "arrow"
 

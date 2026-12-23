@@ -222,7 +222,7 @@ func _want_food() -> bool:
 	foods.sort_custom(func(a, b): return Game.NUTRITION.get(a, 0.0) > Game.NUTRITION.get(b, 0.0))
 	var fs := _food_store()
 	for f in foods:
-		if fs and fs.inv.count(f) > 0:
+		if fs and fs.spare(f) > 0:
 			errand = {"kind": "eat", "from": fs, "to": null, "id": f, "n": 1, "stage": 0}
 			return true
 	for f in foods:
@@ -247,7 +247,7 @@ func _eat_errand(delta: float) -> void:
 			Game.remove_items({id: 1})
 			ok = true
 	else:
-		ok = from.inv.take(id, 1) == 1
+		ok = from.spare(id) > 0 and from.inv.take(id, 1) == 1
 	if ok:
 		recent_food.append(id)
 		if recent_food.size() > 5:
@@ -624,7 +624,7 @@ func _missing() -> String:
 		if target == null:
 			var rc := recipe_of(_prod_site())
 			for k in rc[2]:
-				if bag.count(k) + _storage().inv.count(k) < rc[2][k]:
+				if bag.count(k) + _storage().spare(k) < rc[2][k]:
 					return "no " + Game.item_name(k)
 	if job in ["fish", "farm", "cook"] and _food_store() == null:
 		return "needs a food storage"
@@ -1139,7 +1139,7 @@ func _raw_in_store() -> String:
 	if fs == null:
 		return ""
 	for k in Game.COOK:
-		if fs.inv.count(k) >= Game.COOK[k][1]:
+		if fs.spare(k) >= Game.COOK[k][1]:
 			return k
 	return ""
 
@@ -1206,7 +1206,7 @@ func _seed_source() -> Variant:
 	var store := _food_store()
 	if store:
 		for sid in SEEDS:
-			if store.inv.count(sid) > 0:
+			if store.spare(sid) > 0:
 				return store
 		return null
 	for sid in SEEDS:
@@ -1230,7 +1230,7 @@ func _restock() -> void:
 		want = SEEDS
 	if job == "farm" and bag.count("wheat") <= 0 and get_tree().get_nodes_in_group("pens").any(func(g): return g.get_meta("stock").hungry()):   # Futter fürs Vieh
 		var fs := _food_store()
-		if fs and fs.inv.count("wheat") > 0:
+		if fs and fs.spare("wheat") > 0:
 			errand = {"kind": "fetch", "from": fs, "to": null, "id": "wheat", "n": 15, "stage": 0}
 			return
 	if job == "hunt" and bag.count("arrow") <= 0:   # Pfeile aus dem Munitionslager
@@ -1242,7 +1242,7 @@ func _restock() -> void:
 		return
 	var store := _food_store()
 	for id in want:
-		if store and store.inv.count(id) > 0:
+		if store and store.spare(id) > 0:
 			errand = {"kind": "fetch", "from": store, "to": null, "id": id, "n": 8, "stage": 0}
 			return
 		if not store and Game.count(id) > 0:
@@ -1447,7 +1447,7 @@ func _next_order() -> Dictionary:
 	for d in get_tree().get_nodes_in_group("ammo_depots"):
 		var want: Dictionary = d.get_meta("want", {})
 		for id in want:
-			if not Game.BLUEPRINTS.has(id) or not id in Game.blueprints or d.inv.room(id) <= 0:
+			if not id in Game.GEAR.tool or not Game.BLUEPRINTS.has(id) or not id in Game.blueprints or d.inv.room(id) <= 0:
 				continue
 			var coming := 0   # schon in Arbeit oder unterwegs
 			for w in get_tree().get_nodes_in_group("workers"):
@@ -1456,7 +1456,7 @@ func _next_order() -> Dictionary:
 			if d.inv.count(id) + coming >= int(want[id]):
 				continue
 			var cost: Dictionary = Game.BLUEPRINTS[id].cost
-			if cost.keys().any(func(k): return store.inv.count(k) < cost[k]):
+			if cost.keys().any(func(k): return store.spare(k) < cost[k]):
 				continue
 			var b := _order_bench(id)
 			if b:
@@ -1483,7 +1483,7 @@ func _order_tick(delta: float) -> bool:
 		return true
 	if order.stage == 0:
 		var store := _storage()
-		if store == null or cost.keys().any(func(k): return store.inv.count(k) < cost[k]):
+		if store == null or cost.keys().any(func(k): return store.spare(k) < cost[k]):
 			order = {}
 			return true
 		if _go(store.global_position, 1.7, delta):
@@ -1518,7 +1518,7 @@ func _order_tick(delta: float) -> bool:
 
 func _depot_with(aid: String) -> Node:
 	for d in get_tree().get_nodes_in_group("ammo_depots"):
-		if d.inv.count(aid) > 0:
+		if d.spare(aid) > 0:
 			return d
 	return null
 
@@ -1542,13 +1542,13 @@ func _do_errand(delta: float) -> void:
 			return
 		if _go(from.global_position, 1.7, delta):
 			if e.get("kind") == "tool":   # gleich anlegen (ist es inzwischen weg, sucht er beim nächsten Mal neu)
-				if gear.tool == "" and e.id in JOB_TOOLS.get(job, []) and from.inv.take(e.id, 1) > 0:
+				if gear.tool == "" and e.id in JOB_TOOLS.get(job, []) and from.spare(e.id) > 0 and from.inv.take(e.id, 1) > 0:
 					gear.tool = e.id
 					tool_wear = 0
 					_refresh_gear()
 				errand = {}
 				return
-			var got: int = from.inv.take(e.id, mini(e.n, bag.room(e.id)))
+			var got: int = from.inv.take(e.id, mini(from.spare(e.id), mini(e.n, bag.room(e.id))))
 			bag.add(e.id, got)
 			_errand_next()
 	else:
@@ -1742,7 +1742,7 @@ func _part(size: Vector3, col: Color, pos: Vector3) -> MeshInstance3D:
 ## Werkzeug aus assets/models/items an die Hand (Stiel entlang +Y, Kopf nach vorn).
 func _item_tool(item: String, grip: Vector3, tilt: float, size: float) -> Node3D:
 	var n := Node3D.new()
-	n.add_child(AnimUtil.item_model(item, grip, tilt, -PI / 2 if item in ["axe", "hoe"] else (0.0 if item == "shovel" else PI / 2), size))   # Schneide nach vorn
+	n.add_child(AnimUtil.item_model(item, grip, tilt, -PI / 2 if item == "hoe" else (0.0 if item == "shovel" else PI / 2), size))   # Schneide nach vorn
 	tool_holder.add_child(n)
 	return n
 
@@ -1804,7 +1804,7 @@ func _spare_tool() -> Array:
 	list.reverse()   # das beste zuerst
 	for id in list:
 		for st in get_tree().get_nodes_in_group("ammo_depots") + get_tree().get_nodes_in_group("storages"):
-			if st.inv.count(id) > 0:
+			if st.spare(id) > 0:
 				return [st, id]
 	return []
 
@@ -3071,7 +3071,7 @@ func _find_target() -> Node3D:
 				return site
 			for k in rc[2]:
 				var need: int = rc[2][k]
-				if bag.count(k) < need and st.inv.count(k) >= need - bag.count(k):
+				if bag.count(k) < need and st.spare(k) >= need - bag.count(k):
 					errand = {"kind": "fetch", "from": st, "to": null, "id": k, "n": need * 5, "stage": 0}
 					return null
 			return null

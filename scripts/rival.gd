@@ -512,7 +512,7 @@ static func arm(model: Node3D, item: String) -> void:
 	hold.basis = _rest(sks[0], model).inverse() * _boy
 	att.add_child(hold)
 	match item:
-		"axe": hold.add_child(AnimUtil.item_model("axe", Vector3(0, 0.14, 0), 0.0, -PI / 2, 0.8))
+		"axe": hold.add_child(AnimUtil.item_model("axe", Vector3(0, 0.14, 0), 0.0, PI / 2, 0.8))
 		"pickaxe": hold.add_child(AnimUtil.item_model("pickaxe", Vector3(0, 0.14, 0), 0.0, PI / 2, 0.8))
 		"sword": hold.add_child(AnimUtil.item_model("sword", Vector3(-0.44, 0.08, 0), 0.76, PI / 2, 0.6))
 

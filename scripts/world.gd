@@ -1821,7 +1821,9 @@ func save_data() -> Dictionary:
 			e.grass = true
 		if s.has_meta("akind"):
 			e.akind = s.get_meta("akind")
-		if not s.get_meta("want", {}).is_empty():   # Mindestvorrat im Munitionslager
+		if s.get_meta("noline", false):   # Marktplatz: Rand ausgeblendet
+			e.noline = true
+		if not s.get_meta("want", {}).is_empty():   # Mindestbestand im Lager
 			e.want = s.get_meta("want").duplicate()
 		if not s.get_meta("herd", {}).is_empty():   # Hühner und Schafe am Bauernhof
 			e.herd = s.get_meta("herd").duplicate()
@@ -2138,6 +2140,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 			s.set_meta("akind", e.akind)
 		if e.has("want"):
 			s.set_meta("want", e.want)
+		if e.has("noline"):
+			s.set_meta("noline", true)
 		if e.has("herd"):
 			s.set_meta("herd", e.herd)
 		if e.has("amana"):
@@ -2158,6 +2162,7 @@ func _load_rest_inner(d: Dictionary) -> void:
 			s.set_barrel(e.water)
 		if e.has("built"):
 			s.set_meta("built", e.built)
+			s.set_meta("told", 99)   # der Brief kam schon beim Bauen
 		if e.has("stones"):
 			s.set_meta("stones", int(e.stones))
 			high.show_stones(s)
@@ -12575,11 +12580,11 @@ func _win_castle(ci: int, pos: Vector3) -> void:
 	add_child(t)
 
 
-## Marktplatz: Kreis um den Marktpfahl, den der Spieler setzt. Häuser und Brunnen darin lassen das Dorf wachsen,
+## Marktplatz: Quadrat um den Marktpfahl, den der Spieler setzt. Häuser und Brunnen darin lassen das Dorf wachsen,
 ## und nur darin dürfen die Stände der Händler stehen.
 const MARKET := "market_post"
 const STALLS := {"worker_stall": "Haendler", "resource_stall": "Markthaendler", "arms_stall": "Waffenhaendler"}   # Bauwerk -> Knotenname seines Händlers
-const MARKET_R := 16.0
+const MARKET_R := 16.0     # halbe Seitenlänge
 const STALL_WAIT := 24.0   # Spielstunden, bis der Händler kommt
 var _market_t := 0.0
 var _market_at := Vector3.INF   # wo der Rand gezeichnet ist
@@ -12604,7 +12609,7 @@ func market_center() -> Vector3:
 
 func in_market(p: Vector3) -> bool:
 	var c := market_center()
-	return c != Vector3.INF and Vector2(p.x - c.x, p.z - c.z).length() <= MARKET_R
+	return c != Vector3.INF and maxf(absf(p.x - c.x), absf(p.z - c.z)) <= MARKET_R
 
 
 ## Warum der Stand hier nicht stehen darf ("" = darf).
@@ -12637,12 +12642,23 @@ func _market_tick(quiet := false) -> void:
 				m.name = "Weg"
 				m.queue_free()
 				Game.announce("%s has left – the stall is gone." % Game.BLUEPRINTS[id].name.get_slice("'s", 0))
-		elif m == null and stall_wait(s) <= 0.0:
+		elif m == null and stall_wait(s) > 0.0:   # kurz nach dem Bauen meldet er sich per Brief
+			var n: int = s.get_meta("told", 0) + 1
+			s.set_meta("told", n)
+			if n == 5:
+				_trader_letter(id, "I am on my way", "Greetings!\n\nI have heard of the stall you built for me. My cart is already loaded and I am setting out right away.\n\nKeep a place by the fire for me!")
+		elif m == null:
 			_trader_arrives(s, quiet or clock() - float(s.get_meta("built", 0.0)) > STALL_WAIT + 0.3)   # beim Laden still
-	var c := market_center()
+	var post := stall(MARKET)
+	var c: Vector3 = post.global_position if post and not post.get_meta("noline", false) else Vector3.INF
 	if c != _market_at:
 		_market_at = c
 		_draw_market(c)
+
+
+func _trader_letter(id: String, title: String, text: String) -> void:
+	var from: Array = {"worker_stall": ["The worker trader", Color(0.2, 0.3, 0.55)], "arms_stall": ["The arms dealer", Color(0.5, 0.16, 0.12)], "resource_stall": ["The resource trader", Color(0.2, 0.42, 0.22)]}[id]
+	Game.letter(title, text, from[0], from[1])
 
 
 func _trader_arrives(s: Node, quiet: bool) -> void:
@@ -12658,21 +12674,21 @@ func _trader_arrives(s: Node, quiet: bool) -> void:
 		return
 	preload("res://scripts/fx.gd").burst(self, m.position + Vector3.UP, Color(0.8, 0.65, 0.4), 40, 3.0, 0.08)
 	if s.id == "worker_stall":
-		Game.letter("I have moved in", "Greetings!\n\nYour stall on the market square suits me well. From today on I sell strong farmhands and diligent maids – for good gold.\n\nEvery worker needs a bed, so build enough huts. Come and see me!", "The worker trader", Color(0.2, 0.3, 0.55))
+		_trader_letter(s.id, "I have moved in", "Greetings!\n\nYour stall on the market square suits me well. From today on I sell strong farmhands and diligent maids – for good gold.\n\nEvery worker needs a bed, so build enough huts. Come and see me!")
 	elif s.id == "arms_stall":
-		Game.letter("Steel for your village", "Hail!\n\nA village this size is worth robbing, so it needs steel. I have hung up my blades in your stall: swords, armor, bows and arrows. Every morning I lay out different goods, and one piece is always cheap.\n\nI also buy what you no longer wear.", "The arms dealer", Color(0.5, 0.16, 0.12))
+		_trader_letter(s.id, "Steel for your village", "Hail!\n\nA village this size is worth robbing, so it needs steel. I have hung up my blades in your stall: swords, armor, bows and arrows. Every morning I lay out different goods, and one piece is always cheap.\n\nI also buy what you no longer wear.")
 	else:
-		Game.letter("Fresh trade at your market", "Good day!\n\nI have unpacked my crates in the stall you built. Bring me wood, stone, ore and whatever else you can spare – I pay in gold.\n\nYour market is growing. Word gets around!", "The resource trader", Color(0.2, 0.42, 0.22))
+		_trader_letter(s.id, "Fresh trade at your market", "Good day!\n\nI have unpacked my crates in the stall you built. Bring me wood, stone, ore and whatever else you can spare – I pay in gold.\n\nYour market is growing. Word gets around!")
 
 
-## Rand des Marktplatzes: gestrichelter Kreis am Boden und acht Pfähle mit bunten Wimpeln.
+## Rand des Marktplatzes: feine helle Linie am Boden wie an der Schutzzone, am Marktschild schaltbar.
 func _draw_market(c: Vector3) -> void:
 	var old := get_node_or_null("Market")
 	if old:
 		old.name = "Weg"
 		old.queue_free()
 	if c != Vector3.INF:
-		_market_ring(c).name = "Market"
+		_market_ring(c, 0.5).name = "Market"   # knapp in den Halmen, sonst verdeckt das Gras die Linie
 
 
 var _preview: Node3D
@@ -12691,51 +12707,34 @@ func preview_market(c: Vector3) -> void:
 		_preview = _market_ring(c, 0.95)   # über den Grashalmen
 
 
-func _market_ring(c: Vector3, up := 0.03) -> Node3D:
+func _market_ring(c: Vector3, up: float) -> Node3D:
 	var root := Node3D.new()
 	add_child(root)
-	var n := 72
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	var bm := BoxMesh.new()
-	bm.size = Vector3(0.9, 0.012 if up < 0.1 else 0.14, 0.06)
+	bm.size = Vector3(1.0, 0.03 if up < 0.9 else 0.14, 0.05)
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(1.0, 0.8, 0.45, 0.45)
+	mat.albedo_color = Color(0.95, 0.92, 0.75, 0.6)
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	bm.material = mat
 	mm.mesh = bm
-	mm.instance_count = n
-	for i in n:
-		var a := TAU * i / n
-		var x := c.x + cos(a) * MARKET_R
-		var z := c.z + sin(a) * MARKET_R
-		var t := Vector3(-sin(a), 0, cos(a))
-		var g := ground_y(x, z)
+	var n := int(MARKET_R * 2.0)
+	mm.instance_count = n * 4
+	for i in n * 4:
+		var o := Vector2(i % n + 0.5 - MARKET_R, MARKET_R).rotated(i / n * PI / 2)
+		var t := Vector3.RIGHT.rotated(Vector3.UP, -(i / n) * PI / 2)
+		var x := c.x + o.x
+		var z := c.z + o.y
 		t.y = ground_y(x + t.x * 0.5, z + t.z * 0.5) - ground_y(x - t.x * 0.5, z - t.z * 0.5)   # am Hang mitkippen
 		t = t.normalized()
 		var side := t.cross(Vector3.UP).normalized()
-		mm.set_instance_transform(i, Transform3D(Basis(t, side.cross(t), side), Vector3(x, g + up, z)))
+		mm.set_instance_transform(i, Transform3D(Basis(t, side.cross(t), side), Vector3(x, ground_y(x, z) + up, z)))
 	var ring := MultiMeshInstance3D.new()
 	ring.multimesh = mm
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(ring)
-	for i in 8:
-		var a := TAU * (i + 0.5) / 8
-		var pole := Node3D.new()
-		pole.position = Vector3(c.x + cos(a) * MARKET_R, 0, c.z + sin(a) * MARKET_R)
-		pole.position.y = ground_y(pole.position.x, pole.position.z)
-		pole.rotation.y = -a
-		root.add_child(pole)
-		pole.add_child(_part_cyl(0.035, 0.05, 2.4, Color(0.36, 0.25, 0.15), Vector3(0, 1.2, 0)))
-		var flag := MeshInstance3D.new()
-		var pm := PrismMesh.new()
-		pm.size = Vector3(0.42, 0.75, 0.02)
-		flag.mesh = pm
-		flag.material_override = _part_mat_plain([Color(0.62, 0.13, 0.1), Color(0.85, 0.62, 0.2), Color(0.2, 0.35, 0.22), Color(0.2, 0.28, 0.5)][i % 4])
-		flag.rotation.z = -PI / 2
-		flag.position = Vector3(0.4, 2.12, 0)
-		pole.add_child(flag)
 	return root
 
 

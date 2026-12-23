@@ -194,7 +194,7 @@ const TWO_POS := Vector3(0.2, -0.17, -0.48)   # beidhändig: Stiel schräg vor d
 const TWO_ROT := Vector3(0.2, 0.3, -0.5)
 ## Werkzeugmodell -> [Griffpunkt, Neigung, Drehung um den Stiel, Größe, zweite Hand so weit unter der ersten (0 = einhändig)]
 const HELD := {
-	"axe": [Vector3(0, 0.3, 0), 0.0, -PI / 2, Vector3(0.74, 0.74, 0.6), 0.17],
+	"axe": [Vector3(0, 0.3, 0), 0.0, PI / 2, Vector3(0.74, 0.74, 0.6), 0.17],
 	"pickaxe": [Vector3(0, 0.3, 0), 0.0, PI / 2, Vector3(0.6, 0.74, 0.55), 0.17],
 	"sword": [Vector3(-0.44, 0.08, 0), 1.08, PI / 2, Vector3.ONE * 0.75, 0.0],
 }
@@ -2114,6 +2114,9 @@ func _update_ghost() -> void:
 		ghost_cell -= Vector3i(fs.x / 2, 0, fs.y / 2)
 		ghost_cell.y = world.anchor_height(ghost_id, ghost_cell)
 		ghost.position = world.structure_center(ghost_id, ghost_cell)
+		for c in world.footprint(ghost_id, ghost_cell):   # am Hang auf den höchsten Punkt: planiert wird erst beim Bauen, sonst steckt die Vorschau im Boden
+			for o in [Vector2.ZERO, Vector2.ONE]:
+				ghost.position.y = maxf(ghost.position.y, world.ground_y(c.x + o.x, c.y + o.y))
 	elif ghost_id in world.THIN and ghost_cell.y == world.h_at(ghost_cell.x, ghost_cell.z):
 		if ghost_id == "palisade":   # am Hang geschert wie die gebaute Palisade
 			var sl: Array = world.pal_slope(ghost_cell, 1 if is_equal_approx(absf(sin(ghost.rotation.y)), 1.0) else 0)
@@ -2681,21 +2684,18 @@ const COMFORT_TEMP := 8.0   # Frühlingsnacht (14-6) gerade noch ohne Auskühlen
 const FREEZE_TEMP := 35.0
 const HOT_AIR := 26.0      # darüber heizt sich der Körper auf (Wüste am Tag)
 const HEAT_TEMP := 39.5    # darüber kostet Hitze Leben
-var cool_rate := 0.0       # °C je Sekunde, die man gerade auskühlt (Effektanzeige: Zeit bis zum Erfrieren)
-var temp_plateau := 37.0   # tiefer kühlt man hier gerade nicht aus
-var heat_rate := 0.0       # °C je Sekunde, die man sich gerade aufheizt (Wüste)
-var heat_plateau := 37.0
 var _freeze_t := 0.0
 
 
-func air_temp() -> float:
+## fire: Wärme von Feuer und Öfen mitrechnen (ohne = Außentemperatur für die Anzeige).
+func air_temp(fire := true) -> float:
 	var t: float = [14.0, 24.0, 9.0, -4.0][world.season_index()]
 	t -= 16.0 * world.season_amount(global_position.x, global_position.z, world.BIOME_SNOW)
 	t += 18.0 * world.season_amount(global_position.x, global_position.z, world.BIOME_DESERT)   # tags heiß: im Frühling ~32 °C, im Sommer über 40
 	if world.is_night:
 		t -= 10.0   # nachts generell deutlich kälter
 	t -= {"rain": 3.0, "storm": 6.0}.get(world.weather, 0.0)
-	if _near_heat():
+	if fire and _near_heat():
 		t += 25.0
 	return t
 
@@ -2708,22 +2708,16 @@ func _body_temp(delta: float) -> void:
 	var cold := COMFORT_TEMP - air
 	# so weit kühlt man ohne Kleidung höchstens aus (37 - halbe Kälte, mindestens 30); jeder Wärmepunkt hebt das um 0,45 °C
 	var plateau := clampf(37.0 - cold * 0.5 + w * 0.45, 30.0, 37.0)
-	temp_plateau = plateau
-	cool_rate = 0.0
 	if cold > 0.0 and Game.body_temp > plateau:
 		var rate := cold * 0.0015 * (1.0 - Game.ring_bonus("cold")) / (1.0 + w * 0.06)   # Kleidung: langsamer
-		cool_rate = rate
 		Game.body_temp = maxf(Game.body_temp - rate * delta, plateau)
 	elif Game.body_temp < 37.0:
 		Game.body_temp = minf(Game.body_temp + (0.3 if _near_heat() else 0.05) * delta, maxf(plateau, Game.body_temp) if cold > 0.0 else 37.0)
 	var hot := air - HOT_AIR if not _near_heat() else 0.0
-	heat_rate = 0.0
 	if hot > 0.0:   # Hitze: steigt bis 37 + halbe Überhitze (Kleidung macht es schlimmer)
 		var top := minf(37.0 + hot * 0.5 + w * 0.15, 42.0)
 		if Game.body_temp < top:
-			heat_rate = hot * 0.0015 * (1.0 + w * 0.04)
-			Game.body_temp = minf(Game.body_temp + heat_rate * delta, top)
-		heat_plateau = top
+			Game.body_temp = minf(Game.body_temp + hot * 0.0015 * (1.0 + w * 0.04) * delta, top)
 	elif Game.body_temp > 37.0:
 		Game.body_temp = maxf(Game.body_temp - 0.05 * delta, 37.0)
 	Game.body_temp = clampf(Game.body_temp, 30.0, 42.0)

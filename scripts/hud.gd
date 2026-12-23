@@ -40,6 +40,40 @@ void fragment() {
 """
 
 ## Unterwasseransicht (blaugrün getönt, Ränder dunkler) und Luftnot: von außen nach innen schwarz.
+const CLIMATE_SHADER := """
+shader_type canvas_item;
+uniform float cold = 0.0;
+uniform float heat = 0.0;
+float h2(vec2 p) {
+	vec3 q = fract(vec3(p.xyx) * 0.1031);
+	q += dot(q, q.yzx + 33.33);
+	return fract((q.x + q.y) * q.z);
+}
+float vn(vec2 p) {
+	vec2 i = floor(p), f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), f.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+void fragment() {
+	float asp = SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x;
+	vec2 p = UV * vec2(asp, 1.0);
+	float b = min(min(UV.x, 1.0 - UV.x) * asp, min(UV.y, 1.0 - UV.y));   // Abstand zum Rand in Bildhöhen
+	// Eisblumen: feine helle Adern, die mit der Kälte nach innen wachsen
+	float n = vn(p * 7.0) * 0.5 + vn(p * 19.0) * 0.3 + vn(p * 47.0) * 0.2;
+	float vein = pow(1.0 - abs(vn(p * 26.0 + n * 5.0) * 2.0 - 1.0), 6.0) + 0.6 * pow(1.0 - abs(vn(p * 60.0 - n * 7.0) * 2.0 - 1.0), 6.0);
+	float r = cold * 0.24;
+	float f = (1.0 - smoothstep(r * 0.15, r + 0.001, b + (n - 0.5) * 0.2 * cold)) * step(0.001, cold);
+	float ca = clamp(f * (0.4 + 0.45 * vein) + f * f * 0.25, 0.0, 0.92);
+	vec3 cc = mix(vec3(0.68, 0.84, 0.97), vec3(0.96, 0.99, 1.0), clamp(vein, 0.0, 1.0));
+	// Hitze: glühender, flimmernder Rand
+	float w = vn(vec2(p.x * 5.0, p.y * 5.0 + TIME * 0.7)) * 0.6 + vn(vec2(p.x * 12.0, p.y * 12.0 + TIME * 1.5)) * 0.4;
+	float ha = (1.0 - smoothstep(0.0, heat * 0.28 + 0.001, b + (w - 0.5) * 0.12)) * 0.62 * step(0.001, heat);
+	vec3 hc = mix(vec3(0.95, 0.25, 0.04), vec3(1.0, 0.66, 0.2), w);
+	COLOR = cold > heat ? vec4(cc, ca) : vec4(hc, ha);
+}
+"""
+var climate_fx: ColorRect
+
 const SEA_SHADER := """
 shader_type canvas_item;
 uniform float water = 0.0;
@@ -580,9 +614,12 @@ func _armor_tip(id: String) -> String:
 	return "\nArmor %d · warmth +%d°" % [Game.ARMOR_POINTS[id], Game.WARMTH.get(id, 0)]
 
 
-## Abweichung von der Normaltemperatur: -1 eiskalt, 0 = 37 °C, 1 überhitzt.
+var _air := INF   # angezeigte Außentemperatur, läuft der echten nach
+
+
+## Außentemperatur für das Thermometer: -1 = eisig (-8 °C), 0 = mild (17 °C), 1 = glühend heiß (42 °C).
 func _warm() -> float:
-	return clampf((Game.body_temp - 37.0) / 4.0, -1.0, 1.0)
+	return clampf((_air - 17.0) / 25.0, -1.0, 1.0) if _air != INF else 0.0
 
 
 ## Farbe dazu: am Strich blass, nach oben immer röter, nach unten immer blauer.
@@ -590,7 +627,7 @@ func _temp_col(k: float) -> Color:
 	return Color(0.86, 0.8, 0.66).lerp(Color(0.95, 0.12, 0.05) if k > 0.0 else Color(0.1, 0.4, 1.0), pow(absf(k), 0.6))
 
 
-## Kleines Thermometer (oben Mitte bei top): Strich in der Mitte = 37 °C.
+## Kleines Thermometer (oben Mitte bei top): Strich in der Mitte = 17 °C.
 func _draw_thermo(c: CanvasItem, top: Vector2) -> void:
 	var col := _temp_col(_warm())
 	var fill := 0.5 + 0.5 * _warm()
@@ -1805,7 +1842,7 @@ func _draw_map() -> void:
 	var mc: Vector3 = world.market_center()
 	if mc != Vector3.INF:   # Marktplatz
 		var mp := _world_to_map(Vector2(mc.x, mc.z))
-		v.draw_arc(mp, world.MARKET_R * k, 0, TAU, 40, Color(1.0, 0.75, 0.35, 0.8), 1.0)
+		v.draw_rect(Rect2(mp - Vector2.ONE * world.MARKET_R * k, Vector2.ONE * world.MARKET_R * k * 2.0), Color(1.0, 0.75, 0.35, 0.8), false, 1.0)
 		_map_label(v, mp, Vector2(6, 4), "Market", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.85, 0.55))
 	for s in get_tree().get_nodes_in_group("storages"):
 		_sym_storage(v, _world_to_map(Vector2(s.global_position.x, s.global_position.z)))
@@ -2832,52 +2869,87 @@ func _store_filter(g: GridContainer, box) -> void:
 
 ## Munitionslager: wie viele Werkzeuge immer da sein sollen. Ein Handwerker ohne Werkstatt stellt sie her.
 func _store_wants(s: Node) -> void:
-	var want: Dictionary = s.get_meta("want", {})
 	_label("Keep in stock – a craftsman without a workshop makes what is missing", 15, store_box).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_label("He takes the material from the storage and works at the workbench or anvil.", 13, store_box).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var g := GridContainer.new()
-	g.columns = 3
-	g.add_theme_constant_override("h_separation", 14)
+	g.columns = 9
+	g.add_theme_constant_override("h_separation", 6)
 	g.add_theme_constant_override("v_separation", 6)
 	var cc := CenterContainer.new()
 	cc.add_child(g)
 	store_box.add_child(cc)
 	for id in preload("res://scripts/worker.gd").stock_tools():
-		var h := HBoxContainer.new()
-		h.add_theme_constant_override("separation", 5)
-		g.add_child(h)
-		var ic := Control.new()
-		ic.custom_minimum_size = Vector2(48, 48)
-		ic.draw.connect(_draw_icon.bind(ic, id))
-		ic.tooltip_text = "%s: %s" % [Game.item_name(id), Game.cost_text(Game.BLUEPRINTS[id].cost)]
-		h.add_child(ic)
-		var nl := _label(Game.item_name(id), 14, h)
-		nl.custom_minimum_size.x = 100
-		nl.clip_text = true
-		for step in [-1, 1]:
-			var b := Button.new()
-			b.text = "–" if step < 0 else "+"
-			b.focus_mode = Control.FOCUS_NONE
-			b.custom_minimum_size = Vector2(28, 28)
-			b.disabled = step < 0 and int(want.get(id, 0)) <= 0 or step > 0 and int(want.get(id, 0)) >= 9
-			b.pressed.connect(func():
-				var w2: Dictionary = want.duplicate()
-				w2[id] = clampi(int(w2.get(id, 0)) + step, 0, 9)
-				if w2[id] == 0:
-					w2.erase(id)
-				s.set_meta("want", w2)
-				Net.send("meta", [s.cells[0], "want", w2])
-				Sfx.ui("ui_click")
-				_build_store())
-			if step > 0:
-				var have: int = s.inv.count(id)
-				var cl := _label("%d / %d" % [have, int(want.get(id, 0))], 15, h)
-				cl.custom_minimum_size.x = 40
-				cl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-				cl.tooltip_text = "In the depot / wanted"
-				if have < int(want.get(id, 0)):
-					cl.add_theme_color_override("font_color", Color(1.0, 0.8, 0.45))
-			h.add_child(b)
+		var i := g.get_child_count()
+		var t := _slot(id, s.inv.count(id), "", func(_btn): _store_lock(g.get_child(i), s, id), true)
+		t.tooltip_text = "%s: %s" % [Game.item_name(id), Game.cost_text(Game.BLUEPRINTS[id].cost)]
+		_lock_mark(t, s, id)
+		g.add_child(t)
+	_label("Click: set the minimum stock with the lock", 13, store_box).modulate.a = 0.6
+
+
+const LOCK := preload("res://assets/icons/lock.png")
+const LOCKABLE := ["storage", "food_storage", "ammo_depot"]
+
+
+## Kleines Schloss mit Zahl auf einem Platz, für den ein Mindestbestand gilt (orange = zu wenig da).
+func _lock_mark(t: Control, s: Node, id: String) -> void:
+	var n := int(s.get_meta("want", {}).get(id, 0))
+	if n <= 0:
+		return
+	var ic := TextureRect.new()
+	ic.texture = LOCK
+	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(ic, Control.PRESET_TOP_LEFT, 2, 2, 20, 20)
+	t.add_child(ic)
+	var l := _label(str(n), 13, t)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_color_override("font_color", Color(1.0, 0.85, 0.5) if s.inv.count(id) >= n else Color(1.0, 0.55, 0.3))
+	_place(l, Control.PRESET_TOP_LEFT, 21, 1, 60, 19)
+
+
+## Regler neben dem Platz: das Schloss rauf oder runter schieben legt den Mindestbestand fest.
+func _store_lock(t: Control, s: Node, id: String) -> void:
+	var tool: bool = s.id == "ammo_depot" and id in Game.GEAR.tool
+	var old := int(s.get_meta("want", {}).get(id, 0))
+	var pop := PopupPanel.new()
+	pop.add_theme_stylebox_override("panel", _style(Color(0.16, 0.12, 0.08, 0.98), Color(0.75, 0.58, 0.32)))
+	var im: Image = LOCK.get_image()
+	im.resize(40, 40, Image.INTERPOLATE_LANCZOS)
+	var knob := ImageTexture.create_from_image(im)
+	var v := VBoxContainer.new()
+	pop.add_child(v)
+	var nl := _label(str(old), 22, v)
+	nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var sl := VSlider.new()
+	sl.max_value = 9 if tool else maxi(200, old)
+	sl.value = old
+	sl.custom_minimum_size = Vector2(40, 200)
+	sl.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	for k in ["grabber", "grabber_highlight", "grabber_disabled"]:
+		sl.add_theme_icon_override(k, knob)
+	sl.add_theme_stylebox_override("slider", _style(Color(0.08, 0.06, 0.04), Color(0.45, 0.35, 0.22)))
+	sl.value_changed.connect(func(x): nl.text = str(int(x)))
+	v.add_child(sl)
+	var hl := _label("Craftsmen refill up to here" if tool else "Workers leave this much here", 13, v)
+	hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pop.popup_hide.connect(func():
+		pop.queue_free()
+		if not is_instance_valid(s) or int(sl.value) == old:
+			return
+		var w: Dictionary = s.get_meta("want", {}).duplicate()
+		w[id] = int(sl.value)
+		if w[id] == 0:
+			w.erase(id)
+		s.set_meta("want", w)
+		Net.send("meta", [s.cells[0], "want", w])
+		Sfx.ui("ui_click")
+		if store_panel.visible and store_sel == s:
+			_build_store())
+	add_child(pop)
+	var at := t.get_global_rect()
+	pop.popup(Rect2i(Vector2i(at.end.x + 6, maxf(8.0, at.position.y - 110)), Vector2i(0, 0)))
+	sl.grab_focus()
 
 
 func _restore_scroll(sc: ScrollContainer, v: int) -> void:
@@ -2970,9 +3042,23 @@ func _build_store() -> void:
 		var sl: Dictionary = box.slots[i]
 		var idx: int = i
 		var sid: String = sl.get("id", "")
-		var tl := _slot(sid, sl.get("n", 0), "", func(btn): _store_take(idx, 1 if btn == MOUSE_BUTTON_RIGHT else -1), true)
+		var tl := _slot(sid, sl.get("n", 0), "", func(btn):
+			if btn == MOUSE_BUTTON_LEFT and s.id in LOCKABLE and sid != "" and not Input.is_key_pressed(KEY_SHIFT):
+				_store_lock(g.get_child(idx), s, sid)
+			else:
+				_store_take(idx, 1 if btn == MOUSE_BUTTON_RIGHT else -1), true)
+		if s.id in LOCKABLE and sid != "":
+			_lock_mark(tl, s, sid)
 		tl.set_drag_forwarding(_slot_drag.bind(tl, {"id": sid, "store": idx}), can_put, do_put)
 		g.add_child(tl)
+	if s.id in LOCKABLE:   # gesperrt, aber gerade nichts davon da: blasser Platz am Ende, damit man es sieht und ändern kann
+		for id in s.get_meta("want", {}):
+			if box.count(id) == 0:
+				var gi := g.get_child_count()
+				var gt := _slot(id, 0, "", func(_btn): _store_lock(g.get_child(gi), s, id), true)
+				gt.modulate.a = 0.55
+				_lock_mark(gt, s, id)
+				g.add_child(gt)
 	if store_edit:
 		_store_filter(g, box)
 		store_edit.text_changed.connect(func(tx):
@@ -3047,7 +3133,7 @@ func _build_store() -> void:
 	var mine := _player_grid(func(d, n): _store_put(d, n if Input.is_key_pressed(KEY_SHIFT) else mini(n, Inv.stack_max(d.id))))
 	mine.custom_minimum_size.y = 138
 	store_box.add_child(mine)
-	_label("Click or drag: move a stack · Right click: 1 piece · Shift+click: the whole pile · E / Esc: close", 13, store_box).modulate.a = 0.6
+	_label("Click: set the minimum stock with the lock · Drag or Shift+click: move a stack · Right click: 1 piece · E / Esc: close" if s.id in LOCKABLE else "Click or drag: move a stack · Right click: 1 piece · Shift+click: the whole pile · E / Esc: close", 13, store_box).modulate.a = 0.6
 	if store_panel.visible:
 		_over_hotbar(store_panel, 780, 600)
 
@@ -5095,6 +5181,16 @@ func _make_hurt_overlay() -> void:
 	sm2.shader = sh2
 	sea_fx.material = sm2
 	sea_fx.visible = false
+	climate_fx = ColorRect.new()   # Frost- oder Hitzerand
+	climate_fx.set_anchors_preset(Control.PRESET_FULL_RECT)
+	climate_fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var cs := Shader.new()
+	cs.code = CLIMATE_SHADER   # erst der Text, dann zuweisen: andersherum blieb die Fläche weiß
+	var cm := ShaderMaterial.new()
+	cm.shader = cs
+	climate_fx.material = cm
+	climate_fx.visible = false
+	add_child(climate_fx)
 	add_child(sea_fx)
 	add_child(hurt)
 
@@ -5142,7 +5238,7 @@ func _draw_needs() -> void:
 		_flask(_flask_c(1), _xp_shown, 933.0)
 	var tf := _warm()
 	var tc := _temp_col(tf)
-	var ty := lerpf(181.0, 141.0 if tf > 0.0 else 236.0, absf(tf))   # der gemalte Strich bei 181 ist die Normaltemperatur
+	var ty := lerpf(181.0, 141.0 if tf > 0.0 else 236.0, absf(tf))   # der gemalte Strich bei 181 ist mildes Wetter
 	needs.draw_circle(Vector2(30.2, 246), 12.0, tc)
 	needs.draw_rect(Rect2(24, ty, 13, 242 - ty), tc)
 	needs.draw_texture(tex, Vector2.ZERO)
@@ -5169,7 +5265,7 @@ func _draw_needs() -> void:
 	var at := ORB_C * UI_K + Vector2(-font.get_string_size(hp, HORIZONTAL_ALIGNMENT_LEFT, -1, 25).x / 2, 9)
 	needs.draw_string_outline(font, at, hp, HORIZONTAL_ALIGNMENT_LEFT, -1, 25, 4, Color(0.2, 0.02, 0.02, 0.8))
 	needs.draw_string(font, at, hp, HORIZONTAL_ALIGNMENT_LEFT, -1, 25, Color(0.98, 0.94, 0.88))
-	var tt := "%.1f°" % Game.body_temp
+	var tt := "%d°" % roundi(_air) if _air != INF else ""
 	at = Vector2(30.2 * UI_K - font.get_string_size(tt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x / 2, 274 * UI_K)
 	needs.draw_string_outline(font, at, tt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 4, Color(0, 0, 0, 0.85))
 	needs.draw_string(font, at, tt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, _temp_col(tf).lightened(0.35))
@@ -5305,154 +5401,53 @@ func _make_effects() -> void:
 	_place(effects, Control.PRESET_BOTTOM_LEFT, 250, -200, 614, -140)
 
 
-## [Art, Text darunter, Rest 0..1 (-1 = ohne Dauer), Farbe des Texts]
+const FX_ICONS := {"warm": preload("res://assets/icons/fx_warm.png"), "burn": preload("res://assets/icons/fx_burn.png"), "drink": preload("res://assets/icons/fx_water.png"),
+	"eat": preload("res://assets/icons/cooked_meat.png"), "poison": preload("res://assets/icons/fx_poison.png"), "chill": preload("res://assets/icons/fx_ice.png"),
+	"tar": preload("res://assets/icons/pitch.png"), "dash": preload("res://assets/icons/fur_boots.png"), "bless": preload("res://assets/icons/fx_bless.png"), "curse": preload("res://assets/icons/fx_curse.png")}
+
+
+## [Symbol, tut es gut?] Frieren und Hitze zeigt nur der Bildschirmrand.
 func _active_effects() -> Array:
 	var out := []
 	var p = get_tree().get_first_node_in_group("player")
 	if p == null:
 		return out
 	var now := Time.get_ticks_msec() / 1000.0
-	if p.has_method("_near_campfire") and p._near_campfire():
-		out.append(["fire", "+%d ♥/min" % roundi(p.heal_per_min()), -1.0, Color(1, 0.85, 0.6)])   # Lagerfeuer zuerst = ganz links
-	elif p.has_method("_near_heat") and p._near_heat():
-		out.append(["fire", "Warm", -1.0, Color(1, 0.85, 0.6)])
+	if p.has_method("_near_heat") and (p._near_campfire() or p._near_heat()):
+		out.append(["warm", true])   # Wärme zuerst = ganz links
 	var pact: String = get_parent().pact if "pact" in get_parent() else ""
 	if pact != "":   # Segen oder Fluch dieser Nacht
-		out.append(["curse" if pact == "greed" else "bless", get_parent().get_node("Camp/Totem").PACTS[pact].name, -1.0, Color(1, 0.55, 0.45) if pact == "greed" else Color(0.65, 1, 0.7)])
-	if Game.food_left > 0.0 or p.food_heal > 0.0:   # was Essen und Trinken noch bringen
-		var bits := []
-		if Game.food_left > 0.0:
-			bits.append("+%d %%" % ceili(Game.food_left))
-		if p.food_heal > 0.0:
-			bits.append("+%d ♥" % ceili(p.food_heal))
-		out.append(["eat", "  ".join(PackedStringArray(bits)), clampf(maxf(Game.food_left / 40.0, p.food_heal / 40.0), 0.0, 1.0), Color(1, 0.85, 0.55)])
+		out.append(["curse", false] if pact == "greed" else ["bless", true])
+	if Game.food_left > 0.0 or p.food_heal > 0.0:   # Essen und Trinken wirken noch
+		out.append(["eat", true])
 	if Game.drink_left > 0.0:
-		out.append(["drink", "+%d %%" % ceili(Game.drink_left), clampf(Game.drink_left / 40.0, 0.0, 1.0), Color(0.65, 0.88, 1)])
+		out.append(["drink", true])
 	if p.dash_cd > 0.0:   # Sprint-Stoß lädt nach
-		out.append(["dash", "Dash %.1fs" % p.dash_cd, clampf(p.dash_cd / p.dash_time(), 0.0, 1.0), Color(1, 0.93, 0.7)])
-	var b = p.get_node_or_null("Burning")
-	if b != null:
-		out.append(["burn", "Burning %ds" % ceili(b.left), clampf(b.left / 6.0, 0.0, 1.0), Color(1, 0.6, 0.35)])
-	var pu := float(p.get_meta("poison_until", 0.0)) - now
-	if pu > 0.0:
-		out.append(["poison", "Poison %ds" % ceili(pu), clampf(pu / 6.0, 0.0, 1.0), Color(0.7, 1, 0.5)])
-	var ch := float(p.get_meta("chill_until", 0.0)) - now
-	if ch > 0.0:
-		out.append(["chill", "Chilled %ds" % ceili(ch), clampf(ch / 4.0, 0.0, 1.0), Color(0.7, 0.9, 1)])
+		out.append(["dash", false])
+	if p.has_node("Burning"):
+		out.append(["burn", false])
+	if float(p.get_meta("poison_until", 0.0)) > now:
+		out.append(["poison", false])
+	if float(p.get_meta("chill_until", 0.0)) > now:
+		out.append(["chill", false])
 	if p.get("tar_slow") and p.tar_slow > 0.0:
-		out.append(["tar", "Stuck %ds" % ceili(p.tar_slow), clampf(p.tar_slow / 3.0, 0.0, 1.0), Color(0.8, 0.75, 0.7)])
-	if Game.body_temp < 36.5 or Game.felt_temp < p.COMFORT_TEMP:   # Kälte: ob und wie lange bis zum Erfrieren
-		var t := Game.body_temp
-		var txt := "%.1f °C" % t
-		var col := Color(0.7, 0.88, 1)
-		var rate: float = p.get("cool_rate") if p.get("cool_rate") != null else 0.0
-		if t < p.FREEZE_TEMP:
-			txt = "Freezing! %.1f °C" % t
-			col = Color(1, 0.45, 0.4)
-		elif rate > 0.0 and p.temp_plateau < p.FREEZE_TEMP:
-			var s: float = (t - p.FREEZE_TEMP) / rate
-			txt = "Freezing in %d:%02d" % [int(s) / 60, int(s) % 60]
-		out.append(["cold", txt, clampf((t - 30.0) / 7.0, 0.0, 1.0), col])
-	if Game.body_temp > 37.3:   # Hitze: ob und wie lange bis zum Hitzschlag
-		var t := Game.body_temp
-		var txt := "%.1f °C" % t
-		var col := Color(1, 0.8, 0.5)
-		var hr: float = p.heat_rate
-		if t > p.HEAT_TEMP:
-			txt = "Heatstroke! %.1f °C" % t
-			col = Color(1, 0.45, 0.4)
-		elif hr > 0.0 and p.heat_plateau > p.HEAT_TEMP:
-			var s: float = (p.HEAT_TEMP - t) / hr
-			txt = "Heatstroke in %d:%02d" % [int(s) / 60, int(s) % 60]
-		out.append(["heat", txt, clampf((42.0 - t) / 5.0, 0.0, 1.0), col])
+		out.append(["tar", false])
 	return out
 
 
+## Je Effekt ein Bild, daneben ein Pfeil: grün nach oben = hilft, rot nach unten = schadet.
 func _draw_effects() -> void:
-	var font := UiStyle.body_font()
 	var x := 0.0
 	for e in _active_effects():
-		e[1] = tr(e[1])
-		var tw := font.get_string_size(e[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
-		var cw := maxf(46.0, tw + 6.0)   # Platz für den Text darunter
-		var c := Vector2(x + cw / 2.0, 24)
-		if e[2] >= 0.0:   # Restdauer: Ring, der sich leert (ohne Rahmen ums Symbol)
-			effects.draw_arc(c, 21, 0, TAU, 40, Color(0, 0, 0, 0.35), 3.0, true)
-			effects.draw_arc(c, 21, -PI / 2, -PI / 2 + TAU * e[2], 40, e[3], 3.0, true)
-		_effect_icon(e[0], c)
-		var tp := Vector2(c.x - tw / 2, 60)
-		effects.draw_string_outline(font, tp, e[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 4, Color(0, 0, 0, 0.85))
-		effects.draw_string(font, tp, e[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, e[3])
-		x += cw + 8.0
-
-
-## Effekt-Symbole: frei gezeichnet, mit weichem Leuchten statt Kachel.
-func _effect_icon(kind: String, c: Vector2) -> void:
-	var flick := sin(time * 9.0) * 1.5
-	var flick2 := sin(time * 13.0 + 1.0) * 1.2
-	match kind:
-		"fire":   # Lagerfeuer: Glut-Schein, Steinkranz, gekreuzte Scheite, drei Flammenzungen
-			for k in 4:
-				effects.draw_circle(c + Vector2(0, 2), 18.0 - k * 4.0, Color(1, 0.5, 0.1, 0.05 + k * 0.03))
-			for i in 7:
-				var a := PI * (0.05 + i / 6.0 * 0.9)
-				effects.draw_circle(c + Vector2(cos(a) * 13.0, 9.0 + sin(a) * 3.5), 3.2, Color(0.45, 0.44, 0.42).darkened(0.1 * (i % 3)))
-			effects.draw_line(c + Vector2(-12, 10), c + Vector2(11, 4), Color(0.4, 0.25, 0.12), 5)
-			effects.draw_line(c + Vector2(-11, 4), c + Vector2(12, 10), Color(0.33, 0.2, 0.09), 5)
-			effects.draw_circle(c + Vector2(0, 7), 4, Color(1, 0.35, 0.05, 0.8))   # Glut
-			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-9, 6), c + Vector2(-8, -3), c + Vector2(-5, -9 - flick2), c + Vector2(-2, -2), c + Vector2(0, -17 - flick), c + Vector2(3, -4), c + Vector2(6, -10 + flick2), c + Vector2(8, -2), c + Vector2(9, 6)]), Color(0.95, 0.35, 0.05))
-			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-6, 6), c + Vector2(-3, -3), c + Vector2(0, -10 - flick), c + Vector2(3, -3), c + Vector2(6, 6)]), Color(1, 0.65, 0.15))
-			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-3, 6), c + Vector2(0, -4 - flick2 * 0.5), c + Vector2(3, 6)]), Color(1, 0.95, 0.6))
-		"eat":
-			effects.draw_texture_rect(preload("res://assets/icons/bread.png"), Rect2(c - Vector2(16, 16), Vector2(32, 32)), false)
-		"drink":   # Wassertropfen mit Glanz
-			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -16), c + Vector2(5, -7), c + Vector2(9, 1), c + Vector2(9, 6), c + Vector2(6, 11), c + Vector2(0, 13), c + Vector2(-6, 11), c + Vector2(-9, 6), c + Vector2(-9, 1), c + Vector2(-5, -7)]), Color(0.2, 0.55, 0.95))
-			effects.draw_arc(c + Vector2(0, 4), 5.5, PI * 0.55, PI * 0.95, 8, Color(0.85, 0.95, 1, 0.9), 2.0, true)
-		"bless", "curse":   # Geisterflamme mit zwei Augen: grün = Segen, rot = Fluch
-			var gc := Color(0.25, 0.85, 0.35) if kind == "bless" else Color(0.9, 0.16, 0.1)
-			effects.draw_circle(c, 17, Color(gc, 0.14))
-			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-10, 9), c + Vector2(-10, -2), c + Vector2(-6, -9 - flick2), c + Vector2(-2, -4), c + Vector2(1, -17 - flick), c + Vector2(4, -5), c + Vector2(8, -10 + flick2), c + Vector2(10, 0), c + Vector2(9, 9), c + Vector2(0, 14)]), gc.darkened(0.15))
-			for sx in [-1.0, 1.0]:
-				effects.draw_colored_polygon(PackedVector2Array([c + Vector2(sx * 2, 4), c + Vector2(sx * 7, -1), c + Vector2(sx * 7, 4)]), Color(1, 0.97, 0.8))
-		"burn":   # Flammen am eigenen Körper
-			effects.draw_circle(c, 15, Color(1, 0.4, 0.05, 0.12))
-			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-11, 10), c + Vector2(-9, -2), c + Vector2(-5, -10 - flick2), c + Vector2(-2, -1), c + Vector2(1, -16 - flick), c + Vector2(4, -3), c + Vector2(8, -11 + flick2), c + Vector2(11, 10)]), Color(0.95, 0.3, 0.04))
-			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-6, 10), c + Vector2(-2, -4), c + Vector2(1, -9 - flick), c + Vector2(5, 0), c + Vector2(6, 10)]), Color(1, 0.75, 0.25))
-		"cold":   # Eiskristall mit Thermometer daneben
-			_snowflake(c + Vector2(-4, 0), 11.0, Color(0.75, 0.92, 1.0))
-			_draw_thermo(effects, c + Vector2(10, -13))
-		"heat":   # Sonne mit Thermometer daneben
-			effects.draw_circle(c + Vector2(-4, 0), 7, Color(1, 0.78, 0.25))
-			for i in 8:
-				var a := i * PI / 4.0 + time * 0.6
-				effects.draw_line(c + Vector2(-4, 0) + Vector2(cos(a), sin(a)) * 9.5, c + Vector2(-4, 0) + Vector2(cos(a), sin(a)) * 13.0, Color(1, 0.7, 0.2), 2.0, true)
-			_draw_thermo(effects, c + Vector2(10, -13))
-		"chill":   # Hauch eines Geists: Schneeflocke, bläulich verschwommen
-			effects.draw_circle(c, 14, Color(0.5, 0.75, 1, 0.15))
-			_snowflake(c, 12.0, Color(0.85, 0.95, 1.0))
-		"poison":   # Tropfen mit Glanzlicht
-			effects.draw_circle(c + Vector2(0, 4), 9, Color(0.3, 0.65, 0.12))
-			effects.draw_colored_polygon(PackedVector2Array([c + Vector2(-8, 1), c + Vector2(0, -14), c + Vector2(8, 1)]), Color(0.3, 0.65, 0.12))
-			effects.draw_circle(c + Vector2(-3, 2), 2.5, Color(0.75, 1, 0.55, 0.9))
-			effects.draw_circle(c + Vector2(4, 11), 2, Color(0.3, 0.65, 0.12, 0.7))
-		"dash":   # drei Pfeilspitzen nach vorn, hinten verblassend
-			for i in 3:
-				var o := c + Vector2(-10.0 + i * 8.0, 0)
-				effects.draw_polyline(PackedVector2Array([o + Vector2(-3, -9), o + Vector2(5, 0), o + Vector2(-3, 9)]), Color(1, 0.9, 0.6, 0.4 + i * 0.3), 3.5, true)
-		"tar":   # Pechklumpen
-			effects.draw_circle(c + Vector2(0, 4), 11, Color(0.09, 0.07, 0.06))
-			effects.draw_circle(c + Vector2(-4, 0), 3, Color(0.35, 0.3, 0.28, 0.8))
-
-
-func _snowflake(c: Vector2, r: float, col: Color) -> void:
-	for i in 3:
-		var a := i * PI / 3.0 + PI / 2.0
-		var d := Vector2(cos(a), sin(a)) * r
-		effects.draw_line(c - d, c + d, col, 2.0, true)
-		for s in [-1.0, 1.0]:
-			var tip: Vector2 = c + d * float(s) * 0.62
-			for t in [-1.0, 1.0]:
-				effects.draw_line(tip, tip + (d * float(s)).rotated(float(t) * 0.7) * 0.32, col, 1.5, true)
+		effects.draw_texture_rect(FX_ICONS[e[0]], Rect2(x, 8, 44, 44), false)
+		var up := -1.0 if e[1] else 1.0
+		var c := Vector2(x + 49, 32 + up * 2.0 * sin(time * 3.0))
+		var pts := PackedVector2Array()
+		for q in [Vector2(0, 11), Vector2(8, 1), Vector2(3, 1), Vector2(3, -10), Vector2(-3, -10), Vector2(-3, 1), Vector2(-8, 1)]:
+			pts.append(c + Vector2(q.x, q.y * up))
+		effects.draw_polyline(pts + PackedVector2Array([pts[0]]), Color(0, 0, 0, 0.8), 4.0, true)
+		effects.draw_colored_polygon(pts, Color(0.4, 0.88, 0.3) if e[1] else Color(0.95, 0.25, 0.16))
+		x += 68.0
 
 
 func _make_orb() -> void:
@@ -5925,6 +5920,16 @@ func _process(delta: float) -> void:
 	hurt.material.set_shader_parameter("vignette", low)
 	hurt.material.set_shader_parameter("flash", hurt_flash)
 	var me = get_parent().get("player")
+	if me and is_instance_valid(me) and me.has_method("air_temp"):
+		var a: float = me.air_temp(false)
+		_air = a if _air == INF else move_toward(_air, a, delta * 2.0)
+		# Auskühlen und Überhitzen sieht man nur am Rand: voll, sobald es Leben kostet
+		var on := 1.0 if Game.rule("cold") > 0.0 else 0.0
+		var cold := on * clampf((36.6 - Game.body_temp) / (36.6 - me.FREEZE_TEMP), 0.0, 1.0)
+		var heat := on * clampf((Game.body_temp - 37.4) / (me.HEAT_TEMP - 37.4), 0.0, 1.0)
+		climate_fx.visible = cold > 0.0 or heat > 0.0
+		climate_fx.material.set_shader_parameter("cold", cold)
+		climate_fx.material.set_shader_parameter("heat", heat)
 	if me and is_instance_valid(me) and sea_fx and me.get("air") != null:
 		var dark := clampf(-me.air / me.FAINT_TIME, 0.0, 1.0)
 		sea_fx.visible = me.underwater or dark > 0.0

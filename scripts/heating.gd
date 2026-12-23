@@ -54,7 +54,7 @@ func burn(need: float) -> void:
 			break
 		fuel += VALUE[id]
 		for s in get_tree().get_nodes_in_group("storages"):
-			if s.inv.take(id, 1) > 0:
+			if s.spare(id) > 0 and s.inv.take(id, 1) > 0:
 				used[s] = true
 				break
 	for s in used:
@@ -75,7 +75,7 @@ func _next() -> String:
 func stock(id: String) -> int:
 	var n := 0
 	for s in get_tree().get_nodes_in_group("storages"):
-		n += s.inv.count(id)
+		n += s.spare(id)
 	return n
 
 

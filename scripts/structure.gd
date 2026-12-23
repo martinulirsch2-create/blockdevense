@@ -130,6 +130,14 @@ func _fill_bucket_wanted() -> bool:
 	return Game.count("bucket") > 0 and Game.thirst + Game.drink_left >= 90.0
 
 
+## So viel dürfen Arbeiter und Heizung nehmen: alles über dem Mindestbestand. Werkzeuge im Munitionslager sind
+## nie gesperrt, dort heißt der Mindestbestand: ein Handwerker stellt nach.
+func spare(k: String) -> int:
+	if id == "ammo_depot" and k in Game.GEAR.tool:
+		return inv.count(k)
+	return maxi(0, inv.count(k) - int(get_meta("want", {}).get(k, 0)))
+
+
 func get_prompt() -> String:
 	if has_meta("rival") and id in ["storage", "food_storage", "ammo_depot"]:
 		return get_parent().rivals.loot_prompt(self)
@@ -145,8 +153,9 @@ func get_prompt() -> String:
 		var tr: Node = get_parent().stall_trader(self)
 		if tr:
 			return tr.get_prompt()
-		var left: float = get_parent().stall_wait(self)
-		return "The trader arrives in %d:%02d hours" % [int(left), int(fmod(left, 1.0) * 60.0)]
+		return "The trader is on the way"
+	if id == get_parent().MARKET and hp >= max_hp - 0.5:
+		return "[E] Show the border of the market square" if get_meta("noline", false) else "[E] Hide the border of the market square"
 	if id == "well":
 		return "[E] Fill bucket with water" if _fill_bucket_wanted() else "[E] Drink water"
 	if id in Game.HOUSE_BEDS:
@@ -322,6 +331,12 @@ func interact(p: Node) -> void:
 	if inv != null or id == "personal_chest":
 		if p.get("hud"):
 			p.hud.open_store(self)
+		return
+	if id == get_parent().MARKET and hp >= max_hp - 0.5:   # Rand des Marktplatzes an oder aus (gilt für alle)
+		set_meta("noline", not get_meta("noline", false))
+		Net.send("meta", [cells[0], "noline", get_meta("noline")])
+		Sfx.ui("ui_click")
+		get_parent()._market_tick()
 		return
 	if id == "stone_pile":
 		_use_stones()
