@@ -79,10 +79,10 @@ var kill_count := 0           # Statistik: besiegte Gegner (alle zusammen)
 const CAMP_LEVELS := [
 	{"name": "Storage"},
 	{"name": "Settlement", "need": {"hut": 3, "well": 1, "workers": 3}, "gold": 50},
-	{"name": "Village", "need": {"hut": 6, "storage": 1, "food_storage": 1, "oven": 1, "workers": 6, "mood": 60}, "gold": 120},
-	{"name": "Castle Village", "need": {"hut": 9, "workbench": 1, "watchtower": 1, "workers": 9, "mood": 70}, "gold": 250},
+	{"name": "Village", "need": {"hut": 6, "house": 2, "storage": 1, "food_storage": 1, "oven": 1, "workers": 6, "mood": 60}, "gold": 120},
+	{"name": "Castle Village", "need": {"hut": 9, "big_house": 2, "workbench": 1, "watchtower": 1, "workers": 9, "mood": 70}, "gold": 250},
 ]
-const CAMP_NEED_NAMES := {"hut": "Huts at the market", "well": "Well at the market", "workers": "Workers", "storage": "Material Storage",
+const CAMP_NEED_NAMES := {"hut": "Homes at the market", "house": "of these House or larger", "big_house": "of these Town House", "well": "Well at the market", "workers": "Workers", "storage": "Material Storage",
 	"food_storage": "Food Storage", "oven": "Oven", "workbench": "Workbench", "watchtower": "Watchtower", "mood": "Ø happiness %"}
 var camp_level := 1
 var _camp_t := 0.0
@@ -95,9 +95,13 @@ func camp_progress() -> Array:
 	var need: Dictionary = CAMP_LEVELS[camp_level].need
 	var have := {}
 	for s in get_tree().get_nodes_in_group("structures"):
-		if s.hp > 0 and (not (s.id in Game.HOUSE_BEDS or s.id == "well") or in_market(s.global_position)):   # Häuser und Brunnen zählen nur auf dem Marktplatz
+		if s.hp > 0 and not s.is_queued_for_deletion() and (not (s.id in Game.HOUSE_BEDS or s.id == "well") or in_market(s.global_position)):   # Häuser und Brunnen zählen nur auf dem Marktplatz
 			var sid: String = "hut" if s.id in Game.HOUSE_BEDS else s.id   # jede Wohnhaus-Stufe zählt als Hütte
 			have[sid] = have.get(sid, 0) + 1
+			if s.id in ["house", "big_house"]:
+				have.house = have.get("house", 0) + 1
+			if s.id == "big_house":
+				have.big_house = have.get("big_house", 0) + 1
 	var ws := get_tree().get_nodes_in_group("workers").filter(func(w): return w.is_alive())
 	have.workers = ws.size()
 	var m := 0.0
@@ -1833,6 +1837,7 @@ func save_data() -> Dictionary:
 	d.npcs = npcs
 	d.free_plots = true
 	d.yards = true
+	d.house_hp = true
 	var sts := []
 	for s in get_children():
 		if not s.is_in_group("structures") or s.hp <= 0 or s.cells.is_empty():
@@ -2187,6 +2192,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 		if s == null:
 			continue
 		s.hp = e.hp
+		if e.id in Game.HOUSE_BEDS and not d.get("house_hp", false):   # Häuser halten seitdem mehr aus: gleicher Zustand in Prozent
+			s.hp = minf(s.max_hp, e.hp * Game.BLUEPRINTS[e.id].hp / HouseYard.OLD_HP[e.id])
 		if e.has("hurt"):
 			s.hurt_t = t - s.REPAIR_WAIT + e.hurt
 		if e.has("akind"):
@@ -15657,6 +15664,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	var hp_mult := 1.2 if perks & Game.PERK_BITS.masonry and bp.cost.get("stone", 0) > bp.cost.get("wood", 0) else 1.0
 	if perks & Game.PERK_BITS.hardened_wood and wooden(id):
 		hp_mult = 1.15
+	if foreign and id in Game.HOUSE_BEDS:   # Überfälle bleiben so schwer wie bisher
+		hp_mult = HouseYard.OLD_HP[id] / bp.hp
 	s.hp = bp.hp * hp_mult
 	s.max_hp = bp.hp * hp_mult
 	s.position = structure_center(id, cell)

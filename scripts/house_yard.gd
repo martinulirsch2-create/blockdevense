@@ -9,6 +9,7 @@ const PLACE := {"hut": Vector3(-0.8, 0, -0.75), "house": Vector3(0, 0, -0.6), "b
 const SMALL := {"hut": Vector3.ONE, "house": Vector3(0.57, 0.78, 0.7), "big_house": Vector3(0.77, 0.77, 0.75)}
 ## Hitbox des Hauses allein (durch den Garten kann man gehen).
 const BOX := {"hut": Vector3(1.6, 3.0, 1.6), "house": Vector3(2.7, 3.7, 2.2), "big_house": Vector3(2.7, 6.6, 2.7)}
+const OLD_HP := {"hut": 400.0, "house": 600.0, "big_house": 900.0}   # bis 23. Dez 2026; gilt in fremden Lagern weiter
 const DOOR := {"hut": 0.0, "house": -0.375, "big_house": 0.0}   # x der Tür am Modell
 const SMOKE := {"hut": Vector3(0.37, 3.0, -0.54), "house": Vector3(1.18, 4.55, 0.0), "big_house": Vector3(0.97, 7.4, -0.98)}
 ## Fensterscheiben am Modell gemessen: Mitte, Drehung, Größe, mit eigenem Licht?

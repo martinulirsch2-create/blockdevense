@@ -271,9 +271,9 @@ const BLUEPRINTS := {
 	"stone_gate": {"name": "Stone Gate", "cat": "Walls & Gates", "cost": {"stone": 30, "stone_brick": 10, "plank": 10, "iron": 4, "nail": 8}, "hp": 1500.0, "color": Color(0.52, 0.52, 0.54)},   # großes Tor, 3 Felder breit
 	"gate": {"name": "Wooden Gate", "cat": "Walls & Gates", "cost": {"wood": 4, "plank": 8, "iron": 2, "nail": 4}, "hp": 260.0, "color": Color(0.5, 0.34, 0.17)},
 	"pit_trap": {"name": "Pit Trap", "cat": "Traps & Pitch", "cost": {"wood": 4, "stick": 6}, "hp": 90.0, "color": Color(0.32, 0.22, 0.12)},
-	"hut": {"name": "Hut", "cat": "Settlement", "cost": {"wood": 36, "stone": 12, "nail": 8}, "hp": 400.0, "color": Color(0.55, 0.38, 0.2)},
-	"house": {"name": "House", "cat": "Settlement", "cost": {"wood": 30, "plank": 20, "stone_brick": 12, "nail": 14}, "hp": 600.0, "color": Color(0.58, 0.42, 0.24)},
-	"big_house": {"name": "Town House", "cat": "Settlement", "cost": {"wood": 30, "plank": 40, "stone_brick": 24, "nail": 24, "iron": 4}, "hp": 900.0, "color": Color(0.6, 0.45, 0.26)},
+	"hut": {"name": "Hut", "cat": "Settlement", "cost": {"wood": 36, "stone": 12, "nail": 8}, "hp": 500.0, "color": Color(0.55, 0.38, 0.2)},
+	"house": {"name": "House", "cat": "Settlement", "cost": {"wood": 30, "plank": 20, "stone_brick": 12, "nail": 14}, "hp": 1200.0, "color": Color(0.58, 0.42, 0.24)},
+	"big_house": {"name": "Town House", "cat": "Settlement", "cost": {"wood": 30, "plank": 40, "stone_brick": 24, "nail": 24, "iron": 4}, "hp": 2500.0, "color": Color(0.6, 0.45, 0.26)},
 	"path": {"name": "Cobbled Path", "cat": "Settlement", "cost": {"stone_brick": 1, "pebble": 2}, "hp": 80.0, "color": Color(0.36, 0.35, 0.32)},   # schneller laufen (Spieler und Arbeiter)
 	"fence": {"name": "Animal Fence", "cat": "Settlement", "cost": {"wood": 1, "stick": 4}, "hp": 60.0, "color": Color(0.55, 0.4, 0.22)},   # hält Hühner und Schafe drin, Menschen steigen drüber
 	"bridge": {"name": "Bridge", "cat": "Settlement", "cost": {"wood": 6, "plank": 12, "nail": 6}, "hp": 300.0, "color": Color(0.5, 0.36, 0.2)},   # schnappt quer über einen Bach

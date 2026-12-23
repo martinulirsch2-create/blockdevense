@@ -64,4 +64,29 @@ func _ready() -> void:
 	var bigs := get_tree().get_nodes_in_group("huts").filter(func(x): return x.id == "big_house" and not x.is_queued_for_deletion())
 	ok("frei: großes Grundstück", e2 == "" and bigs.size() == 2 and bigs.all(func(x): return x.cells.size() == 48), e2)
 	ok("nichts übrig", main.structures.values().all(func(x): return is_instance_valid(x) and not x.is_queued_for_deletion()))
+	# Dorfstufe: neun Hütten reichen nicht mehr
+	for x in get_tree().get_nodes_in_group("huts"):
+		main._on_structure_destroyed(x)
+		x.remove_from_group("huts")
+		x.queue_free()
+	await get_tree().process_frame
+	main.place_structure(main.MARKET, main.find_spot(main.MARKET, Vector2(-22, 10)), 0)
+	var m: Vector3 = main.market_center()
+	var row := []
+	for i in 6:
+		var q: Vector3i = main.find_spot("hut", Vector2(m.x + 2 if i % 2 else m.x - 6, m.z - 8 + i * 2.5), 12)
+		main.place_structure("hut", q, 0)
+		row.append(q)
+	main.camp_level = 2
+	var need := func(k: String) -> Array: return main.camp_progress().filter(func(z): return z[0] == main.CAMP_NEED_NAMES[k])[0].slice(1)
+	ok("Dorf: 6 Hütten, 0 Häuser", need.call("hut") == [6, 6] and need.call("house") == [0, 2], main.camp_progress())
+	for q in [row[0], row[1]]:
+		main.upgrade_house(main.structures[q])
+	ok("Dorf: 2 Häuser", need.call("hut") == [6, 6] and need.call("house") == [2, 2])
+	main.camp_level = 3
+	ok("Burgdorf: 0 Stadthäuser", need.call("big_house") == [0, 2])
+	for q in [row[0], row[1]]:
+		main.upgrade_house(main.structures[q])
+	ok("Burgdorf: 2 Stadthäuser", need.call("big_house") == [2, 2] and need.call("hut") == [6, 9])
+	ok("Leben", main.structures[row[0]].max_hp >= 2500.0 and main.structures[row[2]].max_hp >= 500.0, [main.structures[row[0]].hp, main.structures[row[2]].hp])
 	get_tree().quit()
