@@ -747,10 +747,20 @@ func take_damage(amount: float) -> void:
 		queue_free()
 
 
+## Höhe des Bauwerks aus seiner Hitbox (für den Rauch).
+func _fx_height() -> float:
+	for c in get_children():
+		if c is CollisionShape3D and c.shape is BoxShape3D:
+			return c.position.y + c.shape.size.y * 0.5
+	return 2.0
+
+
 ## Beschädigt: dunkler werden (Material gehört nur diesem Bauwerk)
 func _shade() -> void:
 	if id == "spikes":
 		Spikes.update_phase(self, hp / max_hp)
+	if id not in ["spikes", "path", "torch", "fence", "bridge", "rope_bridge", "beam", "railing"] and is_inside_tree():   # ab der Hälfte raucht es, darunter glüht Holz
+		Fx.damage_smoke(self, clampf(1.0 - hp / max_hp * 2.0, 0.0, 1.0) if hp > 0.0 else 0.0, _fx_height(), not id.begins_with("stone") and id not in ["rampart", "dirt_block", "well"])
 	var k := clampf(hp / max_hp, 0.35, 1.0)
 	for c in find_children("*", "MeshInstance3D", true, false):
 		if c.material_override is StandardMaterial3D:

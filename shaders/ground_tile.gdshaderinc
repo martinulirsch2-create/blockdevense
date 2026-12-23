@@ -45,6 +45,25 @@ float fbm(vec2 p) {
 	return s / 0.9375;
 }
 
+// Trockene Stellen der Wiese (0 saftig ... 1 strohig): Boden und Halme nehmen dieselbe Karte
+float dry_patch(vec2 xz) {
+	float big = smoothstep(0.3, 0.75, fbm(xz * 0.018 + 3.0));
+	float spot = smoothstep(0.6, 0.76, fbm(xz * 0.07 + 40.0));
+	return max(big * 0.75, spot);
+}
+
+// Nähe zu Weg, Bachbett, Straße, offener Erde (0 mitten in der Wiese ... 1 am Rand): dort steht das Gras niedriger
+float grass_edge(vec2 xz) {
+	float e = 0.0;
+	for (int i = 0; i < 2; i++) {
+		vec2 uv = (xz + (float(i) * 2.0 - 1.0) * vec2(0.9, 0.7) + world_half) / world_size;
+		vec4 s = texture(splat, uv);
+		vec4 o = texture(soil, uv);
+		e = max(e, max(max(s.g / 0.45, o.r / 0.42), max(o.g / 0.3, o.b / 0.45)));
+	}
+	return smoothstep(0.05, 0.85, e);
+}
+
 // Welche Bodenart an dieser Stelle? (nur auf Gras; andere Böden bleiben wie gebaut)
 float ground_tile(vec3 n, vec2 xz, inout float wet) {
 	vec2 q = xz;                                      // nicht mehr auf Texel gerastert: runde, fließende Grenzen
@@ -102,7 +121,7 @@ float ground_tile(vec3 n, vec2 xz, inout float wet) {
 	if (ny < slope_dirt) {
 		sel = t_dirt;
 	}
-	if (ny < slope_rock) {
+	if (ny < slope_rock && so.g < 0.2) {   // Gegrabenes bleibt Erde
 		sel = t_rock;
 	}
 	return sel;

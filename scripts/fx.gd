@@ -22,6 +22,79 @@ static func soft_burst(at: Node, pos: Vector3, cols: Array, amount := 18, speed 
 	at.get_tree().create_timer(1.5).timeout.connect(p.queue_free)
 
 
+## Spur am Boden: Blutfleck, aufgewühlte Erde, Ruß. pos irgendwo darüber; bleibt eine Weile und verblasst.
+static func stain(at: Node, pos: Vector3, r: float, col: Color, secs := 25.0) -> void:
+	var w := at.get_tree().current_scene
+	var cam := at.get_viewport().get_camera_3d()
+	if cam == null or cam.global_position.distance_to(pos) > 45.0:
+		return
+	var main := at.get_tree().get_first_node_in_group("player")
+	var land: Node = main.get_parent() if main else null
+	if land == null or not land.has_method("ground_y"):
+		return
+	var gy: float = land.ground_y(pos.x, pos.z)
+	if absf(gy - pos.y) < 2.5:
+		preload("res://scripts/shot_look.gd").mark(w, Vector3(pos.x, gy + 0.05, pos.z), Vector3.UP, r, col, secs)
+
+
+## Rauch und Glut an einem beschädigten Bauwerk. k = 0 (heil) ... 1 (fast zerstört).
+static func damage_smoke(s: Node3D, k: float, h: float, wood: bool) -> void:
+	var old := s.get_node_or_null("DamageSmoke")
+	if k <= 0.0:
+		if old:
+			old.queue_free()
+		return
+	if old:
+		if old.has_node("Embers"):
+			old.get_node("Embers").emitting = k > 0.55
+		return
+	var root := Node3D.new()
+	root.name = "DamageSmoke"
+	root.position.y = h * 0.55
+	s.add_child(root)
+	var p := CPUParticles3D.new()
+	p.name = "Smoke"
+	p.amount = 20
+	p.lifetime = 3.6
+	p.preprocess = 1.5
+	p.direction = Vector3(0.3, 1, 0.1)
+	p.spread = 14.0
+	p.initial_velocity_min = 0.5
+	p.initial_velocity_max = 0.9
+	p.gravity = Vector3(0.15, 0.12, 0.05)
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.4
+	p.scale_amount_min = 0.7
+	p.scale_amount_max = 1.4
+	var c := Curve.new()
+	c.add_point(Vector2(0, 0.35))
+	c.add_point(Vector2(1, 1))
+	p.scale_amount_curve = c
+	p.color_ramp = _ramp([Color(0.1, 0.09, 0.08, 0.0), Color(0.1, 0.09, 0.085, 0.7), Color(0.2, 0.19, 0.18, 0.4), Color(0.35, 0.34, 0.33, 0.0)])
+	p.mesh = _soft_quad(1.7)
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.visibility_range_end = 70.0
+	root.add_child(p)
+	if wood:
+		var e := CPUParticles3D.new()
+		e.name = "Embers"
+		e.amount = 14
+		e.lifetime = 1.6
+		e.direction = Vector3.UP
+		e.spread = 35.0
+		e.initial_velocity_min = 0.6
+		e.initial_velocity_max = 1.6
+		e.gravity = Vector3(0.2, 0.5, 0)
+		e.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+		e.emission_sphere_radius = 0.45
+		e.color_ramp = _ramp([Color(1, 0.75, 0.3, 1), Color(1, 0.4, 0.08, 0.9), Color(0.6, 0.1, 0.02, 0.0)])
+		e.mesh = _soft_quad(0.055, true)
+		e.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		e.visibility_range_end = 45.0
+		e.emitting = k > 0.55
+		root.add_child(e)
+
+
 static func burst(at: Node, pos: Vector3, color: Color, amount := 14, speed := 3.0, size := 0.07) -> void:
 	var p := CPUParticles3D.new()
 	p.one_shot = true

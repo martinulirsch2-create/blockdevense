@@ -82,6 +82,18 @@ func tint() -> void:
 		sky.sky_horizon_color = sky.sky_horizon_color.lerp(Color(0.42, 0.06, 0.05), b * 0.9)
 		env.ambient_light_color = env.ambient_light_color.lerp(Color(0.9, 0.42, 0.42), b * 0.7)
 		env.fog_light_color = env.fog_light_color.lerp(Color(0.2, 0.03, 0.03), b * 0.8)
+	elif k > 0.0 and tonight() == "thunder":   # giftig grün-violetter Himmel, kaltes Licht
+		var sky: ProceduralSkyMaterial = world.sky_mat
+		sky.sky_top_color = sky.sky_top_color.lerp(Color(0.06, 0.03, 0.13), k * 0.7)
+		sky.sky_horizon_color = sky.sky_horizon_color.lerp(Color(0.1, 0.17, 0.16), k * 0.7)
+		env.ambient_light_color = env.ambient_light_color.lerp(Color(0.5, 0.6, 0.75), k * 0.6)
+		env.fog_light_color = env.fog_light_color.lerp(Color(0.07, 0.1, 0.12), k * 0.6)
+	elif k > 0.0 and tonight() == "calm":   # stille, glasklare Nacht: türkiser Himmel, heller Mond
+		var sky: ProceduralSkyMaterial = world.sky_mat
+		sky.sky_top_color = sky.sky_top_color.lerp(Color(0.02, 0.12, 0.24), k * 0.8)
+		sky.sky_horizon_color = sky.sky_horizon_color.lerp(Color(0.12, 0.38, 0.44), k * 0.8)
+		world.moon.light_color = Color(0.62, 0.86, 1.0)
+		world.moon.light_energy *= 1.0 + 0.2 * k
 	elif k > 0.0 and tonight() == "fog":
 		env.fog_density += 0.12 * k * out
 		env.fog_sky_affect = lerpf(env.fog_sky_affect, 1.0, k)

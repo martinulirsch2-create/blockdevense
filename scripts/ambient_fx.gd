@@ -24,6 +24,8 @@ var _scan_t := 0.0
 var _leaf_t := 0.0
 var fireflies: CPUParticles3D
 var shafts: CPUParticles3D
+var pollen: CPUParticles3D
+var ground_fog: FogVolume
 const SHAFTS_ON := false
 var _shaft_k := 0.0
 var stars: MultiMeshInstance3D
@@ -75,6 +77,8 @@ func _ready() -> void:
 		m.backlight = Color(0.35, 0.4, 0.2)
 		_leaf_mats.append(m)
 	_make_fireflies()
+	_make_pollen()
+	_make_ground_fog()
 	_make_shafts()
 	_make_stars()
 	_make_dust()
@@ -151,6 +155,17 @@ func _process(delta: float) -> void:
 		var gy: float = world.ground_y(at.x, at.z) if world.has_method("ground_y") else at.y - 1.6
 		fireflies.global_position = Vector3(at.x, gy + 1.3, at.z)
 	_update_shafts(at, hour, outside, delta)
+	var wk: float = world.weather_k
+	pollen.emitting = outside and wk < 0.2 and _daylight_k() > 0.6 and world.biome_amount(at.x, at.z, world.BIOME_SNOW) < 0.3 and _outside(at)
+	pollen.visible = pollen.emitting
+	if pollen.emitting:
+		pollen.global_position = Vector3(at.x, at.y + 0.6, at.z)
+	var mist: float = world.morning_mist() if _outside(at) else 0.0
+	ground_fog.visible = mist > 0.02 and world.env.volumetric_fog_enabled
+	if ground_fog.visible:
+		ground_fog.global_position = Vector3(at.x, world.ground_y(at.x, at.z) + 2.5, at.z)
+		ground_fog.material.density = mist * 0.07
+		ground_fog.material.emission = world.env.fog_light_color * 0.35 * _daylight_k()   # Himmelslicht in der Schwade: sonst wäre sie dunkler als das Land
 
 
 ## Lichtstrahlen: nur im Wald (Vegetationsrauschen), tagsüber, bei wenig Wolken; weich ein- und ausblenden.
@@ -275,9 +290,55 @@ func _move_leaves(delta: float, wind: float) -> void:
 		mi.global_position = p
 
 
+## Pollen und Flusen: treiben bei Sonne langsam durch die Luft und leuchten im Licht auf.
+func _make_pollen() -> void:
+	pollen = CPUParticles3D.new()
+	pollen.amount = 90
+	pollen.lifetime = 9.0
+	pollen.preprocess = 6.0
+	pollen.local_coords = false
+	pollen.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	pollen.emission_box_extents = Vector3(12, 2.2, 12)
+	pollen.direction = Vector3(1, 0.15, 0.4)
+	pollen.spread = 60.0
+	pollen.initial_velocity_min = 0.08
+	pollen.initial_velocity_max = 0.35
+	pollen.gravity = Vector3(0.02, -0.012, 0.01)
+	pollen.scale_amount_min = 0.5
+	pollen.scale_amount_max = 1.3
+	pollen.color_ramp = Fx._ramp([Color(1, 0.95, 0.75, 0), Color(1, 0.95, 0.75, 0.75), Color(1, 0.93, 0.7, 0.75), Color(1, 0.93, 0.7, 0)])
+	pollen.mesh = Fx._soft_quad(0.03)
+	pollen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pollen.emitting = false
+	add_child(pollen)
+
+
+## Bodennebel: flache Schwade, die am Morgen über den Wiesen liegt (nur mit Volumen-Dunst, also ab "Mittel").
+func _make_ground_fog() -> void:
+	ground_fog = FogVolume.new()
+	ground_fog.shape = RenderingServer.FOG_VOLUME_SHAPE_BOX
+	ground_fog.size = Vector3(140, 9, 140)
+	var m := FogMaterial.new()
+	m.density = 0.0
+	m.albedo = Color(0.9, 0.93, 1.0)
+	m.height_falloff = 0.55
+	m.edge_fade = 0.25
+	var n := NoiseTexture3D.new()   # Schwaden statt gleichmäßiger Suppe
+	n.noise = FastNoiseLite.new()
+	n.noise.frequency = 0.05
+	n.seamless = true
+	n.width = 48
+	n.height = 24
+	n.depth = 48
+	m.density_texture = n
+	ground_fog.material = m
+	ground_fog.visible = false
+	add_child(ground_fog)
+
+
 func _make_fireflies() -> void:
 	fireflies = CPUParticles3D.new()
-	fireflies.amount = 70
+	fireflies.amount = 60
 	fireflies.lifetime = 5.0
 	fireflies.preprocess = 3.0
 	fireflies.local_coords = false
@@ -298,19 +359,8 @@ func _make_fireflies() -> void:
 	curve.add_point(Vector2(0.75, 1))
 	curve.add_point(Vector2(1, 0))
 	fireflies.scale_amount_curve = curve
-	var sm := SphereMesh.new()
-	sm.radius = 0.06
-	sm.height = 0.12
-	sm.radial_segments = 6
-	sm.rings = 3
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_color = Color(0.85, 1.0, 0.35)
-	m.emission_enabled = true
-	m.emission = Color(0.8, 1.0, 0.3)
-	m.emission_energy_multiplier = 4.0
-	sm.material = m
-	fireflies.mesh = sm
+	fireflies.mesh = Fx._soft_quad(0.17, true)   # weicher Lichtpunkt statt harter Kugel
+	fireflies.color = Color(0.75, 1.0, 0.25)
 	fireflies.emitting = false
 	add_child(fireflies)
 
@@ -391,7 +441,7 @@ func _make_stars() -> void:
 func _update_sky(cam: Camera3D) -> void:
 	var hour: float = world.get("hour") if world.get("hour") != null else 12.0
 	var elev := sin((hour - 6.0) / 12.0 * PI)
-	var night := 1.0 - smoothstep(-0.25, 0.05, elev)
+	var night := 1.0 - smoothstep(-0.45, -0.12, elev)   # Sterne erst nach der Dämmerung
 	var wk: float = float(world.get("weather_k") if world.get("weather_k") != null else 0.0)
 	var dim: float = float(world.get("cave_dim") if world.get("cave_dim") != null else 0.0)
 	var k := night * clampf(1.0 - wk * 1.5, 0.0, 1.0) * (1.0 - dim)
@@ -658,10 +708,21 @@ func _spawn_flock(at: Vector3) -> void:
 	flock.global_position = start
 	flock.look_at(start + dir, Vector3.UP)
 	var mat := _wing_mat(Color(0.12, 0.12, 0.14))
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.7, 0.05, 0.25)
-	var body := BoxMesh.new()
-	body.size = Vector3(0.12, 0.1, 0.45)
+	var st := SurfaceTool.new()   # Flügel: vorn gerade, nach außen spitz und nach hinten gezogen
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for v in [Vector3(0, 0, -0.12), Vector3(0.42, 0.05, -0.16), Vector3(0, 0, 0.16), Vector3(0, 0, 0.16), Vector3(0.42, 0.05, -0.16), Vector3(0.36, 0.04, 0.1),
+			Vector3(0.42, 0.05, -0.16), Vector3(0.95, 0.0, 0.14), Vector3(0.36, 0.04, 0.1)]:
+		st.set_normal(Vector3.UP)
+		st.add_vertex(v)
+	var bm := st.commit()
+	st = SurfaceTool.new()   # Rumpf mit Schnabel und gefächertem Schwanz
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for y in [-0.05, 0.05]:
+		for v in [Vector3(0, 0, -0.42), Vector3(0.07, y, -0.18), Vector3(-0.07, y, -0.18), Vector3(0.07, y, -0.18), Vector3(0.0, 0, 0.3), Vector3(-0.07, y, -0.18),
+				Vector3(0, 0, 0.16), Vector3(0.12, 0, 0.42), Vector3(-0.12, 0, 0.42)]:
+			st.set_normal(Vector3(0, signf(y), 0))
+			st.add_vertex(v)
+	var body := st.commit()
 	var wings := []
 	var count := randi_range(5, 9)
 	for i in count:
@@ -679,7 +740,6 @@ func _spawn_flock(at: Vector3) -> void:
 			var w := MeshInstance3D.new()
 			w.mesh = bm
 			w.material_override = mat
-			w.position.x = 0.35
 			w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			piv.add_child(w)
 			bird.add_child(piv)

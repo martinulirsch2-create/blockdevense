@@ -42,8 +42,8 @@ const QUESTS := [
 	{
 		"intro": "They will have claws. You have nothing. 6 wood and 2 sticks.",
 		"need": {"wood": 6, "stick": 2},
-		"reward": {"blueprint": ["wood_block", "sword"]},
-		"thanks": "A blade of hard oak. And blocks, firmly joined – every fortress began like this.",
+		"reward": {"blueprint": "sword"},
+		"thanks": "A blade of hard oak. Every fortress began with one stubborn fool and a sword.",
 	},
 	{
 		"intro": "I feel them scratching at the edge of the night. 8 wood, quickly.",

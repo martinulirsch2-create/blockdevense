@@ -1133,6 +1133,8 @@ static func special_fx(what: String, at: Vector3, r: float, secs: float) -> void
 			for i in 10:
 				var a := TAU * i / 10.0
 				FxLib.burst(sc, at + Vector3(cos(a) * r * 0.6, 0.3, sin(a) * r * 0.6), Color(0.45, 0.35, 0.25), 10, 4.0, 0.13)
+			FxLib.stain(sc, at, r * 0.8, Color(0.1, 0.075, 0.05, 0.85))
+			FxLib.puff(sc, at + Vector3.UP * 0.1, Color(0.5, 0.43, 0.33), 22, 5.0, 0.4)
 		"fire":
 			var Look := preload("res://scripts/shot_look.gd")
 			var orb: MeshInstance3D = Look._mesh(Look._ball(), Look.orb_mat("fire", 0.0, 0.4))
@@ -1153,6 +1155,8 @@ static func slam_fx(at: Vector3) -> void:
 	if tree == null or tree.current_scene == null:
 		return
 	Sfx.play("explosion", at, 0.0, 0.1)
+	FxLib.stain(tree.current_scene, at, 2.4, Color(0.1, 0.075, 0.05, 0.85))   # aufgewühlte Erde
+	FxLib.puff(tree.current_scene, at + Vector3.UP * 0.1, Color(0.5, 0.43, 0.33), 22, 5.0, 0.4)
 	for i in 12:
 		var a := TAU * i / 12.0
 		FxLib.burst(tree.current_scene, at + Vector3(cos(a) * 2.5, 0.3, sin(a) * 2.5), Color(0.45, 0.35, 0.25), 10, 4.0, 0.12)
@@ -2102,6 +2106,7 @@ func take_damage(amount: float, trap := false) -> void:
 			_voice(1.0)
 		FxLib.flash(model)
 		FxLib.burst(self, chest, STATS[kind].get("blood", Color(0.45, 0.03, 0.02)), 16 if hp > 0 else 40, 3.5 if hp > 0 else 5.0)
+		_stain()
 		_damage_number(amount, chest)
 	if guard and not trap and not alerted:
 		alerted = true   # angeschossen/angegriffen: verfolgt den Spieler, Kameraden in der Nähe auch
@@ -2374,8 +2379,18 @@ func _puppet_hit(amount: float, trap: bool) -> void:
 		if amount >= 6.0:
 			_stagger()
 		FxLib.burst(self, chest, STATS[kind].get("blood", Color(0.45, 0.03, 0.02)), 12, 3.0)
+		_stain()
 		_damage_number(amount, chest)
 	Net.send("ehit", [net_id, amount, multiplayer.get_unique_id()])
+
+
+## Fleck am Boden: kleiner Spritzer je Treffer, großer beim Tod; dazu aufgewirbelter Staub.
+func _stain() -> void:
+	var b: Color = STATS[kind].get("blood", Color(0.45, 0.03, 0.02)).darkened(0.35)
+	var o := Vector3(randf_range(-0.5, 0.5), 0, randf_range(-0.5, 0.5))
+	if hp <= 0 or randf() < 0.5:
+		FxLib.stain(self, global_position + o, randf_range(0.7, 1.0) if hp <= 0 else randf_range(0.25, 0.45), Color(b.r, b.g, b.b, 0.8))
+	FxLib.puff(self, global_position + Vector3.UP * 0.06, Color(0.5, 0.43, 0.33), 6, 1.6, 0.13)
 
 
 func remote_die() -> void:
@@ -2386,6 +2401,7 @@ func remote_die() -> void:
 	collision_layer = 0
 	_update_label()
 	FxLib.burst(self, global_position + Vector3.UP * STATS[kind].height * 0.6, STATS[kind].get("blood", Color(0.45, 0.03, 0.02)), 40, 5.0)
+	_stain()
 	killed.emit(self)
 	_death_fx()
 

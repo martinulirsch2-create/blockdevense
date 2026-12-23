@@ -430,10 +430,10 @@ static func _shoot(root: Node3D, p: CPUParticles3D, n: int, life: float, nrm: Ve
 	p.emitting = true
 
 
-## Brand-, Frost- oder Säurefleck, verblasst nach einigen Sekunden (höchstens 14 zugleich).
-static func mark(scene: Node, at: Vector3, nrm: Vector3, r: float, col: Color) -> void:
+## Brand-, Frost- oder Säurefleck, verblasst nach einigen Sekunden (höchstens 24 zugleich).
+static func mark(scene: Node, at: Vector3, nrm: Vector3, r: float, col: Color, secs := 6.0) -> void:
 	_marks = _marks.filter(func(m): return is_instance_valid(m))
-	if _marks.size() >= 14:
+	if _marks.size() >= 24:
 		_marks.pop_front().queue_free()
 	var d := Decal.new()
 	d.texture_albedo = FB.puff_tex(true)
@@ -447,7 +447,7 @@ static func mark(scene: Node, at: Vector3, nrm: Vector3, r: float, col: Color) -
 	d.global_transform = Transform3D(Basis(x, y, x.cross(y)).rotated(y, randf() * TAU), at)
 	_marks.append(d)
 	var tw := d.create_tween()
-	tw.tween_interval(6.0)
+	tw.tween_interval(secs)
 	tw.tween_property(d, "modulate:a", 0.0, 4.0)
 	tw.tween_callback(d.queue_free)
 

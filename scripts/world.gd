@@ -230,10 +230,10 @@ const BOY_QUESTS := [
 const INTRO_OLD_MAN := 3   # so viele Aufträge des alten Mannes gehören zur Einleitung
 const OLD_MAN_QUESTS := [
 	{
-		"intro": "Hmm... a young warrior. Wisdom has its price. Bring me 6 wood and 2 sticks, and I'll teach you to make wooden blocks and carve a wooden sword.",
+		"intro": "Hmm... a young warrior. Wisdom has its price. Bring me 6 wood and 2 sticks, and I'll teach you to carve a wooden sword.",
 		"need": {"wood": 6, "stick": 2},
-		"reward": {"blueprint": ["wood_block", "sword"]},
-		"thanks": "Straight beams, firmly jointed – that's how every fortress begins. And the sword: hard oak, well balanced. You'll find both in the build menu (F).",
+		"reward": {"blueprint": "sword"},
+		"thanks": "Hard oak, well balanced. You'll find it in the build menu (F).",
 		"requires_axe": true,
 	},
 	{
@@ -602,9 +602,15 @@ func apply_quality() -> void:
 	var q := int(Game.settings.quality)
 	env.volumetric_fog_enabled = SUN_RAYS and q > 0
 	env.glow_enabled = q > 0
+	if fire_light:
+		fire_light.shadow_enabled = q > 0
+	if water_mat:
+		water_mat.set_shader_parameter("mirror", 1.0 if q == 2 else 0.0)
+	RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM][q])
 	RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 4096][q], true)
 	for l in [sun, moon]:
 		l.directional_shadow_max_distance = [22.0, 45.0, 80.0][q]
+		l.light_angular_distance = 0.6 if q == 2 else 0.0   # Hoch: Schatten werden mit dem Abstand weicher (Äste oben weich, Stamm am Fuß scharf)
 		l.directional_shadow_mode = [DirectionalLight3D.SHADOW_ORTHOGONAL, DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS][q]
 
 
@@ -625,7 +631,8 @@ func _make_environment() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_white = 5.0   # helle Stellen laufen weich aus, statt weiß auszureißen
 	env.tonemap_exposure = 0.92
-	env.fog_aerial_perspective = 0.35   # Dunst nimmt in der Ferne die Himmelsfarbe an
+	# kein SSAO: schluckte im Schatten das ganze Umgebungslicht (Bäume und Kisten schwarz)
+	env.fog_aerial_perspective = 0.55   # Dunst nimmt in der Ferne die Himmelsfarbe an
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.7, 0.75, 0.8)
 	env.fog_density = 0.006
@@ -660,7 +667,7 @@ func _make_environment() -> void:
 	sun.directional_shadow_blend_splits = false   # Leistung
 	sun.shadow_bias = 0.06
 	sun.shadow_normal_bias = 2.5   # weniger: Streifen auf Blättern bei tiefer Sonne
-	sun.shadow_blur = 1.4
+	sun.shadow_blur = 1.8
 	RenderingServer.directional_shadow_atlas_set_size(2048, true)   # Leistung (vorher 4096)
 	add_child(sun)
 	moon = DirectionalLight3D.new()
@@ -680,7 +687,7 @@ func _make_environment() -> void:
 
 # ---------------------------------------------------------------- Tag und Nacht
 ## Ein ganzer Tag dauert DAY_LENGTH Sekunden; nachts kommen mehr Gegner.
-const SUN_MAX := 1.75     # kräftige Sonne, dafür wenig Himmelslicht: klare Licht- und Schattenseiten
+const SUN_MAX := 1.55     # Sonne zu Himmelslicht (1.15, siehe unten) etwa 2:1: Schatten bleiben klar, aber man erkennt alles darin
 const SUN_RAYS := true   # Sonnenstrahlen über Volumen-Dunst (Forward+); false spart Leistung
 
 
@@ -702,24 +709,31 @@ func _update_daylight() -> void:
 		sun.light_volumetric_fog_energy = rays
 		env.volumetric_fog_density = (0.003 + 0.004 * dusk + 0.006 * morning_mist()) * (1.0 - cave_dim)
 		env.volumetric_fog_albedo = Color(1, 1, 1).lerp(Color(1, 0.8, 0.6), dusk)
-	moon.light_energy = 1.0 * (1.0 - day)
+	moon.light_energy = 1.2 * (1.0 - day)   # hell genug für Schatten, dazwischen bleibt es Nacht
 	moon.visible = moon.light_energy > 0.01 and not sun.visible   # nie zwei Schattenlichter zugleich
-	sky_mat.sky_top_color = Color(0.05, 0.1, 0.25).lerp(Color(0.12, 0.33, 0.78), day).lerp(Color(0.2, 0.28, 0.52), dusk * 0.55)
-	var horizon := Color(0.13, 0.2, 0.38).lerp(Color(0.58, 0.74, 0.92), day)
+	sky_mat.sky_top_color = Color(0.05, 0.1, 0.25).lerp(Color(0.2, 0.36, 0.6), day).lerp(Color(0.2, 0.28, 0.52), dusk * 0.55)
+	var horizon := Color(0.13, 0.2, 0.38).lerp(Color(0.66, 0.76, 0.86), day)
 	sky_mat.sky_horizon_color = horizon.lerp(Color(1.0, 0.52, 0.24), dusk * 0.85)   # Abendrot / Morgenrot
 	sky_mat.sky_curve = lerpf(0.15, 0.3, dusk)   # Abendrot steigt höher
 	sky_mat.sun_curve = lerpf(0.15, 0.04, dusk)   # tiefe Sonne: großer, weicher Schein am Himmel
 	sky_mat.ground_horizon_color = Color(0.04, 0.04, 0.05).lerp(Color(0.5, 0.5, 0.45), day)
+	sky_mat.ground_bottom_color = Color(0.03, 0.03, 0.04).lerp(Color(0.3, 0.29, 0.2), day)   # Rückstrahlung der Wiese: warmes Licht von unten
 	if cloud_mat:
 		cloud_mat.albedo_color = Color(0.16, 0.18, 0.26).lerp(Color.WHITE, day).lerp(Color(1, 0.62, 0.45), dusk * 0.75)   # angestrahlte Wolken
 	# in der Höhle kaum Himmelslicht: dunkel und grau statt bläulich
-	env.ambient_light_energy = (lerpf(lerpf(0.65, 0.12, cave_dim), 0.42, day) + 0.9 * day * (1.0 - cave_dim) * (1.0 - smoothstep(0.1, 0.5, elev))) * (1.0 - 0.7 * cave_dim)   # tiefe Sonne: Schatten nicht schwarz
+	env.ambient_light_energy = (lerpf(lerpf(0.65, 0.12, cave_dim), 1.15, day) + 0.55 * day * (1.0 - cave_dim) * (1.0 - smoothstep(0.1, 0.5, elev))) * (1.0 - 0.7 * cave_dim)   # tiefe Sonne: Schatten nicht schwarz
 	env.ambient_light_sky_contribution = 1.0 - 0.85 * cave_dim
 	env.tonemap_exposure = 0.92 + 0.3 * day * (1.0 - smoothstep(0.1, 0.5, elev)) * (1.0 - cave_dim)   # Auge gewöhnt sich ans Dämmerlicht
-	env.fog_light_color = Color(0.04, 0.06, 0.13).lerp(Color(0.6, 0.71, 0.84), day)
+	env.fog_light_color = Color(0.04, 0.06, 0.13).lerp(Color(0.6, 0.7, 0.8), day)
 	if water_mat:   # Wasser spiegelt den Himmel und wird nachts dunkel
 		water_mat.set_shader_parameter("sky_color", sky_mat.sky_horizon_color.lerp(sky_mat.sky_top_color, 0.4))
 		water_mat.set_shader_parameter("night", 1.0 - day)
+		water_mat.set_shader_parameter("rain", smoothstep(0.3, 0.8, weather_k))
+	if terrain_mat:
+		terrain_mat.set_shader_parameter("wet", ground_wet)
+		terrain_mat.set_shader_parameter("rain", smoothstep(0.3, 0.8, weather_k))
+	for m in _rock_shaders:
+		m.set_shader_parameter("wet", ground_wet)
 	# Wetter: Regen und Sturm verdunkeln und vergrauen den Himmel
 	var wk := weather_k
 	var gloom := wk * lerpf(0.5, 0.8, weather_storm_k)
@@ -752,7 +766,7 @@ func _update_daylight() -> void:
 		gm.set_shader_parameter("wind_time", _wind_phase)
 	_grass_push()
 	# Wolkenschatten: nur wenn Wolken da sind, schwach (dann ist ohnehin alles im Schatten)
-	RenderingServer.global_shader_parameter_set("cloud_shadow", Vector4(0.85, 0.45, _wind_phase, 0.23 * day * wk))
+	RenderingServer.global_shader_parameter_set("cloud_shadow", Vector4(0.85, 0.45, _wind_phase, 0.75 * day * smoothstep(0.0, 0.35, wk) * (1.0 - 0.65 * smoothstep(0.4, 1.0, wk))))   # beim Aufziehen wandern deutliche Schatten übers Land, unter der dichten Decke kaum noch
 	var to_sun := sun.global_transform.basis.z
 	RenderingServer.global_shader_parameter_set("sun_glow", Vector4(to_sun.x, to_sun.y, to_sun.z, (0.45 + dusk * 0.6) * day * (1.0 - wk * 0.8)))   # tief stehende Sonne: stärker
 	is_night = hour >= 20.0 or hour < 6.0
@@ -787,18 +801,18 @@ func _color_mood(day: float, dusk: float, wk: float) -> void:
 		sun_col = sun_col.lerp(Color(1, 0.8, 0.6), golden * 0.3)   # Morgen etwas kühler und rosiger als der Abend
 	sun.light_color = sun_col
 	# Umgebungslicht: nachts bläulich, abends ein Hauch Violett, morgens warm
-	var amb := Color(0.85, 0.85, 0.85).lerp(Color(1, 0.88, 0.7), morning * 0.6).lerp(Color(0.85, 0.65, 0.85), evening * 0.5)
+	var amb := Color(0.86, 0.86, 0.82).lerp(Color(1, 0.88, 0.7), morning * 0.6).lerp(Color(0.85, 0.65, 0.85), evening * 0.5)
 	amb = amb.lerp(Color(0.35, 0.45, 0.85), 1.0 - day)
 	env.ambient_light_color = amb
-	env.ambient_light_sky_contribution = lerpf(0.55, 1.0, day) * (1.0 - 0.85 * cave_dim)
+	env.ambient_light_sky_contribution = lerpf(0.55, 0.6, day) * (1.0 - 0.85 * cave_dim)   # tags nicht nur Himmelsblau: sonst sind Schatten marineblau
 	var fog := env.fog_light_color
 	fog = fog.lerp(Color(0.95, 0.8, 0.6), morning * day * 0.45).lerp(Color(0.85, 0.55, 0.6), evening * day * 0.5)
 	fog = fog.lerp(Color(1.0, 0.58, 0.36), dusk * 0.55)   # Abend-/Morgenrot auch im Dunst am Horizont
 	env.fog_light_color = fog
 	env.fog_sun_scatter = 0.1 + dusk * 0.7 * (1.0 - wk)   # Dunst glüht zur tiefen Sonne hin
 	# Sättigung: tagsüber kräftig, bei Regen und nachts blasser; Kontrast leicht erhöht
-	env.adjustment_saturation = lerpf(0.72, 1.14, day) + 0.08 * (morning + evening) - 0.2 * wk
-	env.adjustment_contrast = 1.05 + 0.04 * day
+	env.adjustment_saturation = lerpf(0.72, 1.0, day) + 0.08 * (morning + evening) - 0.2 * wk
+	env.adjustment_contrast = 1.03
 	env.adjustment_brightness = 1.0
 
 
@@ -810,6 +824,7 @@ var weather_t := 200.0
 var weather_k := 0.0        # 0 = klar ... 1 = voller Regen (weich überblendet)
 var _wind_phase := 0.0       # Takt des Gras-Winds (wächst mit der Windstärke, ohne Sprünge)
 var weather_storm_k := 0.0
+var ground_wet := 0.0       # Nässe des Bodens: folgt dem Regen, trocknet in ~3 Minuten
 var flash := 0.0
 var flash_t := 8.0
 var barrel_t := 0.0
@@ -1043,6 +1058,43 @@ func season_amount(x: float, z: float, kind: int) -> float:
 	return maxf(_biome_sand[k], smoothstep(0.35, 0.65, clampf((e - sand_front) / 45.0 + 0.5 + pn * 0.9, 0.0, 1.0)))
 
 
+var _snow_cap: ShaderMaterial
+var _cap_t := 0.0
+
+
+## Schnee auf Dächern, Mauern, Ruinen und Burgen in der Nähe, sobald dort Schnee liegt (zweite Materialschicht).
+func _snow_caps(delta: float) -> void:
+	_cap_t -= delta
+	if _cap_t > 0.0:
+		return
+	_cap_t = 2.0
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	if _snow_cap == null:
+		_snow_cap = ShaderMaterial.new()
+		_snow_cap.shader = preload("res://shaders/snow_cap.gdshader")
+	var all: Array = get_tree().get_nodes_in_group("structures")
+	for c in get_children():
+		if c is Node3D and (c.name.begins_with("Burg") or c.name.begins_with("Feindlager") or c.name.contains("Ruin")):
+			all.append(c)
+	for s: Node3D in all:
+		var p := s.global_position
+		var on := cam.global_position.distance_to(p) < 110.0 and season_amount(p.x, p.z, BIOME_SNOW) > 0.02
+		if on == s.has_meta("snowcap"):
+			continue
+		if on:
+			s.set_meta("snowcap", true)
+		else:
+			s.remove_meta("snowcap")
+		for m: MeshInstance3D in s.find_children("*", "MeshInstance3D", true, false):
+			var mat := m.get_active_material(0) if m.mesh != null and m.mesh.get_surface_count() > 0 else null
+			if on and m.material_overlay == null and not (mat is BaseMaterial3D and (mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA or mat.emission_enabled)):
+				m.material_overlay = _snow_cap
+			elif not on and m.material_overlay == _snow_cap:
+				m.material_overlay = null
+
+
 func _season_tick() -> void:
 	var y := year_pos()
 	var sp := season_spread()
@@ -1126,6 +1178,7 @@ func _update_weather(delta: float) -> void:
 	var wet := 0.0 if weather == "clear" else 1.0
 	weather_k = move_toward(weather_k, wet, delta * 0.04)   # 25 s: der Himmel zieht langsam zu
 	weather_storm_k = move_toward(weather_storm_k, 1.0 if weather == "storm" else 0.0, delta * 0.04)
+	ground_wet = move_toward(ground_wet, weather_k, delta * (0.05 if weather_k > ground_wet else 0.006))
 	Game.growth_mult = 1.0 + weather_k * 1.5
 	_rain_water_t -= delta
 	if weather_k > 0.5 and _rain_water_t <= 0.0:   # Regen gießt die Felder (wie ein Wassereimer)
@@ -7249,6 +7302,9 @@ func _make_quarries() -> void:
 	var shape := ConcavePolygonShape3D.new()
 	shape.set_faces(faces)
 	var mat := _block_material()
+	var rock_look: Array[ShaderMaterial] = []
+	for i in mesh.get_surface_count():
+		rock_look.append(_rock_shader(mesh.surface_get_material(i), {"grain": 1.7, "moss": 0.8 if i == 0 else 0.0, "foot": QUARRY_PIT * QUARRY_S, "damp_h": 1.3 if i == 0 else 0.3}))
 	for qi in quarries.size():
 		var q: Dictionary = quarries[qi]
 		var oy: float = q.h - QUARRY_RIM * QUARRY_S
@@ -7260,6 +7316,19 @@ func _make_quarries() -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
 		mi.scale = Vector3.ONE * QUARRY_S
+		for i in rock_look.size():
+			mi.set_surface_override_material(i, rock_look[i])
+		var bx: Array[Transform3D] = []
+		var br := RandomNumberGenerator.new()
+		br.seed = qi + 77
+		for b in QUARRY_SHRUBS:
+			bx.append(Transform3D(Basis(Vector3.UP, br.randf() * TAU).scaled(Vector3.ONE * b[3]), Vector3(b[0], b[1], b[2]) * QUARRY_S - Vector3(0, 0.08, 0)))
+		var white: Array[Color] = []
+		white.resize(bx.size())
+		white.fill(Color.WHITE)
+		var shrubs := _add_multimesh(_undergrowth()[2], bx, white, Vector3.ZERO, {"shrub": true})
+		shrubs.reparent(body, false)
+		shrubs.visibility_range_end = 120.0
 		body.add_child(mi)
 		var cs := CollisionShape3D.new()
 		cs.shape = shape
@@ -7466,6 +7535,7 @@ func _make_lakes() -> void:
 	if _biome_n == 0:
 		_build_biomes()
 	water_mat.set_shader_parameter("biome_map", biome_tex)
+	water_mat.set_shader_parameter("mirror", 1.0 if int(Game.settings.quality) == 2 else 0.0)
 	for l in lakes:
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -8650,7 +8720,75 @@ func _grass_globals() -> void:
 			RenderingServer.global_shader_parameter_add(g[0], g[1], g[2])
 
 
+const UNDERGROWTH := "res://assets/textures/undergrowth.png"   # tools/make_undergrowth.py: Zweige, Farnwedel, breites Blatt
+## Büsche im Steinbruch, wo im Modell Stachelbüsche saßen (tools/quarry_bushes.py): Modellmaß x, y (Boden dort), z, Größe
+const QUARRY_SHRUBS := [[0.336, 0.070, -0.738, 1.36], [0.225, 0.011, -0.899, 1.27], [0.252, 0.010, -0.901, 1.03], [0.377, 0.074, -0.772, 1.16], [0.818, 0.058, 0.552, 1.63], [0.863, 0.018, 0.487, 1.35], [0.845, 0.043, 0.450, 1.39], [0.620, 0.067, -0.664, 1.04], [0.670, 0.064, -0.665, 1.16], [0.696, 0.050, -0.665, 1.01], [-0.164, 0.008, -0.980, 1.35], [-0.245, 0.008, -0.920, 1.23], [-0.134, 0.010, -0.886, 1.10], [-0.167, 0.048, -0.846, 1.56], [-0.305, 0.011, -0.885, 1.56], [-0.135, 0.125, -0.436, 1.17], [-0.218, 0.059, -0.364, 1.06], [-0.078, 0.120, -0.459, 1.67], [-0.842, 0.044, 0.496, 1.39], [-0.859, 0.041, 0.476, 1.47], [-0.813, 0.080, 0.447, 1.16], [-0.640, 0.072, 0.732, 1.48], [-0.641, 0.080, 0.751, 1.56], [-0.688, 0.036, -0.700, 1.56], [-0.670, 0.069, -0.668, 1.43], [-0.614, 0.067, -0.640, 1.51], [0.840, 0.029, -0.275, 1.50], [0.843, 0.022, -0.256, 1.39], [-0.829, 0.017, -0.129, 1.22], [-0.837, 0.018, -0.225, 1.29], [-0.814, 0.035, -0.132, 1.65], [-0.777, 0.070, -0.371, 1.13], [-0.742, 0.062, -0.429, 1.28], [-0.875, 0.061, 0.262, 1.58], [-0.869, 0.057, 0.231, 1.18], [-0.836, 0.080, 0.233, 1.07], [-0.581, 0.006, 0.348, 1.31], [-0.601, 0.005, 0.342, 1.14], [0.758, 0.033, 0.672, 1.62], [0.762, 0.037, 0.661, 1.47]]
+var _under: Array[Mesh] = []   # Farn, Wegerich, Busch
+var _shrub_mat: ShaderMaterial
+
+
+## Blattrosette aus gebogenen Karten: Farn (lange, überhängende Wedel) oder flaches Kraut. UV2 = (Höhe, 1) wie bei den Blüten.
+func _rosette_mesh(n: int, ln: float, wd: float, rise: float, uv0: Vector2, sd: int) -> Mesh:
+	var r := RandomNumberGenerator.new()
+	r.seed = sd
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	for i in n:
+		var a := i * TAU / n + r.randf_range(-0.25, 0.25)
+		var out := Vector3(cos(a), 0, sin(a))
+		var side := Vector3(-out.z, 0, out.x) * wd * 0.5
+		var l := ln * r.randf_range(0.75, 1.15)
+		var up := rise * r.randf_range(0.8, 1.2)
+		var tone := r.randf_range(0.8, 1.1)
+		var p := func(t: float) -> Vector3: return out * l * (t * 0.9 + 0.03) + Vector3.UP * l * up * (t * 2.0 - t * t * 1.45)
+		for s in 4:
+			for q in [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]:
+				var t: float = (s + q[1]) / 4.0
+				st.set_color(Color(tone, tone, tone))
+				st.set_uv(uv0 + Vector2(q[0] * 0.5, 0.5 - t * 0.5))
+				st.set_uv2(Vector2(minf(1.0, t * up * 1.5), 1.0))
+				st.add_vertex(p.call(t) + side * (q[0] * 2.0 - 1.0) + Vector3.UP * absf(q[0] - 0.5) * wd * 0.3)
+	return st.commit()
+
+
+## Busch: belaubte Zweige als Karten, vom Fuß nach allen Seiten; innen dunkler. Etwa 1 m hoch, 1,3 m breit.
+func _shrub_mesh() -> Mesh:
+	var r := RandomNumberGenerator.new()
+	r.seed = 12
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 44:
+		var a := i * 2.399963
+		var el := lerpf(0.12, 1.45, pow((i + 0.5) / 44.0, 0.8))
+		var d := Vector3(cos(a) * cos(el), sin(el), sin(a) * cos(el))
+		var from := Vector3(d.x * 0.16, 0.02 + 0.22 * r.randf(), d.z * 0.16)
+		var l := r.randf_range(0.5, 0.68)
+		var side := d.cross(Vector3.UP).normalized().rotated(d, r.randf_range(-0.9, 0.9)) * l * 0.5
+		var q0 := 0.5 * (i % 2)
+		var tone := r.randf_range(0.8, 1.15)
+		for s in 2:
+			for q in [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]:
+				var t: float = (s + q[1]) / 2.0
+				var k := tone * lerpf(0.45, 1.0, t)
+				st.set_color(Color(k, k, k))
+				st.set_normal((d + Vector3.UP * 0.5).normalized())
+				st.set_uv(Vector2(q0 + q[0] * 0.5, 0.5 - t * 0.5))
+				st.add_vertex(from + d * l * t - Vector3.UP * 0.16 * t * t * l + side * (q[0] * 2.0 - 1.0))
+	return st.commit()
+
+
+func _undergrowth() -> Array[Mesh]:
+	if _under.is_empty():
+		_under = [_rosette_mesh(9, 0.72, 0.3, 0.75, Vector2(0.0, 0.5), 3), _rosette_mesh(7, 0.2, 0.1, 0.5, Vector2(0.5, 0.5), 4), _shrub_mesh()]
+		_shrub_mat = ShaderMaterial.new()
+		_shrub_mat.shader = preload("res://shaders/tree_leaf_card.gdshader")
+		_shrub_mat.set_shader_parameter("albedo_tex", load(UNDERGROWTH))
+	return _under
+
+
 func _make_meadows() -> void:
+	_undergrowth()
 	_grass_globals()
 	var new_tufts: Array = []
 	var new_flowers: Array = []
@@ -8727,7 +8865,7 @@ func _make_meadows() -> void:
 	parts.resize(per * per)
 	_parallel(parts.size(), func(i):
 		var part := _meadow_part(i % per * GC - HALF, i / per * GC - HALF, GC, rock_cells, petals, up, blossoms)
-		if not new_tufts.is_empty() and not part.tufts.is_empty():
+		if not new_tufts.is_empty() and not (part.tufts.is_empty() and part.under.all(func(u): return u[0].is_empty())):
 			part.groups = _meadow_groups(new_tufts, new_flowers, part)
 		parts[i] = part)
 	for part in parts:
@@ -8737,7 +8875,7 @@ func _make_meadows() -> void:
 			var flowers: Array[Transform3D] = part.flowers
 			var fcols: Array[Color] = part.fcols
 			var fcell: Array[Vector2i] = part.fcell
-			if tufts.is_empty():
+			if tufts.is_empty() and not part.has("groups"):
 				continue
 			if not new_tufts.is_empty():
 				for grp in part.groups:
@@ -8783,6 +8921,11 @@ func _meadow_part(cx: int, cz: int, gc: int, rock_cells: Dictionary, petals: Arr
 	var veg: FastNoiseLite = veg_noise.duplicate()   # eigene Kopien und keine Aufrufe auf der Welt: sonst bremsen sich die Kerne
 	var bloomn: FastNoiseLite = bloom_noise.duplicate()
 	var bn := _biome_n
+	var ug := RandomNumberGenerator.new()   # Farn, Kräuter und Büsche: eigener Zufall, die Wiese bleibt wie sie war
+	ug.seed = g.seed + 1
+	var under := []
+	for i in 3:
+		under.append([[] as Array[Transform3D], [] as Array[Color], []])
 	for z in range(cz, cz + gc):
 		for x in range(cx, cx + gc):
 			if absi(x) > HALF - 4 or absi(z) > HALF - 4:
@@ -8790,6 +8933,26 @@ func _meadow_part(cx: int, cz: int, gc: int, rock_cells: Dictionary, petals: Arr
 			var mx := x + 0.5
 			var mz := z + 0.5
 			var v := veg.get_noise_2d(mx, mz)
+			var wood := v > FOREST - 0.06
+			var clump := bloomn.get_noise_2d(mx * 3.0 + 400.0, mz * 3.0)   # Farn und Kräuter in Nestern
+			var kind := -1
+			var ur := ug.randf()
+			if wood and ur < 0.012 or not wood and ur < 0.0012:
+				kind = 2
+			elif wood and clump > 0.05 and ur < 0.4:
+				kind = 0
+			elif not wood and clump > 0.1 and ur < 0.35:
+				kind = 1
+			var ux := x + ug.randf()
+			var uz := z + ug.randf()
+			var us := ug.randf_range(0.7, 1.3)
+			var ua := ug.randf() * TAU
+			if kind >= 0 and Vector2(mx, mz).length() > CAMP_FLAT + 3.0:
+				var ub := int((mx + HALF) / BIOME_RES) + int((mz + HALF) / BIOME_RES) * bn
+				if maxf(_biome_snow[ub], _biome_sand[ub]) < 0.2 and not rock_cells.has(Vector2i(x, z)) and water_level(mx, mz) == -INF and not _grass_blocked(mx, mz) and not _near_ruin(mx, mz, 4):
+					under[kind][0].append(Transform3D(Basis(Vector3.UP, ua).scaled(Vector3.ONE * us), Vector3(ux, top_y(ux, uz) - 0.02, uz)))
+					under[kind][1].append(Color.WHITE)
+					under[kind][2].append(Vector2i(x, z))
 			if v > FOREST + 0.1 or Vector2(mx, mz).length() < CAMP_FLAT + 1.0:
 				continue
 			var bi := int((mx + HALF) / BIOME_RES) + int((mz + HALF) / BIOME_RES) * bn
@@ -8834,7 +8997,7 @@ func _meadow_part(cx: int, cz: int, gc: int, rock_cells: Dictionary, petals: Arr
 					flowers.append(tr * up if fi == 0 else tr.translated_local(Vector3(-0.3, 0, 0.25)))
 					fcols.append(petals[g.randi() % petals.size()])
 					fcell.append(c)
-	return {"key": Vector2i(cx, cz), "tufts": tufts, "tcols": tcols, "tcell": tcell, "flowers": flowers, "fcols": fcols, "fcell": fcell, "g": g}
+	return {"key": Vector2i(cx, cz), "tufts": tufts, "tcols": tcols, "tcell": tcell, "flowers": flowers, "fcols": fcols, "fcell": fcell, "g": g, "under": under}
 
 
 ## Ein Gras-Stück mit den Blender-Modellen: Büschel abwechselnd aus den Varianten, Blumen nach Sorte getrennt.
@@ -8872,7 +9035,12 @@ func _meadow_groups(tmeshes: Array, fmeshes: Array, part: Dictionary) -> Array:
 			# der Shader lässt jedes Stück selbst weich im Boden versinken (GRASS_FADE); das Stück fällt erst weg,
 			# wenn auch seine fernste Ecke dahinter liegt (32-m-Stück: halbe Diagonale ~23 m)
 			out.append([grp[0], _mm_buffer(grp[1], grp[2]), grp[3], grp[4], 0.0, GRASS_FADE.y + 24.0])
-	if GRASS_CARDS:
+	for i in 3:
+		var u: Array = part.under[i]
+		if not u[0].is_empty():
+			var look := {"shrub": true} if i == 2 else {"uv2h": 1.0, "height": 0.5, "square": 0.0, "blossom": true, "tex": UNDERGROWTH, "wild": 1.0}
+			out.append([_under[i], _mm_buffer(u[0], u[1]), u[2], look, 0.0, 95.0 if i == 2 else GRASS_FADE.y + 24.0])
+	if GRASS_CARDS and not tufts.is_empty():
 		var fx: Array[Transform3D] = []
 		var fcols: Array[Color] = []
 		var fc := []
@@ -9075,7 +9243,9 @@ var _grass_mat_cache := {}   # Wind-Werte -> gemeinsames Material
 ## wind: Werte für den Gras-Wind-Shader (lift/height/shade); leer = einfaches Material ohne Wiegen.
 func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], offset := Vector3.ZERO, wind := {}, buffer := PackedFloat32Array()) -> MultiMeshInstance3D:
 	var mat: Material
-	if wind.is_empty():
+	if wind.has("shrub"):
+		mat = _shrub_mat
+	elif wind.is_empty():
 		var sm := StandardMaterial3D.new()
 		sm.vertex_color_use_as_albedo = true
 		sm.roughness = 1.0
@@ -9086,10 +9256,10 @@ func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], 
 		var gm := ShaderMaterial.new()
 		gm.shader = preload("res://shaders/grass_cards.gdshader") if wind.get("cards", false) else (preload("res://shaders/grass_blossom.gdshader") if wind.get("blossom", false) else preload("res://shaders/grass.gdshader"))
 		for k in wind:
-			if k != "cards" and k != "blossom":
+			if k not in ["cards", "blossom", "tex"]:
 				gm.set_shader_parameter(k, wind[k])
 		if wind.get("blossom", false):
-			gm.set_shader_parameter("blossom_tex", load(BLOSSOM_TEX))
+			gm.set_shader_parameter("blossom_tex", load(wind.get("tex", BLOSSOM_TEX)))
 		# Bodenkarten und Kachelnummern wie im Geländeshader: Gras nur, wo der Boden Gras zeigt
 		var tmat := _terrain_material()
 		for k in ["splat", "soil", "texel", "world_half", "world_size", "biome_map", "variation", "slope_dirt", "slope_rock",
@@ -9162,12 +9332,10 @@ func _rock_look(b: StaticBody3D, size: Vector3, seed: int, kind: String, upper :
 	if _rock_mesh == null:
 		return
 	if not _rock_mats.has(kind):
-		var m := (_rock_mesh.surface_get_material(0) as BaseMaterial3D).duplicate() as BaseMaterial3D
-		m.albedo_color = {"stone": Color(1, 1, 1), "iron": Color(1.0, 0.72, 0.58), "copper": Color(1.0, 0.78, 0.5), "cave": Color(0.78, 0.78, 0.8), "silver": Color(0.92, 0.96, 1.0)}[kind]
-		if kind == "silver":   # Silberadern glänzen
-			m.metallic = 0.7
-			m.roughness = 0.3
-		_rock_mats[kind] = m
+		var col: Color = {"stone": Color(1, 1, 1), "iron": Color(1.0, 0.72, 0.58), "copper": Color(1.0, 0.78, 0.5), "cave": Color(0.78, 0.78, 0.8), "silver": Color(0.92, 0.96, 1.0)}[kind]
+		_rock_mats[kind] = _rock_shader(_rock_mesh.surface_get_material(0), {"tint": col, "grain": 0.8, "damp_h": 0.3,
+			"moss": 1.0 if kind == "stone" else (0.4 if kind in ["iron", "copper"] else 0.0),
+			"metal": 0.7 if kind == "silver" else 0.0, "rough": 0.3 if kind == "silver" else 0.9})   # Silberadern glänzen
 	for c in b.get_children():
 		if c is MeshInstance3D:
 			b.remove_child(c)
@@ -9199,6 +9367,24 @@ func _rock_look(b: StaticBody3D, size: Vector3, seed: int, kind: String, upper :
 		if c is CollisionShape3D:
 			(c.shape as BoxShape3D).size.y = top + 0.1
 			c.position.y = top * 0.5 - 0.05
+
+
+var _rock_shaders: Array[ShaderMaterial] = []   # für die Nässe bei Regen
+
+
+## Fels mit feinen Rissen, Moos und feuchtem Fuß (shaders/rock.gdshader) aus dem Material eines Modells.
+func _rock_shader(from: Material, values: Dictionary) -> ShaderMaterial:
+	var b := from as BaseMaterial3D
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://shaders/rock.gdshader")
+	m.set_shader_parameter("base_tex", b.albedo_texture)
+	m.set_shader_parameter("normal_tex", b.normal_texture)
+	for k in ["rock_c", "rock_n", "moss_c"]:
+		m.set_shader_parameter(k, load("res://assets/ground/%s.webp" % k))
+	for k in values:
+		m.set_shader_parameter(k, values[k])
+	_rock_shaders.append(m)
+	return m
 
 
 ## Steinklumpen für den Haufen im Höhlenende: kleiner, schief liegend, dunkel wie Höhlengestein.
@@ -12242,7 +12428,14 @@ func _make_camp() -> void:
 	fire_light.light_energy = 2.5
 	fire_light.omni_range = 16
 	fire_light.position.y = 1.7
+	fire_light.shadow_enabled = int(Game.settings.quality) > 0
+	fire_light.shadow_blur = 2.0
+	fire_light.shadow_caster_mask = 1   # ohne Holzstoß und Totem (Ebene 10, siehe unten): das Licht sitzt mitten darin
+	fire_light.omni_shadow_mode = OmniLight3D.SHADOW_CUBE   # Doppelparaboloid verbiegt große Bodenflächen: alles läge im Schatten
 	camp.add_child(fire_light)
+	(func():
+		for m: GeometryInstance3D in camp.find_children("*", "GeometryInstance3D", true, false):
+			m.layers = 1 << 9).call_deferred()
 	_campfire_fx(camp, false)
 	camp.get_node("CampSparks").position.y = 1.2
 	camp.get_node("CampSparks").emission_sphere_radius = 1.0
@@ -16795,9 +16988,11 @@ func _process(delta: float) -> void:
 		_update_plot_markers()
 	if fire_light:
 		_totem_fire_tick(delta)
-		fire_light.light_energy = (5.0 + sin(t * 11.0) * 0.5 + sin(t * 23.0) * 0.3) * pyre.level()
+		fire_light.position = Vector3(0.09 * sin(t * 4.7), 1.7 + 0.07 * sin(t * 6.3), 0.09 * cos(t * 3.9))   # Schatten tanzen mit den Flammen
+		fire_light.light_energy = (7.0 + sin(t * 11.0) * 0.5 + sin(t * 23.0) * 0.3) * pyre.level()
 	_advance_time(delta)
 	_update_weather(delta)
+	_snow_caps(delta)
 	if int(t * 2.0) != int((t - delta) * 2.0):   # Musik passend zur Lage (halbe Sekunde reicht)
 		if not Net.is_client():
 			_update_wave_left()
@@ -16828,7 +17023,15 @@ func _make_clouds() -> void:
 	cloud_shader = ShaderMaterial.new()
 	cloud_shader.shader = preload("res://shaders/cloud.gdshader")
 	cloud_shader.render_priority = -5   # vor Sternen/Mond (-8 … -10), aber hinter Namensschildern (Label3D: 0, Umriss -1)
-	cloud_shader.set_shader_parameter("puff", _cloud_puff_tex())
+	var cn := NoiseTexture2D.new()   # frisst den Umriss der Bausche an (shaders/cloud.gdshader)
+	cn.noise = FastNoiseLite.new()
+	cn.noise.frequency = 0.018
+	cn.noise.fractal_octaves = 5
+	cn.seamless = true
+	cn.generate_mipmaps = true
+	cn.width = 256
+	cn.height = 256
+	cloud_shader.set_shader_parameter("puff", cn)
 	var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 	for i in 110:
 		# Wolke wächst Zelle für Zelle zu einem zusammenhängenden Haufen, jede Zelle wird zu weichen Bauschen

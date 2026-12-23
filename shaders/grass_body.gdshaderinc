@@ -27,7 +27,7 @@ uniform float far_card = 0.0;   // 1: Ferngras, fertig gemaltes Bild statt gerec
 uniform vec2 fade_in = vec2(-2.0, -1.0);   // Ferngras wächst zwischen diesen Abständen hoch, während das nahe Gras versinkt
 uniform sampler2D far_tex : filter_linear_mipmap, repeat_enable;
 float h1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
-bool card_blades(vec2 uv, float seed, out float v) {
+bool card_blades(vec2 uv, float seed, out float v, out float hue) {
 	const float N[3] = float[](11.0, 17.0, 25.0);   // Halme je Fläche und Schicht
 	for (int l = 0; l < 3; l++) {
 		float x = uv.x * N[l];
@@ -42,6 +42,7 @@ bool card_blades(vec2 uv, float seed, out float v) {
 			float cx = c + 0.5 + (h1(s + 3.1) - 0.5) * 0.5 + (h1(s + 7.7) - 0.5) * 1.8 * tt * tt;   // nach oben zur Seite gebogen
 			float w = mix(0.17, 0.32, h1(s + 5.3)) * (1.0 - tt) + aa;
 			if (abs(x - cx) < w) {
+				hue = h1(s + 13.3);
 				v = mix(0.78, 1.12, h1(s + 9.9)) * (0.66 + 0.17 * float(l));   // hintere Schicht etwas dunkler: Tiefe
 				return true;
 			}
@@ -78,6 +79,8 @@ global uniform float autumn;
 
 // Bodenart wie im Geländeshader: Halme/Blumen nur dort, wo der Boden wirklich Gras zeigt (nicht auf Erde, Kies, Pfad, Laub ...)
 #include "res://shaders/ground_tile.gdshaderinc"
+uniform float wild = 0.0;   // 1: Farn und Kräuter wachsen auch auf Moos und Laub
+varying vec3 gtint;   // Farbe nach Ort: trockene und saftige Flecken wie der Boden darunter
 uniform float ground_check = 0.0;   // 1, sobald die Bodenkarten gesetzt sind
 
 void vertex() {
@@ -116,6 +119,16 @@ void vertex() {
 		push += aside * hgt;
 	}
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * push;
+	// Wuchshöhe wechselt in großen und kleinen Flecken; an Wegen, Ufern und um das Lager läuft die Wiese niedrig aus
+	float dry = dry_patch(base.xz);
+	if (uv2h > 0.5) {
+		float hp = vnoise(base.xz * 0.085 + 4.0) * 0.65 + vnoise(base.xz * 0.45 + 9.0) * 0.35;
+		float hk = mix(0.72, 1.45, smoothstep(0.2, 0.8, hp)) * (1.0 - 0.25 * dry);
+		float edge = max(grass_edge(base.xz), 1.0 - smoothstep(10.0, 13.5, length(base.xz)));
+		VERTEX.xz *= mix(1.0, 0.5, edge * (1.0 - wild));   // im Ganzen kleiner: nur flachgedrückt lägen die Halme wie Sterne da
+		VERTEX.y *= mix(hk, 0.4, edge * (1.0 - wild));
+	}
+	gtint = mix(vec3(0.95, 0.97, 1.1), vec3(1.55, 1.06, 0.62), dry) * (0.84 + 0.3 * vnoise(base.xz * 0.27 + 2.0));
 	// weich ein- und ausblenden: je Stück nach Abstand zur Kamera flacher, statt am Sichtweitenrand aufzuploppen
 	float fd = 1.0 - smoothstep(fade.x, fade.y, length(base - CAMERA_POSITION_WORLD));
 #ifdef CARDS
@@ -135,7 +148,8 @@ void vertex() {
 	VERTEX.y *= 1.0 - wk * 0.5;
 	if (ground_check > 0.5) {
 		float wet = 0.0;
-		if (abs(ground_tile(vec3(0.0, 1.0, 0.0), base.xz, wet) - t_grass) > 0.5) {
+		float gt = ground_tile(vec3(0.0, 1.0, 0.0), base.xz, wet);
+		if (abs(gt - t_grass) > 0.5 && (wild < 0.5 || (abs(gt - t_moss) > 0.5 && abs(gt - t_leaf) > 0.5))) {
 			VERTEX = vec3(0.0);   // kein Gras hier: alle Ecken auf einen Punkt, der Halm verschwindet
 		}
 	}
@@ -150,10 +164,14 @@ void fragment() {
 			discard;
 		}
 		col = bt.rgb;
+		if (wild > 0.5) {
+			NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);   // Rückseiten der Wedel nicht von unten beleuchten: sie wären schwarz
+		}
 	}
 #endif
 #ifdef CARDS
 	float bv;
+	float hue = 0.5;
 	if (far_card > 0.5) {
 		vec2 fuv = vec2(UV.x + cseed * 0.37, 1.0 - UV.y);
 		vec4 ft = texture(far_tex, fuv);
@@ -161,9 +179,11 @@ void fragment() {
 			discard;
 		}
 		bv = ft.r * 1.2;
-	} else if (!card_blades(UV, cseed, bv)) {
+	} else if (!card_blades(UV, cseed, bv, hue)) {
 		discard;
 	}
+	col = mix(col, vec3(0.62, 0.58, 0.3), step(0.88, hue) * 0.55);   // einzelne strohige Halme
+	col = mix(col, vec3(0.34, 0.52, 0.26), step(hue, 0.18) * 0.6);   // und bläulich-grüne
 	col *= bv * mix(0.45, 1.0, sqrt(UV.y));   // unten im Rasen dunkel (Eigenschatten), Spitzen hell
 	NORMAL = normalize(mix(NORMAL, (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz, 0.6));   // beleuchtet wie eine Wiese, nicht wie eine Wand
 #endif
@@ -172,6 +192,10 @@ void fragment() {
 		col = col * col;   // Vulkan: Halmfarben wirkten blass (Farbraum); quadrieren ≈ sRGB → linear
 	}
 #endif
+	if (shade > 0.5) {
+		col *= gtint;
+		col = mix(vec3(dot(col, vec3(0.3, 0.59, 0.11))), col, 0.82);   // Naturgrün statt Giftgrün
+	}
 	float k = mix(1.0, mix(0.5, 1.18, hgt), shade);
 	ALBEDO = col * k;
 	if (shade < 0.5) {

@@ -385,7 +385,8 @@ func _process(delta: float) -> void:
 		for k in live_lakes:
 			w._lake_live(k)
 		for key in _shown:
-			_shown[key].mat.set_shader_parameter("night", w.water_mat.get_shader_parameter("night"))
+			for p in ["night", "rain", "mirror"]:
+				_shown[key].mat.set_shader_parameter(p, w.water_mat.get_shader_parameter(p))
 	if Net.is_client():
 		return
 	if Net.active and running:

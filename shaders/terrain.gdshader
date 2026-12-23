@@ -31,6 +31,9 @@ global uniform float autumn;   // 0 ... 1 Herbst (welkes Gras, bleibt unter dem 
 varying vec3 wpos;
 varying vec3 wnrm;
 #include "res://shaders/cloud_shadow.gdshaderinc"
+#include "res://shaders/rain_rings.gdshaderinc"
+uniform float wet = 0.0;    // Nässe nach dem Regen (world.gd), trocknet langsam
+uniform float rain = 0.0;   // es regnet gerade: Tropfenringe in den Pfützen
 
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -186,12 +189,14 @@ void fragment() {
 	vec3 col;
 	vec3 px;
 	vec3 nw = n;
+	float shore = 0.0;
 	if (abs(n.y) > 0.01) {
 		// Oberfläche: Bodenart wählen, dann triplanar
 		float tile = mtile;
-		float wet = 0.0;
+		float wetg = 0.0;   // Bodenfeuchte aus der Karte (Ufer, Wald)
 		if (abs(mtile - t_grass) < 0.5) {
-			tile = ground_tile(n, wpos.xz, wet);
+			tile = ground_tile(n, wpos.xz, wetg);
+			shore = smoothstep(0.75, 1.0, wetg);
 		} else if (abs(mtile - t_cave) < 0.5 && n.y > 0.0) {
 			// Höhlenboden: Fels mit Kies- und Erdflecken nach Rauschen, nicht je Zelle
 			vec2 cq = wpos.xz;
@@ -269,13 +274,13 @@ void fragment() {
 		nw = normalize(n + off * 1.7 * (1.0 - 0.6 * smoothstep(20.0, 60.0, length(VERTEX))));
 		// Farbvariation in drei Größen: weite Flächen trockener/satter, mittlere Flecken heller/dunkler
 		if (tile == t_grass || tile == t_moss || tile == t_leaf) {
-			float big = fbm(wpos.xz * 0.018 + 3.0);
 			float mid2 = fbm(wpos.xz * 0.11 + 11.0);
-			vec3 dry = vec3(1.08, 1.04, 0.82);
+			vec3 dry = vec3(1.3, 1.08, 0.72);
 			vec3 lush = vec3(0.9, 1.0, 0.92);
-			float dryk = smoothstep(0.3, 0.75, big) * (1.0 - wet) * (tile == t_moss ? 0.0 : 1.0);
+			float dryk = dry_patch(wpos.xz) * (1.0 - wetg) * (tile == t_moss ? 0.0 : 1.0);
+			if (tile == t_grass) { col = mix(vec3(dot(col, vec3(0.3, 0.59, 0.11))), col, 0.78) * 0.82; }   // Boden zwischen den Halmen: erdiger als sie
 			col *= mix(lush, dry, dryk) * (0.92 + 0.16 * mid2);
-			col *= 1.0 - 0.22 * wet;   // feuchter Boden am Wasser: dunkler und satter
+			col *= 1.0 - 0.22 * wetg - 0.22 * smoothstep(0.65, 1.0, wetg);   // feuchter Boden am Wasser: dunkler und satter
 			// Biome aus der Biomkarte (world.gd _build_biomes), je Texel verrauscht: ausgefranste Ränder
 			vec2 buv = (wpos.xz + world_half) / world_size;
 			vec2 bm = max(texture(biome_map, buv).rg, season_cover(wpos.xz));   // Biome wandern mit der Jahreszeit
@@ -286,7 +291,7 @@ void fragment() {
 			float frost = smoothstep(0.05, 0.45, snowr);   // vor dem Schnee: blasses, reifiges Gras
 			col = mix(col, vec3(lum) * vec3(0.95, 1.0, 1.05) + 0.06, frost * 0.6);
 			float snow_k = smoothstep(0.45, 0.6, snowr + jit) * smoothstep(0.35, 0.6, n.y);
-			col = mix(col, vec3(0.9, 0.93, 0.98) * (0.9 + 0.6 * (lum - 0.3)), snow_k);
+			col = mix(col, vec3(0.74, 0.78, 0.85) * (0.9 + 0.8 * (lum - 0.3)), snow_k);   // nicht ganz weiß: sonst reißt er in der Sonne aus
 			float dryb = smoothstep(0.05, 0.45, bm.g);   // vor der Wüste: trockenes, gelbes Gras
 			col = mix(col, col * vec3(1.25, 1.05, 0.6), dryb * 0.7);
 			float sand_k = smoothstep(0.45, 0.6, bm.g + jit);
@@ -297,7 +302,7 @@ void fragment() {
 			if (tile == t_grass) {
 				float far = smoothstep(26.0, 48.0, length(VERTEX)) * (1.0 - smoothstep(0.05, 0.4, max(bm.r, bm.g)));
 				float streak = vnoise(vec2(wpos.x * 7.0, wpos.z * 7.0)) * 0.6 + vnoise(wpos.xz * 2.3 + 5.0) * 0.4;
-				vec3 gcol = vec3(0.085, 0.21, 0.03) * (0.72 + 0.5 * streak) * mix(vec3(1.0), vec3(1.2, 1.05, 0.7), dryk);
+				vec3 gcol = vec3(0.1, 0.17, 0.045) * (0.72 + 0.5 * streak) * mix(vec3(1.0), vec3(1.55, 1.06, 0.62), dryk);
 				col = mix(col, gcol, far * 0.85);
 			}
 			float beach = smoothstep(2.2, 1.3, wpos.y) * step(world_half - 26.0, max(abs(wpos.x), abs(wpos.z)));   // Strand und Meeresgrund am Weltrand
@@ -315,7 +320,7 @@ void fragment() {
 				vec2 bm = max(texture(biome_map, (wpos.xz + world_half) / world_size).rg, season_cover(wpos.xz));
 				float jit = (fbm(wpos.xz * 0.21 + 17.0) - 0.5) * 0.5 + (vnoise(wpos.xz * 5.3) - 0.5) * 0.16 + (px.r - 0.5) * 0.18;
 				float lum = dot(col, vec3(0.3, 0.59, 0.11));
-				col = mix(col, vec3(0.9, 0.93, 0.98) * (0.9 + 0.6 * (lum - 0.3)), smoothstep(0.45, 0.6, bm.r + jit) * smoothstep(0.35, 0.6, n.y));
+				col = mix(col, vec3(0.74, 0.78, 0.85) * (0.9 + 0.8 * (lum - 0.3)), smoothstep(0.45, 0.6, bm.r + jit) * smoothstep(0.35, 0.6, n.y));
 				col = mix(col, vec3(0.66, 0.5, 0.3) * (0.9 + 0.7 * (lum - 0.3)) * (0.94 + 0.12 * fbm(wpos.xz * 0.05 + 7.0)), smoothstep(0.45, 0.6, bm.g + jit));
 			}
 		}
@@ -371,6 +376,23 @@ void fragment() {
 			mudc = mix(mudc, mudc * vec3(2.0, 1.95, 1.8) * (1.0 - 0.65 * crackm), dryness);
 			ALBEDO = mix(ALBEDO * mix(1.0, 0.6, md), mudc, bed);
 			ROUGHNESS = mix(ROUGHNESS, 0.32, md * 0.8);   // nass glänzt
+		}
+	}
+	ROUGHNESS = mix(ROUGHNESS, 0.42, shore * 0.8);   // nasser Saum am Ufer
+	if (wet > 0.01 && abs(mtile - t_grass) < 0.5 && n.y > 0.3) {
+		// Regen: Boden dunkel und glänzend; in flachen Senken (unregelmäßig, nach Rauschen und Relief) steht Wasser
+		vec2 dryc = max(texture(biome_map, (wpos.xz + world_half) / world_size).rg, season_cover(wpos.xz));
+		float w = wet * (1.0 - smoothstep(0.15, 0.5, max(dryc.x, dryc.y)));
+		ALBEDO *= 1.0 - 0.38 * w;
+		ROUGHNESS = mix(ROUGHNESS, ROUGHNESS * 0.55, w);
+		float basin = fbm(wpos.xz * 0.42 + 23.0) + (px.r - 0.5) * 0.22 + (vnoise(wpos.xz * 2.6) - 0.5) * 0.06;
+		float pud = smoothstep(0.43, 0.37, basin + (1.0 - wet) * 0.18) * smoothstep(0.975, 0.995, n.y) * smoothstep(0.1, 0.5, w);
+		if (pud > 0.0) {
+			ALBEDO *= 1.0 - 0.55 * pud;
+			ROUGHNESS = mix(ROUGHNESS, 0.05, pud);
+			SPECULAR = mix(0.35, 0.75, pud);
+			vec2 rg = rain > 0.05 && length(VERTEX) < 22.0 ? rain_rings(wpos.xz * 1.6, TIME) * rain * 0.3 : vec2(0.0);
+			nw = normalize(mix(nw, vec3(rg.x, 1.0, rg.y), pud));
 		}
 	}
 	NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);

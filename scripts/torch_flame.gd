@@ -36,6 +36,7 @@ func _process(delta: float) -> void:
 	_check -= delta
 	if _check <= 0.0:
 		_check = 0.4 + randf() * 0.2
+		_pick_shadow()
 		var cam := get_viewport().get_camera_3d()
 		var near := cam == null or cam.global_position.distance_to(global_position) < SLEEP_DIST
 		if near != _awake:
@@ -52,6 +53,33 @@ func _process(delta: float) -> void:
 	var f := 0.82 + 0.1 * sin(t * 7.3) + 0.06 * sin(t * 13.1 + 1.7) + 0.05 * sin(t * 23.7 + 0.4)
 	light.light_energy = light_energy * f
 	light.position = Vector3(0.03 * sin(t * 5.1), 0.25 * size + 0.03 * sin(t * 6.7), 0.03 * cos(t * 4.3))
+
+
+## Hoch: die drei nächsten Fackeln werfen flackernde Schatten (je Fackel zeichnet die Karte die Umgebung noch einmal).
+static var _casters: Array = []
+
+func _pick_shadow() -> void:
+	if light == null:
+		return
+	var cam := get_viewport().get_camera_3d()
+	_casters = _casters.filter(func(c): return is_instance_valid(c) and c != self)
+	var near := func(c: Node3D) -> float: return c.global_position.distance_to(cam.global_position)
+	var on := false
+	if cam and int(Game.settings.quality) == 2 and is_visible_in_tree() and near.call(self) < 14.0:
+		if _casters.size() < 3:
+			on = true
+		else:
+			var worst: Node3D = _casters.reduce(func(a, b): return a if near.call(a) > near.call(b) else b)
+			if near.call(self) < near.call(worst) - 1.0:
+				worst.light.shadow_enabled = false
+				_casters.erase(worst)
+				on = true
+	if on:
+		_casters.append(self)
+	if light.shadow_enabled != on:
+		light.shadow_enabled = on
+		light.omni_shadow_mode = OmniLight3D.SHADOW_CUBE
+		light.shadow_blur = 1.6
 
 
 static var _soft: GradientTexture2D

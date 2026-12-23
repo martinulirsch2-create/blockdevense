@@ -444,7 +444,7 @@ const RESEARCH := {
 	"wall_steps": {"name": "Wall Ramps", "desc": "Ramp between wall heights.", "cost": {"stone": 40, "stone_brick": 10, "gold": 60}, "time": 60.0, "blueprint": ["wall_step"]},
 	"hoardings": {"name": "Hoardings", "desc": "Roofed gallery for walls.", "cost": {"plank": 20, "beam": 4, "nail": 20, "gold": 90}, "time": 75.0, "blueprint": ["hoarding"]},
 	"stone_piles": {"name": "Throwing Stones", "desc": "Stones to throw down.", "cost": {"stone": 40, "wood": 10, "gold": 40}, "time": 45.0, "blueprint": ["stone_pile"]},
-	"rope_bridges": {"name": "Rope Bridges", "desc": "Rope bridges up to 30 fields long (without research: 8).", "cost": {"plank": 20, "hide": 6, "stick": 30, "gold": 80}, "time": 75.0, "blueprint": ["rope_bridge"]},
+	"rope_bridges": {"name": "Rope Bridges", "desc": "Rope bridges between two walls or over a moat, up to 30 fields long.", "cost": {"plank": 20, "hide": 6, "stick": 30, "gold": 80}, "time": 75.0, "blueprint": ["rope_bridge"]},
 	"round_tower": {"name": "Round Stone Tower", "desc": "Tall tower for siege weapons.", "cost": {"stone": 120, "stone_brick": 60, "iron": 16, "gold": 350}, "time": 180.0, "blueprint": ["round_tower"]},
 	# Produktionsgebäude
 	"sawmill": {"name": "Sawmill", "desc": "Sawmill and charcoal kiln.", "cost": {"wood": 60, "stone": 20, "iron": 4, "gold": 60}, "time": 75.0, "blueprint": ["sawmill", "charcoal_kiln"]},
@@ -748,8 +748,6 @@ func has_research(id: String) -> bool:
 func research_known(id: String) -> bool:
 	if research.has(id):
 		return true
-	if id == "rope_bridges":   # kurze Hängebrücken kennt jeder, die Forschung macht sie länger
-		return false
 	var bps: Array = RESEARCH[id].get("blueprint", [])
 	return not bps.is_empty() and bps.all(func(b): return b in blueprints)
 
@@ -2064,7 +2062,7 @@ func load_state(d: Dictionary) -> void:
 	if "arrows" in blueprints and "feather_arrows" not in blueprints:   # ältere Spielstände: Federpfeile gehören dazu
 		blueprints.append("feather_arrows")
 	if "workbench" in blueprints:   # ältere Spielstände: Bretter/Steinblöcke von Hand
-		for b in ["planks_hand", "stone_bricks_hand", "path", "fence", "bridge", "rope_bridge"]:
+		for b in ["planks_hand", "stone_bricks_hand", "path", "fence", "bridge"]:
 			if b not in blueprints:
 				blueprints.append(b)
 	if "fire_arrows" in blueprints:   # ältere Spielstände: fertige Feuerpfeile gibt es nicht mehr, dafür die Feuerschale
@@ -2182,6 +2180,11 @@ func load_state(d: Dictionary) -> void:
 		blueprints.append("ak47")
 		if count("ak47") <= 0:
 			inventory["ak47"] = 1
+	for gone in ["wood_block"] + ([] if has_research("rope_bridges") else ["rope_bridge"]):   # ältere Spielstände: Holzblock gibt es nicht mehr, Hängebrücke nur per Forschung
+		blueprints.erase(gone)
+		for i in HOTBAR_SIZE:
+			if hotbar[i] == gone:
+				hotbar[i] = ""
 	if not SHOW_AK47:   # ausgeblendet: kein Bauplan; wer sie im Pausenmenü geholt hat, behält sie
 		blueprints.erase("ak47")
 	if has_axe and not d.get("axe_item", false):   # alter Spielstand: Axt war kein Gegenstand
@@ -2445,7 +2448,7 @@ const HOUSE_BEDS := {"hut": 1, "house": 2, "big_house": 4}
 
 const BLUEPRINT_EXTRAS := {
 	"beam": ["platform"],
-	"workbench": ["sticks", "pebbles", "nails", "planks_hand", "stone_bricks_hand", "path", "fence", "bridge", "rope_bridge", "shovel", "dirt_block", "hoe", "fur_vest", "fur_boots", "fur_helmet", "fur_legs", "water_barrel", "bucket", "torch"],   # Fackel, Wachturm und Armbrustgeschütz lagen früher in Truhen
+	"workbench": ["sticks", "pebbles", "nails", "planks_hand", "stone_bricks_hand", "path", "fence", "bridge", "shovel", "dirt_block", "hoe", "fur_vest", "fur_boots", "fur_helmet", "fur_legs", "water_barrel", "bucket", "torch"],   # Fackel, Wachturm und Armbrustgeschütz lagen früher in Truhen
 	"armor": ["iron_helmet", "iron_legs", "iron_boots", "forge", "anvil"],
 	"iron_axe": ["forge", "anvil"],
 	"iron_pickaxe": ["forge", "anvil"],

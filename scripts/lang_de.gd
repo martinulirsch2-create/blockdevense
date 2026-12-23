@@ -1892,4 +1892,6 @@ const D := {
 	"slot": "Platz",
 	"refill it in the sacrificial altar": "im Opferaltar auffüllen",
 	"refill it in the sacrificial altar)": "im Opferaltar auffüllen)",
+	"Rope bridges between two walls or over a moat, up to 30 fields long.": "Hängebrücken zwischen zwei Mauern oder über einen Wassergraben, bis 30 Felder lang.",
+	"A blade of hard oak. Every fortress began with one stubborn fool and a sword.": "Eine Klinge aus harter Eiche. Jede Festung begann mit einem sturen Narren und einem Schwert.",
 }

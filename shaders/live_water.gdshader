@@ -6,13 +6,15 @@ render_mode blend_mix, cull_disabled, specular_schlick_ggx, depth_draw_opaque;
 uniform sampler2D a : filter_linear, repeat_disable, hint_default_black;   // voriger Stand: R Höhe, G Tiefe, BA Strömung
 uniform sampler2D b : filter_linear, repeat_disable, hint_default_black;   // neuer Stand
 uniform float k = 1.0;
-uniform sampler2D depth_tex : hint_depth_texture, repeat_disable, filter_nearest;
 uniform vec3 deep_color : source_color = vec3(0.04, 0.17, 0.3);
 uniform vec3 shallow_color : source_color = vec3(0.12, 0.4, 0.46);
 uniform vec3 sky_color : source_color = vec3(0.55, 0.7, 0.9);
 uniform float night = 0.0;
 global uniform float winter;
 #include "res://shaders/season.gdshaderinc"
+#include "res://shaders/water_mirror.gdshaderinc"
+#include "res://shaders/rain_rings.gdshaderinc"
+uniform float rain = 0.0;
 
 varying vec3 wpos;
 varying vec2 flow;
@@ -85,6 +87,10 @@ void fragment() {
 	float hz = mix(waves(w0 + vec2(0.0, e), t), waves(w1 + vec2(0.0, e), t), m);
 	float rough = 2.2 + min(speed, 2.5) * 1.1;
 	vec3 n = normalize(up + vec3((h - hx) * rough, 0.0, (h - hz) * rough));
+	if (rain > 0.05 && length(VERTEX) < 30.0) {   // Regentropfen
+		vec2 rg = rain_rings(wpos.xz, t) * rain * (1.0 - smoothstep(15.0, 30.0, length(VERTEX)));
+		n = normalize(n + vec3(rg.x, 0.0, rg.y) * 0.5);
+	}
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
 	// echte Wasserdicke bis zum Grund entlang des Blicks, auf senkrechte Tiefe umgerechnet
@@ -118,6 +124,14 @@ void fragment() {
 		ALPHA = (0.6 + white * 0.35) * smoothstep(0.02, 0.1, deep);
 	}
 	float ice = smoothstep(0.4, 0.6, season_cover(wpos.xz).x);
+	if (mirror > 0.5 && max(ice, fall) < 0.5) {   // Hoch: Bäume und Ufer spiegeln sich, je flacher der Blick, desto klarer
+		vec4 mr = water_mirror(VERTEX, normalize(mix(NORMAL, (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz, 0.55)), PROJECTION_MATRIX, INV_PROJECTION_MATRIX);
+		float mk = mr.a * clamp(0.12 + fres * 1.3, 0.0, 0.75) * (1.0 - foam);
+		EMISSION = mr.rgb * mk;
+		ALBEDO *= 1.0 - mk;
+		SPECULAR *= 1.0 - mk;
+		ALPHA = max(ALPHA, mk);
+	}
 	if (ice > 0.01) {
 		float c = noise(wpos.xz * 0.9);
 		float crack = smoothstep(0.47, 0.5, c) * (1.0 - smoothstep(0.5, 0.53, c));
