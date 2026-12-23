@@ -1243,7 +1243,7 @@ func _pick_target_raw() -> Node3D:
 		var wall: Node3D = null
 		var wd := 70.0
 		for s in get_tree().get_nodes_in_group("structures"):
-			if s.id in ["gate", "stone_gate", "palisade", "stone_wall", "rampart"] and s.hp > 0:
+			if s.id in ["gate", "stone_gate", "drawbridge", "palisade", "stone_wall", "rampart"] and s.hp > 0:
 				var d: float = global_position.distance_to(s.global_position) * (0.6 if s.id == "gate" else 1.0) * (0.45 + 0.55 * s.hp / maxf(s.max_hp, 1.0))
 				if d < wd:
 					wd = d

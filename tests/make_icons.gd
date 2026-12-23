@@ -32,7 +32,7 @@ const BUILDINGS := {
 	"campfire": "campfire_player", "heal_potion": "potion", "mana_potion": "potion_blue", "shield": "shield", "stable": "stable",
 }
 ## Aus dem Spielbau (world.gd make_visual), damit Turm/Mauerstück/Blocktextur mit drauf sind.
-const VISUALS := {"hut": ["hut"], "house": ["house"], "big_house": ["big_house"], "spikes": ["spikes"], "magic_table": ["magic_table"], "altar": ["altar"], "forge": ["forge"], "anvil": ["anvil"], "research_table": ["research_table"], "crossbow_tower": ["crossbow_tower"], "archer_tower": ["archer_tower"], "wall_crossbow": ["stone_wall", "wall_crossbow"],
+const VISUALS := {"windmill": ["windmill"], "smokehouse": ["smokehouse"], "beehives": ["beehives"], "drawbridge": ["drawbridge"], "hut": ["hut"], "house": ["house"], "big_house": ["big_house"], "spikes": ["spikes"], "magic_table": ["magic_table"], "altar": ["altar"], "forge": ["forge"], "anvil": ["anvil"], "research_table": ["research_table"], "crossbow_tower": ["crossbow_tower"], "archer_tower": ["archer_tower"], "wall_crossbow": ["stone_wall", "wall_crossbow"],
 	"market_post": ["market_post"], "worker_stall": ["worker_stall"], "resource_stall": ["resource_stall"], "arms_stall": ["arms_stall"],
 	"stone_gate": ["stone_gate"], "brazier": ["brazier"], "railing": ["railing"], "stairs": ["stairs"], "rope_bridge": ["rope_bridge"], "platform": ["platform"], "hoarding": ["hoarding"], "stone_pile": ["stone_pile"], "round_tower": ["round_tower"],
 	"beam": ["beam"], "bracket": ["bracket"], "wall_step": ["wall_step"], "wood_block": ["wood_block"], "dirt_block": ["dirt_block"], "stone_block": ["stone_block"], "gate": ["gate"], "torch": ["torch"],
@@ -184,6 +184,12 @@ func _frame_iso(holder: Node3D, m: Node3D, cam: Camera3D) -> void:
 				var q: Vector3 = to_screen * (xf * v)
 				lo = lo.min(Vector2(q.x, q.y))
 				hi = hi.max(Vector2(q.x, q.y))
+	for mm in m.find_children("*", "MultiMeshInstance3D", true, false):   # Gras, Blumen und Zaun im Garten gehören mit ins Bild
+		var xf: Transform3D = holder.global_transform.affine_inverse() * mm.global_transform
+		for i in 8:
+			var q: Vector3 = to_screen * (xf * mm.get_aabb().get_endpoint(i))
+			lo = lo.min(Vector2(q.x, q.y))
+			hi = hi.max(Vector2(q.x, q.y))
 	var mid := (lo + hi) / 2.0
 	holder.basis = to_screen
 	holder.position = Vector3(-mid.x, -mid.y, 0)

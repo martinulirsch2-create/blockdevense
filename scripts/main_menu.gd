@@ -24,12 +24,13 @@ var side: PanelContainer          # Kasten: Mehrspieler / Spielstände
 var side_dim: ColorRect
 var settings_panel: Control
 
-const BG_TEX := preload("res://assets/models/Hauptmenü.jpeg")
-## Lage der gemalten Knöpfe im Bild (1344 × 756): x von–bis, Oberkanten, Höhe; dazu die leere Titeltafel
-const BTN_X := Vector2(494, 854)
-const BTN_Y := [243, 325, 409, 493, 576]
+const BG_TEX := preload("res://assets/ui/menu_bg.jpg")
+## Lage der Knöpfe und des Titels auf einer 756 Pixel hohen Fläche am linken Bildschirmrand
+const BOARD_H := 756.0
+const BTN_X := Vector2(64, 404)
+const BTN_Y := [226, 310, 394, 478, 562]
 const BTN_H := 64
-const TITLE_RECT := Rect2(540, 105, 270, 66)
+const TITLE_RECT := Rect2(64, 72, 620, 90)
 ## Deine Knopftafeln (tools/cut_menu_buttons.gd aus Hauptmenü_Buttons.png), liegen über den gemalten Knöpfen
 const BTN_TEX := [preload("res://assets/ui/menu_btn_0.png"), preload("res://assets/ui/menu_btn_1.png"), preload("res://assets/ui/menu_btn_2.png"),
 	preload("res://assets/ui/menu_btn_3.png"), preload("res://assets/ui/menu_btn_4.png")]
@@ -52,7 +53,7 @@ func _ready() -> void:
 	for i in 40:
 		blocks.append(_new_block(true))
 
-	# Hintergrund: Bild des Hauptmenüs (Burgflur mit Holztafel); die gemalten Knöpfe sind die echten Knöpfe
+	# Hintergrund: Bild des Hauptmenüs (Dorf in der Dämmerung, links bleibt Platz für Titel und Knöpfe)
 	bg_img = TextureRect.new()
 	bg_img.texture = BG_TEX
 	bg_img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -60,11 +61,11 @@ func _ready() -> void:
 	bg_img.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg_img.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg_img)
-	board = Control.new()   # liegt deckungsgleich über dem Bild (gleiche Pixel wie das Bild)
+	board = Control.new()   # Titel und Knöpfe, hängt am linken Rand
 	board.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(board)
-	var title_l := UI.title(Game.TITLE, 30, Color(1, 0.85, 0.5))
-	title_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var title_l := UI.title(Game.TITLE, 62, Color(1, 0.85, 0.5))
+	title_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	title_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	title_l.position = TITLE_RECT.position
 	title_l.size = TITLE_RECT.size
@@ -221,13 +222,11 @@ void fragment() {
 	return _feather
 
 
-## Bildpixel -> Bildschirm: wie STRETCH_KEEP_ASPECT_COVERED (füllt, Mitte bleibt Mitte).
+## Fläche mit Titel und Knöpfen: nach der Bildschirmhöhe skaliert, links angeschlagen (geht bei jedem Seitenverhältnis).
 func _layout_board() -> void:
-	var img := Vector2(BG_TEX.get_width(), BG_TEX.get_height())
-	var k := maxf(size.x / img.x, size.y / img.y)
+	var k := size.y / BOARD_H
 	board.scale = Vector2(k, k)
-	board.position = (size - img * k) / 2.0
-	board.size = img
+	board.size = Vector2(size.x / k, BOARD_H)
 
 
 func _new_block(anywhere := false) -> Array:

@@ -15,11 +15,14 @@ const LOOKS := {
 	"baked_potato": ["veg_potato", 0.095, 0.0, Vector3.ZERO, Color(0.8, 0.58, 0.36)],
 	"fish": ["fish", 0.24, 0.0, Vector3(0, PI / 2, 0), Color.WHITE],
 	"cooked_fish": ["fish", 0.24, 0.0, Vector3(0, PI / 2, 0), Color(0.82, 0.52, 0.28)],
+	"smoked_meat": ["meat_leg", 0.26, 0.2, Vector3(PI / 2, 0, 0), Color(0.5, 0.26, 0.17)],
+	"smoked_fish": ["fish", 0.24, 0.0, Vector3(0, PI / 2, 0), Color(0.55, 0.34, 0.16)],
+	"honey": ["potion", 0.098, 0.4, Vector3.ZERO, Color(1.0, 0.72, 0.2)],
 	"mushroom": ["glow_shroom", 0.12, 0.0, Vector3.ZERO, Color.WHITE],
 }
 ## In der Faust gehalten: [Radius des Griffs, Mitte x, z]; alles andere liegt auf der flachen Hand.
-const FIST := {"heal_potion": [0.0378, -0.002, -0.002], "mana_potion": [0.0378, -0.002, -0.002], "meat": [0.029, 0.0, 0.0055], "cooked_meat": [0.029, 0.0, 0.0055], "carrot": [0.0195, -0.006, 0.005]}
-const LIFT := {"egg": 0.036, "fried_egg": 0.0125, "bread": 0.013, "mushroom_soup": 0.0035, "fish": 0.0045, "cooked_fish": 0.0045}
+const FIST := {"smoked_meat": [0.029, 0.0, 0.0055], "honey": [0.0378, -0.002, -0.002], "heal_potion": [0.0378, -0.002, -0.002], "mana_potion": [0.0378, -0.002, -0.002], "meat": [0.029, 0.0, 0.0055], "cooked_meat": [0.029, 0.0, 0.0055], "carrot": [0.0195, -0.006, 0.005]}
+const LIFT := {"egg": 0.036, "fried_egg": 0.0125, "bread": 0.013, "mushroom_soup": 0.0035, "fish": 0.0045, "cooked_fish": 0.0045, "smoked_fish": 0.0045}
 const DRINKS := ["heal_potion", "mana_potion", "mushroom_soup"]
 
 

@@ -1878,6 +1878,9 @@ func save_data() -> Dictionary:
 			e.want = s.get_meta("want").duplicate()
 		if not s.get_meta("herd", {}).is_empty():   # Hühner und Schafe am Bauernhof
 			e.herd = s.get_meta("herd").duplicate()
+		for k in ["furn", "work", "up"]:   # Möbel, Vorrat in Mühle/Räucherei/Bienenstock, hochgezogene Zugbrücke
+			if s.has_meta(k):
+				e[k] = s.get_meta(k)
 		if s.id == "altar":   # Altar-Mana und eingelegter Stab
 			e.amana = s.altar_mana()
 			e.wands = s.altar_wands().duplicate(true)
@@ -2204,6 +2207,9 @@ func _load_rest_inner(d: Dictionary) -> void:
 			s.set_meta("noline", true)
 		if e.has("herd"):
 			s.set_meta("herd", e.herd)
+		for k in ["furn", "work", "up"]:
+			if e.has(k):
+				s.set_meta(k, e[k])
 		if e.has("amana"):
 			s.set_meta("amana", e.amana)
 			if e.has("wands"):
@@ -3861,6 +3867,22 @@ func quarry_at(p: Vector2, r := QUARRY_S) -> int:
 	return -1
 
 
+## Teil der Zugbrücke in dieser Zelle: "deck" (Brücke), "mid" (Durchgang) oder "post" (Pfosten).
+func draw_part(n: Node, c: Vector3i) -> String:
+	var o: Vector3i = n.cells[0]
+	return "deck" if c.y < o.y else ("mid" if c.x == o.x and c.z == o.z else "post")
+
+
+## Vorrat für den Winter: im Winter liegt für jeden Bewohner etwas Geräuchertes bereit.
+func winter_store() -> bool:
+	if winter_k < 0.5:
+		return false
+	var n := 0
+	for s in get_tree().get_nodes_in_group("food_storages"):
+		n += s.inv.count("smoked_meat") + s.inv.count("smoked_fish")
+	return n >= get_tree().get_nodes_in_group("workers").size()
+
+
 ## Standhöhe einer Säule (Boden oder Oberkante begehbarer Bauwerke), NAV_BLOCK = nicht begehbar.
 func nav_h(c: Vector2i) -> int:
 	if nav_cache.has(c):
@@ -3876,6 +3898,14 @@ func nav_h(c: Vector2i) -> int:
 			if n == null or not is_instance_valid(n):
 				continue
 			if n.id in NAV_PASS or n.id in ["beam", "bracket"] and not structures.has(Vector3i(c.x, h + k, c.y) + high.DECK):   # blanker Balken: niemand steht darauf
+				continue
+			if n.id == "drawbridge":
+				var part := draw_part(n, Vector3i(c.x, h + k, c.y))
+				if part == "deck" and not n.get_meta("up", false):
+					out = maxi(out, h + k + 1)
+				elif part == "post" or part == "mid" and n.get_meta("up", false):
+					out = NAV_BLOCK
+					break
 				continue
 			if n.id == "stairs":
 				out = high.stairs_y(n, c)
@@ -4315,7 +4345,7 @@ func _flee_line(a: Vector2, b: Vector2, h: int) -> bool:
 func _flee_free(c: Vector2i) -> bool:
 	if not _flee_ok.has(c):
 		var n = structures.get(Vector3i(c.x, h_at(c.x, c.y), c.y))
-		var shut: bool = n != null and is_instance_valid(n) and n.id in ["fence", "gate", "stone_gate", "spikes"]
+		var shut: bool = n != null and is_instance_valid(n) and n.id in ["fence", "gate", "stone_gate", "drawbridge", "spikes"]
 		_flee_ok[c] = not shut and water_level(c.x + 0.5, c.y + 0.5) == -INF
 	return _flee_ok[c]
 
@@ -4367,6 +4397,13 @@ func _enemy_col(c: Vector2i) -> Array:
 			var n = structures.get(Vector3i(c.x, h + k, c.y))
 			if n == null or not is_instance_valid(n) or n.id in ENEMY_PASS or n.has_meta("rival") or n.id in ["beam", "bracket"] and not structures.has(Vector3i(c.x, h + k, c.y) + high.DECK):
 				continue
+			if n.id == "drawbridge":   # unten: Brücke und Tor sind offen; oben: Graben davor, Tor zu
+				var part := draw_part(n, Vector3i(c.x, h + k, c.y))
+				var up: bool = n.get_meta("up", false)
+				if part == "deck" and not up:
+					top = h + k + 1
+				if part == "deck" or part == "mid" and not up:
+					continue
 			if n.has_meta("low"):   # Hängebrücke von Ufer zu Ufer: man geht darüber
 				top = h + k + 1
 				continue
@@ -5847,7 +5884,8 @@ func dig(x: int, z: int) -> String:
 	var lk := terrain_locked(x, z)
 	if lk != "":
 		return lk
-	if structures.has(Vector3i(x, h, z)) or farmland.has(Vector2i(x, z)):
+	var on := _struct_at(Vector3i(x, h, z))
+	if on != null and not (on.id == "drawbridge" and on.get_meta("up", false)) or farmland.has(Vector2i(x, z)):   # unter der hochgezogenen Brücke darf man graben
 		return "Something is standing on it."
 	var q := PhysicsShapeQueryParameters3D.new()
 	var box := BoxShape3D.new()
@@ -5859,7 +5897,7 @@ func dig(x: int, z: int) -> String:
 		var c: Node = r.collider
 		if c.get_parent() is MeshInstance3D and c.get_parent().get_parent() and c.get_parent().get_parent().name == "Terrain":
 			continue   # das Gelände selbst
-		if c.is_in_group("player") or c.is_in_group("workers"):
+		if c.is_in_group("player") or c.is_in_group("workers") or c is AnimatableBody3D and c.get_parent().rotation.x < -1.0:   # die hochgezogene Zugbrücke
 			continue
 		return "Something is standing on it."
 	net_send("dig", [x, z, h - 1])
@@ -6559,6 +6597,7 @@ func rebuild_house_paths() -> void:
 	nav_cache.clear()
 	for key in houses:
 		_house_path(houses[key], key)
+	_market_earth()
 	splat_tex.update(splat_img)
 	_wear_dirty = false
 
@@ -6576,6 +6615,25 @@ func _erase_house_path(key: String) -> void:
 				wear.erase(c)
 			_wear_pixel(c)
 	house_paths.erase(key)
+
+
+## Der Marktplatz ist festgetreten: ohne Gras zwischen den Pflastersteinen.
+func _market_earth() -> void:
+	var c := market_center()
+	if c == Vector3.INF:
+		return
+	var r := MarketLook.radius(camp_level)
+	var rec := {}
+	for x in range(floori(c.x - r), ceili(c.x + r)):
+		for z in range(floori(c.z - r), ceili(c.z + r)):
+			var q := Vector2i(x, z)
+			var d := Vector2(x + 0.5 - c.x, z + 0.5 - c.z).length()
+			var v := roundi(200.0 * clampf((r - d) / 1.5 + 0.3, 0.0, 1.0))
+			if d < r and wear.get(q, 0) < v and water_level(x + 0.5, z + 0.5) == -INF:
+				rec[q] = [v, wear.get(q, 0)]
+				wear[q] = v
+				_wear_pixel(q)
+	house_paths["market"] = rec
 
 
 ## Ältere Spielstände: der früher gerade gemalte Weg vom Haus zum Feuer verschwindet wieder.
@@ -7944,10 +8002,10 @@ func _imp_tick(delta: float) -> void:
 			d.mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * gt.basis.get_scale().x), gt * d.base))
 			d.mm.set_instance_color(i, Color(1, 1, 1, 1.0 if tm.has_meta("snow") else 0.0))
 
-## Neue Baummodelle (vereinfacht, *_lod.glb): ersetzen Eiche, Birke und Fichte; die Buche wird zur Eiche.
-const NEW_TREES := {0: "eiche", 1: "birke3", 2: "fichte2", 3: "eiche"}
+## Neue Baummodelle (vereinfacht, *_lod.glb): ersetzen Eiche, Birke und Fichte; Eiche und Buche: tools/make_leaf_tree.py.
+const NEW_TREES := {0: "eiche", 1: "birke3", 2: "fichte2", 3: "buche"}
 # Rinde je Baumart leicht umgefärbt: Eiche warm graubraun, Birke kühles Weiß, Fichte rötlich, Buche silbergrau
-const BARK_TINT := {0: Color(0.86, 0.8, 0.72), 1: Color(1.0, 0.99, 0.96), 2: Color(1.7, 1.42, 1.25), 3: Color(0.92, 0.94, 0.98)}
+const BARK_TINT := {0: Color(1.05, 0.9, 0.73), 1: Color(1.0, 0.99, 0.96), 2: Color(1.7, 1.42, 1.25), 3: Color(0.74, 0.74, 0.72)}
 const NEW_TREE_STANDIN := {0: 1, 3: 2}   # Eiche fehlt noch: Eichen werden Birken, Buchen Fichten
 const NEW_TREE_H := {0: 7.5, 1: 8.5, 2: 9.5, 3: 7.5}   # Höhe in Metern (vor der Zufallsgröße)
 
@@ -7991,7 +8049,7 @@ func _new_tree_model(kind: int) -> Mesh:
 	var bark_surfs := []
 	if ResourceLoader.exists(path):
 		out = _glb_mesh(path)   # unverändert lassen: Godots Detailstufen (LOD) aus dem Import bleiben erhalten
-		if "birke3" in path or "fichte2" in path:
+		if not "_lp" in path and not path.contains("fichte."):
 			out = _join_far(out)
 		elif out != null and not path.contains(NEW_TREES[kind]):
 			out = out.duplicate()   # Ersatzmodell: eigene Kopie, damit die Rinde ihre eigene Tönung bekommt
@@ -8002,10 +8060,10 @@ func _new_tree_model(kind: int) -> Mesh:
 					var bm := ShaderMaterial.new()
 					bm.shader = preload("res://shaders/tree_bark.gdshader")
 					bm.set_shader_parameter("atlas", mat.albedo_texture)
-					bm.set_shader_parameter("bark", load("res://assets/textures/bark_birch2.png" if "birke" in path else "res://assets/textures/bark_oak.png"))   # bark_oak: tools/make_bark_blender.py
+					bm.set_shader_parameter("bark", load("res://assets/textures/bark_%s.png" % ("birch2" if "birke" in path else ("beech" if "buche" in path else "oak"))))   # bark_oak: tools/make_bark_blender.py
 					bm.set_shader_parameter("scale", 9.0 if "birke" in path else 7.0)
 					bm.set_shader_parameter("brown_mask", not ("birke" in path or "fichte2" in path))
-					bm.set_shader_parameter("depth", 0.035 if "birke" in path else 0.075)
+					bm.set_shader_parameter("depth", 0.035 if "birke" in path or "buche" in path else 0.075)
 					bm.set_shader_parameter("tint", BARK_TINT.get(kind, Color.WHITE))
 					out.surface_set_material(i, bm)
 					bark_surfs.append(i)
@@ -12928,6 +12986,7 @@ func _market_tick(quiet := false) -> void:
 	if c != _market_at:
 		_market_at = c
 		_draw_market(c)
+	_market_floor(post.global_position if post else Vector3.INF)
 
 
 func _trader_letter(id: String, title: String, text: String) -> void:
@@ -12953,6 +13012,27 @@ func _trader_arrives(s: Node, quiet: bool) -> void:
 		_trader_letter(s.id, "Steel for your village", "Hail!\n\nA village this size is worth robbing, so it needs steel. I have hung up my blades in your stall: swords, armor, bows and arrows. Every morning I lay out different goods, and one piece is always cheap.\n\nI also buy what you no longer wear.")
 	else:
 		_trader_letter(s.id, "Fresh trade at your market", "Good day!\n\nI have unpacked my crates in the stall you built. Bring me wood, stone, ore and whatever else you can spare – I pay in gold.\n\nYour market is growing. Word gets around!")
+
+
+const MarketLook := preload("res://scripts/market_look.gd")
+var _floor_key := []   # Mitte, Dorfstufe und Baustand, für die der Boden gerade liegt
+
+
+## Boden und Schmuck wachsen mit der Dorfstufe (market_look.gd).
+func _market_floor(c: Vector3) -> void:
+	if _floor_key == [c, camp_level, build_rev]:
+		return
+	if _floor_key.is_empty() or _floor_key[0] != c or _floor_key[1] != camp_level:
+		_paths_dirty = true   # festgetretene Erde darunter neu malen
+	_floor_key = [c, camp_level, build_rev]
+	var old := get_node_or_null("MarketFloor")
+	if old:
+		old.name = "Weg"
+		old.queue_free()
+	if c != Vector3.INF:
+		var f := MarketLook.new()
+		add_child(f)
+		f.build(self, c, camp_level)
 
 
 ## Rand des Marktplatzes: Steine und Pflöcke wie an der Schutzzone, am Marktschild schaltbar.
@@ -13216,6 +13296,9 @@ func upgrade_house(s: Node) -> String:
 	s.queue_free()
 	place_structure(to, cell, rot)
 	var ns = structures.get(cell)
+	if ns and s.has_meta("furn"):   # die Möbel ziehen mit um
+		ns.set_meta("furn", s.get_meta("furn"))
+		net_send("meta", [cell, "furn", s.get_meta("furn")])
 	for w in residents:
 		if is_instance_valid(w):
 			w.home = ns
@@ -13531,7 +13614,12 @@ func _make_player() -> void:
 # ---------------------------------------------------------------- Bauen
 func _cells_for(id: String, cell: Vector3i, rot := 0) -> Array[Vector3i]:
 	var cells: Array[Vector3i] = [cell]
-	if id == "stone_gate":   # Mitte zuerst, dann links/rechts (rot gerade: entlang x, ungerade: entlang z); 3 Felder hoch
+	if id == "drawbridge":   # wie das Steintor, dazu die Brücke: vier Felder nach vorn, eine Lage tiefer
+		cells = _cells_for("stone_gate", cell, rot)
+		var ahead: Vector3i = [Vector3i(0, 0, 1), Vector3i(1, 0, 0), Vector3i(0, 0, -1), Vector3i(-1, 0, 0)][posmod(rot, 4)]
+		for i in 4:
+			cells.append(cell + ahead * (i + 1) + Vector3i.DOWN)
+	elif id == "stone_gate":   # Mitte zuerst, dann links/rechts (rot gerade: entlang x, ungerade: entlang z); 3 Felder hoch
 		var side := Vector3i(0, 0, 1) if posmod(rot, 2) == 1 else Vector3i(1, 0, 0)
 		cells = [cell, cell - side, cell + side]
 		for y in [1, 2]:
@@ -13564,6 +13652,12 @@ func _cells_for(id: String, cell: Vector3i, rot := 0) -> Array[Vector3i]:
 		for y in 2:
 			for dx in RECT[id].x:
 				for dz in RECT[id].y:
+					cells.append(cell + Vector3i(dx, y, dz))
+	elif id in WORKS:
+		cells.clear()
+		for y in 2:
+			for dx in BIG[id]:
+				for dz in BIG[id]:
 					cells.append(cell + Vector3i(dx, y, dz))
 	elif id in ["storage", "ammo_depot", "food_storage"]:
 		cells.append(cell + Vector3i(1, 0, 0))
@@ -13825,7 +13919,7 @@ func in_safe_zone(cell: Vector3i) -> bool:
 	return cell.x >= -SAFE_ZONE and cell.x < SAFE_ZONE and cell.z >= -SAFE_ZONE and cell.z < SAFE_ZONE
 
 
-const WALLS := ["palisade", "stone_wall", "rampart", "gate", "stone_gate"]
+const WALLS := ["palisade", "stone_wall", "rampart", "gate", "stone_gate", "drawbridge"]
 
 
 ## Brücke: schnappt quer über den nächsten Bach. Leeres Ergebnis = hier kein Bach.
@@ -14145,6 +14239,10 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false, 
 	if flat and not footprint_ok(id, cell):
 		return false   # große Gebäude nur auf (fast) ebenem Grund
 	for c in _cells_for(id, cell, rot):   # jede Kachel der Grundfläche, nicht nur die unter dem Fadenkreuz
+		if id == "drawbridge" and c.y < cell.y:   # die Brücke selbst liegt über dem Graben oder auf dem Boden
+			if structures.has(c) or structures.has(c + Vector3i.UP) or h_at(c.x, c.z) > cell.y or farmland.has(Vector2i(c.x, c.z)) or _no_build(c, id):
+				return false
+			continue
 		if _no_build(c, id):
 			return false
 		if zone_ok(id) and Vector2(c.x + 0.5, c.z + 0.5).length() < 2.3:
@@ -14196,7 +14294,11 @@ const OLD_PLOTS := {
 	"altar": {"cell": Vector2i(-5, 0), "rot": 1},   # links vom Feuer
 }
 ## Frei baubare Bauwerke, die mehr als ein Feld groß sind (Kantenlänge).
-const BIG := {"storage": 2, "food_storage": 2, "ammo_depot": 2, "round_tower": 3, "worker_stall": 3, "resource_stall": 3, "arms_stall": 3, "well": 2, "hut": 4, "house": 4, "big_house": 4}
+const BIG := {"storage": 2, "food_storage": 2, "ammo_depot": 2, "round_tower": 3, "worker_stall": 3, "resource_stall": 3, "arms_stall": 3, "well": 2, "hut": 4, "house": 4, "big_house": 4, "windmill": 6, "smokehouse": 3, "beehives": 3}
+## Arbeiten von selbst (works.gd)
+const WORKS := ["windmill", "smokehouse", "beehives"]
+const Works := preload("res://scripts/works.gd")
+const Drawbridge := preload("res://scripts/drawbridge.gd")
 ## Rechteckige Produktionsgebäude: Felder in x und z (2 hoch). Drehen nur um 180°, die Fläche bleibt gleich.
 const RECT := {"farmhouse": Vector2i(5, 4), "sawmill": Vector2i(6, 5), "stonemason": Vector2i(4, 4), "arrow_workshop": Vector2i(5, 4), "charcoal_kiln": Vector2i(4, 4), "foundry": Vector2i(5, 4), "stable": Vector2i(5, 5)}
 const PROD_H := {"farmhouse": 3.8, "sawmill": 4.4, "stonemason": 4.0, "arrow_workshop": 3.6, "charcoal_kiln": 2.6, "foundry": 4.6, "stable": 3.9}   # höchstens so hoch (Steinmetz 4x4x4)
@@ -14546,6 +14648,13 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			root.add_child(WallMesh.cap_instance())
 		"stone_gate":
 			_stone_gate_parts(root, col)
+		"drawbridge":
+			_model_parts(root, "res://assets/models/drawbridge.glb")
+			root.add_child(Drawbridge.make())
+		"windmill", "smokehouse", "beehives":
+			_model_parts(root, "res://assets/models/%s.glb" % id)
+			if id == "windmill":
+				root.add_child(Works.make_sails())
 		"gate" when ResourceLoader.exists("res://assets/models/gate_door.glb"):
 			# Holztor (Modell Tür.glb): Rahmen fest, Türblatt "Door" schwingt für Freunde auf (Angel links)
 			_model_parts(root, "res://assets/models/gate_door.glb")
@@ -15741,6 +15850,10 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			box.size = Vector3(SG_W, SG_TOP, 0.9)
 			s.collision_layer = 8   # Durchgang: nur Gegner prallen ab
 			s.add_child(_stone_gate_frame())   # Pfeiler und Sturz halten jeden auf
+		"drawbridge":
+			box.size = Vector3(3, 3.4, 1)
+		"windmill", "smokehouse", "beehives":
+			box.size = Vector3(BIG[id] - 1.0, 2.4, BIG[id] - 1.0)
 		"ballista", "catapult", "cannon":
 			box.size = Vector3(1.0, 1.1, 1.0)
 		"crossbow_tower", "archer_tower":
@@ -15840,6 +15953,19 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		_wall_skirt(s, drop)
 		box.size.y += drop
 		cs.position.y -= drop / 2.0
+	if id == "drawbridge":   # Hitbox nur vom Rahmen, die Brücke hat ihre eigene
+		var dr := s.get_node("Draw")
+		s.remove_child(dr)
+		_mesh_hitbox(s, cs)
+		dr.solid()
+		s.add_child(dr)
+	elif id in WORKS:
+		var sl := s.get_node_or_null("Sails")   # Flügel halten niemanden auf
+		if sl:
+			s.remove_child(sl)
+		_mesh_hitbox(s, cs)
+		if sl:
+			s.add_child(sl)
 	if id in RECT:   # Werkstätten: Hitbox genau nach dem Modell statt eines Kastens über die ganze Grundfläche
 		_mesh_hitbox(s, cs)
 	if id == "watchtower":   # Brüstung oben: links, rechts, hinten zu; vorn (Leiterseite, +Z) offen
@@ -15997,6 +16123,12 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		s.add_child(stock)
 	elif id == "stable":
 		pass
+	elif id in WORKS:
+		s.add_to_group(id + "s")
+		var wk := Node3D.new()
+		wk.name = "Works"
+		wk.set_script(Works)
+		s.add_child(wk)
 	elif id in RECT:
 		s.add_to_group("prod_sites")
 	if id == "oven":
@@ -16542,6 +16674,8 @@ func _fall(fall: Array) -> void:
 func _stands(n: Node) -> bool:
 	if n.has_meta("flat") or n.id == "bridge" or n.cells.is_empty():
 		return true
+	if n.id == "drawbridge":
+		return carried(n.cells[0])
 	if n.has_meta("hb"):
 		return high.stands(n)
 	if n.has_meta("beam"):
@@ -16960,14 +17094,14 @@ func bracket_visual() -> Node3D:
 
 # ---------------------------------------------------------------- Last
 ## Gewichte in kN, grob wie in echt.
-const WEIGHT := {"wood_block": 4.0, "stone_block": 12.0, "dirt_block": 10.0, "stone_wall": 24.0, "rampart": 28.0, "palisade": 7.0, "gate": 6.0, "stone_gate": 60.0,
+const WEIGHT := {"wood_block": 4.0, "stone_block": 12.0, "dirt_block": 10.0, "stone_wall": 24.0, "rampart": 28.0, "palisade": 7.0, "gate": 6.0, "stone_gate": 60.0, "drawbridge": 30.0,
 	"beam": 0.4, "platform": 0.2, "rope_bridge": 0.2, "railing": 0.3, "hoarding": 3.5, "stairs": 2.0, "stone_pile": 4.0, "bracket": 0.5, "wall_step": 6.0, "ladder": 0.5, "torch": 0.2, "ballista": 5.0, "wall_crossbow": 5.0, "catapult": 9.0, "cannon": 12.0,
 	"crossbow_tower": 14.0, "archer_tower": 12.0, "watchtower": 15.0, "ammo_box": 3.0, "pitch_nose": 4.0, "pitch_bucket": 1.5, "brazier": 0.6}
 const PERSON := 0.8          # ein Mensch (80 kg): spürbar nur, wenn es schon knapp ist
 const BEAM_M := 40.0         # Biegemoment, das ein Balkenpaar aushält (kNm)
 const BRACKET_M := 14.0      # dasselbe am Dreieckträger (Kragarm)
 ## Was eine Säule tragen kann, bevor das unterste Teil zerdrückt wird
-const PRESS := {"wood_block": 110.0, "dirt_block": 60.0, "stone_block": 300.0, "stone_wall": 320.0, "rampart": 420.0, "palisade": 45.0, "gate": 45.0, "stone_gate": 900.0}
+const PRESS := {"wood_block": 110.0, "dirt_block": 60.0, "stone_block": 300.0, "stone_wall": 320.0, "rampart": 420.0, "palisade": 45.0, "gate": 45.0, "stone_gate": 900.0, "drawbridge": 300.0}
 
 
 func weight_of(id: String, fields := 1) -> float:

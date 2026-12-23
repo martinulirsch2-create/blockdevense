@@ -29,7 +29,7 @@ const BUY_ALL := {
 	"wood": 0.5, "plank": 0.9, "beam": 2.0, "stick": 0.6, "sapling": 1.0, "pitch": 5.0, "nail": 1.8,
 	"iron": 6.0, "iron_ore": 2.5, "copper_ore": 3.0, "copper_bar": 9.0, "silver_ore": 7.0, "silver_bar": 20.0,
 	"wheat": 1.0, "potato": 1.0, "carrot": 1.0, "mushroom": 1.0, "egg": 1.2, "fish": 1.5, "meat": 1.5, "wool": 4.0, "hide": 3.5, "feather": 1.0,
-	"bread": 3.0, "baked_potato": 2.0, "mushroom_soup": 2.5, "heal_potion": 5.0, "mana_potion": 12.0, "cooked_fish": 3.0, "cooked_meat": 3.0, "fried_egg": 1.8,
+	"bread": 3.0, "baked_potato": 2.0, "mushroom_soup": 2.5, "heal_potion": 5.0, "mana_potion": 12.0, "cooked_fish": 3.0, "cooked_meat": 3.0, "fried_egg": 1.8, "smoked_meat": 4.0, "smoked_fish": 4.0, "honey": 4.0, "wax": 2.5, "candle": 1.5, "flour": 1.2,
 	"arrow": 0.8, "feather_arrow": 1.2, "silver_arrow": 5.0,
 	"fur_boots": 16.0, "fur_vest": 32.0, "fur_helmet": 12.0, "fur_legs": 24.0,
 	"copper_boots": 38.0, "copper_helmet": 38.0, "copper_legs": 57.0, "copper_armor": 57.0,

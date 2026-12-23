@@ -348,7 +348,7 @@ func _bar_tick() -> void:
 	if hp_bar == null or _bar_t % 8 != 0:
 		return
 	var p = get_parent().get("player") if get_parent() else null
-	var show: bool = p != null and is_instance_valid(p) and hp > 0 and hp < MAX_HP - 0.5 and visible and sleeping != 1 		and global_position.distance_squared_to(p.global_position) < 18.0 * 18.0
+	var show: bool = p != null and is_instance_valid(p) and hp > 0 and hp < MAX_HP - 0.5 and visible and not sleeping in [1, 3] 		and global_position.distance_squared_to(p.global_position) < 18.0 * 18.0
 	hp_bar.visible = show
 	if show:
 		var frac := clampf(hp / MAX_HP, 0.0, 1.0)
@@ -540,6 +540,8 @@ func activity() -> String:
 		return r_act
 	if sleeping == 1:
 		return "sleeps in the hut"
+	if sleeping == 3:
+		return "shoots from the window"
 	if sleeping == 2:
 		return "sleeps outside by the fire (no hut)"
 	if _sleep_time() and not delivering:
@@ -810,7 +812,7 @@ func _physics_process(delta: float) -> void:
 		_find_home()
 		_check_leave()
 		_share_state()
-	if _sleep(delta):
+	if _take_shelter(delta) or _sleep(delta):
 		return
 	if sleeping == 0:
 		_fight(delta)
@@ -1190,6 +1192,8 @@ func _raw_in_bag() -> String:
 
 func _raw_in_store() -> String:
 	for k in Game.COOK:
+		if k == "wheat" and not get_tree().get_nodes_in_group("windmills").is_empty():
+			continue   # erst mahlen: aus Mehl wird dreimal so viel Brot
 		if _store_with("food_storages", k, Game.COOK[k][1]):
 			return k
 	return ""
@@ -2502,7 +2506,8 @@ func mood_parts() -> Dictionary:
 	var wx: float = {"clear": 1.0, "rain": 0.45, "storm": 0.15}.get(w.weather if w and "weather" in w else "clear", 1.0)
 	if housed:   # mit Dach über dem Kopf stört schlechtes Wetter weniger
 		wx = 1.0 - (1.0 - wx) * 0.4
-	return {"Housing": 1.0 if housed else 0.0, "Food": minf(1.0, hunger / UNHAPPY_AT), "Water": minf(1.0, thirst / UNHAPPY_AT) * water_q, "Weather": wx}
+	return {"Housing": 0.7 + 0.3 * home.furn_points() / (4.0 * Game.FURN_TIER[home.id]) if housed else 0.0,   # leere Stube: nur ein Dach über dem Kopf
+		 "Food": minf(1.0, hunger / UNHAPPY_AT), "Water": minf(1.0, thirst / UNHAPPY_AT) * water_q, "Weather": wx}
 
 
 func mood_target() -> float:
@@ -2532,13 +2537,19 @@ func mood_extras() -> Dictionary:
 	var cooked := 0
 	for f in recent_food:
 		kinds[f] = true
-		if f in ["cooked_fish", "cooked_meat", "baked_potato", "bread"]:
+		if f in ["cooked_fish", "cooked_meat", "baked_potato", "bread", "smoked_meat", "smoked_fish"]:
 			cooked += 1
 	if kinds.size() >= 2:
 		ex["Variety"] = mini(6, (kinds.size() - 1) * 2)
 	if cooked >= 2:
 		ex["Warm meals"] = 3
 	var w := get_parent()
+	if _has_home():
+		var cozy: int = home.furn_points()
+		if cozy > 0:
+			ex["Furniture"] = cozy
+	if w and w.has_method("winter_store") and w.winter_store():
+		ex["Winter stores"] = 4
 	if w and "structures" in w:
 		var torches := 0
 		for c in w.structures:
@@ -2854,6 +2865,66 @@ func _sleep(delta: float) -> bool:
 	return true
 
 
+## Zuflucht: greift jemand das Dorf an, rennen unbewaffnete Bewohner ins Stadthaus und schießen aus den Fenstern
+## (sleeping = 3). Wer dort schon schläft, steht auf und schießt mit. true = damit beschäftigt.
+func _take_shelter(delta: float) -> bool:
+	var w := get_parent()
+	if job in SQUAD or not _has_home() or home.id != "big_house" or not "wave_near" in w:
+		if sleeping == 3:
+			_wake()
+		return false
+	_shelter_t -= delta
+	if _shelter_t <= 0.0:
+		_shelter_t = 0.7
+		_shelter = _danger()
+	if sleeping == 3:
+		if not _shelter:
+			_wake()
+			_wake_t = 0.0   # nachts gleich wieder ins Bett
+			return false
+		velocity = Vector3.ZERO
+		home.window_shots(delta)
+		return true
+	if not _shelter:
+		return false
+	if sleeping == 0:
+		if manning or gear.weapon != "" or job in DEFENDER_JOBS or _flat(home.global_position) > 60.0:
+			return false
+		_drop_target()
+		target = null
+		moving = false
+		no_way = false
+		fleeing = true
+		if not (_go(_bed_spot(), 0.8, delta, 3.2) or _flat(home.global_position) < 2.6):
+			if no_way:
+				return false   # kommt nicht hin: läuft davon wie sonst
+			move_and_slide()
+			AnimUtil.loop(anim, "walk" if moving else "idle", (1.0 + stats.speed * 0.05) * 1.35)
+			_update_pose(delta, moving)
+			return true
+	fleeing = false
+	if sleeping != 1:
+		_lie_down()
+	if sleeping == 1:
+		sleeping = 3
+		home.hut_refresh()
+		_update_label()
+	return sleeping == 3
+
+
+var _shelter := false
+var _shelter_t := randf() * 0.7
+
+
+## Gegner beim Stadthaus oder gleich bei ihm selbst (bleibt noch etwas weiter wachsam, solange er drin ist).
+func _danger() -> bool:
+	var r := 34.0 if sleeping == 3 else 26.0
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.hp > 0 and (e.global_position.distance_squared_to(home.global_position) < r * r or sleeping == 0 and e.global_position.distance_squared_to(global_position) < 144.0):
+			return true
+	return false
+
+
 func _foe_near(r: float) -> bool:
 	for e in get_tree().get_nodes_in_group("enemies"):
 		if e.hp > 0 and e.global_position.distance_squared_to(global_position) < r * r:
@@ -2889,7 +2960,7 @@ func _lie_pose(on: bool) -> void:
 
 
 func _wake() -> void:
-	if sleeping == 1:
+	if sleeping in [1, 3]:
 		visible = true
 		collision_layer = 2
 		if _has_home():
@@ -3120,7 +3191,7 @@ func puppet_apply(s: Array) -> void:
 			if sleeping == 2:
 				_lie_pose(false)
 			sleeping = s[14]
-			visible = sleeping != 1
+			visible = not sleeping in [1, 3]
 			if sleeping == 2:
 				_lie_pose(true)
 			if home:
@@ -3439,7 +3510,7 @@ func _find_target() -> Node3D:
 				return oven
 			var raw := _raw_in_store()
 			if raw != "":   # erst Rohes aus dem Lebensmittellager holen
-				errand = {"kind": "fetch", "from": _store_with("food_storages", raw, Game.COOK[raw][1]), "to": null, "id": raw, "n": 6 if raw == "wheat" else 4, "stage": 0}
+				errand = {"kind": "fetch", "from": _store_with("food_storages", raw, Game.COOK[raw][1]), "to": null, "id": raw, "n": 6 if raw in ["wheat", "flour"] else 4, "stage": 0}
 			return null
 		"saw", "mason", "fletch", "coal", "smelt":   # Zutaten der eingestellten Produktionsart aus dem Werkstofflager holen
 			var site := _prod_site()

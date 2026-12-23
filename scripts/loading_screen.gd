@@ -1,13 +1,12 @@
 extends CanvasLayer
-## Ladebildschirm aus dem Bild des Spielers (assets/ui/loading.png).
-## Das Bild wird auf den ganzen Bildschirm gestreckt.
+## Ladebildschirm aus dem Bild des Spielers (assets/ui/loading_bg.jpg): füllt den Bildschirm, die Mitte bleibt Mitte.
 ## Liegt an der Wurzel und bleibt über den Szenenwechsel stehen; die goldene Füllung
 ## wächst, während die Welt lädt, danach blendet er aus.
 ## Aufruf: LoadingScreen.go(get_tree()) statt change_scene_to_file("res://main.tscn").
 
-const BG := preload("res://assets/ui/loading.png")
+const BG := preload("res://assets/ui/loading_bg.jpg")
 const FILL := preload("res://assets/ui/loading_fill.png")
-const TROUGH := Rect2(139, 683, 710, 47)   # leere Rinne in loading.png (Pixel)
+const TROUGH := Rect2(355, 620, 634, 28)   # leere Rinne im Bild (Pixel)
 
 var path := "res://main.tscn"
 var threaded := true   # Szene im Hintergrund laden (Beitritt im Mehrspieler: sofort wechseln)
@@ -17,6 +16,7 @@ var _phase := 0        # 0 lädt, 1 Welt baut sich auf, 2 fertig
 var _wait := 0.0
 var _frames := 0
 var _view: Control
+var _word: Label
 
 
 static func go(tree: SceneTree, scene := "res://main.tscn", in_background := true) -> void:
@@ -38,6 +38,9 @@ func _ready() -> void:
 	_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_view.draw.connect(_draw_view)
 	add_child(_view)
+	_word = preload("res://scripts/ui_style.gd").title("Loading ...", 26, Color(0.95, 0.84, 0.6))
+	_word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_view.add_child(_word)
 	if threaded:
 		ResourceLoader.load_threaded_request(path)
 
@@ -90,14 +93,17 @@ func _change(packed: PackedScene) -> void:
 
 
 func _draw_view() -> void:
-	# Bild auf den ganzen Bildschirm gestreckt (passt sich jedem Seitenverhältnis an)
 	var vs := _view.size
-	var sc := vs / Vector2(BG.get_size())
-	_view.draw_texture_rect(BG, Rect2(Vector2.ZERO, vs), false)
+	var img := Vector2(BG.get_size())
+	var sc := maxf(vs.x / img.x, vs.y / img.y)
+	var o := (vs - img * sc) / 2.0
+	_view.draw_texture_rect(BG, Rect2(o, img * sc), false)
+	_word.position = Vector2(0, minf(o.y + 684.0 * sc, vs.y - 44.0))
+	_word.size = Vector2(vs.x, 40)
 	if _shown <= 0.002:
 		return
 	# Gold in der Rinne: so viel vom Gold-Bild, wie schon geladen ist (wird nicht gestaucht)
 	var fs := Vector2(FILL.get_size())
-	var dst := Rect2(TROUGH.position * sc, Vector2(TROUGH.size.x * _shown, TROUGH.size.y) * sc)
+	var dst := Rect2(o + TROUGH.position * sc, Vector2(TROUGH.size.x * _shown, TROUGH.size.y) * sc)
 	var src := Rect2(0, 0, fs.x * _shown, fs.y)
 	_view.draw_texture_rect_region(FILL, dst, src)

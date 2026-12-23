@@ -3623,6 +3623,61 @@ func _stock_page(s: Node) -> void:
 	info.modulate.a = 0.8
 
 
+## Hausfenster: Bewohner, Möbel (einfache Häuser nur einfache Stücke) und Ausbau.
+func _house_page(s: Node) -> void:
+	var who := ", ".join(PackedStringArray(s.hut_residents().map(func(w): return w.worker_name)))
+	_label("Residents: " + (who if who != "" else "none"), 16, bld_list).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var top: int = Game.FURN_TIER[s.id]
+	_label("Furniture: +%d of %d happiness" % [s.furn_points(), top * Game.FURNITURE.size()], 17, bld_list)
+	for kind: String in Game.FURNITURE:
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 8)
+		bld_list.add_child(h)
+		var now: String = s.furn().get(kind, "")
+		_label(kind, 17, h).custom_minimum_size.x = 110
+		var cur := _slot(now, 1 if now != "" else 0, "", func(_b):
+			if now != "":
+				s.set_furn(kind, "")
+				_refresh_building())
+		h.add_child(cur)
+		var list: Array = Game.FURNITURE[kind]
+		for i in top:
+			var it: String = list[i]
+			if it == now:
+				continue
+			var b := Button.new()
+			b.focus_mode = Control.FOCUS_NONE
+			b.text = "%s (%d)" % [tr(Game.item_name(it)), Game.count(it)]
+			b.disabled = Game.count(it) <= 0
+			b.pressed.connect(func():
+				if is_instance_valid(s) and Game.count(it) > 0:
+					s.set_furn(kind, it)
+					Sfx.play("hit_wood", s.global_position + Vector3.UP, -6.0)
+				_refresh_building())
+			h.add_child(b)
+	var tip := _label("Furniture is made at the workbench. " + ("Better pieces only fit into a bigger house." if top < 3 else "Only the finest is good enough for a town house."), 14, bld_list)
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tip.modulate.a = 0.8
+	var w: Node = s.get_parent()
+	var to: String = w.HOUSE_NEXT.get(s.id, "")
+	if to == "" or not to in Game.blueprints:
+		return
+	var up := Button.new()
+	up.focus_mode = Control.FOCUS_NONE
+	up.text = "Upgrade to %s – %s" % [Game.BLUEPRINTS[to].name.get_slice(" (", 0), Game.cost_text(w.house_upgrade_cost(s))]
+	var block: String = w.upgrade_blocker(s)
+	up.disabled = block != ""
+	up.pressed.connect(func():
+		var err: String = w.upgrade_house(s)
+		if err != "":
+			Game.notify(err)
+		else:
+			close_menus())
+	bld_list.add_child(up)
+	if block != "":
+		_label(block, 15, bld_list).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
 func _refresh_building() -> void:
 	if bld_list == null or not is_instance_valid(bld_site):
 		return
@@ -3635,6 +3690,9 @@ func _refresh_building() -> void:
 	title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
 	if s.id == "farmhouse":
 		_stock_page(s)
+		return
+	if s.id in Game.HOUSE_BEDS:
+		_house_page(s)
 		return
 	# Produktionsarten: anklicken stellt um
 	_label("Production (per cycle, about 30 seconds)", 17, bld_list)
@@ -3982,6 +4040,7 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 ## Werkzeuge, Waffen und Bauwerke mit eigenem Modell: gerenderte Bilder der Modelle
 ## (tests/make_icons.tscn rendert sie nach assets/icons).
 const MODEL_ICONS := ["shield", "heal_staff", "stable", "campfire", "heal_potion", "mana_potion", "bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
+	"windmill", "smokehouse", "beehives", "drawbridge", "flour", "smoked_meat", "smoked_fish", "honey", "wax", "candle", "straw_bed", "wood_bed", "canopy_bed", "stump_table", "dining_table", "feast_table", "stick_shelf", "clothes_chest", "wardrobe", "hide_rug", "wool_carpet", "chandelier",
 	"hut", "house", "big_house", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
 	"market_post", "worker_stall", "resource_stall", "arms_stall", "palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
 	"stone_block", "plank", "stone_brick", "bread", "baked_potato", "food_storage", "ammo_box", "gate", "stone", "iron", "copper_bar", "iron_ore", "copper_ore", "torch", "mushroom", "wood", "silver_ore", "silver_bar", "silver_sword", "silver_arrow", "spikes", "wand_arcane", "wand_fire", "wand_frost", "altar", "hide", "pitch", "magic_table", "charcoal_kiln", "foundry", "coal", "cobble", "stone_tip", "anvil"]

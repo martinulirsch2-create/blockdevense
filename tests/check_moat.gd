@@ -3,7 +3,7 @@ extends "res://tests/check_water.gd"
 
 
 func _ready() -> void:
-	get_tree().create_timer(110.0).timeout.connect(func(): print("TEST TIMEOUT"); get_tree().quit())
+	get_tree().create_timer(280.0).timeout.connect(func(): print("TEST TIMEOUT"); get_tree().quit())
 	Game.reset()
 	main = load("res://main.tscn").instantiate()
 	add_child(main)

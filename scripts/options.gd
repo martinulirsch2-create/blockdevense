@@ -25,13 +25,21 @@ func _ready() -> void:
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", UI.frame(Color(0.17, 0.12, 0.08), 0.98, 22))
+	var box := StyleBoxTexture.new()   # Bild des Spielers: Tafel aus Eiche und Feldstein, Innenfläche frei
+	box.texture = preload("res://assets/ui/settings_panel.png")
+	for m in [[SIDE_LEFT, 92], [SIDE_RIGHT, 92], [SIDE_TOP, 98], [SIDE_BOTTOM, 88]]:
+		box.set_content_margin(m[0], m[1])
+	panel.add_theme_stylebox_override("panel", box)
+	panel.custom_minimum_size = Vector2(1000, 644)
 	center.add_child(panel)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
+	v.add_theme_constant_override("separation", 7)
 	panel.add_child(v)
-	v.add_child(UI.title("Settings", 44))
 	var lang := _row(v)
+	var head := UI.title("Settings", 34)
+	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	lang.add_child(head)
 	for l in [["en", "English"], ["de", "Deutsch"]]:
 		var b := _small(l[1], func(): Game.set_language(l[0]), 150)
 		b.toggle_mode = true
@@ -41,7 +49,8 @@ func _ready() -> void:
 		lang.add_child(b)
 	var tabs := _row(v)
 	var stack := MarginContainer.new()
-	stack.custom_minimum_size = Vector2(700, 400)
+	stack.custom_minimum_size = Vector2(800, 0)
+	stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(stack)
 	for i in TABS.size():
 		var b := _small(TABS[i], _tab.bind(i), 160)

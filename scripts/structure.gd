@@ -151,6 +151,10 @@ func get_prompt() -> String:
 		return "[E] Open %s  (%d %% full)" % [Game.BLUEPRINTS[id].name.get_slice(" (", 0), int(inv.fill() * 100.0)]
 	if id == "oven":
 		return "[E] Cook / smelt at the oven"
+	if has_node("Works") and hp >= max_hp - 0.5:
+		return get_node("Works").prompt()
+	if id == "drawbridge" and (hp >= max_hp - 0.5 or repair_wait() > 0.0):   # im Kampf geht vor: hochziehen, nicht flicken
+		return "[E] Lower the drawbridge" if get_meta("up", false) else "[E] Raise the drawbridge"
 	if id in get_parent().STALLS and hp >= max_hp - 0.5:
 		var tr: Node = get_parent().stall_trader(self)
 		if tr:
@@ -164,18 +168,12 @@ func get_prompt() -> String:
 	if id == "well":
 		return "[E] Fill bucket with water" if _fill_bucket_wanted() else "[E] Drink water"
 	if id in Game.HOUSE_BEDS:
-		var who := hut_residents().map(func(w): return w.worker_name + (" (sleeping)" if w.sleeping == 1 else ""))
-		var t := "%s (%d/%d): %s%s" % [Game.BLUEPRINTS[id].name.get_slice(" (", 0), who.size(), Game.HOUSE_BEDS[id], "occupied" if who.size() > 0 else "frei", (" – " + ", ".join(PackedStringArray(who))) if not who.is_empty() else ""]
+		var who := hut_residents().map(func(w): return w.worker_name + (" (sleeping)" if w.sleeping == 1 else (" (at the window)" if w.sleeping == 3 else "")))
+		var t := "%s (%d/%d): %s%s" % [Game.BLUEPRINTS[id].name.get_slice(" (", 0), who.size(), Game.HOUSE_BEDS[id], "occupied" if who.size() > 0 else "empty", (" – " + ", ".join(PackedStringArray(who))) if not who.is_empty() else ""]
 		if hp < max_hp - 0.5:
 			t += "\n" + _repair_line()
-		elif get_parent().HOUSE_NEXT.has(id) and get_parent().HOUSE_NEXT[id] in Game.blueprints:
-			var to: String = get_parent().HOUSE_NEXT[id]
-			var block: String = get_parent().upgrade_blocker(self)
-			if block != "":
-				return t + "
-" + block
-			t += "
-[E] Upgrade to %s – %s" % [Game.BLUEPRINTS[to].name.get_slice(" (", 0), Game.cost_text(get_parent().house_upgrade_cost(self))]
+		else:
+			t += "\n[E] Furnish and upgrade"
 		return t
 	if id == "water_barrel":
 		if Game.count("water_bucket") > 0 and get_meta("water", 0) <= BARREL_MAX - 4:
@@ -353,6 +351,17 @@ func interact(p: Node) -> void:
 	if id == "stone_pile":
 		_use_stones()
 		return
+	if has_node("Works") and hp >= max_hp - 0.5:
+		get_node("Works").use()
+		return
+	if id == "drawbridge" and (hp >= max_hp - 0.5 or repair_wait() > 0.0):
+		if get_node("Draw").busy():
+			Game.notify("Someone is standing on the drawbridge")
+			return
+		set_meta("up", not get_meta("up", false))
+		Net.send("meta", [cells[0], "up", get_meta("up")])
+		Sfx.play("hit_wood", global_position + Vector3.UP * 2.0, -4.0)
+		return
 	if id == "workbench":
 		if p.get("hud"):
 			p.hud.open_workbench()
@@ -427,10 +436,8 @@ func interact(p: Node) -> void:
 			get_node("Horse").home()
 			get_node("Horse").tell()
 			Sfx.play("hit_wood", global_position, -8.0)
-		if id in Game.HOUSE_BEDS and get_parent().HOUSE_NEXT.has(id) and get_parent().HOUSE_NEXT[id] in Game.blueprints:
-			var err: String = get_parent().upgrade_house(self)
-			if err != "":
-				Game.notify(err)
+		if id in Game.HOUSE_BEDS and p.get("hud"):
+			p.hud.open_building(self)
 		return
 	p.start_repair_row()   # E gehalten: danach alles Beschädigte ringsum
 	if repair_wait() > 0.0:
@@ -776,12 +783,69 @@ func hut_residents() -> Array:
 
 
 ## Hütte: "Zzz" zeigen, solange jemand drin schläft.
+## Tagsüber flicken die Bewohner ihr Haus selbst (alle 4 s ein Stück), sobald eine Weile Ruhe ist. Nur der Host.
+func _home_repair(res: Array) -> void:
+	var w := get_parent()
+	if hp <= 0 or hp >= max_hp or res.is_empty() or Net.is_client() or has_meta("rival") or w.hour < 7.0 or w.hour > 18.5 or repair_wait() > 0.0 or w.wave_near \
+			or w.t - get_meta("mended", -9.0) < 3.5:
+		return
+	set_meta("mended", w.t)
+	hp = minf(max_hp, hp + max_hp * 0.012)
+	Net.send("hp", [cells[0], hp])
+	_shade()
+	Sfx.play("hit_wood", global_position + Vector3.UP * 2.0, -14.0, 0.2)
+
+
+var _shot_t := 0.0
+const WINDOW_RANGE := 24.0
+
+
+## Zuflucht im Stadthaus: wer sich hineingerettet hat, schießt aus den Fenstern (nur Host, worker.gd _take_shelter).
+func window_shots(delta: float) -> void:
+	_shot_t -= delta
+	if _shot_t > 0.0:
+		return
+	var n := hut_residents().filter(func(w): return w.sleeping == 3).size()
+	if n == 0:
+		return
+	_shot_t = 3.2 / n * randf_range(0.8, 1.2)
+	var foe: Node3D = null
+	var bd := WINDOW_RANGE
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.hp > 0 and e.global_position.distance_to(global_position) < bd:
+			bd = e.global_position.distance_to(global_position)
+			foe = e
+	if foe == null:
+		return
+	var from := Vector3.INF   # Fenster, das am besten zum Gegner zeigt
+	var bk := -INF
+	for win in get_parent().HouseYard.WINDOWS[id]:
+		var out := Basis(Vector3.UP, win[1]) * Vector3(0, 0, 1)
+		var p: Vector3 = global_transform * (get_parent().HouseYard.xf(id, has_meta("small")) * win[0] + out * 0.35)
+		var k := (global_basis * out).dot((foe.global_position - p).normalized()) + p.y * 0.02 + randf() * 0.15
+		if k > bk:
+			bk = k
+			from = p
+	var to := foe.global_position + Vector3.UP
+	if foe is CharacterBody3D:
+		to += Vector3(foe.velocity.x, 0, foe.velocity.z) * from.distance_to(to) / 45.0
+	var pr := Area3D.new()
+	pr.set_script(preload("res://scripts/projectile.gd"))
+	pr.hit_enemies = true
+	pr.source = self
+	pr.life = 0.8
+	get_parent().add_child(pr)
+	pr.setup(from, from + (to - from).normalized().rotated(Vector3.UP, randf_range(-0.03, 0.03)) * 40.0, 45.0, 12.0, Color(0.45, 0.3, 0.15), 0.06, false)
+	Sfx.play("bow", from, -4.0, 0.06, 0.0)
+
+
 func hut_refresh() -> void:
 	var zz := get_node_or_null("Zzz")
 	var res := hut_residents()
+	_home_repair(res)
 	if zz:
 		zz.visible = res.any(func(w): return w.sleeping == 1)
-	var home := res.any(func(w): return w.sleeping == 1 or w.global_position.distance_to(global_position) < 6.0)
+	var home := res.any(func(w): return w.sleeping in [1, 3] or w.global_position.distance_to(global_position) < 6.0)
 	var h: float = get_parent().hour
 	if h >= 18.3 and not res.is_empty():   # abends brennt schon Licht, bevor die Leute von der Arbeit kommen
 		home = true
@@ -840,9 +904,11 @@ func _fx_height() -> float:
 func _shade() -> void:
 	if id == "spikes":
 		Spikes.update_phase(self, hp / max_hp)
+	if id in Game.HOUSE_BEDS and is_inside_tree():
+		preload("res://scripts/house_damage.gd").update(self)
 	if id not in ["spikes", "path", "torch", "fence", "bridge", "rope_bridge", "beam", "railing"] and is_inside_tree():   # ab der Hälfte raucht es, darunter glüht Holz
 		Fx.damage_smoke(self, clampf(1.0 - hp / max_hp * 2.0, 0.0, 1.0) if hp > 0.0 else 0.0, _fx_height(), not id.begins_with("stone") and id not in ["rampart", "dirt_block", "well"])
-	var k := clampf(hp / max_hp, 0.35, 1.0)
+	var k := clampf(hp / max_hp, 0.6 if id in Game.HOUSE_BEDS else 0.35, 1.0)
 	for c in find_children("*", "MeshInstance3D", true, false):
 		if c.material_override is StandardMaterial3D:
 			var m: StandardMaterial3D = c.material_override
@@ -856,6 +922,28 @@ func _shade() -> void:
 			c.material_override.set_shader_parameter("albedo_color", Color(base.r * k, base.g * k, base.b * k))
 
 
+## Eingerichtete Möbel: Art -> Gegenstand (game.gd FURNITURE).
+func furn() -> Dictionary:
+	return get_meta("furn", {})
+
+
+func furn_points() -> int:
+	return furn().values().reduce(func(n, it): return n + Game.furn_tier(it), 0)
+
+
+## Möbel aufstellen ("" = herausnehmen); das alte Stück kommt zurück ins Inventar.
+func set_furn(kind: String, item: String) -> void:
+	var f := furn().duplicate()
+	if f.has(kind):
+		Game.add_item(f[kind], 1)
+	f.erase(kind)
+	if item != "":
+		Game.remove_items({item: 1})
+		f[kind] = item
+	set_meta("furn", f)
+	Net.send("meta", [cells[0], "furn", f])
+
+
 func get_demolish_refund() -> Dictionary:
 	if id == "beam":
 		return {"beam": maxi(1, get_parent().beam_cost(cells.size()).beam / 2)}
@@ -865,4 +953,8 @@ func get_demolish_refund() -> Dictionary:
 		var n := int(cost[k] / 2)
 		if n > 0:
 			refund[k] = n
+	for it in furn().values():
+		refund[it] = 1
+	for it in get_meta("work", {}).get("out", {}):   # fertige Ware in Mühle, Räucherei, Bienenstock
+		refund[it] = refund.get(it, 0) + get_meta("work").out[it]
 	return refund

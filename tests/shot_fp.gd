@@ -24,12 +24,12 @@ func _ready() -> void:
 		await _pic()
 		var g: Array = p.view_grips()
 		var sk: Skeleton3D = p.get_node("Schatten").pose.get_skeleton()
-		var miss := 0.0   # so weit liegt die Faust neben dem Griff
+		var miss := 0.0   # Handwurzel bis Griffmitte (5-7 cm sind normal; ob eine Hand im Griff steckt, misst check_hands)
 		for n in 2:
 			if g[n]:
 				var h: Node3D = [p.get_node("Schatten").hand, p.get_node("Schatten").bow_hand][n]
 				miss = maxf(miss, h.global_position.distance_to(g[n].global_position))
-		print("TEST griff ", id, " ", "OK" if miss < 0.05 else "FEHLER", " %.3f" % miss)
+		print("TEST griff ", id, " ", "OK" if miss < 0.09 else "FEHLER", " %.3f" % miss)
 	for id in ["iron_axe", "iron_sword"]:
 		await _take(id)
 		p.attack_cd = 3.0

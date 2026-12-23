@@ -55,6 +55,9 @@ const ITEM_NAMES := {
 	"silver_arrow": "Silver Arrows",
 	"armor": "Iron Breastplate",
 	"wheat": "Wheat",
+	"flour": "Flour", "smoked_meat": "Smoked Meat", "smoked_fish": "Smoked Fish", "honey": "Honey", "wax": "Beeswax", "candle": "Candles",
+	"straw_bed": "Straw Bed", "wood_bed": "Wooden Bed", "canopy_bed": "Four-Poster Bed", "stump_table": "Log Table", "dining_table": "Dining Table", "feast_table": "Feast Table",
+	"stick_shelf": "Shelf", "clothes_chest": "Clothes Chest", "wardrobe": "Wardrobe", "hide_rug": "Hide Rug", "wool_carpet": "Wool Carpet", "chandelier": "Chandelier",
 	"potato": "Potatoes",
 	"carrot": "Carrots",
 	"mushroom": "Mushrooms",
@@ -147,14 +150,14 @@ func player_slot_ok(id: String, slot: String) -> bool:
 		return slot in RING_SLOTS
 	return gear_slot(id) == slot
 ## Essbares: Heilung beim Essen (Linksklick mit dem Essen in der Hand)
-const EDIBLE := {"mushroom_soup": 18.0, "mushroom": 0.0, "carrot": 6.0, "potato": 4.0, "baked_potato": 15.0, "bread": 25.0, "fish": 2.0, "cooked_fish": 20.0, "meat": 3.0, "cooked_meat": 25.0, "egg": 2.0, "fried_egg": 18.0}
+const EDIBLE := {"mushroom_soup": 18.0, "mushroom": 0.0, "carrot": 6.0, "potato": 4.0, "baked_potato": 15.0, "bread": 25.0, "fish": 2.0, "cooked_fish": 20.0, "meat": 3.0, "cooked_meat": 25.0, "egg": 2.0, "fried_egg": 18.0, "smoked_meat": 25.0, "smoked_fish": 22.0, "honey": 20.0}
 ## Wie satt das Essen macht (Hunger 0-100)
 ## Tränke (player.gd _quaff): Heiltrank = Leben, Manatrank = Anteil des Manas, den jeder Stab zurückbekommt.
 const POTIONS := {"heal_potion": 50.0, "mana_potion": 0.5}
-const NUTRITION := {"mushroom_soup": 35.0, "mushroom": 4.0, "carrot": 10.0, "potato": 8.0, "baked_potato": 30.0, "bread": 40.0, "fish": 8.0, "cooked_fish": 35.0, "meat": 10.0, "cooked_meat": 45.0, "egg": 6.0, "fried_egg": 30.0}
+const NUTRITION := {"mushroom_soup": 35.0, "mushroom": 4.0, "carrot": 10.0, "potato": 8.0, "baked_potato": 30.0, "bread": 40.0, "fish": 8.0, "cooked_fish": 35.0, "meat": 10.0, "cooked_meat": 45.0, "egg": 6.0, "fried_egg": 30.0, "smoked_meat": 60.0, "smoked_fish": 50.0, "honey": 15.0}
 ## Was der Koch (und der Ofen) daraus macht: roh -> [gekocht, so viele rohe für 1 Stück]
-const COOK := {"fish": ["cooked_fish", 1], "meat": ["cooked_meat", 1], "potato": ["baked_potato", 1], "wheat": ["bread", 3], "egg": ["fried_egg", 1]}
-const FOOD_ITEMS := ["fish", "cooked_fish", "meat", "cooked_meat", "potato", "baked_potato", "wheat", "bread", "carrot", "mushroom", "mushroom_soup", "egg", "fried_egg"]
+const COOK := {"flour": ["bread", 1], "fish": ["cooked_fish", 1], "meat": ["cooked_meat", 1], "potato": ["baked_potato", 1], "wheat": ["bread", 3], "egg": ["fried_egg", 1]}
+const FOOD_ITEMS := ["fish", "cooked_fish", "meat", "cooked_meat", "potato", "baked_potato", "wheat", "bread", "carrot", "mushroom", "mushroom_soup", "egg", "fried_egg", "flour", "smoked_meat", "smoked_fish", "honey"]
 ## Werkzeuge/Waffen: einzeln in der Hotbar, ohne Stückzahl
 ## Rohstoffe (gibt der Alles-Knopf je 100 Mal)
 const RESOURCES := ["wood", "stone", "stick", "pebble", "iron", "iron_ore", "copper_ore", "dirt", "arrow", "stone_ball",
@@ -377,10 +380,31 @@ const BLUEPRINTS := {
 	"stone_bricks": {"name": "Stone Blocks", "cat": "Material", "cost": {"stone": 3}, "item": "stone_brick", "amount": 2, "station": "stonemason", "hidden": true},   # macht nur der Steinmetz
 	"planks_hand": {"name": "Planks (by hand)", "cat": "Material", "cost": {"wood": 5}, "item": "plank", "amount": 1, "bench": true},   # Sägewerk: 2 Holz -> 4 Bretter
 	"stone_bricks_hand": {"name": "Stone Blocks (by hand)", "cat": "Material", "cost": {"stone": 5}, "item": "stone_brick", "amount": 1, "bench": true},   # Steinmetz: 3 Stein -> 2 Blöcke
+	# Möbel für die Wohnhäuser (FURNITURE): an der Werkbank gemacht, im Hausfenster (E) aufgestellt
+	"straw_bed": {"name": "Straw Bed", "cat": "Furniture", "cost": {"wood": 4, "wheat": 6}, "item": "straw_bed", "bench": true},
+	"wood_bed": {"name": "Wooden Bed", "cat": "Furniture", "cost": {"plank": 8, "nail": 4, "wool": 2}, "item": "wood_bed", "bench": true},
+	"canopy_bed": {"name": "Four-Poster Bed", "cat": "Furniture", "cost": {"plank": 14, "nail": 8, "wool": 8}, "item": "canopy_bed", "bench": true},
+	"stump_table": {"name": "Log Table", "cat": "Furniture", "cost": {"wood": 6}, "item": "stump_table", "bench": true},
+	"dining_table": {"name": "Dining Table", "cat": "Furniture", "cost": {"plank": 8, "nail": 4}, "item": "dining_table", "bench": true},
+	"feast_table": {"name": "Feast Table", "cat": "Furniture", "cost": {"plank": 14, "nail": 8, "silver_bar": 1}, "item": "feast_table", "bench": true},
+	"stick_shelf": {"name": "Shelf", "cat": "Furniture", "cost": {"wood": 3, "stick": 6}, "item": "stick_shelf", "bench": true},
+	"clothes_chest": {"name": "Clothes Chest", "cat": "Furniture", "cost": {"plank": 6, "nail": 4, "iron": 1}, "item": "clothes_chest", "bench": true},
+	"wardrobe": {"name": "Wardrobe", "cat": "Furniture", "cost": {"plank": 12, "nail": 8, "copper_bar": 1}, "item": "wardrobe", "bench": true},
+	"hide_rug": {"name": "Hide Rug", "cat": "Furniture", "cost": {"hide": 2}, "item": "hide_rug", "bench": true},
+	"wool_carpet": {"name": "Wool Carpet", "cat": "Furniture", "cost": {"wool": 6}, "item": "wool_carpet", "bench": true},
+	"chandelier": {"name": "Chandelier", "cat": "Furniture", "cost": {"iron": 2, "candle": 6}, "item": "chandelier", "bench": true},
+	"candle": {"name": "Candles", "cat": "Material", "cost": {"wax": 1}, "item": "candle", "amount": 2, "bench": true},
+	# Arbeiten von selbst (works.gd): Vorräte aus dem Lebensmittellager, Ware dorthin zurück
+	"windmill": {"name": "Windmill", "cat": "Workshops", "cost": {"wood": 30, "plank": 24, "stone_brick": 20, "nail": 12}, "hp": 600.0, "color": Color(0.7, 0.66, 0.58)},
+	"smokehouse": {"name": "Smokehouse", "cat": "Workshops", "cost": {"wood": 20, "stone": 12, "nail": 6}, "hp": 350.0, "color": Color(0.42, 0.3, 0.2)},
+	"beehives": {"name": "Beehives", "cat": "Workshops", "cost": {"plank": 8, "wheat": 10, "nail": 4}, "hp": 150.0, "color": Color(0.8, 0.62, 0.3)},
+	"drawbridge": {"name": "Drawbridge", "cat": "Walls & Gates", "cost": {"beam": 6, "plank": 24, "iron": 8, "nail": 16}, "hp": 900.0, "color": Color(0.45, 0.31, 0.18)},   # Torrahmen mit Klappbrücke über den Graben
+	"flour_bread": {"name": "Bread (Flour)", "cat": "Food", "cost": {"flour": 2, "wood": 1}, "item": "bread", "oven": true},
+	"honey_potion": {"name": "Healing Potion (Honey)", "cat": "Food", "cost": {"honey": 2, "mushroom": 1, "water_bucket": 1}, "item": "heal_potion", "amount": 2, "oven": true, "returns": {"bucket": 1}},
 	"watchtower": {"name": "Watchtower", "cat": "Walls & Gates", "cost": {"wood": 12, "plank": 12, "stone": 8, "nail": 8}, "hp": 300.0, "color": Color(0.5, 0.34, 0.17)},
 }
 ## Reiter im Baumenü (in dieser Reihenfolge; leere Reiter werden nicht gezeigt)
-const CATEGORIES := ["Settlement", "Workshops", "Walls & Gates", "Traps & Pitch", "Siege Weapons", "Material", "Tool", "Weapons", "Ammunition", "Armor", "Food"]
+const CATEGORIES := ["Settlement", "Workshops", "Walls & Gates", "Traps & Pitch", "Siege Weapons", "Furniture", "Material", "Tool", "Weapons", "Ammunition", "Armor", "Food"]
 const HOTBAR_SIZE := 9
 
 var inventory: Dictionary = {}
@@ -1822,7 +1846,7 @@ const WEIGHT := {
 	"fishing_rod": 0.8, "fine_rod": 0.8, "wand_arcane": 1.0, "wand_fire": 1.0, "wand_frost": 1.0, "heal_staff": 1.0, "shield": 3.0,
 	"arrow": 0.05, "feather_arrow": 0.05, "silver_arrow": 0.06,
 	"wheat": 0.2, "potato": 0.3, "carrot": 0.2, "mushroom": 0.1, "mushroom_soup": 0.5, "heal_potion": 0.3, "mana_potion": 0.3, "bread": 0.4, "baked_potato": 0.3,
-	"fish": 0.5, "cooked_fish": 0.4, "meat": 0.5, "cooked_meat": 0.4, "egg": 0.1, "fried_egg": 0.2, "wool": 0.3,
+	"fish": 0.5, "cooked_fish": 0.4, "meat": 0.5, "cooked_meat": 0.4, "egg": 0.1, "fried_egg": 0.2, "wool": 0.3, "flour": 0.2, "smoked_meat": 0.3, "smoked_fish": 0.3, "honey": 0.3, "wax": 0.1, "candle": 0.1,
 	"sapling": 0.5, "seed_wheat": 0.02, "seed_potato": 0.1, "seed_carrot": 0.02,
 }
 
@@ -1835,6 +1859,8 @@ func item_weight(id: String) -> float:
 		return 0.05
 	if id.ends_with("_block"):
 		return 2.0
+	if furn_tier(id) > 0:
+		return 5.0
 	return 0.5
 
 
@@ -2494,6 +2520,21 @@ func slot_name(id: String) -> String:
 ## Wohnhäuser und wie viele Arbeiter darin schlafen (Grafiken für Wohnhaus/Stadthaus folgen).
 const HOUSE_BEDS := {"hut": 1, "house": 2, "big_house": 4}
 
+## Möbel je Art, von einfach bis edel. In eine Hütte passt nur die erste Stufe, ins Wohnhaus bis zur zweiten, ins Stadthaus alle.
+## Jede Stufe macht die Bewohner um einen Punkt zufriedener (worker.gd mood_extras).
+const FURNITURE := {"Bed": ["straw_bed", "wood_bed", "canopy_bed"], "Table": ["stump_table", "dining_table", "feast_table"],
+	"Cupboard": ["stick_shelf", "clothes_chest", "wardrobe"], "Comfort": ["hide_rug", "wool_carpet", "chandelier"]}
+const FURN_TIER := {"hut": 1, "house": 2, "big_house": 3}
+
+
+## Stufe eines Möbelstücks (0 = keins).
+func furn_tier(item: String) -> int:
+	for k in FURNITURE:
+		if item in FURNITURE[k]:
+			return FURNITURE[k].find(item) + 1
+	return 0
+
+
 
 const BLUEPRINT_EXTRAS := {
 	"beam": ["platform"],
@@ -2507,11 +2548,16 @@ const BLUEPRINT_EXTRAS := {
 	"palisade": ["gate"],
 	"pitch_nose": ["pitch_bucket"],
 	"oven": ["iron_bar", "mushroom_soup", "heal_potion", "mana_potion"],
-	"farmhouse": ["fried_egg", "felt"],
+	"farmhouse": ["fried_egg", "felt", "beehives", "smokehouse", "windmill"],
+	"windmill": ["flour_bread"],
+	"beehives": ["candle", "honey_potion"],
+	"hut": ["straw_bed", "stump_table", "stick_shelf", "hide_rug"],
+	"house": ["wood_bed", "dining_table", "clothes_chest", "wool_carpet"],
+	"big_house": ["canopy_bed", "feast_table", "wardrobe", "chandelier"],
 	"copper_bar": ["iron_bar"],
 	"forge": ["iron_bar", "copper_bar", "anvil"],   # Barren schmilzt man nur in der Schmiede, geschmiedet wird am Amboss
 	"iron_bar": ["forge"],                 # wer Barren schmelzen darf, kann auch die Schmiede bauen (ohne Eisen)
-	"stone_block": ["stone_wall", "rampart", "ladder", "stone_gate"],
+	"stone_block": ["stone_wall", "rampart", "ladder", "stone_gate", "drawbridge"],
 	"ballista": ["arrows", "feather_arrows", "ammo_depot", "ammo_box", "wall_crossbow"],
 	"crossbow_tower": ["ballista", "arrows", "feather_arrows", "ammo_depot", "ammo_box", "wall_crossbow"],
 	"archer_tower": ["arrows", "feather_arrows", "ammo_depot", "ammo_box"],
@@ -2551,7 +2597,8 @@ func _add_extras(id: String) -> void:
 func blueprint_title(id: String) -> String:
 	var names := [BLUEPRINTS[id].name]
 	for extra in BLUEPRINT_EXTRAS.get(id, []):
-		names.append(BLUEPRINTS[extra].name)
+		if BLUEPRINTS[extra].cat != "Furniture":   # Möbel würden die Zeile sprengen
+			names.append(BLUEPRINTS[extra].name)
 	return " + ".join(PackedStringArray(names))
 
 

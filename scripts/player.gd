@@ -1267,9 +1267,9 @@ func _update_xbow(delta: float) -> void:
 	var pull := smoothstep(0.15, 0.55, q)
 	AnimUtil.bend(xbow, pull)
 	xbow_bolt.visible = q > 0.65
-	var way := [[0.0, XBOW_HOLD], [0.05, Transform3D(XBOW_HOLD.basis, Vector3(0.1, -0.07, 0.08))], [0.11, Transform3D(XBOW_STRING, Vector3(0.09, 0.08, -0.2))], [0.15, Transform3D(XBOW_STRING, Vector3(0.052, 0.037, -0.246))],
-		[0.55, Transform3D(XBOW_STRING, Vector3(0.052, 0.037, -0.108))], [0.58, Transform3D(XBOW_STRING, Vector3(0.09, 0.08, -0.12))], [0.581, Transform3D(XBOW_PINCH, Vector3(0.066, 0.051, -0.12))], [0.65, Transform3D(XBOW_PINCH, Vector3(0.17, -0.1, 0.02))],
-		[0.73, Transform3D(XBOW_PINCH, Vector3(0.02, 0.1, -0.13))], [0.79, Transform3D(XBOW_PINCH, Vector3(0, 0.05, -0.145))], [0.84, Transform3D(XBOW_PINCH, Vector3(0.03, 0.11, -0.12))],
+	var way := [[0.0, XBOW_HOLD], [0.05, Transform3D(XBOW_HOLD.basis, Vector3(0.1, -0.07, 0.08))], [0.11, Transform3D(XBOW_STRING, Vector3(0.09, 0.08, -0.2))], [0.15, Transform3D(XBOW_STRING, Vector3(0.06, 0.078, -0.212))],
+		[0.55, Transform3D(XBOW_STRING, Vector3(0.055, 0.05, -0.1))], [0.58, Transform3D(XBOW_STRING, Vector3(0.09, 0.08, -0.12))], [0.581, Transform3D(XBOW_PINCH, Vector3(0.066, 0.051, -0.12))], [0.65, Transform3D(XBOW_PINCH, Vector3(0.17, -0.1, 0.02))],
+		[0.73, Transform3D(XBOW_PINCH, Vector3(0.02, 0.1, -0.13))], [0.79, Transform3D(XBOW_PINCH, Vector3(0, 0.062, -0.145))], [0.84, Transform3D(XBOW_PINCH, Vector3(0.03, 0.11, -0.12))],
 		[0.93, Transform3D(XBOW_HOLD.basis, Vector3(0.1, -0.07, 0.08))], [1.0, XBOW_HOLD]]
 	var i := 0
 	while i < way.size() - 2 and q > way[i + 1][0]:
