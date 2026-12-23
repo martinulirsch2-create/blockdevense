@@ -41,7 +41,7 @@ func _ready() -> void:
 		main.fog[i] = 0
 	main.reveal(0, 0, 400)
 	for id in ["storage", "food_storage", "ammo_depot", "oven"]:
-		main.place_structure(id, main.plot_cell(id), main.PLOTS[id].rot)
+		main.place_structure(id, main.plot_cell(id), main.OLD_PLOTS[id].rot)
 	_site("sawmill", -16, 12)
 	_site("stonemason", 14, 14)
 	_site("arrow_workshop", 4, 20)

@@ -16,6 +16,8 @@ uniform float moss = 1.0;
 uniform float foot = 0.0;       // Höhe des Fußes über dem Ursprung
 uniform float damp_h = 0.4;     // so hoch zieht die Feuchte
 uniform float wet = 0.0;        // Regen (world.gd)
+uniform vec4 shake = vec4(0.0);        // Treffer: Drehpunkt und Winkel (tree.gd _tilt), damit Risse und Moos mitwackeln
+uniform vec3 shake_axis = vec3(0.0, 0.0, 1.0);
 #include "res://shaders/season.gdshaderinc"
 #include "res://shaders/cloud_shadow.gdshaderinc"
 
@@ -26,6 +28,13 @@ varying float over;
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wnrm = normalize(mat3(MODEL_MATRIX) * NORMAL);
+	if (shake.w != 0.0) {   // zurück in die Ruhelage
+		float ca = cos(shake.w);
+		float sa = -sin(shake.w);
+		vec3 q = wpos - shake.xyz;
+		wpos = shake.xyz + q * ca + cross(shake_axis, q) * sa + shake_axis * dot(shake_axis, q) * (1.0 - ca);
+		wnrm = wnrm * ca + cross(shake_axis, wnrm) * sa + shake_axis * dot(shake_axis, wnrm) * (1.0 - ca);
+	}
 	over = wpos.y - MODEL_MATRIX[3].y - foot;
 }
 

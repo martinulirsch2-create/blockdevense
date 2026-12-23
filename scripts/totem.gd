@@ -407,7 +407,7 @@ func _ghost(id: String, to: Vector3, from: Vector3, delay: float) -> void:
 		for mi in v.find_children("*", "MeshInstance3D", true, false):
 			mi.material_overlay = gm
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		v.scale = Vector3.ONE * 0.62 / maxf(1.0, world.BIG.get(id, world.PLOTS[id].size if id in world.PLOTS else 1))
+		v.scale = Vector3.ONE * 0.62 / maxf(1.0, world.BIG.get(id, 1))
 		v.position.y = -0.3
 		n.add_child(v)
 	n.add_child(_glow(1.3, Color(SPIRIT, 0.25)))

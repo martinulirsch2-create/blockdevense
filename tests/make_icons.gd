@@ -29,6 +29,7 @@ const BUILDINGS := {
 	# Gegenstände aus deinen Modellen
 	"fish": "Fisch", "stick": "Stock", "pebble": "Kieselstein", "arrow": "Pfeil_ohne_Federn", "feather_arrow": "Pfeil",
 	"food_storage": "food_storage1", "ammo_box": "ammo_box", "stone_ball": "cannonball", "stone": "stone_rock", "mushroom": "glow_shroom",
+	"campfire": "campfire_player", "heal_potion": "potion", "mana_potion": "potion_blue",
 }
 ## Aus dem Spielbau (world.gd make_visual), damit Turm/Mauerstück/Blocktextur mit drauf sind.
 const VISUALS := {"spikes": ["spikes"], "magic_table": ["magic_table"], "altar": ["altar"], "forge": ["forge"], "anvil": ["anvil"], "research_table": ["research_table"], "crossbow_tower": ["crossbow_tower"], "archer_tower": ["archer_tower"], "wall_crossbow": ["stone_wall", "wall_crossbow"],

@@ -25,7 +25,7 @@ const SWINGS := {
 	"chop": ["chop", 0.6, 1.2, 0.42], "mine": ["mine", 0.6, 1.2, 0.42], "stone": ["stone", 0.6, 1.3, 0.42],
 	"hoe": ["hoe", 0.62, 1.35, 0.42], "shovel": ["shovel", 0.72, 1.66, 0.3], "punch": ["punch", 0.6, 1.4, 0.3],
 	"cast": ["cast", 0.6, 1.4, 0.42], "throw": ["throw", 0.6, 1.4, 0.42], "place": ["place", 0.6, 1.4, 0.35],
-	"eat": ["eat", 0.6, 1.4, 0.4], "drink": ["drink", 0.8, 1.75, 0.3], "dip": ["dip", 0.5, 1.5, 0.45], "pour": ["pour", 0.5, 1.5, 0.45],
+	"eat": ["eat", 0.6, 1.4, 0.4], "sip": ["eat", 0.6, 1.3, 0.3], "drink": ["drink", 0.8, 1.75, 0.3], "dip": ["dip", 0.5, 1.5, 0.45], "pour": ["pour", 0.5, 1.5, 0.45],
 	"sow": ["sow", 0.65, 1.4, 0.4], "pick": ["pick", 0.72, 1.5, 0.35], "": ["", 0.0, 0.0, 0.42],
 }
 ## Dauerhaltung -> [Bewegung, Phase von, Phase bis, Sekunden je Durchgang]

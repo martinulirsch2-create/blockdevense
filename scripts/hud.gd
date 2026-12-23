@@ -886,9 +886,6 @@ func _in_menu(bp: Dictionary, id := "") -> bool:
 		return bp.get("oven", false)
 	if bench_mode:
 		return bp.get("bench", false) or anywhere
-	var w := get_parent()   # Einmalige Bauten (Werkstofflager, Ofen ...): weg, solange sie stehen
-	if id != "" and "PLOTS" in w and id in w.PLOTS and w.plot_built(id):
-		return false
 	return not (bp.get("bench", false) or bp.get("oven", false) or bp.get("forge", false) or bp.get("anvil", false)) and bp.cat != "Food"
 
 
@@ -1026,7 +1023,7 @@ func toggle_production() -> void:
 # ------------------------------------------------------------ Karte (M): Einsatzgebiete
 const MAP_PX := 560.0
 const JOB_COLORS := {"wood": Color(0.65, 0.42, 0.2), "stone": Color(0.75, 0.75, 0.8), "farm": Color(0.95, 0.85, 0.3), "hunt": Color(0.45, 0.6, 0.3), "ballista": Color(0.9, 0.3, 0.25), "fish": Color(0.4, 0.7, 0.95), "cook": Color(0.95, 0.55, 0.3), "pitch": Color(0.35, 0.3, 0.25),
-	"saw": Color(0.85, 0.62, 0.35), "mason": Color(0.62, 0.66, 0.74), "fletch": Color(0.55, 0.85, 0.45), "warrior": Color(0.8, 0.35, 0.6), "coal": Color(0.3, 0.28, 0.26), "smelt": Color(0.9, 0.45, 0.2), "craft": Color(0.8, 0.7, 0.55)}
+	"saw": Color(0.85, 0.62, 0.35), "mason": Color(0.62, 0.66, 0.74), "fletch": Color(0.55, 0.85, 0.45), "warrior": Color(0.8, 0.35, 0.6), "coal": Color(0.3, 0.28, 0.26), "smelt": Color(0.9, 0.45, 0.2), "craft": Color(0.8, 0.7, 0.55), "healer": Color(0.5, 0.85, 0.55)}
 var map_panel: PanelContainer
 var map_view: Control
 var map_ground: Control          # Gelände, Nebel und Bäche: nur neu gemalt, wenn sich der Ausschnitt ändert
@@ -1970,7 +1967,7 @@ func _draw_map() -> void:
 ## Werkstattberufe (Schreiner, Steinmetz, Pfeilmacher, Köhler, Gießer) gibt es hier nicht mehr: man wählt "Handwerker"
 ## und weist ihn auf der Karte einer Werkstatt zu, dort bekommt er seinen Beruf.
 # const JOB_BUTTONS := [..., ["saw", "Schreiner"], ["mason", "Steinmetz"], ["fletch", "Pfeilmacher"], ["coal", "Köhler"], ["smelt", "Gießer"]]
-const JOB_BUTTONS := [["", "None"], ["wood", "Wood"], ["stone", "Miner"], ["farm", "Farmer"], ["hunt", "Hunter"], ["fish", "Fisher"], ["cook", "Cook"], ["ballista", "Marksman"], ["warrior", "Warrior"], ["craft", "Craftsman"]]
+const JOB_BUTTONS := [["", "None"], ["wood", "Wood"], ["stone", "Miner"], ["farm", "Farmer"], ["hunt", "Hunter"], ["fish", "Fisher"], ["cook", "Cook"], ["ballista", "Marksman"], ["warrior", "Warrior"], ["healer", "Healer"], ["craft", "Craftsman"]]
 const STAT_SHORT := {"accuracy": "Gen", "speed": "Tem", "wood": "Hol", "stone": "Ste", "farm": "Anb", "fish": "Ang", "cook": "Koc", "fight": "Kpf", "craft": "Hwk"}
 const STAT_LONG := {"accuracy": "Accuracy", "speed": "Speed", "wood": "Wood", "stone": "Stone", "farm": "Farming", "fish": "Fishing", "cook": "Cooking", "fight": "Combat", "craft": "Crafting (carpenter, stonemason, fletcher)"}
 var workers_panel: PanelContainer
@@ -2065,7 +2062,7 @@ func _build_worker_rows() -> void:
 		_build_worker_view())
 	hr.add_child(hb)
 	# nach Beruf sortiert (ohne Arbeit zuletzt), innerhalb nach Name
-	var order := ["wood", "stone", "saw", "mason", "fletch", "coal", "smelt", "farm", "fish", "cook", "ballista", "warrior", ""]
+	var order := ["wood", "stone", "saw", "mason", "fletch", "coal", "smelt", "farm", "fish", "cook", "ballista", "warrior", "healer", ""]
 	workers.sort_custom(func(a, b):
 		var ia := order.find(a.job)
 		var ib := order.find(b.job)
@@ -2250,6 +2247,8 @@ func _build_worker_detail(w: Node) -> void:
 		b.button_pressed = w.job == jb[0] or (jb[0] == "craft" and w.job in w.PROD)
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(80, 34)
+		if jb[0] == "healer":
+			b.tooltip_text = "Waits at the totem: badly wounded warriors and marksmen run there and get treated"
 		if jb[0] == "craft":
 			b.tooltip_text = "Assign to a workshop on the map (M): there they become carpenter, stonemason, charcoal burner ..."
 		if jb[0] in w.PROD and not get_tree().get_nodes_in_group("prod_sites").any(func(s): return s.id == w.PROD[jb[0]]) and w.job != jb[0]:
@@ -3960,7 +3959,7 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 ## Einfache gezeichnete Symbole für die Rohstoffe.
 ## Werkzeuge, Waffen und Bauwerke mit eigenem Modell: gerenderte Bilder der Modelle
 ## (tests/make_icons.tscn rendert sie nach assets/icons).
-const MODEL_ICONS := ["bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
+const MODEL_ICONS := ["campfire", "heal_potion", "mana_potion", "bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
 	"hut", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
 	"market_post", "worker_stall", "resource_stall", "arms_stall", "palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
 	"stone_block", "plank", "stone_brick", "bread", "baked_potato", "food_storage", "ammo_box", "gate", "stone", "iron", "copper_bar", "iron_ore", "copper_ore", "torch", "mushroom", "wood", "silver_ore", "silver_bar", "silver_sword", "silver_arrow", "spikes", "wand_arcane", "wand_fire", "wand_frost", "altar", "hide", "pitch", "magic_table", "charcoal_kiln", "foundry", "coal", "cobble", "stone_tip", "anvil"]
@@ -3991,6 +3990,10 @@ const ICON_DARKEN := {"stone": 0.78}
 
 ## Zauberstab: Mana und Haltbarkeit als Text für den Tooltip.
 static func _wand_tip(id: String) -> String:
+	if Game.EDIBLE.has(id):
+		return "\nHunger +%d · Health +%d" % [Game.NUTRITION.get(id, 5.0), Game.EDIBLE[id]]
+	if Game.POTIONS.has(id):
+		return "\nRestores %d health" % Game.POTIONS[id] if id == "heal_potion" else "\nGives every staff you carry %d %% of its mana back" % (Game.POTIONS[id] * 100.0)
 	if id not in Game.WANDS or Game.count(id) <= 0:
 		return ""
 	return "\nMana: %d / %d  (refill it in the sacrificial altar)\nDurability: %d %%" % [roundi(Game.wand_mana(id) * Game.max_wear(id)), Game.max_wear(id), ceili(Game.durability(id) * 100.0)]
@@ -5406,7 +5409,7 @@ const FX_ICONS := {"warm": preload("res://assets/icons/fx_warm.png"), "burn": pr
 	"tar": preload("res://assets/icons/pitch.png"), "dash": preload("res://assets/icons/fur_boots.png"), "bless": preload("res://assets/icons/fx_bless.png"), "curse": preload("res://assets/icons/fx_curse.png")}
 
 
-## [Symbol, tut es gut?] Frieren und Hitze zeigt nur der Bildschirmrand.
+## [Symbol, tut es gut?, Zahl im Symbol] Frieren und Hitze zeigt nur der Bildschirmrand.
 func _active_effects() -> Array:
 	var out := []
 	var p = get_tree().get_first_node_in_group("player")
@@ -5418,10 +5421,13 @@ func _active_effects() -> Array:
 	var pact: String = get_parent().pact if "pact" in get_parent() else ""
 	if pact != "":   # Segen oder Fluch dieser Nacht
 		out.append(["curse", false] if pact == "greed" else ["bless", true])
-	if Game.food_left > 0.0 or p.food_heal > 0.0:   # Essen und Trinken wirken noch
-		out.append(["eat", true])
+	if Game.food_left > 0.0:   # Essen und Trinken wirken noch: so viel kommt noch dazu
+		out.append(["eat", true, "+%d" % ceili(Game.food_left)])
 	if Game.drink_left > 0.0:
-		out.append(["drink", true])
+		out.append(["drink", true, "+%d" % ceili(Game.drink_left)])
+	if p.hp > 0.0 and p.hp < Game.hp_max():   # Leben: aus dem Essen, von der Heilerin oder von selbst
+		var tended: bool = float(p.get_meta("tended_until", 0.0)) > now
+		out.append(["heart", true, "+%d" % ceili(p.food_heal) if p.food_heal > 0.0 and not tended else "+%d/min" % roundi(p.heal_per_min() + (WorkerScript.HEAL_PLAYER * 60.0 if tended else 0.0))])
 	if p.dash_cd > 0.0:   # Sprint-Stoß lädt nach
 		out.append(["dash", false])
 	if p.has_node("Burning"):
@@ -5439,7 +5445,22 @@ func _active_effects() -> Array:
 func _draw_effects() -> void:
 	var x := 0.0
 	for e in _active_effects():
-		effects.draw_texture_rect(FX_ICONS[e[0]], Rect2(x, 8, 44, 44), false)
+		if e[0] == "heart":
+			var h := Vector2(x + 22, 29)
+			for q in [[Color(0.12, 0.02, 0.02), 2.5], [Color(0.82, 0.1, 0.1), 0.0]]:   # Rand, dann Herz
+				var g: float = q[1]
+				effects.draw_circle(h + Vector2(-8.5, -7), 10.0 + g, q[0], true, -1.0, true)
+				effects.draw_circle(h + Vector2(8.5, -7), 10.0 + g, q[0], true, -1.0, true)
+				effects.draw_colored_polygon(PackedVector2Array([h + Vector2(-17.5 - g, -2.5), h + Vector2(0, -9), h + Vector2(17.5 + g, -2.5), h + Vector2(0, 18 + g * 1.4)]), q[0])
+			effects.draw_circle(h + Vector2(-10, -10), 3.2, Color(1, 0.7, 0.65, 0.75), true, -1.0, true)
+		else:
+			effects.draw_texture_rect(FX_ICONS[e[0]], Rect2(x, 8, 44, 44), false)
+		if e.size() > 2:
+			var f := UiStyle.body_font()
+			var fs := 17 if e[2].length() < 5 else 13
+			var at := Vector2(x + 22 - f.get_string_size(e[2], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x / 2.0, 51)
+			effects.draw_string_outline(f, at, e[2], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 5, Color(0, 0, 0, 0.9))
+			effects.draw_string(f, at, e[2], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
 		var up := -1.0 if e[1] else 1.0
 		var c := Vector2(x + 49, 32 + up * 2.0 * sin(time * 3.0))
 		var pts := PackedVector2Array()
@@ -6716,68 +6737,101 @@ func open_class_select() -> void:
 	sub.modulate.a = 0.75
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 12)
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.custom_minimum_size = Vector2(4 * CARD_S.x + CARD_L.x + 48, CARD_L.y)   # bleibt gleich groß, egal welche Karte offen ist
 	v.add_child(h)
 	for cid in Game.CLASSES:
-		var c: Dictionary = Game.CLASSES[cid]
-		var card := PanelContainer.new()
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.2, 0.14, 0.09, 0.97)
-		sb.border_color = c.color
-		sb.border_width_top = 6
-		sb.border_width_left = 2
-		sb.border_width_right = 2
-		sb.border_width_bottom = 2
-		sb.set_corner_radius_all(8)
-		sb.set_content_margin_all(12)
-		card.add_theme_stylebox_override("panel", sb)
-		card.custom_minimum_size = Vector2(206, 340)   # fünf Klassen nebeneinander
-		h.add_child(card)
-		var cv := VBoxContainer.new()
-		cv.add_theme_constant_override("separation", 6)
-		card.add_child(cv)
-		var top := HBoxContainer.new()
-		top.add_theme_constant_override("separation", 8)
-		cv.add_child(top)
-		var bt := TextureRect.new()
-		bt.texture = Game.CLASS_BADGES[cid]
-		bt.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		bt.custom_minimum_size = Vector2(44, 44)
-		top.add_child(bt)
-		var n := _title(c.name, 26, top)
-		n.add_theme_color_override("font_color", c.color.lightened(0.35))
-		var role := _label(c.role, 13, cv)
-		role.modulate.a = 0.7
-		var d := _label(c.desc, 13, cv)
-		d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		d.custom_minimum_size.x = 182
-		d.modulate.a = 0.85
-		for pk in c.perks:
-			var pl := _label("• " + pk, 13, cv)
-			pl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			pl.custom_minimum_size.x = 182
-			pl.add_theme_color_override("font_color", Color(1, 0.9, 0.7))
-		var gear := []
-		for it in c.start:
-			gear.append("%d× %s" % [c.start[it], Game.item_name(it)])
-		var gl := _label("Start: " + ", ".join(PackedStringArray(gear)), 12, cv)
-		gl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		gl.custom_minimum_size.x = 182
-		gl.modulate.a = 0.7
-		var sp := Control.new()
-		sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		cv.add_child(sp)
-		var b := Button.new()
-		b.text = "Choose %s" % c.name
-		b.focus_mode = Control.FOCUS_NONE
-		var k: String = cid
-		b.pressed.connect(func(): _pick_class(k))
-		cv.add_child(b)
+		h.add_child(_class_card(cid))
 	Game.set_ui_open(true)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
+const CARD_S := Vector2(158, 270)   # Klassenkarte zu ...
+const CARD_L := Vector2(420, 490)   # ... und mit der Maus darauf
+
+
+## Karte einer Klasse: zu nur Abzeichen, Name und Rolle. Maus darauf: sie wächst, die anderen rücken zur Seite und werden blasser.
+func _class_card(cid: String) -> Control:
+	var c: Dictionary = Game.CLASSES[cid]
+	var card := Panel.new()
+	card.clip_contents = true
+	card.custom_minimum_size = CARD_S
+	card.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.17, 0.12, 0.08, 0.97).lerp(c.color, 0.07)
+	sb.border_color = c.color.darkened(0.25)
+	sb.set_border_width_all(2)
+	sb.border_width_top = 6
+	sb.set_corner_radius_all(8)
+	sb.shadow_color = Color(c.color, 0.0)
+	sb.shadow_size = 18
+	card.add_theme_stylebox_override("panel", sb)
+	var bt := TextureRect.new()
+	bt.texture = Game.CLASS_BADGES[cid]
+	bt.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bt.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	card.add_child(bt)
+	_place(bt, Control.PRESET_TOP_WIDE, 0, 24, 0, 128)
+	var n := _title(c.name, 25, card)
+	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	n.add_theme_color_override("font_color", c.color.lightened(0.4))
+	_place(n, Control.PRESET_TOP_WIDE, 4, 138, -4, 174)
+	var role := _label(c.role, 13, card)
+	role.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	role.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	role.modulate.a = 0.75
+	_place(role, Control.PRESET_TOP_WIDE, 8, 176, -8, 216)
+	var cv := VBoxContainer.new()   # erst offen zu sehen; feste Breite, damit der Text beim Wachsen nicht umbricht
+	cv.add_theme_constant_override("separation", 6)
+	cv.modulate.a = 0.0
+	card.add_child(cv)
+	_place(cv, Control.PRESET_CENTER_TOP, -CARD_L.x / 2 + 22, 206, CARD_L.x / 2 - 22, CARD_L.y - 16)
+	var gear := []
+	for it in c.start:
+		gear.append("%d× %s" % [c.start[it], tr(Game.item_name(it))])
+	for line in [[c.desc, Color(1, 1, 1, 0.85)]] + c.perks.map(func(pk): return ["• " + tr(pk), Color(1, 0.9, 0.7)]) + [["Start: " + ", ".join(PackedStringArray(gear)), Color(1, 1, 1, 0.7)]]:
+		var l := _label(line[0], 14, cv)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size.x = CARD_L.x - 44
+		l.add_theme_color_override("font_color", line[1])
+	var sp := Control.new()
+	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cv.add_child(sp)
+	var b := Button.new()
+	b.text = "Choose %s" % c.name
+	b.custom_minimum_size.y = 40
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(func():
+		if card.get_meta("open", false):
+			_pick_class(cid))
+	cv.add_child(b)
+	for ch in [bt, n, role, cv, sp] + cv.get_children():
+		if ch != b:
+			ch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.set_meta("show", func(on: bool, any: bool):
+		card.set_meta("open", on)
+		sb.border_color = c.color if on else c.color.darkened(0.25)
+		var tw := card.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		if card.has_meta("tw") and is_instance_valid(card.get_meta("tw")):
+			card.get_meta("tw").kill()
+		card.set_meta("tw", tw)
+		tw.tween_property(card, "custom_minimum_size", CARD_L if on else CARD_S, 0.28)
+		tw.tween_property(card, "modulate", Color.WHITE if on or not any else Color(0.62, 0.62, 0.62), 0.2)
+		tw.tween_property(sb, "shadow_color", Color(c.color, 0.45 if on else 0.0), 0.28)
+		tw.tween_property(cv, "modulate:a", 1.0 if on else 0.0, 0.2 if on else 0.08).set_delay(0.12 if on else 0.0))
+	card.mouse_entered.connect(func():
+		if not card.get_meta("open", false):
+			Sfx.ui("ui_click", -14.0)
+			for o in card.get_parent().get_children():
+				o.get_meta("show").call(o == card, true))
+	return card
+
+
 func _pick_class(id: String) -> void:
 	Game.choose_class(id)
+	var pl = get_parent().player
+	pl.hp = Game.hp_max()   # der Krieger beginnt mit seinem vollen Leben
+	Game.set_player_hp(pl.hp)
 	class_panel.queue_free()
 	class_panel = null
 	Game.set_ui_open(false)

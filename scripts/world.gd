@@ -547,7 +547,6 @@ func _ready() -> void:
 		_spawn_animal()
 	_make_camp()
 	_make_safe_zone_marker()
-	_make_plots()
 	_make_player()
 	var bfx := Node3D.new()   # Biom-Stimmung: Hitzeflimmern, Sandstaub, Schneeverwehungen, Eisknarzen
 	bfx.set_script(preload("res://scripts/biome_fx.gd"))
@@ -609,6 +608,7 @@ func apply_quality() -> void:
 		fire_light.shadow_enabled = q > 0
 	if water_mat:
 		water_mat.set_shader_parameter("mirror", 1.0 if q == 2 else 0.0)
+	_terrain_material().set_shader_parameter("relief", [0.0, 0.7, 1.0][q])
 	RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM][q])
 	RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 4096][q], true)
 	for l in [sun, moon]:
@@ -1125,7 +1125,7 @@ func _season_tick() -> void:
 		if _season_last != -1:
 			Game.announce("%s begins" % SEASONS[si])
 			if si == 3:
-				Game.notify("It is freezing cold: wear warm clothes or stay near an oven, a forge or a burning brazier. The totem only warms you while it burns.")
+				Game.notify("It is freezing cold: wear warm clothes or stay near a campfire, a torch, an oven or a forge. The totem only warms you while it burns.")
 			elif si == 0:
 				Game.notify("The cold is over.")
 		_season_last = si
@@ -1794,6 +1794,7 @@ func save_data() -> Dictionary:
 			continue
 		npcs[n.npc_name] = {"stage": n.stage, "talked": n.talked, "hp": n.hp}
 	d.npcs = npcs
+	d.free_plots = true
 	var sts := []
 	for s in get_children():
 		if not s.is_in_group("structures") or s.hp <= 0 or s.cells.is_empty():
@@ -1816,6 +1817,8 @@ func save_data() -> Dictionary:
 			e.slots = s.inv.slots.duplicate(true)
 		if s.has_meta("water"):
 			e.water = s.get_meta("water")
+		if s.has_meta("burn"):
+			e.burn = s.get_meta("burn")
 		if s.has_meta("pitch"):
 			e.pitch = s.get_meta("pitch")
 		if s.get_meta("out", false):
@@ -2131,8 +2134,9 @@ func _load_rest_inner(d: Dictionary) -> void:
 		if e.id == "well" and maxi(absi(e.cell.x), absi(e.cell.z)) < 7:   # alter Brunnen auf seinem festen Platz am Feuer: zieht unten auf den Markt um
 			old_well = true
 			continue
-		if e.id in PLOTS:   # Werkstätten aus älteren Spielständen auf ihren neuen festen Platz
+		if e.id in OLD_PLOTS and not d.get("free_plots", false):   # älterer Spielstand: fester Platz und Drehung von früher
 			e.cell = plot_cell(e.id)
+			e.rot = OLD_PLOTS[e.id].rot
 		place_structure(e.id, e.cell, e.rot, int(e.get("rp", -1)), e.get("by", ""))   # ältere Stände: Forschung des Ladenden
 		var s = structures.get(e.cell)
 		if s == null:
@@ -2170,6 +2174,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 		if e.has("stones"):
 			s.set_meta("stones", int(e.stones))
 			high.show_stones(s)
+		if e.has("burn"):
+			s.set_meta("burn", e.burn)
 		if e.has("pitch"):
 			s.set_meta("pitch", e.pitch)
 		if e.get("out", false):
@@ -3024,8 +3030,6 @@ func _caravan_tick(delta: float) -> void:
 		cur = get_node_or_null("Caravan")
 	if cur and not cur.is_queued_for_deletion() and _caravan_told != day_count and hour >= CARAVAN_TELL_H and hour < CaravanScript.T_ARRIVE:
 		_caravan_told = day_count
-		Game.announce("A caravan has been sighted!")
-		Game.notify("The %s approaches %s – at noon it rests %s." % [cur.title, CaravanScript.KINDS[plan.kind].from, dir_text(plan.rest)])
 		Game.letter("A caravan is coming", "Greetings, friend!\n\nWe come %s with a wagon full of goods. From %d to %d o'clock we rest %s.\n\nBring something to trade – we buy as well as we sell." % [
 			CaravanScript.KINDS[plan.kind].from, int(CaravanScript.T_ARRIVE), int(CaravanScript.T_LEAVE), dir_text(plan.rest)],
 			"The master of the %s" % cur.title, Color(0.2, 0.42, 0.24))
@@ -13725,8 +13729,19 @@ func _bridge_posts(s: Node3D, span: Dictionary) -> void:
 
 
 ## Gesperrte Kachel: Schutzzone am Lager oder im Gewölbe (Türen und Gänge bleiben frei).
-func _no_build(c: Vector3i) -> bool:
-	if in_safe_zone(c) or rivals != null and rivals.holds(c):
+## Früherer fester Platz (alte Spielstände, Tests).
+func plot_cell(id: String) -> Vector3i:
+	var c: Vector2i = OLD_PLOTS[id].cell
+	return Vector3i(c.x, h_at(c.x, c.y), c.y)
+
+
+## Dürfen in der Schutzzone ums Totem stehen: alles außer Mauern, Fallen, Geschützen und Blöcken.
+func zone_ok(id: String) -> bool:
+	return id == "ammo_depot" or Game.BLUEPRINTS.get(id, {}).get("cat", "") in ["Settlement", "Workshops"]
+
+
+func _no_build(c: Vector3i, id := "") -> bool:
+	if in_safe_zone(c) and not zone_ok(id) or rivals != null and rivals.holds(c):
 		return true
 	var dgc := dungeon_cell(c.x, c.z)
 	return not dgc.is_empty() and dgc.t != "wall" and c.y < dgc.d.h
@@ -13914,8 +13929,6 @@ func beam_visual(length: float, yaw := 0.0) -> Node3D:
 func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false, rot := 0) -> bool:
 	if id == "bridge":
 		return not bridge_span(cell).is_empty() and not structures.has(cell)
-	if id in PLOTS:   # Lager und Werkstätten: nur auf ihrem festen Platz, nur einmal
-		return cell == plot_cell(id) and not plot_built(id)
 	if (id in STALLS or id == MARKET) and stall_block(id, cell) != "":
 		return false
 	if id == "bracket" and bracket_dirs(cell).is_empty():
@@ -13929,8 +13942,10 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false, 
 	if flat and not footprint_ok(id, cell):
 		return false   # große Gebäude nur auf (fast) ebenem Grund
 	for c in _cells_for(id, cell, rot):   # jede Kachel der Grundfläche, nicht nur die unter dem Fadenkreuz
-		if _no_build(c):
+		if _no_build(c, id):
 			return false
+		if zone_ok(id) and Vector2(c.x + 0.5, c.z + 0.5).length() < 2.3:
+			return false   # Platz fürs Totem und seinen Holzstoß
 		if not loose and not flat and id != "bracket" and c.y == cell.y and not carried(c):
 			return false   # nichts schwebt: Boden, Mauer, Block oder Balken darunter
 		if structures.has(c) or (c.y < h_at(c.x, c.z) and not (flat and c.y == cell.y)):
@@ -13961,37 +13976,27 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false, 
 	return true
 
 
-# ---------------------------------------------------------------- Feste Plätze im Lager
-## Nur hier (und nur einmal) lassen sich Lager und Werkstätten bauen.
-## cell = Ecke mit den kleinsten Koordinaten, size = Kantenlänge in Blöcken.
-## Anordnung (seit Dez 2026 enger ums Totem): hinten (Norden) alle Lager nebeneinander, je 1 m Abstand: Munitionslager – Lebensmittellager –
-## Werkstofflager (je 2 x 2). Rechts (Osten) Werkbank, Ofen, Schmiede, Amboss untereinander (Brunnen: frei baubar).
-## rot = Drehung (×90°), alle schauen zum Feuer.
-const PLOTS := {
-	"ammo_depot": {"cell": Vector2i(-4, -5), "size": 2, "label": "Ammo Depot", "rot": 0},
-	"food_storage": {"cell": Vector2i(-1, -5), "size": 2, "label": "Food Storage", "rot": 0},
-	"storage": {"cell": Vector2i(2, -5), "size": 2, "label": "Material Storage", "rot": 0},
-	"personal_chest": {"cell": Vector2i(4, -5), "size": 1, "label": "Personal Chest", "rot": 0},   # rechts neben dem Werkstofflager
-	"workbench": {"cell": Vector2i(4, -2), "size": 1, "label": "Workbench", "rot": 3},
-	"oven": {"cell": Vector2i(4, 0), "size": 1, "label": "Oven", "rot": 3},
-	"forge": {"cell": Vector2i(4, 2), "size": 1, "label": "Forge", "rot": 3},
-	"anvil": {"cell": Vector2i(4, 4), "size": 1, "label": "Anvil", "rot": 3},
-	"research_table": {"cell": Vector2i(-5, -2), "size": 1, "label": "Research Table", "rot": 1},   # wieder da: Werkstättenbaum
-	# "magic_table": {"cell": Vector2i(-6, -4), "size": 1, "label": "Magietisch", "rot": 1},   # entfernt: Grafik jetzt im Opferaltar   # links vom Feuer, über dem Altar
-	"altar": {"cell": Vector2i(-5, 0), "size": 1, "label": "Sacrificial Altar", "rot": 1},   # links vom Feuer
+# ---------------------------------------------------------------- Lager und Werkstätten
+## Bis Dez 2026 standen sie auf festen Plätzen ums Totem; ältere Spielstände (ohne "free_plots") stellen sie beim Laden dort auf.
+## cell = Ecke mit den kleinsten Koordinaten, rot = Drehung (×90°). Jetzt sind sie frei und mehrfach baubar.
+const OLD_PLOTS := {
+	"ammo_depot": {"cell": Vector2i(-4, -5), "rot": 0},
+	"food_storage": {"cell": Vector2i(-1, -5), "rot": 0},
+	"storage": {"cell": Vector2i(2, -5), "rot": 0},
+	"personal_chest": {"cell": Vector2i(4, -5), "rot": 0},   # rechts neben dem Werkstofflager
+	"workbench": {"cell": Vector2i(4, -2), "rot": 3},
+	"oven": {"cell": Vector2i(4, 0), "rot": 3},
+	"forge": {"cell": Vector2i(4, 2), "rot": 3},
+	"anvil": {"cell": Vector2i(4, 4), "rot": 3},
+	"research_table": {"cell": Vector2i(-5, -2), "rot": 1},   # wieder da: Werkstättenbaum
+	# "magic_table": {"cell": Vector2i(-6, -4), "rot": 1},   # entfernt: Grafik jetzt im Opferaltar   # links vom Feuer, über dem Altar
+	"altar": {"cell": Vector2i(-5, 0), "rot": 1},   # links vom Feuer
 }
 ## Frei baubare Bauwerke, die mehr als ein Feld groß sind (Kantenlänge).
-const BIG := {"round_tower": 3, "worker_stall": 3, "resource_stall": 3, "arms_stall": 3, "well": 2, "hut": 2, "house": 2, "big_house": 3}
+const BIG := {"storage": 2, "food_storage": 2, "ammo_depot": 2, "round_tower": 3, "worker_stall": 3, "resource_stall": 3, "arms_stall": 3, "well": 2, "hut": 2, "house": 2, "big_house": 3}
 ## Rechteckige Produktionsgebäude: Felder in x und z (2 hoch). Drehen nur um 180°, die Fläche bleibt gleich.
 const RECT := {"farmhouse": Vector2i(5, 4), "sawmill": Vector2i(6, 5), "stonemason": Vector2i(4, 4), "arrow_workshop": Vector2i(5, 4), "charcoal_kiln": Vector2i(4, 4), "foundry": Vector2i(5, 4)}
 const PROD_H := {"farmhouse": 3.8, "sawmill": 4.4, "stonemason": 4.0, "arrow_workshop": 3.6, "charcoal_kiln": 2.6, "foundry": 4.6}   # höchstens so hoch (Steinmetz 4x4x4)
-var plot_labels: Array = []
-var plot_markers := {}
-
-
-func plot_cell(id: String) -> Vector3i:
-	var c: Vector2i = PLOTS[id].cell
-	return Vector3i(c.x, h_at(c.x, c.y), c.y)
 
 
 ## Holzbau? (mehr Holz als Stein in den Baukosten)
@@ -14000,23 +14005,17 @@ func wooden(id: String) -> bool:
 	return not Game.BLUEPRINTS.get(id, {}).has("item") and c.get("wood", 0) > c.get("stone", 0)
 
 
-func plot_built(id: String) -> bool:
-	var s = structures.get(plot_cell(id))
-	return s != null and is_instance_valid(s) and s.id == id
-
-
 ## Mitte eines Bauwerks auf dieser Zelle (2x2-Bauwerke liegen auf der Kreuzung ihrer vier Zellen).
 func structure_center(id: String, cell: Vector3i) -> Vector3:
 	if id in RECT:
 		return Vector3(cell) + Vector3(RECT[id].x / 2.0, 0, RECT[id].y / 2.0)
-	var size: int = PLOTS[id].size if id in PLOTS else BIG.get(id, 1)
+	var size: int = BIG.get(id, 1)
 	return Vector3(cell) + Vector3(size / 2.0, 0, size / 2.0)
 
 
 static var _trimesh := {}   # Netz -> Hitbox (dasselbe Modell nicht zweimal rechnen)
 
 
-## Umriss und Beschriftung der freien Plätze: feine Linien am Boden.
 ## Kastenhitbox cs durch Netz-Hitboxen aus den Modellteilen von s ersetzen (bleibt, wenn kein Modell da ist).
 func _mesh_hitbox(s: Node3D, cs: CollisionShape3D) -> void:
 	var shapes := []
@@ -14049,44 +14048,6 @@ func has_structure(sid: String) -> bool:
 	return false
 
 
-func _make_plots() -> void:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(1.0, 0.95, 0.7, 0.5)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	for id in PLOTS:
-		var p: Dictionary = PLOTS[id]
-		var root := Node3D.new()
-		var c := plot_cell(id)
-		root.position = Vector3(c) + Vector3(0, 0.02, 0)
-		add_child(root)
-		var n: int = p.size
-		for i in n * 4:   # gestrichelte Kante
-			var t := (i % n) + 0.5
-			var side := i / n
-			var pos: Vector3 = [Vector3(t, 0, 0.03), Vector3(t, 0, n - 0.03), Vector3(0.03, 0, t), Vector3(n - 0.03, 0, t)][side]
-			var mi := MeshInstance3D.new()
-			var bm := BoxMesh.new()
-			bm.size = Vector3(0.6, 0.01, 0.05) if side < 2 else Vector3(0.05, 0.01, 0.6)
-			bm.material = mat
-			mi.mesh = bm
-			mi.position = pos
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			root.add_child(mi)
-		var l := Label3D.new()
-		l.text = p.label
-		l.font_size = 40
-		l.pixel_size = 0.004 * n
-		l.modulate = Color(1, 0.95, 0.75, 0.75)
-		l.outline_size = 6
-		l.rotation.x = -PI / 2
-		l.position = Vector3(n / 2.0, 0.02, n / 2.0)
-		root.add_child(l)
-		plot_labels.append(l)
-		plot_markers[id] = root
-		root.visible = false
-
-
 # ---------------------------------------------------------------- Munitionskisten
 ## Geschütz direkt neben dieser Zelle (gleiche Höhe), sonst null.
 func turret_next_to(cell: Vector3i) -> Node:
@@ -14115,7 +14076,7 @@ func snap_down(cell: Vector3i) -> Vector3i:
 
 
 const FOOD_STORE_SCALE := 1.5   # Lebensmittellager anderthalbmal so groß wie das Modell
-const STORE_SLOTS := {"storage": 18, "ammo_depot": 18, "ammo_box": 4, "food_storage": 12, "pitch_bucket": 2}
+const STORE_SLOTS := {"torch": 1, "campfire": 2, "storage": 18, "ammo_depot": 18, "ammo_box": 4, "food_storage": 12, "pitch_bucket": 2}
 const STORAGE_LEVELS := [18, 36, 63]   # Plätze je Ausbaustufe des Werkstofflagers
 const STORAGE_UPGRADE := [{"wood": 16, "stone": 6}, {"wood": 24, "stone": 12, "iron": 4}]
 ## Ausbaustufen je Lager: Plätze und Kosten für die nächste Stufe (Werkstofflager und Lebensmittellager).
@@ -14134,8 +14095,6 @@ func build_fx(id: String, cell: Vector3i) -> void:
 	var size := 1.0
 	if id in RECT:
 		size = float(maxi(RECT[id].x, RECT[id].y))
-	elif id in PLOTS:
-		size = float(PLOTS[id].size)
 	elif id in BIG:
 		size = float(BIG[id])
 	var c := structure_center(id, cell)
@@ -14460,6 +14419,37 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			var surf := _part_cyl(0.27, 0.27, 0.02, Color(0.2, 0.45, 0.75), Vector3(0, 0.84, 0))
 			surf.name = "Water"
 			root.add_child(surf)
+		"forge" when ResourceLoader.exists("res://assets/models/forge.glb"):
+			# Esse aus Feldsteinen mit Kamin; der Blasebalg ragt rechts über das Feld hinaus
+			var fm := Node3D.new()
+			fm.position = Vector3(0.27, 0, 0)
+			_model_parts(fm, "res://assets/models/forge.glb")
+			root.add_child(fm)
+			if not ghost:
+				var coals := Node3D.new()   # Häufchen aus dunkler und glühender Kohle
+				coals.name = "Coals"
+				root.add_child(coals)
+				var dark := StandardMaterial3D.new()
+				dark.albedo_color = Color(0.05, 0.045, 0.04)
+				dark.roughness = 1.0
+				var ember := StandardMaterial3D.new()
+				ember.albedo_color = Color(0.35, 0.07, 0.02)
+				ember.emission_enabled = true
+				ember.emission = Color(1.0, 0.22, 0.03)
+				ember.emission_energy_multiplier = 1.6
+				for i in 34:
+					var r := sqrt(fmod(i * 0.618, 1.0))
+					var a := i * 2.4
+					var s := 0.05 + 0.035 * fmod(i * 0.37, 1.0)
+					var lump := _mesh_box(Vector3(s, s * 0.8, s * 1.2), ember if i % 3 else dark, Vector3(cos(a) * r * 0.25, 0.85 + (1.0 - r) * 0.06, 0.05 + sin(a) * r * 0.17))
+					lump.rotation = Vector3(i * 1.3, i * 2.1, i * 0.7)
+					coals.add_child(lump)
+				var glow := OmniLight3D.new()
+				glow.light_color = Color(1, 0.5, 0.2)
+				glow.light_energy = 1.1
+				glow.omni_range = 3.5
+				glow.position = Vector3(0, 1.0, 0.3)
+				root.add_child(glow)
 		"forge":
 			# Schmiede: gemauerte Esse (Steinmauer-Modell) mit Glut, Kamin hinten, vorn ein Amboss
 			var hearth := Node3D.new()
@@ -14707,6 +14697,16 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			fl.name = "Flame"
 			fl.with_light = false
 			fl.position = Vector3(0, 1.3, 0)
+			root.add_child(fl)
+		"campfire":
+			_model_parts(root, "res://assets/models/campfire_player.glb")
+			var fl := Node3D.new()
+			fl.set_script(TorchFlame)
+			fl.name = "Flame"
+			fl.with_light = false
+			fl.tongues = true
+			fl.size = 1.25
+			fl.position = Vector3(0, 0.22, 0)
 			root.add_child(fl)
 		"hut":
 			# Holzhütte (Modell, 2x2 Felder, für einen Arbeiter): Tür vorn (+Z)
@@ -15557,6 +15557,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		"wall_crossbow":
 			box.size = Vector3(0.35, 0.7, 0.35)
 			s.collision_layer = 2   # Schütze steht direkt dahinter
+		"campfire":
+			box.size = Vector3(0.8, 0.45, 0.8)
 		"brazier":
 			box.size = Vector3(0.6, 1.1, 0.6)
 			s.collision_layer = 2   # steht auf schmalen Wehrgängen nicht im Weg
@@ -15630,8 +15632,6 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		s.rotation.y = hb.yaw
 	elif rot >= 0:
 		s.rotation.y = (rot % 2) * PI if id in RECT else rot * PI / 2   # Rechteck: nur 0° oder 180°
-	if id in PLOTS and not foreign:   # feste Plätze: immer zum Lagerfeuer gedreht
-		s.rotation.y = PLOTS[id].get("rot", 0) * PI / 2
 	if s.has_meta("bridge_rot"):
 		s.rotation.y = s.get_meta("bridge_rot")
 		s.rotation.z = s.get_meta("bridge_tilt")
@@ -15742,23 +15742,26 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		fire.omni_range = 4
 		fire.position = Vector3(0, 0.45, 0.6)
 		s.add_child(fire)
-	if id == "torch":
+	if id in ["torch", "campfire"]:
 		var light := OmniLight3D.new()
 		light.light_color = Color(1, 0.65, 0.3)
 		light.light_energy = 1.4
-		light.omni_range = 7
-		light.position = Vector3(0, 1.4, 0) if hb.is_empty() else Vector3(-0.62, 0.95, 0)
+		light.omni_range = 7 if id == "torch" else 9
+		light.position = Vector3(0, 0.7, 0) if id == "campfire" else Vector3(0, 1.4, 0) if hb.is_empty() else Vector3(-0.62, 0.95, 0)
 		s.add_child(light)
 		var fl := s.find_child("Flame", true, false)
 		if fl:
 			fl.light = light   # die Flamme lässt das Licht flackern
 	if id in STORE_SLOTS:
 		s.inv = Inv.new(STORE_SLOTS[id])
-		s.add_to_group({"storage": "storages", "ammo_depot": "ammo_depots", "ammo_box": "ammo_boxes", "food_storage": "food_storages", "pitch_bucket": "pitch_buckets"}[id])
+		s.add_to_group({"storage": "storages", "ammo_depot": "ammo_depots", "ammo_box": "ammo_boxes", "food_storage": "food_storages", "pitch_bucket": "pitch_buckets", "torch": "fires", "campfire": "fires"}[id])
 		if id == "food_storage":
 			s.inv.allowed = Game.FOOD_ITEMS + ["seed_wheat", "seed_potato", "seed_carrot"]   # Saatgut holt der Bauer hier
 		elif id == "pitch_bucket":
 			s.inv.allowed = ["pitch"]
+		elif id in s.FIRES:
+			s.inv.allowed = ["wood", "coal"]
+			s.set_meta("burn", s.FIRES[id].burn * 2.0)   # brennt nach dem Bauen gleich
 		elif id == "ammo_depot":
 			s.inv.allowed = depot_items()
 		elif id != "storage":
@@ -15777,8 +15780,6 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			s.set_meta("turret", t)
 			var d: Vector3 = t.global_position - s.position
 			s.rotation.y = atan2(d.x, d.z)
-	if id in PLOTS and not foreign:
-		plot_markers[id].visible = false
 	s.cells = _cells_for(id, cell, rot)
 	if hb.has("cells"):
 		s.cells.assign(hb.cells.filter(func(c): return c == cell or not structures.has(c)))
@@ -16267,7 +16268,7 @@ func _fall(fall: Array) -> void:
 
 ## Hat dieses Bauwerk noch Halt? Balken brauchen beide Auflager, alles andere mindestens die halbe Grundfläche.
 func _stands(n: Node) -> bool:
-	if n.has_meta("flat") or n.id in PLOTS or n.id == "bridge" or n.cells.is_empty():
+	if n.has_meta("flat") or n.id == "bridge" or n.cells.is_empty():
 		return true
 	if n.has_meta("hb"):
 		return high.stands(n)
@@ -16817,7 +16818,7 @@ func _load_path(roots: Array) -> Array:
 
 ## Höchste Auslastung, wenn dieses Bauwerk hier dazukäme (Balken: rot = Lage aus beam_plan).
 func load_at(id: String, cell: Vector3i, rot := 0) -> float:
-	if flattens(id) or id == "stairs" or id in PLOTS or id == "bridge":
+	if flattens(id) or id == "stairs" or id == "bridge":
 		return 0.0
 	var at := []
 	var fields := 1
@@ -17020,15 +17021,6 @@ func _edge_pos(angle: float) -> Vector3:
 	return Vector3(x, ground_y(x, z) + 0.5, z)
 
 
-var _plot_tick := 0.0
-
-
-## Platzmarkierung nur zeigen, wenn man das Bauwerk schon bauen kann (Bauplan da, noch nicht gebaut).
-func _update_plot_markers() -> void:
-	for id in plot_markers:
-		plot_markers[id].visible = id in Game.blueprints and not plot_built(id)
-
-
 func _process(delta: float) -> void:
 	t += delta
 	_prints_fade(delta)
@@ -17064,15 +17056,6 @@ func _process(delta: float) -> void:
 		autosave_t = 0.0
 		if not game_over and Game.has_axe and get_tree().current_scene == self and not Net.is_client():
 			save_game(true)
-	if player:   # Schrift am Boden immer so drehen, dass man sie vom Spieler aus lesen kann
-		for l in plot_labels:
-			if l.is_visible_in_tree():
-				var v: Vector3 = l.global_position - player.global_position
-				l.rotation = Vector3(-PI / 2, atan2(-v.x, -v.z), 0)
-	_plot_tick -= delta
-	if _plot_tick <= 0.0:
-		_plot_tick = 0.5
-		_update_plot_markers()
 	if fire_light:
 		_totem_fire_tick(delta)
 		fire_light.position = Vector3(0.09 * sin(t * 4.7), 1.7 + 0.07 * sin(t * 6.3), 0.09 * cos(t * 3.9))   # Schatten tanzen mit den Flammen
@@ -17198,19 +17181,15 @@ func _update_waves(delta: float) -> void:
 	if game_over or not Game.has_axe or story.ending == "burn":
 		Game.set_wave_text("")
 		return
-	# abends (18-24 Uhr) ansagen, welche Sippen heute Nacht kommen
-	var ahead := "" if hour < 18.0 else "Tonight: " + " + ".join(wave_themes(wave + 1).map(func(t): return TROOPS[t].name))
-	if ahead != "" and nights.tonight() != "":
-		ahead = "Tonight: " + nights.title() + ("" if nights.tonight() == "calm" else "  –  " + ahead.trim_prefix("Tonight: "))
-	if Game.waves_done < 1:   # vor der ersten Welle bleibt es ruhig (keine Streuner), angesagt wird sie trotzdem
-		Game.set_wave_text(ahead if hour >= 18.0 else "")
+	if Game.waves_done < 1:   # vor der ersten Welle bleibt es ruhig (keine Streuner)
+		Game.set_wave_text("")
 		return
 	if not is_night:   # tagsüber ist Ruhe (außer bei Wellen)
 		_dawn_retreat(delta)
-		Game.set_wave_text(ahead)
+		Game.set_wave_text("")
 		return
 	if Game.rule("roam") <= 0.0 or nights.tonight() == "calm":   # Spielregel oder stille Nacht: keine Streuner
-		Game.set_wave_text(ahead if nights.tonight() == "calm" else "")
+		Game.set_wave_text("")
 		return
 	trickle_timer -= delta * 1.5 * Game.rule("roam")
 	if trickle_timer <= 0:
@@ -17233,7 +17212,7 @@ func _update_waves(delta: float) -> void:
 					e.killed.connect(func(_e): trickle_alive -= 1)
 					trickle_alive += 1
 					trickle_foes.append(e)
-	Game.set_wave_text(ahead)   # keine Anzeige, wie viele Gegner kommen – nur welche Sippen
+	Game.set_wave_text("")
 
 
 ## Bei Tag: übrig gebliebene Streuner verziehen sich (außer Sicht der Spieler), statt tagsüber anzugreifen.

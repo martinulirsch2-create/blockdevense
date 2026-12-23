@@ -44,6 +44,8 @@ func _physics_process(delta: float) -> void:
 		_update_pitch_nose(delta)
 	if id == "brazier":
 		_update_brazier(delta)
+	if id in FIRES:
+		_update_fire(delta)
 	if spike_area == null:
 		return
 	if id == "spikes":
@@ -188,6 +190,9 @@ func get_prompt() -> String:
 		if get_meta("out", false):
 			return "[E] Light the brazier  (pitch: %d/%d)" % [n, BRAZIER_MAX]
 		return "Hold a drawn bow into the flame to light the arrow\n[E] Put out  (pitch: %d/%d)" % [n, BRAZIER_MAX]
+	if id in FIRES and not has_meta("rival"):
+		var low: bool = inv.total() == 0
+		return "[E] Put in wood or coal  (%s)" % ("out" if not is_lit() else ("almost burnt down" if low else "burning"))
 	if id == "forge":
 		return "[E] Use forge" + ("  (damaged %d %%)" % int(hp / max_hp * 100.0) if hp < max_hp - 0.5 else "")
 	if id == "anvil":
@@ -337,6 +342,10 @@ func interact(p: Node) -> void:
 		Net.send("meta", [cells[0], "noline", get_meta("noline")])
 		Sfx.ui("ui_click")
 		get_parent()._market_tick()
+		return
+	if id in FIRES and not has_meta("rival"):   # Fenster wie beim Lager: Holz oder Kohle hineinziehen
+		if p.get("hud"):
+			p.hud.open_store(self)
 		return
 	if id == "stone_pile":
 		_use_stones()
@@ -529,6 +538,9 @@ func _altar_visual() -> void:
 func altar_put(it: String) -> bool:
 	if altar_wands().size() >= ALTAR_SLOTS or Game.count(it) <= 0:
 		return false
+	if not Game.magic_unlocked():   # der Magier zaubert schon früher, aufladen lernt er erst
+		Game.notify("You learn to recharge staffs at level %d" % Game.magic_level())
+		return false
 	altar_wands().append([it, float(Game.wear.get(it, 0)), int(Game.wand_wear.get(it, 0))])
 	Game.remove_items({it: 1})
 	if Game.count(it) <= 0:
@@ -589,7 +601,50 @@ var burn_t := 0.0
 
 ## Brennt die Feuerschale gerade?
 func is_lit() -> bool:
+	if id in FIRES:
+		return has_meta("rival") or get_meta("burn", 0.0) > 0.0
 	return get_meta("pitch", 0) > 0 and not get_meta("out", false)
+
+
+## Fackel und Lagerfeuer: Sekunden je Stück (Kohle hält viermal so lange) und Wärme bis so viele Meter.
+const FIRES := {"torch": {"burn": 300.0, "warm": 3.0}, "campfire": {"burn": 150.0, "warm": 5.5}}
+
+
+## Gibt es hier gerade Wärme? Reichweite in Metern, 0 = kalt.
+func warm_dist() -> float:
+	if id in ["oven", "forge"]:
+		return 5.0
+	if id == "brazier" or id in FIRES:
+		return (FIRES[id].warm if id in FIRES else 5.0) if is_lit() else 0.0
+	return 0.0
+
+
+## Das Brennende wird weniger, dann kommt das nächste Stück dran (das rechnet der Host). Leer = aus.
+func _update_fire(delta: float) -> void:
+	if not Net.is_client() and not has_meta("rival"):
+		var left: float = get_meta("burn", 0.0) - delta
+		if left <= 0.0:
+			left = 0.0
+			for k in ["coal", "wood"]:
+				if inv.take(k, 1) > 0:
+					left = FIRES[id].burn * (4.0 if k == "coal" else 1.0)
+					break
+			if left > 0.0 or get_meta("burn", 0.0) > 0.0:
+				Net.send("meta", [cells[0], "burn", left])
+		set_meta("burn", left)
+	var lit := is_lit()
+	if has_meta("shown") and get_meta("shown") == lit:
+		return
+	var first := not has_meta("shown")
+	set_meta("shown", lit)
+	var fl := find_child("Flame", true, false) as Node3D
+	if fl:
+		fl.visible = lit
+		fl.process_mode = Node.PROCESS_MODE_INHERIT if lit else Node.PROCESS_MODE_DISABLED
+		if fl.light:
+			fl.light.visible = lit
+	if lit and not first:
+		Sfx.play("ignite", global_position + Vector3.UP * 0.5, -8.0)
 
 
 func flame_pos() -> Vector3:

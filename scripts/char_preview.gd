@@ -160,9 +160,9 @@ func _update_values() -> void:
 		"health": "%d/%d" % [ceili(Game.player_hp), roundi(Game.hp_max())],
 		"stamina": "%d/%d" % [roundi(Game.player_stamina), roundi(Game.STAMINA_MAX * (1.0 + Game.ts("stam_max")))],
 		"dodge": pct.call(Game.ts("dodge")), "warmth": "+%d°" % roundi(cold),
-		"melee": plus.call((1.0 + Game.ts("melee_dmg")) * (1.0 + Game.ring_bonus("melee")) - 1.0),
+		"melee": plus.call((1.0 + Game.ts("melee_dmg")) * (1.0 + Game.ring_bonus("melee")) * Game.cls("melee") - 1.0),
 		"bow": plus.call((1.0 + Game.ring_bonus("bow")) * Game.cls("bow") - 1.0),
-		"speed": plus.call(Game.ring_bonus("speed") + Game.ts("move_speed")),
+		"speed": plus.call((1.0 + Game.ring_bonus("speed") + Game.ts("move_speed")) * Game.cls("speed") - 1.0),
 		"regen": plus.call((1.0 + Game.ring_bonus("regen")) * (1.0 + Game.ts("hp_regen")) - 1.0),
 	}
 	for k in t:

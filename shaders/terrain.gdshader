@@ -130,6 +130,32 @@ void ground_tap(vec2 p, float lay, out vec4 c, out vec4 nr) {
 	nr = mix(textureGrad(ground_n, vec3(uv + oa, lay), gx, gy), textureGrad(ground_n, vec3(uv + ob, lay), gx, gy), f);
 }
 
+// Tiefe: der Blickstrahl läuft in kleinen Schritten durchs Höhenbild, Steine und Erdbrocken verdecken, was dahinter liegt.
+uniform float relief = 1.0;   // 0 = aus (niedrige Grafik), world.gd apply_quality
+const float RELIEF_DEPTH = 0.075;   // Meter vom höchsten zum tiefsten Punkt
+vec3 relief_pos(vec3 p, vec3 v, float lay, float k) {
+	vec2 gx = dFdx(p.xz / 2.5);
+	vec2 gy = dFdy(p.xz / 2.5);
+	vec2 slide = -v.xz / max(v.y, 0.3) * RELIEF_DEPTH * k;
+	// nur der stärkere der zwei Abgriffe aus ground_tap: auf den paar Zentimetern ändert sich die Mischung nicht
+	float bk = vnoise(p.xz * 0.42 + 13.0) * 7.0;
+	vec2 uv0 = p.xz / 2.5 + sin(vec2(3.0, 7.0) * (floor(bk) + step(0.5, fract(bk)) + lay));
+	vec2 uvs = slide / 2.5;
+	float d = 0.0;
+	float gap0 = 1.0 - textureGrad(ground_c, vec3(uv0, lay), gx, gy).a;
+	for (int s = 1; s <= 6; s++) {
+		float d1 = float(s) / 6.0;
+		float gap = 1.0 - textureGrad(ground_c, vec3(uv0 + uvs * d1, lay), gx, gy).a - d1;
+		if (gap <= 0.0) {
+			d = d1 - (1.0 / 6.0) * (-gap) / max(gap0 - gap, 0.001);   // genauer zwischen den beiden Schritten
+			break;
+		}
+		gap0 = gap;
+		d = d1;
+	}
+	return p + vec3(slide.x, 0.0, slide.y) * d;
+}
+
 // Von oben und von den Seiten, weich überblendet. off = Neigung der Normale in Weltrichtung.
 void ground_tri(vec3 p, vec3 bw, float lay, out vec4 c, out vec3 off, out float rough) {
 	c = vec4(0.0);
@@ -215,6 +241,11 @@ void fragment() {
 		vec4 c4;
 		vec3 off;
 		float ro;
+		vec3 sp = wpos;   // Stelle, die man wirklich sieht (Tiefe)
+		float rk = relief * smoothstep(0.7, 0.9, n.y) * (1.0 - smoothstep(9.0, 17.0, length(VERTEX)));
+		if (rk > 0.01 && layer[int(tile + 0.5)] >= 0.0) {
+			sp = relief_pos(wpos, normalize(CAMERA_POSITION_WORLD - wpos), layer[int(tile + 0.5)], rk);
+		}
 		if (abs(mtile - t_grass) < 0.5) {
 			// Bodenarten weich überblenden: Art an vier Punkten eines 0,35-m-Rasters; dazwischen gewinnt, was höher liegt
 			// (Kiesel und Halme ragen über die Grenze)
@@ -244,7 +275,7 @@ void fragment() {
 					}
 				}
 				if (!first || w < 0.004) { continue; }
-				ground_tri(wpos, bw, layer[int(tt[j] + 0.5)], c4, off, ro);
+				ground_tri(sp, bw, layer[int(tt[j] + 0.5)], c4, off, ro);
 				w = w * w * exp2(c4.a * 5.0);
 				sum += c4 * w;
 				osum += off * w;
@@ -256,7 +287,7 @@ void fragment() {
 			off = osum / wsum;
 			ro = rsum / wsum;
 		} else if (layer[int(tile + 0.5)] >= 0.0) {
-			ground_tri(wpos, bw, layer[int(tile + 0.5)], c4, off, ro);
+			ground_tri(sp, bw, layer[int(tile + 0.5)], c4, off, ro);
 		} else {   // Pflaster und Ähnliches: Kachel aus dem Atlas
 			int ax = bw.y > 0.5 ? 1 : (bw.x > bw.z ? 0 : 2);
 			vec3 d1 = ax == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
@@ -269,9 +300,20 @@ void fragment() {
 				+ d2 * (height_at(ax, wpos + d2 * e, tile, rid) - height_at(ax, wpos - d2 * e, tile, rid))) * 0.3 * bump;
 			ro = pj.g;
 		}
+		// Fugen und Mulden dunkel, Kuppen hell; nah kommt feines Korn dazu
+		float nearg = 1.0 - smoothstep(6.0, 26.0, length(VERTEX));
+		float grit = vnoise(sp.xz * 38.0) * 0.6 + vnoise(sp.xz * 90.0 + 4.0) * 0.4 - 0.5;
+		c4.rgb *= mix(0.62, 1.16, smoothstep(0.18, 0.75, c4.a)) * (1.0 + grit * 0.26 * nearg);
+		// kleine Buckel und Trittmulden (20-90 cm), damit die Fläche nicht wie ein Brett im Licht liegt
+		const float BE = 0.06;
+		float bh = vnoise(wpos.xz * 2.3 + 3.0) + 0.45 * vnoise(wpos.xz * 5.7 + 8.0);
+		vec2 bs = vec2(vnoise((wpos.xz + vec2(BE, 0.0)) * 2.3 + 3.0) + 0.45 * vnoise((wpos.xz + vec2(BE, 0.0)) * 5.7 + 8.0),
+			vnoise((wpos.xz + vec2(0.0, BE)) * 2.3 + 3.0) + 0.45 * vnoise((wpos.xz + vec2(0.0, BE)) * 5.7 + 8.0)) - bh;
+		off -= vec3(bs.x, 0.0, bs.y) * 0.75 * smoothstep(0.5, 0.9, n.y) * nearg;
+		ro = clamp(ro + 0.12 + grit * 0.15, 0.0, 1.0);
 		col = c4.rgb;
 		px = vec3(c4.a, ro, 0.0);
-		nw = normalize(n + off * 1.7 * (1.0 - 0.6 * smoothstep(20.0, 60.0, length(VERTEX))));
+		nw = normalize(n + off * 2.6 * (1.0 - 0.6 * smoothstep(20.0, 60.0, length(VERTEX))));
 		// Farbvariation in drei Größen: weite Flächen trockener/satter, mittlere Flecken heller/dunkler
 		if (tile == t_grass || tile == t_moss || tile == t_leaf) {
 			float mid2 = fbm(wpos.xz * 0.11 + 11.0);
@@ -351,7 +393,7 @@ void fragment() {
 	ALBEDO *= 1.0 - cloud_shade(wpos.xz) * 0.4 * smoothstep(0.2, 0.6, wnrm.y);   // Wolkenschatten wandern übers Land
 	ROUGHNESS = px.g;
 	METALLIC = px.b;
-	SPECULAR = 0.35;
+	SPECULAR = 0.22;
 	if (mud_on > 0.5) {
 		vec2 mt = texture(mud_map, (wpos.xz + world_half) / world_size).rg;
 		float md = smoothstep(0.35, 1.0, mt.r);   // Ufer gleich neben dem Wasser bleibt Wiese

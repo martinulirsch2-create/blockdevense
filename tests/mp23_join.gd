@@ -27,7 +27,7 @@ func _check() -> void:
 			w.finish_research("beams")   # geht an den Host
 			await get_tree().create_timer(10.0).timeout
 			Game.chest_inv().add("wood", 3)
-			print("TEST join chest=", Game.chest_inv().contents(), " (soll nur Holz sein) there=", w.plot_built("personal_chest"), " wall=", w.structures[Vector3i(12, w.h_at(12, 3), 3)].get_prompt())
+			print("TEST join chest=", Game.chest_inv().contents(), " (soll nur Holz sein) there=", w.has_structure("personal_chest"), " wall=", w.structures[Vector3i(12, w.h_at(12, 3), 3)].get_prompt())
 			print("TEST join research=", Game.research.keys())
 			for k in 6:
 				print("TEST t", k, " ", get_tree().get_nodes_in_group("planted_trees").map(func(t): return [t.get_meta("planted"), snappedf(t.age, 0.1)]), " unix=", Time.get_unix_time_from_system())

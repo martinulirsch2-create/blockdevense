@@ -32,7 +32,7 @@ func _ready() -> void:
 	tot._skip_known()
 	var wells := get_tree().get_nodes_in_group("water_sources").filter(func(s): return s.id == "well" and not s.has_meta("rival"))
 	print("TEST alt: haendler=", main.has_node("Haendler"), " markt=", main.market_center(), " brunnen=", wells.map(func(s): return [s.position, main.in_market(s.position)]),
-		" werkbank=", main.plot_built("workbench"), " quests=", Game.quests, " stage=", tot.stage, " hp=", tot.hp, " faustkeil=", "hand_axe" in Game.blueprints)
+		" werkbank=", main.has_structure("workbench"), " quests=", Game.quests, " stage=", tot.stage, " hp=", tot.hp, " faustkeil=", "hand_axe" in Game.blueprints)
 	print("TEST alt huetten im markt: ", main.camp_progress())
 	# neuer Stand: Rohstoffstand wartet noch
 	main.camp_level = 2

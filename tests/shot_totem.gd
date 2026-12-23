@@ -98,7 +98,7 @@ func _ready() -> void:
 	p.hud.close_menus()
 	p.hud.trade_panel.hide()
 	Game.set_ui_open(false)
-	for id in main.PLOTS:
+	for id in main.OLD_PLOTS:
 		main.place_structure(id, main.plot_cell(id), 0)
 	look(ground(mc.x + 9, mc.z + 5) + Vector3.UP * 3, mc + Vector3.UP)
 	await get_tree().create_timer(1.5).timeout

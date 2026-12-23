@@ -34,7 +34,7 @@ func _ready() -> void:
 	p.set_physics_process(false)
 	# 1) Lager-Reihe
 	for id in ["ammo_depot", "food_storage", "storage", "well"]:
-		main.place_structure(id, main.plot_cell(id), main.PLOTS[id].rot)
+		main.place_structure(id, main.plot_cell(id), main.OLD_PLOTS[id].rot)
 	await get_tree().create_timer(0.5).timeout
 	var fs = main.structures[main.plot_cell("food_storage")]
 	fs.inv.add("bread", 20)

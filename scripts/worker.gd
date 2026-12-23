@@ -19,8 +19,8 @@ static func _craft_rate(out: int, skill: int) -> float:
 	return CRAFT_PER_MIN / (60.0 * out) * (0.8 + skill * 0.04)
 
 
-const JOBS := ["", "wood", "stone", "farm", "hunt", "fish", "cook", "ballista", "warrior", "saw", "mason", "fletch", "coal", "smelt", "craft"]   # Pechsammler ausgeblendet (Code bleibt)
-const JOB_NAMES := {"": "idle", "wood": "Lumberjack", "stone": "Miner", "farm": "Farmer", "hunt": "Hunter", "fish": "Fisher", "cook": "Cook", "ballista": "Marksman", "pitch": "Pitch Collector", "warrior": "Warrior", "saw": "Carpenter", "mason": "Stonemason", "fletch": "Fletcher", "coal": "Charcoal Burner", "smelt": "Founder", "craft": "Craftsman"}
+const JOBS := ["", "wood", "stone", "farm", "hunt", "fish", "cook", "ballista", "warrior", "saw", "mason", "fletch", "coal", "smelt", "craft", "healer"]   # Pechsammler ausgeblendet (Code bleibt)
+const JOB_NAMES := {"": "idle", "wood": "Lumberjack", "stone": "Miner", "farm": "Farmer", "hunt": "Hunter", "fish": "Fisher", "cook": "Cook", "ballista": "Marksman", "pitch": "Pitch Collector", "warrior": "Warrior", "saw": "Carpenter", "mason": "Stonemason", "fletch": "Fletcher", "coal": "Charcoal Burner", "smelt": "Founder", "craft": "Craftsman", "healer": "Healer"}
 ## Produktionsberufe: Rohstoff aus dem Werkstofflager holen, im Gebäude verarbeiten, Ware zurückbringen.
 ## [Rohstoff, Menge je Durchgang, Ware, Menge, Gebäude, Fertigkeit]
 const PROD := {"saw": "sawmill", "mason": "stonemason", "fletch": "arrow_workshop", "coal": "charcoal_kiln", "smelt": "foundry"}   # Beruf -> Gebäude (alle üben "Handwerk")
@@ -221,9 +221,9 @@ func _want_food() -> bool:
 	eat_check = clock + 5.0
 	var foods: Array = Game.EDIBLE.keys()
 	foods.sort_custom(func(a, b): return Game.NUTRITION.get(a, 0.0) > Game.NUTRITION.get(b, 0.0))
-	var fs := _food_store()
 	for f in foods:
-		if fs and fs.spare(f) > 0:
+		var fs := _store_with("food_storages", f)
+		if fs:
 			errand = {"kind": "eat", "from": fs, "to": null, "id": f, "n": 1, "stage": 0}
 			return true
 	for f in foods:
@@ -494,7 +494,7 @@ func get_prompt() -> String:
 func idle_reason() -> String:
 	if puppet:
 		return r_idle
-	if job in ["", "warrior", "ballista", "craft"] or sleeping != 0 or _sleep_time() or delivering or fighting or fleeing:
+	if job in ["", "warrior", "ballista", "craft", "healer"] or sleeping != 0 or _sleep_time() or delivering or fighting or fleeing:
 		return ""
 	if not errand.is_empty() or target != null or manning != null:
 		return ""
@@ -542,6 +542,8 @@ func activity() -> String:
 		return "sleeps outside by the fire (no hut)"
 	if _sleep_time() and not delivering:
 		return "goes to sleep"
+	if mending:
+		return "gets treated by the healer" if velocity.length() < 0.3 else "runs to the healer"
 	if fleeing:
 		return "flees from enemies!"
 	if fighting:
@@ -568,6 +570,10 @@ func activity() -> String:
 		return "carries %s away" % _carry_text()
 	if job == "":
 		return "waits at the campfire"
+	if job == "healer":
+		if not is_instance_valid(target):
+			return "waits for the wounded"
+		return "treats %s" % target.worker_name if target.is_in_group("workers") else "treats you"
 	if job == "craft":
 		if not order.is_empty():
 			return "makes %s" % Game.item_name(order.id) if _at_work else "has an order: " + Game.item_name(order.id)
@@ -625,7 +631,7 @@ func _missing() -> String:
 		if target == null:
 			var rc := recipe_of(_prod_site())
 			for k in rc[2]:
-				if bag.count(k) + _storage().spare(k) < rc[2][k]:
+				if bag.count(k) + _in_stores("storages", k) < rc[2][k]:
 					return "no " + Game.item_name(k)
 	if job in ["fish", "farm", "cook"] and _food_store() == null:
 		return "needs a food storage"
@@ -804,6 +810,11 @@ func _physics_process(delta: float) -> void:
 		return
 	if sleeping == 0:
 		_fight(delta)
+		if _mend(delta):
+			move_and_slide()
+			AnimUtil.loop(anim, "walk" if moving else "idle", (1.0 + stats.speed * 0.05) * 1.35)
+			_update_pose(delta, moving)
+			return
 	if manning:
 		if not is_instance_valid(manning) or manning.operator != self:
 			manning = null
@@ -864,6 +875,8 @@ func _physics_process(delta: float) -> void:
 			_deliver()
 	elif job == "craft" and _order_tick(delta):
 		pass   # stellt fehlende Werkzeuge fürs Munitionslager her
+	elif job == "healer":
+		_healer(delta)
 	elif job in ["", "craft"]:   # Handwerker ohne Werkstatt wartet am Feuer
 		if _go(idle_spot, 0.2, delta, 1.0):
 			rotation.y = lerp_angle(rotation.y, atan2(-global_position.x, -global_position.z), 6 * delta)
@@ -1054,7 +1067,7 @@ func _steer(wp: Vector3, delta: float) -> void:
 	var to := wp - global_position
 	to.y = 0
 	var d := to.length()
-	var spd: float = (2.2 + stats.speed * 0.25) * 0.8 * hunger_mult()   # 0.8: alle etwas langsamer
+	var spd: float = (2.2 + stats.speed * 0.25) * 0.8 * hunger_mult() * (1.6 if mending else 1.0)   # 0.8: alle etwas langsamer
 	_train("speed", delta * 0.04)
 	var climbing := false
 	var lad: Node = get_parent().ladder_at(global_position)
@@ -1093,14 +1106,44 @@ func _steer(wp: Vector3, delta: float) -> void:
 # ---------------------------------------------------------------- Lager und Botengänge
 ## Werkstofflager (gebautes Bauwerk), oder null.
 func _storage() -> Node3D:
-	var all := get_tree().get_nodes_in_group("storages")
-	return all[0] if not all.is_empty() else null
+	return _best_store("storages")
+
+
+## Das nächste Lager dieser Gruppe; mit Last eines, in das noch etwas davon passt. Unerreichbare und volle zuletzt.
+func _best_store(group: String) -> Node3D:
+	var best: Node3D = null
+	var bd := INF
+	for s in get_tree().get_nodes_in_group(group):
+		var d: float = s.global_position.distance_to(global_position)
+		if ignore.get(s.get_instance_id(), 0.0) > clock:
+			d += 10000.0
+		if not carry.is_empty() and not carry.keys().any(func(k): return s.inv.accepts(k) and s.inv.room(k) > 0):
+			d += 1000.0
+		if d < bd:
+			bd = d
+			best = s
+	return best
+
+
+## Das nächste Lager dieser Gruppe mit mindestens n Stück davon (über dem Mindestbestand), oder null.
+func _store_with(group: String, id: String, n := 1) -> Node3D:
+	var best: Node3D = null
+	for s in get_tree().get_nodes_in_group(group):
+		if s.spare(id) >= n and (best == null or s.global_position.distance_to(global_position) < best.global_position.distance_to(global_position)):
+			best = s
+	return best
+
+
+func _in_stores(group: String, id: String) -> int:
+	var n := 0
+	for s in get_tree().get_nodes_in_group(group):
+		n += s.spare(id)
+	return n
 
 
 ## Lebensmittellager (gebautes Bauwerk), oder null.
 func _food_store() -> Node3D:
-	var all := get_tree().get_nodes_in_group("food_storages")
-	return all[0] if not all.is_empty() else null
+	return _best_store("food_storages")
 
 
 ## Wohin er seine Last bringt: Angler und Koch ins Lebensmittellager, sonst ins Werkstofflager.
@@ -1136,11 +1179,8 @@ func _raw_in_bag() -> String:
 
 
 func _raw_in_store() -> String:
-	var fs := _food_store()
-	if fs == null:
-		return ""
 	for k in Game.COOK:
-		if fs.spare(k) >= Game.COOK[k][1]:
+		if _store_with("food_storages", k, Game.COOK[k][1]):
 			return k
 	return ""
 
@@ -1204,10 +1244,10 @@ func _carried() -> int:
 
 ## Woher Samen kommen: Werkstofflager mit Samen (oder ohne Lager der Vorrat am Feuer).
 func _seed_source() -> Variant:
-	var store := _food_store()
-	if store:
+	if _food_store():
 		for sid in SEEDS:
-			if store.spare(sid) > 0:
+			var store := _store_with("food_storages", sid)
+			if store:
 				return store
 		return null
 	for sid in SEEDS:
@@ -1230,8 +1270,8 @@ func _restock() -> void:
 	if job == "farm" and not _can_sow():
 		want = SEEDS
 	if job == "farm" and bag.count("wheat") <= 0 and get_tree().get_nodes_in_group("pens").any(func(g): return g.get_meta("stock").hungry()):   # Futter fürs Vieh
-		var fs := _food_store()
-		if fs and fs.spare("wheat") > 0:
+		var fs := _store_with("food_storages", "wheat")
+		if fs:
 			errand = {"kind": "fetch", "from": fs, "to": null, "id": "wheat", "n": 15, "stage": 0}
 			return
 	if job == "hunt" and bag.count("arrow") <= 0:   # Pfeile aus dem Munitionslager
@@ -1241,12 +1281,12 @@ func _restock() -> void:
 		return
 	if want.is_empty():
 		return
-	var store := _food_store()
 	for id in want:
-		if store and store.spare(id) > 0:
+		var store := _store_with("food_storages", id)
+		if store:
 			errand = {"kind": "fetch", "from": store, "to": null, "id": id, "n": 8, "stage": 0}
 			return
-		if not store and Game.count(id) > 0:
+		if _food_store() == null and Game.count(id) > 0:
 			errand = {"kind": "fetch", "from": "camp", "to": null, "id": id, "n": 8, "stage": 0}
 			return
 
@@ -1442,8 +1482,7 @@ func _order_bench(id: String) -> Node3D:
 
 
 func _next_order() -> Dictionary:
-	var store := _storage()
-	if store == null:
+	if _storage() == null:
 		return {}
 	for d in get_tree().get_nodes_in_group("ammo_depots"):
 		var want: Dictionary = d.get_meta("want", {})
@@ -1457,7 +1496,7 @@ func _next_order() -> Dictionary:
 			if d.inv.count(id) + coming >= int(want[id]):
 				continue
 			var cost: Dictionary = Game.BLUEPRINTS[id].cost
-			if cost.keys().any(func(k): return store.spare(k) < cost[k]):
+			if cost.keys().any(func(k): return _in_stores("storages", k) < cost[k]):
 				continue
 			var b := _order_bench(id)
 			if b:
@@ -1483,16 +1522,22 @@ func _order_tick(delta: float) -> bool:
 		delivering = not carry.is_empty()
 		return true
 	if order.stage == 0:
-		var store := _storage()
-		if store == null or cost.keys().any(func(k): return store.spare(k) < cost[k]):
-			order = {}
-			return true
-		if _go(store.global_position, 1.7, delta):
-			for k in cost:
-				carry[k] = carry.get(k, 0) + store.inv.take(k, cost[k])
-			_refresh_bundle()
+		var lack := cost.keys().filter(func(k): return carry.get(k, 0) < cost[k])   # kann auf mehrere Lager verteilt sein
+		if lack.is_empty():
 			work_t = 0.0
 			order.stage = 1
+			return true
+		var store := _store_with("storages", lack[0])
+		if store == null:
+			order = {}
+			delivering = not carry.is_empty()
+			return true
+		if _go(store.global_position, 1.7, delta):
+			for k in lack:
+				var got: int = store.inv.take(k, mini(store.spare(k), cost[k] - carry.get(k, 0)))
+				if got > 0:
+					carry[k] = carry.get(k, 0) + got
+			_refresh_bundle()
 		return true
 	if not _go(order.bench.global_position, 1.5, delta):
 		return true
@@ -1574,7 +1619,7 @@ func _errand_next() -> void:
 # ---------------------------------------------------------------- Aussehen
 ## Eigene Figuren für einige Berufe, sonst der Junge mit Mütze.
 const JOB_MODELS := {"wood": "worker_lumber", "stone": "worker_stone", "cook": "worker_chef", "fish": "worker_angler", "warrior": "worker_warrior",
-	"farm": "worker_farmer", "hunt": "worker_hunter", "": "worker_idle", "mason": "worker_mason", "saw": "worker_sawyer", "fletch": "worker_fletcher", "ballista": "worker_archer", "coal": "worker_coal", "smelt": "worker_mason", "craft": "worker_idle"}   # Gießer vorerst wie Steinmetz
+	"farm": "worker_farmer", "hunt": "worker_hunter", "": "worker_idle", "mason": "worker_mason", "saw": "worker_sawyer", "fletch": "worker_fletcher", "ballista": "worker_archer", "coal": "worker_coal", "smelt": "worker_mason", "craft": "worker_idle", "healer": "worker_healer"}   # Gießer vorerst wie Steinmetz
 var model_key := ""
 
 
@@ -1921,6 +1966,97 @@ func cycle_gear(slot: String) -> String:
 var moving_to_spot := false
 
 
+# ---------------------------------------------------------------- Heilerin
+const HEAL_AT := 0.4        # Truppen laufen zu ihr, wenn sie weniger Leben haben (Anteil)
+const HEAL_RATE := 8.0      # Leben je Sekunde bei Arbeitern und Truppen
+const HEAL_PLAYER := 3.0    # ... beim Spieler
+const HEAL_REACH := 3.5
+const MEND_MAX := 60.0      # kommt er so lange nicht bei ihr an, gibt er es für eine Weile auf
+var mending := false        # Truppe: auf dem Weg zur Heilerin oder in Behandlung
+var _mend_t := 0.0
+var _heal_fx := 0.0
+
+
+## Verletzte Truppen (Krieger, Schützen) laufen zur nächsten Heilerin und bleiben, bis sie fast gesund sind.
+func _mend(delta: float) -> bool:
+	_mend_t -= delta
+	if job not in DEFENDER_JOBS or (not mending and (hp > MAX_HP * HEAL_AT or _mend_t > 0.0)):
+		mending = false
+		return false
+	var h: Node3D = null
+	for w in get_tree().get_nodes_in_group("workers"):
+		if w.job == "healer" and w.is_alive() and (h == null or _flat(w.global_position) < _flat(h.global_position)):
+			h = w
+	if h == null or hp >= MAX_HP * 0.95:
+		mending = false
+		_mend_t = 0.0
+		return false
+	if not mending:
+		mending = true
+		_mend_t = MEND_MAX
+		errand = {}
+		if manning and is_instance_valid(manning):
+			var mt := manning
+			_release()
+			global_position = mt.exit_pos()
+		_drop_target()
+		target = null
+		_pat_foe = null
+	fighting = false
+	fleeing = false
+	moving = false
+	no_way = false
+	if _go(h.global_position, HEAL_REACH - 1.2, delta, 3.0):
+		_mend_t = MEND_MAX
+		rotation.y = lerp_angle(rotation.y, atan2(h.global_position.x - global_position.x, h.global_position.z - global_position.z), 8 * delta)
+	elif _mend_t <= 0.0:   # kommt nicht hin
+		mending = false
+		_mend_t = MEND_MAX
+	return true
+
+
+## Steht am Totem und versorgt den am schwersten Verletzten in Reichweite: Truppen, Arbeiter und dich.
+func _healer(delta: float) -> void:
+	var best: Node3D = null
+	var bk := 0.99
+	for w in get_tree().get_nodes_in_group("workers"):
+		if w != self and w.is_alive() and w.hp / w.MAX_HP < bk and w.global_position.distance_to(global_position) < HEAL_REACH:
+			best = w
+			bk = w.hp / w.MAX_HP
+	if _treat_player(delta) and best == null:
+		best = get_parent().player
+	target = best
+	if best == null:
+		if get_tree().get_nodes_in_group("workers").any(func(w): return w.mending):
+			velocity.x = 0.0   # einer ist unterwegs zu ihr: stehen bleiben
+			velocity.z = 0.0
+		elif _go(idle_spot, 0.2, delta, 1.0):
+			rotation.y = lerp_angle(rotation.y, atan2(global_position.x, global_position.z), 6 * delta)   # schaut vom Totem weg
+		return
+	velocity.x = 0.0
+	velocity.z = 0.0
+	work_t = fmod(work_t + delta / ACT_TIME.sow, 1.0)
+	rotation.y = lerp_angle(rotation.y, atan2(best.global_position.x - global_position.x, best.global_position.z - global_position.z), 8 * delta)
+	if best.is_in_group("workers"):
+		best.hp = minf(best.MAX_HP, best.hp + HEAL_RATE * delta)
+		best._update_label()
+	_heal_fx -= delta
+	if _heal_fx <= 0.0:
+		_heal_fx = 0.9
+		FxLib.burst(get_parent(), best.global_position + Vector3.UP * 1.1, Color(0.55, 0.95, 0.5), 7, 0.7, 0.03)
+
+
+## Der Spieler an diesem Rechner (jeder rechnet sein eigenes Leben, auch neben dem Abbild der Heilerin).
+func _treat_player(delta: float) -> bool:
+	var p = get_parent().player
+	if p == null or sleeping != 0 or p.hp <= 0.0 or p.downed > 0.0 or p.hp >= Game.hp_max() or p.global_position.distance_to(global_position) > HEAL_REACH:
+		return false
+	p.hp = minf(Game.hp_max(), p.hp + HEAL_PLAYER * delta)
+	p.set_meta("tended_until", Time.get_ticks_msec() / 1000.0 + 0.3)
+	Game.set_player_hp(p.hp)
+	return true
+
+
 ## Krieger: folgt dem Spieler; sieht er (oder der Spieler) einen Gegner, geht er drauf los.
 func _warrior(delta: float) -> void:
 	var pl: Node3D = get_parent().player
@@ -2232,6 +2368,7 @@ const TALK := {
 	"cook": ["Do you smell that?", "Food's almost ready!", "More salt..."],
 	"warrior": ["Let them come!", "My sword is ready.", "I'm keeping watch."],
 	"ballista": ["I have them in my sights.", "Bolts are loaded."],
+	"healer": ["Hold still.", "Who is hurt?", "Fresh herbs, clean bandages."],
 }
 
 
@@ -2419,7 +2556,7 @@ func _find_home() -> void:
 ## Schlafenszeit? Arbeiter schlafen nachts, Schützen tagsüber; Krieger schlafen nie.
 func _sleep_time(ignore_threat := false) -> bool:
 	var w := get_parent()
-	if job == "warrior":
+	if job == "warrior" or job == "healer" and get_tree().get_nodes_in_group("workers").any(func(o): return o.mending):   # für Verletzte steht die Heilerin auf
 		return false
 	if w == null or not "hour" in w or (threat_t > 0.0 and not ignore_threat) or _wake_t > clock:
 		return false
@@ -2755,6 +2892,8 @@ func _puppet(delta: float) -> void:
 	rotation.y = lerp_angle(rotation.y, _p_rot, minf(1.0, delta * 10.0))
 	var sp := Vector2(global_position.x - before.x, global_position.z - before.z).length() / maxf(delta, 0.001)
 	_p_speed = lerpf(_p_speed, sp, minf(1.0, delta * 6.0))
+	if job == "healer":
+		_treat_player(delta)
 	if sleeping == 0:
 		AnimUtil.loop(anim, "walk" if _p_speed > 0.4 else "idle")
 	if pose and pose.act != "":
@@ -2866,7 +3005,7 @@ func _work_act() -> String:
 		"hunt":
 			return "pick" if target.hp <= 0 else ""
 	return {"wood": "chop", "stone": "mine", "fish": "angle", "cook": "stir", "pitch": "scoop", "mason": "hammer", "smelt": "hammer",
-		"saw": "saw", "fletch": "carve", "coal": "shovel", "craft": "hammer"}.get(job, "")
+		"saw": "saw", "fletch": "carve", "coal": "shovel", "craft": "hammer", "healer": "sow"}.get(job, "")
 
 
 func _act_sound(act: String) -> void:
@@ -3060,19 +3199,19 @@ func _find_target() -> Node3D:
 				return oven
 			var raw := _raw_in_store()
 			if raw != "":   # erst Rohes aus dem Lebensmittellager holen
-				errand = {"kind": "fetch", "from": _food_store(), "to": null, "id": raw, "n": 6 if raw == "wheat" else 4, "stage": 0}
+				errand = {"kind": "fetch", "from": _store_with("food_storages", raw, Game.COOK[raw][1]), "to": null, "id": raw, "n": 6 if raw == "wheat" else 4, "stage": 0}
 			return null
 		"saw", "mason", "fletch", "coal", "smelt":   # Zutaten der eingestellten Produktionsart aus dem Werkstofflager holen
 			var site := _prod_site()
-			var st := _storage()
-			if site == null or st == null or (job == "fletch" and get_tree().get_nodes_in_group("ammo_depots").is_empty()):
+			if site == null or _storage() == null or (job == "fletch" and get_tree().get_nodes_in_group("ammo_depots").is_empty()):
 				return null
 			var rc := recipe_of(site)
 			if _bag_has(rc):
 				return site
 			for k in rc[2]:
 				var need: int = rc[2][k]
-				if bag.count(k) < need and st.spare(k) >= need - bag.count(k):
+				var st: Node3D = _store_with("storages", k) if bag.count(k) < need and _in_stores("storages", k) >= need - bag.count(k) else null
+				if st:
 					errand = {"kind": "fetch", "from": st, "to": null, "id": k, "n": need * 5, "stage": 0}
 					return null
 			return null

@@ -182,6 +182,13 @@ func _make_axe() -> void:
 	ak.add_child(gun)
 	_add_grip(ak, "GripR", Vector3(0, -0.06, 0.2))
 	_add_grip(ak, "GripL", Vector3(0, -0.02, -0.16), UNDER)
+	for f in Game.EDIBLE.keys() + Game.POTIONS.keys():   # Essen und Tränke liegen sichtbar in der Hand
+		var fn := _tool_root()
+		var fm: Node3D = FoodLook.make(f)
+		for mi in fm.find_children("*", "MeshInstance3D", true, false):
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fn.add_child(fm)
+		tools[f] = fn
 	hand = _tool_root()
 	_on_hotbar_changed()
 
@@ -312,7 +319,7 @@ func _cast(item: String, quiet := false) -> void:
 	var sid: String = Game.spell_pick if Game.spell_lock(Game.spell_pick, item) == "" else "primitive"
 	var sp: Dictionary = Game.SPELL_DEFS[sid]
 	var rank := 0   # früher Talentrang; jetzt wirken die Knoten im Talentbaum direkt (spell.gd)
-	if not Game.magic_unlocked():
+	if not Game.magic_unlocked() and Game.player_class != "magier":   # der Magier zaubert von Anfang an
 		if not quiet:
 			Game.notify("Magic only from level %d" % Game.magic_level())
 		return
@@ -349,6 +356,7 @@ const BUCKET_POS := Vector3(0.36, -0.13, -0.5)   # rechts vor dem Körper
 func _bucket_model(fill: String) -> Node3D:
 	var n := Node3D.new()
 	n.position = BUCKET_POS
+	n.set_meta("rest", [n.position, n.rotation])
 	n.visible = false
 	view.add_child(n)
 	_add_grip(n, "GripR", Vector3(0, -0.01, 0), Basis(Vector3(0, -1, 0), Vector3.LEFT, Vector3(0, 0, -1)))   # Finger um den Henkel
@@ -458,8 +466,12 @@ const STRIKES := {   # [Dauer-Anteil, Versatz, Drehung dazu]
 	"one": [[0.2, Vector3(0.05, 0.14, 0.06), Vector3(0.5, -0.4, -0.5)], [0.22, Vector3(-0.26, -0.04, -0.08), Vector3(-1.2, 0.5, 0.7)], [0.1, Vector3(-0.3, -0.08, -0.06), Vector3(-1.3, 0.6, 0.8)], [0.48, Vector3.ZERO, Vector3.ZERO]],
 	"stone": [[0.22, Vector3(0.02, 0.2, 0.12), Vector3(0.95, 0.0, 0.0)], [0.2, Vector3(-0.14, 0.02, -0.2), Vector3(-0.75, 0.1, 0.1)], [0.1, Vector3(-0.14, 0.0, -0.18), Vector3(-0.8, 0.1, 0.1)], [0.48, Vector3.ZERO, Vector3.ZERO]],
 	"dig": [[0.16, Vector3(0.0, 0.1, 0.1), Vector3(-0.9, 0.0, 0.3)], [0.14, Vector3(-0.06, -0.06, -0.16), Vector3(-1.5, 0.0, 0.3)], [0.3, Vector3(-0.04, 0.08, 0.0), Vector3(-0.9, 0.5, 0.3)], [0.4, Vector3.ZERO, Vector3.ZERO]],
+	# zum Mund führen, abbeißen, kauen, abbeißen; Trank: ansetzen, kippen, absetzen
+	"eat": [[0.22, Vector3(-0.2, 0.07, 0.2), Vector3(0.3, 0.2, 0.3)], [0.1, Vector3(-0.21, 0.09, 0.25), Vector3(0.45, 0.2, 0.3)], [0.16, Vector3(-0.16, 0.0, 0.14), Vector3(0.2, 0.2, 0.2)], [0.14, Vector3(-0.21, 0.09, 0.25), Vector3(0.45, 0.2, 0.3)], [0.12, Vector3(-0.16, 0.0, 0.14), Vector3(0.2, 0.2, 0.2)], [0.26, Vector3.ZERO, Vector3.ZERO]],
+	"sip": [[0.22, Vector3(-0.2, 0.05, 0.18), Vector3(0.3, 0.0, 0.1)], [0.16, Vector3(-0.22, 0.1, 0.24), Vector3(1.0, 0.0, 0.1)], [0.32, Vector3(-0.22, 0.13, 0.25), Vector3(1.5, 0.0, 0.1)], [0.3, Vector3.ZERO, Vector3.ZERO]],
 	"cast": [[0.2, Vector3(0.02, 0.1, 0.1), Vector3(0.45, 0.0, 0.0)], [0.22, Vector3(-0.08, 0.03, -0.16), Vector3(-0.7, 0.0, 0.1)], [0.14, Vector3(-0.08, 0.02, -0.14), Vector3(-0.75, 0.0, 0.1)], [0.44, Vector3.ZERO, Vector3.ZERO]],
 }
+const FoodLook := preload("res://scripts/food_look.gd")
 var _view_tw: Tween
 
 
@@ -717,7 +729,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			line_flip = not line_flip   # Rechtsklick beim Ziehen: Innenseite wechseln
 		elif line_active:
 			_cancel_line()
-		elif not ghost_id in world.PLOTS:   # Lagergebäude stehen fest
+		else:
 			if ghost_id in ["round_tower", "hoarding"]:   # auch schräg
 				build_diag = not build_diag
 			if not ghost_id in ["round_tower", "hoarding"] or not build_diag:
@@ -738,7 +750,7 @@ func _hold_mine() -> void:
 	if Game.SPELLS.has(item):   # Stab gedrückt halten: Dauerfeuer, solange Mana reicht
 		_cast(item, true)
 		return
-	if not tools.has(item) or not tools[item].visible or item.ends_with("sword") or item == "cobble":
+	if not tools.has(item) or not tools[item].visible or item.ends_with("sword") or item == "cobble" or Game.EDIBLE.has(item) or Game.POTIONS.has(item):
 		return
 	var n: Node = ray.get_collider() if ray.is_colliding() and _hit_distance() <= 2.8 else null
 	while n and not n.has_method("chop"):
@@ -771,6 +783,9 @@ func _attack() -> void:
 	if Game.EDIBLE.has(item) and Game.count(item) > 0:
 		_eat(item)
 		return
+	if Game.POTIONS.has(item) and Game.count(item) > 0:
+		_quaff(item)
+		return
 	if item.begins_with("seed_") and Game.count(item) > 0:
 		_plant(item)
 		return
@@ -784,6 +799,11 @@ func _attack() -> void:
 	if item == "dirt" and Game.count("dirt") > 0 and attack_cd <= 0 and _try_raise():
 		return
 	if item in ["bucket", "water_bucket", "pitch_bucket_full"] and Game.count(item) > 0 and attack_cd <= 0 and _use_bucket(item):
+		return
+	if item == "water_bucket" and Game.count(item) > 0 and attack_cd <= 0 and Game.thirst + Game.drink_left < 90.0:   # aus dem Eimer trinken
+		_consume(item, func():
+			Game.drink_left = minf(100.0 - Game.thirst, Game.drink_left + 60.0)
+			Game.swap_item("water_bucket", "bucket"))
 		return
 	var tool_node: Node3D = tools[item] if tools.has(item) and tools[item].visible else null
 	if tool_node == null and hand.visible and attack_cd <= 0:
@@ -836,7 +856,7 @@ func _strike(item: String) -> void:
 			var sk: String = "wood" if n.item == "wood" else "mining"
 			# Leveln durch Tun: anfangs sehr langsam, mit Übung kräftiger und ergiebiger
 			var spd := Game.ts("wood_speed" if sk == "wood" else "mine_speed")
-			var strength := 0.3 * (1.0 + 2.0 * spd)
+			var strength := 0.3 * (1.0 + 2.0 * spd) * Game.cls("work")
 			n.set_meta("hit_at", ray.get_collision_point())   # Splitter genau dort, wo man hinhaut
 			var chopped: bool = n.chop(item, false, null, strength, Game.ts("wood_yield" if sk == "wood" else "mine_yield"))
 			if is_instance_valid(n):
@@ -852,7 +872,7 @@ func _strike(item: String) -> void:
 		if "provoker" in n:
 			n.provoker = null   # der Spieler selbst hat zugeschlagen
 		var hp0: float = float(n.get("hp")) if n.get("hp") != null else 0.0
-		var dmg: float = DAMAGE.get(item, 5.0) * (1.1 if Game.has_research("whetstone") else 1.0) * (1.0 + Game.ts("melee_dmg")) * (1.0 + Game.ring_bonus("melee"))
+		var dmg: float = DAMAGE.get(item, 5.0) * (1.1 if Game.has_research("whetstone") else 1.0) * (1.0 + Game.ts("melee_dmg")) * (1.0 + Game.ring_bonus("melee")) * Game.cls("melee")
 		if item == "silver_sword" and Game.silver_mult(n) > 1.0:
 			dmg *= Game.silver_mult(n)
 			preload("res://scripts/fx.gd").burst(world, ray.get_collision_point(), Color(0.8, 0.92, 1.0), 10, 2.2, 0.05)
@@ -1405,7 +1425,7 @@ func _place() -> void:
 	var id := ghost_id   # das Bezahlen kann die Hotbar leeren und damit die Vorschau wegräumen
 	var held := ghost_ok
 	Game.remove_items(cost)
-	world.place_structure(id, ghost_cell, 0 if id in world.PLOTS else (snap_rot if id in ["bracket", "wall_step"] else (build_rot | 4 if id == "round_tower" and build_diag else build_rot)))
+	world.place_structure(id, ghost_cell, (snap_rot if id in ["bracket", "wall_step"] else (build_rot | 4 if id == "round_tower" and build_diag else build_rot)))
 	if (id in Game.HOUSE_BEDS or id == "well") and not world.in_market(world.structure_center(id, ghost_cell)):
 		Game.notify("Outside the market square – does not count for the village")
 	if not held:   # ohne Halt: bricht gleich zusammen
@@ -2079,14 +2099,7 @@ func _update_ghost() -> void:
 	ghost.rotation.y = (build_rot % 2) * PI if ghost_id in world.RECT else build_rot * PI / 2
 	if ghost_id == "round_tower" and build_diag:
 		ghost.rotation.y += PI / 4
-	if ghost_id in world.PLOTS:
-		# Lager und Werkstätten: schnappen auf ihren festen Platz, wenn man in die Nähe zielt
-		var pc: Vector3i = world.plot_cell(ghost_id)
-		if Vector2(p.x - world.structure_center(ghost_id, pc).x, p.z - world.structure_center(ghost_id, pc).z).length() < 3.5:
-			ghost_cell = pc
-		ghost.position = world.structure_center(ghost_id, ghost_cell)
-		ghost.rotation.y = world.PLOTS[ghost_id].get("rot", 0) * PI / 2
-	elif ghost_id == "ammo_box" or ghost_id == "pitch_bucket":
+	if ghost_id == "ammo_box" or ghost_id == "pitch_bucket":
 		ghost_cell = world.snap_down(ghost_cell)
 		ghost.position = Vector3(ghost_cell) + Vector3(0.5, 0, 0.5)
 		var t = world.turret_next_to(ghost_cell) if ghost_id == "ammo_box" else world.nose_next_to(ghost_cell)
@@ -2108,7 +2121,7 @@ func _update_ghost() -> void:
 		ghost.position.y += world.wall_off(ghost_cell)
 	if ghost_id in ["bracket", "wall_step"]:
 		_snap_ghost()
-	if world.flattens(ghost_id) and not ghost_id in world.PLOTS:
+	if world.flattens(ghost_id):
 		# große Gebäude: mittig unter dem Fadenkreuz, auf die mittlere Höhe des Fußabdrucks (darunter planiert)
 		var fs: Vector2i = world.RECT[ghost_id] if ghost_id in world.RECT else Vector2i(world.BIG.get(ghost_id, 1), world.BIG.get(ghost_id, 1))
 		ghost_cell -= Vector3i(fs.x / 2, 0, fs.y / 2)
@@ -2157,14 +2170,56 @@ func _eat(item: String) -> void:
 		attack_cd = 0.4
 		Game.notify("You are full")
 		return
-	attack_cd = 0.6
-	_show_act("eat", 0.8)
+	_consume(item, _eaten.bind(item))
+
+
+const EAT_TIME := 1.3
+
+
+## In der Hand zum Mund führen; erst am Ende ist es weg und wirkt. Wer vorher etwas anderes in die Hand nimmt, bricht ab.
+func _consume(item: String, done: Callable) -> void:
+	var sip: bool = item in FoodLook.DRINKS or item == "water_bucket"
+	attack_cd = EAT_TIME
+	_show_act("sip" if sip else "eat", EAT_TIME)
+	_swing_view(tools[item], func():
+		Sfx.play("drink" if sip else "eat", global_position, -4.0)
+		if not sip:
+			Fx.burst(world, cam.global_position - cam.global_transform.basis.z * 0.35 - cam.global_transform.basis.y * 0.12, Color(0.75, 0.55, 0.32), 6, 0.5, 0.012)
+	, "sip" if sip else "eat", EAT_TIME)
+	_view_tw.tween_callback(func():
+		if Game.selected_item() == item and Game.count(item) > 0 and hp > 0.0 and downed <= 0.0:
+			done.call())
+
+
+## Heiltrank: sofort Leben. Manatrank: füllt alle Stäbe, die man dabeihat, ein Stück auf.
+func _quaff(item: String) -> void:
+	if attack_cd > 0:
+		return
+	var staffs: Array = Game.WANDS.filter(func(w): return Game.count(w) > 0 and Game.wand_mana(w) < 0.99)
+	if item == "heal_potion" and hp >= Game.hp_max() or item == "mana_potion" and staffs.is_empty():
+		attack_cd = 0.4
+		Game.notify("You are at full health" if item == "heal_potion" else "No staff with you needs mana")
+		return
+	_consume(item, func():
+		Game.remove_items({item: 1})
+		var col := Color(1.0, 0.35, 0.35)
+		if item == "heal_potion":
+			hp = minf(Game.hp_max(), hp + Game.POTIONS[item])
+			Game.set_player_hp(hp)
+		else:
+			col = Color(0.4, 0.6, 1.0)
+			for w in staffs:
+				Game.wear[w] = maxf(0.0, float(Game.wear.get(w, 0)) - Game.max_wear(w) * Game.POTIONS[item])
+			Game.hotbar_changed.emit()
+		Fx.burst(world, global_position + Vector3.UP * 1.1 - global_transform.basis.z * 0.6, col, 14, 1.0, 0.03))
+
+
+func _eaten(item: String) -> void:
 	var heal: float = Game.EDIBLE[item] * (1.0 + Game.ts("food_hp"))
 	var food: float = Game.NUTRITION.get(item, 5.0) * (1.0 + Game.ts("food_eff"))
 	food_heal = minf(Game.hp_max(), food_heal + heal)
 	Game.food_left = minf(100.0 - Game.hunger, Game.food_left + food)
 	Game.remove_items({item: 1})
-	Sfx.play("eat", global_position, -4.0)
 	if item == "mushroom":   # rohe Pilze sind giftig: erst mit Wasser zur Suppe kochen
 		_mushroom_poison()
 
@@ -2288,7 +2343,7 @@ func take_damage(amount: float, from := Vector3.INF) -> void:
 		return
 	amount *= 1.0 - minf(0.85, Game.player_armor() * Game.cls("armor"))   # angelegte Rüstung schützt (Krieger mehr)
 	if Game.player_class == "krieger":
-		amount *= 0.92
+		amount *= 0.85
 	if blocking:
 		amount *= BLOCK_TAKE
 		Sfx.play("hit", global_position + Vector3.UP, -4.0, 0.1, 0.0)   # Klirren am Schwert
@@ -2544,7 +2599,7 @@ func _physics_process(delta: float) -> void:
 			exhausted = true
 	_regen_stamina(delta)
 	_dash_tick(dir, delta)
-	var speed := (SPRINT if sprinting else SPEED) * (1.0 + Game.ring_bonus("speed") + Game.ts("move_speed")) * (0.55 if blocking else 1.0) * (0.25 if busy != "" else 1.0)
+	var speed := (SPRINT if sprinting else SPEED) * (1.0 + Game.ring_bonus("speed") + Game.ts("move_speed")) * Game.cls("speed") * (0.55 if blocking else 1.0) * (0.25 if busy != "" else 1.0)
 	var wm := Game.weight_mult()
 	speed *= wm   # zu schwer beladen: langsamer
 	if (wm < 1.0) != _overloaded:
@@ -2680,8 +2735,8 @@ func _hunger_thirst(delta: float, sprinting: bool) -> void:
 ## Körpertemperatur: Luft (Jahreszeit, Schnee/Wüste, Nacht, Wetter) plus Wärme der Kleidung.
 ## Ist es gefühlt unter COMFORT_TEMP, kühlt man aus; am Lagerfeuer und im Warmen wärmt man sich wieder auf.
 ## Unter FREEZE_TEMP Körpertemperatur kostet es Leben.
-const COMFORT_TEMP := 8.0   # Frühlingsnacht (14-6) gerade noch ohne Auskühlen
-const FREEZE_TEMP := 35.0
+const COMFORT_TEMP := 10.0   # darunter kühlt man aus (früher 8)
+const FREEZE_TEMP := 35.6   # früher 35
 const HOT_AIR := 26.0      # darüber heizt sich der Körper auf (Wüste am Tag)
 const HEAT_TEMP := 39.5    # darüber kostet Hitze Leben
 var _freeze_t := 0.0
@@ -2706,10 +2761,10 @@ func _body_temp(delta: float) -> void:
 	var w := Game.player_warmth()
 	Game.felt_temp = air + w   # Anzeige
 	var cold := COMFORT_TEMP - air
-	# so weit kühlt man ohne Kleidung höchstens aus (37 - halbe Kälte, mindestens 30); jeder Wärmepunkt hebt das um 0,45 °C
-	var plateau := clampf(37.0 - cold * 0.5 + w * 0.45, 30.0, 37.0)
+	# so weit kühlt man ohne Kleidung höchstens aus (37 - 0,6 x Kälte, mindestens 30); jeder Wärmepunkt hebt das um 0,45 °C
+	var plateau := clampf(37.0 - cold * 0.6 + w * 0.45, 30.0, 37.0)
 	if cold > 0.0 and Game.body_temp > plateau:
-		var rate := cold * 0.0015 * (1.0 - Game.ring_bonus("cold")) / (1.0 + w * 0.06)   # Kleidung: langsamer
+		var rate := cold * 0.003 * (1.0 - Game.ring_bonus("cold")) / (1.0 + w * 0.06)   # Kleidung: langsamer
 		Game.body_temp = maxf(Game.body_temp - rate * delta, plateau)
 	elif Game.body_temp < 37.0:
 		Game.body_temp = minf(Game.body_temp + (0.3 if _near_heat() else 0.05) * delta, maxf(plateau, Game.body_temp) if cold > 0.0 else 37.0)
@@ -2955,7 +3010,7 @@ var _heat_at := -10000   # ms der letzten Suche
 var _heat_near := false
 
 
-## Wärmequelle in der Nähe: brennendes Totem, Ofen, Schmiede oder brennende Feuerschale (bis 5 m, einmal je Sekunde gesucht).
+## Wärmequelle in der Nähe: brennendes Totem, Ofen, Schmiede, brennende Feuerschale, Fackel oder Lagerfeuer (structure.gd warm_dist, einmal je Sekunde gesucht).
 func _near_heat() -> bool:
 	if _near_campfire():
 		return true
@@ -2963,7 +3018,7 @@ func _near_heat() -> bool:
 	if now - _heat_at > 1000:
 		_heat_at = now
 		_heat_near = get_tree().get_nodes_in_group("structures").any(func(s):
-			return (s.id in ["oven", "forge"] or s.id == "brazier" and s.is_lit()) and s.global_position.distance_to(global_position) < 5.0)
+			return s.warm_dist() > 0.0 and s.global_position.distance_to(global_position) < s.warm_dist())
 	return _heat_near
 
 

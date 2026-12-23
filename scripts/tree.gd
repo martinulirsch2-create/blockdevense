@@ -68,6 +68,44 @@ func fits(tool: String) -> bool:
 	return tool in ["hand_axe", "wood_axe", "axe", "iron_axe"] if item == "wood" else (tool.ends_with("pickaxe") or tool == "hand_axe")
 
 
+var _rest := INF   # Neigung in Ruhe
+var _shake_tw: Tween
+
+
+## Beim Treffer kurz wackeln.
+func _shake(a: float) -> void:
+	if _rest == INF:
+		_rest = rotation.z
+	if _shake_tw:
+		_shake_tw.kill()
+	_shake_tw = create_tween()
+	_shake_tw.tween_method(_tilt, 0.0, a, 0.05)
+	_shake_tw.tween_method(_tilt, a, 0.0, 0.1)
+	_shake_tw.tween_callback(_still)
+
+
+func _tilt(a: float) -> void:
+	rotation.z = _rest + a
+	if item == "wood":
+		return
+	# Risse und Moos liegen in Weltlage auf dem Stein: der Shader rechnet das Wackeln wieder heraus (rock.gdshader).
+	# Alle Steine teilen sich ein Material, deshalb bekommt der getroffene solange ein eigenes.
+	for c in get_children():
+		if c is MeshInstance3D and c.material_override is ShaderMaterial:
+			if not c.has_meta("shared_mat"):
+				c.set_meta("shared_mat", c.material_override)
+				c.material_override = c.material_override.duplicate()
+			c.material_override.set_shader_parameter("shake", Vector4(global_position.x, global_position.y, global_position.z, a))
+			c.material_override.set_shader_parameter("shake_axis", global_basis.z.normalized())
+
+
+func _still() -> void:
+	for c in get_children():
+		if c.has_meta("shared_mat"):
+			c.material_override = c.get_meta("shared_mat")
+			c.remove_meta("shared_mat")
+
+
 ## tool: Werkzeug-ID. Eisenwerkzeuge zählen doppelt. quiet: keine Meldungen
 ## (für Arbeiter). bag: Ertrag landet dort statt im Lager (Arbeiter tragen ihn erst hin).
 ## Gibt false zurück, wenn das Werkzeug nicht passt.
@@ -86,16 +124,14 @@ func chop(tool := "axe", quiet := false, bag = null, strength := 1.0, luck := 0.
 		return false
 	if hp <= 0:
 		return false
-	prog += (2.0 if tool.begins_with("iron") else (0.85 if tool == "hand_axe" else (0.45 if tool.begins_with("wood") else 1.0))) * strength   # Faustkeil schwach, Holzwerkzeug sehr schwach
+	prog += (2.0 if tool.begins_with("iron") else (0.85 if tool == "hand_axe" else (0.45 if tool.begins_with("wood") else 1.0))) * strength * 1.3   # Faustkeil schwach, Holzwerkzeug sehr schwach
 	var power := floori(prog)
 	prog -= power
 	if power > 0 and not quiet:   # Mehrspieler: Mitspieler sehen den Treffer (Arbeiter folgen später)
 		Net.send("hit", [item, global_position, power])
 	if power == 0:   # noch zu schwach für einen ganzen Treffer: nur Splitter
 		fx.mine_hit(self, get_meta("hit_at", global_position + Vector3.UP * chip_h), item, false, tool.begins_with("iron"))
-		var tw0 := create_tween()
-		tw0.tween_property(self, "rotation:z", 0.015, 0.05)
-		tw0.tween_property(self, "rotation:z", 0.0, 0.1)
+		_shake(0.015)
 		return true
 	for i in power:
 		if not endless:
@@ -110,9 +146,7 @@ func chop(tool := "axe", quiet := false, bag = null, strength := 1.0, luck := 0.
 			break
 	fx.mine_hit(self, get_meta("hit_at", global_position + Vector3.UP * chip_h), item, true, tool.begins_with("iron"))
 	if hp > 0:
-		var tw := create_tween()
-		tw.tween_property(self, "rotation:z", 0.04, 0.05)
-		tw.tween_property(self, "rotation:z", 0.0, 0.1)
+		_shake(0.04)
 		return true
 	var nb := bonus + (1 if randf() < luck else 0)
 	if item == "wood":   # alles Holz erst am Ende, unabhängig von der Übung
@@ -145,9 +179,7 @@ func remote_hit(power: int) -> void:
 	preload("res://scripts/fx.gd").mine_hit(self, global_position + Vector3.UP * chip_h, item, true)
 	Sfx.play("chop" if item == "wood" else "mine", global_position + Vector3.UP * chip_h, -12.0)
 	if hp > 0:
-		var tw := create_tween()
-		tw.tween_property(self, "rotation:z", 0.04, 0.05)
-		tw.tween_property(self, "rotation:z", 0.0, 0.1)
+		_shake(0.04)
 		return
 	_fell()
 

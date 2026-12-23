@@ -61,6 +61,8 @@ const ITEM_NAMES := {
 	"water_bucket": "Water Bucket",
 	"pitch_bucket_full": "Bucket of Pitch",
 	"mushroom_soup": "Mushroom Soup",
+	"heal_potion": "Healing Potion",
+	"mana_potion": "Mana Potion",
 	"bread": "Bread",
 	"baked_potato": "Baked Potatoes",
 	"hoe": "Hoe",
@@ -146,6 +148,8 @@ func player_slot_ok(id: String, slot: String) -> bool:
 ## Essbares: Heilung beim Essen (Linksklick mit dem Essen in der Hand)
 const EDIBLE := {"mushroom_soup": 18.0, "mushroom": 0.0, "carrot": 6.0, "potato": 4.0, "baked_potato": 15.0, "bread": 25.0, "fish": 2.0, "cooked_fish": 20.0, "meat": 3.0, "cooked_meat": 25.0, "egg": 2.0, "fried_egg": 18.0}
 ## Wie satt das Essen macht (Hunger 0-100)
+## Tränke (player.gd _quaff): Heiltrank = Leben, Manatrank = Anteil des Manas, den jeder Stab zurückbekommt.
+const POTIONS := {"heal_potion": 50.0, "mana_potion": 0.5}
 const NUTRITION := {"mushroom_soup": 35.0, "mushroom": 4.0, "carrot": 10.0, "potato": 8.0, "baked_potato": 30.0, "bread": 40.0, "fish": 8.0, "cooked_fish": 35.0, "meat": 10.0, "cooked_meat": 45.0, "egg": 6.0, "fried_egg": 30.0}
 ## Was der Koch (und der Ofen) daraus macht: roh -> [gekocht, so viele rohe für 1 Stück]
 const COOK := {"fish": ["cooked_fish", 1], "meat": ["cooked_meat", 1], "potato": ["baked_potato", 1], "wheat": ["bread", 3], "egg": ["fried_egg", 1]}
@@ -270,6 +274,7 @@ const BLUEPRINTS := {
 	"path": {"name": "Cobbled Path", "cat": "Settlement", "cost": {"stone_brick": 1, "pebble": 2}, "hp": 80.0, "color": Color(0.36, 0.35, 0.32)},   # schneller laufen (Spieler und Arbeiter)
 	"fence": {"name": "Animal Fence", "cat": "Settlement", "cost": {"wood": 1, "stick": 4}, "hp": 60.0, "color": Color(0.55, 0.4, 0.22)},   # hält Hühner und Schafe drin, Menschen steigen drüber
 	"bridge": {"name": "Bridge", "cat": "Settlement", "cost": {"wood": 6, "plank": 12, "nail": 6}, "hp": 300.0, "color": Color(0.5, 0.36, 0.2)},   # schnappt quer über einen Bach
+	"campfire": {"name": "Campfire", "cat": "Settlement", "cost": {"wood": 6, "stone": 4}, "hp": 60.0, "color": Color(0.9, 0.5, 0.2)},   # wärmt; mit Holz oder Kohle nachlegen
 	"torch": {"name": "Torch", "cat": "Settlement", "cost": {"wood": 2, "stick": 2}, "hp": 20.0, "color": Color(0.9, 0.6, 0.2)},
 	"forge": {"name": "Forge", "cat": "Workshops", "cost": {"stone": 30, "wood": 16}, "hp": 450.0, "color": Color(0.45, 0.44, 0.43)},
 	"anvil": {"name": "Anvil", "cat": "Workshops", "cost": {"wood": 10, "stone": 10, "iron": 4}, "hp": 400.0, "color": Color(0.3, 0.3, 0.32)},   # Eisenwaffen, Rüstungen, Eimer
@@ -332,6 +337,8 @@ const BLUEPRINTS := {
 	"oven": {"name": "Oven", "cat": "Workshops", "cost": {"stone": 20, "wood": 4}, "hp": 300.0, "color": Color(0.55, 0.5, 0.48)},
 	"fishing_rod": {"name": "Fishing Rod", "cat": "Tool", "cost": {"stick": 6, "wood": 2}, "item": "fishing_rod"},
 	"fine_rod": {"name": "Fine Fishing Rod", "cat": "Tool", "cost": {"stick": 4, "iron": 1, "hide": 1}, "item": "fine_rod"},   # Talentbaum (Angeln)
+	"heal_potion": {"name": "Healing Potion", "cat": "Food", "cost": {"mushroom": 2, "carrot": 2, "water_bucket": 1}, "item": "heal_potion", "oven": true, "returns": {"bucket": 1}},
+	"mana_potion": {"name": "Mana Potion", "cat": "Food", "cost": {"mushroom": 3, "silver_ore": 1, "water_bucket": 1}, "item": "mana_potion", "oven": true, "returns": {"bucket": 1}},
 	"mushroom_soup": {"name": "Mushroom Soup", "cat": "Food", "cost": {"mushroom": 3, "water_bucket": 1}, "item": "mushroom_soup", "oven": true, "returns": {"bucket": 1}},
 	"cooked_fish": {"name": "Fried Fish", "cat": "Food", "cost": {"fish": 2, "wood": 2}, "item": "cooked_fish", "oven": true},
 	"cooked_meat": {"name": "Cooked Meat", "cat": "Food", "cost": {"meat": 2, "wood": 2}, "item": "cooked_meat", "oven": true},
@@ -1186,7 +1193,7 @@ func easy_mode() -> bool:
 
 ## Maximum health (talent tree: a few percent more).
 func hp_max() -> float:
-	return 100.0 * (1.0 + ts("hp_max"))
+	return 100.0 * (1.0 + ts("hp_max")) * cls("hp")
 
 
 func tree_has(id: String) -> bool:
@@ -1290,23 +1297,23 @@ func learn_node(id: String) -> bool:
 const CLASSES := {
 	"krieger": {"name": "Warrior", "role": "Frontline Fighter", "color": Color(0.86, 0.15, 0.15),
 		"desc": "The iron backbone of every settlement: keeps wild animals and raiders away with sword and armor.",
-		"perks": ["Iron Skin: armor protects 30 % more, plus 8 % less damage", "Tireless March: sprinting costs 20 % less stamina", "Weapon Care: swords wear out half as fast"],
-		"start": {"sword": 1, "bread": 3}},
+		"perks": ["Iron Skin: armor protects 50 % more, plus 15 % less damage", "Born Fighter: 25 % more health and 25 % more melee damage", "Tireless March: sprinting costs 35 % less stamina", "Weapon Care: swords last four times as long"],
+		"start": {"sword": 1, "bread": 5, "heal_potion": 2}},
 	"schuetze": {"name": "Marksman", "role": "Ranged Combat & Hunting", "color": Color(0.09, 0.64, 0.29),
 		"desc": "Takes out dangers from afar and crafts precise arrows.",
-		"perks": ["Master of Arrows: 50 % more arrows when crafting", "Eagle Eye: bow hits 25 % harder", "Steady Hand: bow draws faster"],
-		"start": {"bow": 1, "arrow": 30}},
+		"perks": ["Master of Arrows: twice as many arrows when crafting", "Eagle Eye: bow and crossbow hit 50 % harder", "Steady Hand: the bow draws 40 % faster", "Light Foot: moves 8 % faster"],
+		"start": {"bow": 1, "arrow": 60, "heal_potion": 1}},
 	"bauer": {"name": "Farmer", "role": "Provider & Builder", "color": Color(0.85, 0.47, 0.02),
 		"desc": "Tends fields, fells timber and makes sure basket and flask stay full.",
-		"perks": ["Rich Harvest: 25 % more yield from harvest, wood and stone", "Iron Stomach: hunger and thirst 30 % slower", "Seeds: starts with seeds"],
-		"start": {"seed_wheat": 6, "seed_potato": 4, "seed_carrot": 4, "bread": 3}},
+		"perks": ["Rich Harvest: 50 % more yield from harvest, wood and stone", "Strong Arms: fells trees and breaks stone 30 % faster", "Iron Stomach: hunger and thirst half as fast", "Seeds: starts with seeds"],
+		"start": {"seed_wheat": 6, "seed_potato": 4, "seed_carrot": 4, "bread": 5}},
 	"gelehrter": {"name": "Scholar", "role": "Research & Knowledge", "color": Color(0.01, 0.52, 0.78),
 		"desc": "Keeper of the old tomes: gains experience faster and unlocks research more cheaply.",
 		"perks": ["Thirst for Knowledge: 20 % more experience", "Master of the Book: research bonus ×1.2 (fewer resources, done faster)", "2 talent points after the introduction"],
 		"start": {"bread": 3}},
 	"magier": {"name": "Mage", "role": "Sorcery & the Arcane", "color": Color(0.58, 0.3, 0.9),
 		"desc": "Tames fire, frost and arcane forces – where others still chop wood, they already hurl spells.",
-		"perks": ["Early Magic: casts from level %d (otherwise from %d), magic talents correspondingly earlier" % [MAGE_MAGIC_LEVEL, MAGIC_LEVEL], "Mana Spring: the altar charges your staffs 30 % faster", "Starts with the Hazel Staff"],
+		"perks": ["Early Magic: uses a staff from the start and can recharge it from level %d (others cast from level %d)" % [MAGE_MAGIC_LEVEL, MAGIC_LEVEL], "Mana Spring: the altar charges your staffs 30 % faster", "Starts with the Hazel Staff"],
 		"start": {"wand_arcane": 1, "bread": 3}},
 }
 var player_class := ""   # "" = noch nicht gewählt (Klassenauswahl erscheint)
@@ -1355,13 +1362,16 @@ const CLASS_BADGES := {"krieger": preload("res://assets/ui/class_krieger.png"), 
 ## Klassen-Faktor für eine Wirkung (1.0 = ohne Klasse).
 func cls(key: String) -> float:
 	match [player_class, key]:
-		["krieger", "armor"]: return 1.3
-		["krieger", "sprint"]: return 0.8
-		["schuetze", "arrows"]: return 1.5
-		["schuetze", "bow"]: return 1.25
-		["schuetze", "draw"]: return 0.85
-		["bauer", "harvest"]: return 1.25
-		["bauer", "needs"]: return 0.7
+		["krieger", "armor"]: return 1.5
+		["krieger", "sprint"]: return 0.65
+		["krieger", "melee"], ["krieger", "hp"]: return 1.25
+		["schuetze", "arrows"]: return 2.0
+		["schuetze", "bow"]: return 1.5
+		["schuetze", "draw"]: return 0.7
+		["schuetze", "speed"]: return 1.08
+		["bauer", "harvest"]: return 1.5
+		["bauer", "needs"]: return 0.5
+		["bauer", "work"]: return 1.3
 		["gelehrter", "xp"]: return 1.2
 		["gelehrter", "tech"]: return 1.0 / SCHOLAR_RESEARCH
 	return 1.0
@@ -1391,7 +1401,7 @@ func choose_class(id: String) -> void:
 	notify("You are %s." % c.name)
 
 
-## Ertrag mit Klassen-Bonus (Bauer): 25 % mehr, Bruchteile per Zufall.
+## Ertrag mit Klassen-Bonus (Bauer): 50 % mehr, Bruchteile per Zufall.
 func harvest_amount(n: int) -> int:
 	var f := n * cls("harvest")
 	return int(f) + (1 if randf() < f - int(f) else 0)
@@ -1617,7 +1627,8 @@ func reset() -> void:
 	has_axe = false
 	waves_done = 0
 	blueprints.clear()
-	blueprints.append("hand_axe")   # den Faustkeil kann man von Anfang an bauen
+	blueprints.append("hand_axe")   # Faustkeil und Lagerfeuer kann man von Anfang an bauen
+	blueprints.append("campfire")
 	player_gear = {"head": "", "chest": "", "legs": "", "feet": "", "ring1": "", "ring2": ""}
 	quests.clear()
 	npc_progress.clear()
@@ -1775,7 +1786,7 @@ const WEIGHT := {
 	"iron_axe": 2.5, "iron_pickaxe": 3.0, "bow": 1.0, "crossbow": 2.0, "ak47": 4.0, "sword": 2.0, "iron_sword": 2.5, "silver_sword": 2.5,
 	"fishing_rod": 0.8, "fine_rod": 0.8, "wand_arcane": 1.0, "wand_fire": 1.0, "wand_frost": 1.0,
 	"arrow": 0.05, "feather_arrow": 0.05, "silver_arrow": 0.06,
-	"wheat": 0.2, "potato": 0.3, "carrot": 0.2, "mushroom": 0.1, "mushroom_soup": 0.5, "bread": 0.4, "baked_potato": 0.3,
+	"wheat": 0.2, "potato": 0.3, "carrot": 0.2, "mushroom": 0.1, "mushroom_soup": 0.5, "heal_potion": 0.3, "mana_potion": 0.3, "bread": 0.4, "baked_potato": 0.3,
 	"fish": 0.5, "cooked_fish": 0.4, "meat": 0.5, "cooked_meat": 0.4, "egg": 0.1, "fried_egg": 0.2, "wool": 0.3,
 	"sapling": 0.5, "seed_wheat": 0.02, "seed_potato": 0.1, "seed_carrot": 0.02,
 }
@@ -1882,7 +1893,7 @@ func _sort_group(id: String) -> int:
 			return 1
 	if id in RESOURCES:
 		return 2
-	if id in FOOD_ITEMS or EDIBLE.has(id):
+	if id in FOOD_ITEMS or EDIBLE.has(id) or POTIONS.has(id):
 		return 3
 	if id.begins_with("seed_"):
 		return 4
@@ -2106,8 +2117,9 @@ func load_state(d: Dictionary) -> void:
 		_convert_quests()
 	if int(d.get("quest_ver", 1)) < 3:   # das Totem überspringt selbst, was schon bekannt ist (totem.gd)
 		quests.clear()
-	if "hand_axe" not in blueprints:
-		blueprints.append("hand_axe")
+	for b in ["hand_axe", "campfire"]:
+		if b not in blueprints:
+			blueprints.append(b)
 	if "worker_stall" in blueprints and "market_post" not in blueprints:   # früher war der Stand selbst die Marktmitte
 		blueprints.append("market_post")
 	xp_unlocked = d.get("xp_unlocked", false)
@@ -2231,7 +2243,7 @@ func cost_text(req: Dictionary) -> String:
 func use_tool(id: String, n := 1) -> void:
 	if not DURABILITY.has(id) or count(id) <= 0:
 		return
-	if player_class == "krieger" and id.ends_with("sword") and randf() < 0.5:
+	if player_class == "krieger" and id.ends_with("sword") and randf() < 0.75:
 		return   # Waffenpflege
 	if randf() < minf(0.8, ts("craft_dur") + (ts("fish_dur") if id in ["fishing_rod", "fine_rod"] else 0.0)):
 		return   # Talentbaum: weniger Abnutzung
@@ -2457,7 +2469,7 @@ const BLUEPRINT_EXTRAS := {
 	"copper_helmet": ["anvil"],
 	"palisade": ["gate", "archer_tower", "watchtower", "spikes"],
 	"pitch_nose": ["pitch_bucket"],
-	"oven": ["iron_bar", "mushroom_soup"],
+	"oven": ["iron_bar", "mushroom_soup", "heal_potion", "mana_potion"],
 	"farmhouse": ["fried_egg", "felt"],
 	"copper_bar": ["iron_bar"],
 	"forge": ["iron_bar", "copper_bar", "anvil"],   # Barren schmilzt man nur in der Schmiede, geschmiedet wird am Amboss

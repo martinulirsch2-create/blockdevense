@@ -227,7 +227,7 @@ func _inside() -> void:
 ## Freien Platz suchen, der dem Wunsch am nächsten kommt; um jedes Haus bleibt ein Feld frei.
 func _put(id: String, a: int, b: int, d: float, size := Vector2i.ZERO) -> Vector2i:
 	if size == Vector2i.ZERO:
-		size = w.RECT[id] if w.RECT.has(id) else Vector2i.ONE * int(w.BIG.get(id, w.PLOTS[id].size if w.PLOTS.has(id) else 1))
+		size = w.RECT[id] if w.RECT.has(id) else Vector2i.ONE * int(w.BIG.get(id, 1))
 	var want := Vector2(_dir(a, b)) + Vector2(0.5, 0.5)
 	var best := Vector2i.MAX
 	var bd := INF

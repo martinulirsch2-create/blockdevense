@@ -11,7 +11,7 @@ func _ready() -> void:
 	var c := Vector3i(-6, main.anchor_height("altar", Vector3i(-6, 0, -1)), -1)
 	main.place_structure("altar", c, 1)
 	await get_tree().process_frame
-	print("TEST mit altar: ", Game.magic_research_lock("spell_power"), " hat=", main.has_structure("altar"), " tisch-plot=", main.PLOTS.has("magic_table"))
+	print("TEST mit altar: ", Game.magic_research_lock("spell_power"), " hat=", main.has_structure("altar"), " tisch-plot=", main.OLD_PLOTS.has("magic_table"))
 	var alt = null
 	for s in get_tree().get_nodes_in_group("structures"):
 		if s.id == "altar":
