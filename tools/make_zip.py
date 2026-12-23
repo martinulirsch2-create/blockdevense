@@ -17,7 +17,7 @@ def referenced():
     for t in ['scripts','shaders','main.tscn','menu.tscn','project.godot','assets']:
         paths=[t] if os.path.isfile(t) else [os.path.join(r,f) for r,_,fs in os.walk(t) for f in fs]
         for q in paths:
-            if q.endswith(('.gd','.gdshader','.tscn','.tres','.godot')):
+            if q.endswith(('.gd','.gdshader','.tscn','.tres','.godot')) and not q.endswith('warm_list.gd'):   # Vorladeliste zählt nicht: sonst blieben ihre Bilder groß
                 for m in re.findall(r'res://([^"\'\n]+)', open(q,encoding='utf-8',errors='ignore').read()):
                     refs.add(m)
     return refs
@@ -141,6 +141,10 @@ with zipfile.ZipFile(tmp,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
         if f.endswith('.glb'): z.writestr('Blockdevense_Projekt/'+f,slim(f),zipfile.ZIP_DEFLATED,9)
         elif f in SMALL: z.writestr('Blockdevense_Projekt/'+SMALL[f][0],SMALL[f][1],zipfile.ZIP_STORED)
         elif f.endswith('.import') and f[:-7] in SMALL and SMALL[f[:-7]][0]!=f[:-7]: z.writestr('Blockdevense_Projekt/'+SMALL[f[:-7]][0]+'.import',moved_import(f[:-7],SMALL[f[:-7]][0]))
+        elif f=='scripts/warm_list.gd':   # Vorladeliste: neue Bildnamen eintragen
+            t=open(f,encoding='utf-8').read()
+            for k,d in SMALL.items(): t=t.replace('"res://'+k+'"','"res://'+d[0]+'"')
+            z.writestr('Blockdevense_Projekt/'+f,t)
         else: z.write(f,'Blockdevense_Projekt/'+f)
 os.replace(tmp,'blockdevense_neu.zip')
 print(len(files),'Dateien,',skipped,'Rohdateien weggelassen,', os.path.getsize('blockdevense_neu.zip')//2**20,'MB')
