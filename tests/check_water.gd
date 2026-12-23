@@ -166,7 +166,7 @@ func _ff(s: float) -> void:
 			f.call()
 		lw._todo.clear()
 		lw._task = WorkerThreadPool.add_task(lw._work.bind(20, false, false))
-		while not WorkerThreadPool.is_task_completed(lw._task):
+		while lw._task >= 0 and not WorkerThreadPool.is_task_completed(lw._task):   # -1: das Spiel hat schon darauf gewartet (hold)
 			await get_tree().process_frame
 		lw.hold()
 	lw.set_process(true)
