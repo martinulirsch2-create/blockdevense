@@ -3982,7 +3982,7 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 ## Werkzeuge, Waffen und Bauwerke mit eigenem Modell: gerenderte Bilder der Modelle
 ## (tests/make_icons.tscn rendert sie nach assets/icons).
 const MODEL_ICONS := ["shield", "heal_staff", "stable", "campfire", "heal_potion", "mana_potion", "bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
-	"hut", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
+	"hut", "house", "big_house", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
 	"market_post", "worker_stall", "resource_stall", "arms_stall", "palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
 	"stone_block", "plank", "stone_brick", "bread", "baked_potato", "food_storage", "ammo_box", "gate", "stone", "iron", "copper_bar", "iron_ore", "copper_ore", "torch", "mushroom", "wood", "silver_ore", "silver_bar", "silver_sword", "silver_arrow", "spikes", "wand_arcane", "wand_fire", "wand_frost", "altar", "hide", "pitch", "magic_table", "charcoal_kiln", "foundry", "coal", "cobble", "stone_tip", "anvil"]
 static var _model_icon_cache := {}
@@ -4073,10 +4073,6 @@ func _draw_ring(c: Control, id: String) -> void:
 
 
 func _draw_icon(c: Control, id: String) -> void:
-	if id in Game.HOUSE_BEDS and model_icon("hut"):   # alle Wohnhäuser wie die Hütte, je nach Größe größer
-		var k: float = {"hut": 0.68, "house": 0.84}.get(id, 1.0)
-		c.draw_texture_rect(model_icon("hut"), Rect2(24 - 28 * k, 52 - 56 * k - 4 * (1.0 - k) * 0.0, 56 * k, 56 * k), false)
-		return
 	var tex := model_icon(id)
 	if tex:
 		c.draw_texture_rect(tex, Rect2(-4, -4, 56, 56), false)

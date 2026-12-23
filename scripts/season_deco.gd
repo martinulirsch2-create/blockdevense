@@ -40,6 +40,8 @@ func _process(delta: float) -> void:
 			boxes = _flower_boxes(h)
 		if boxes:
 			boxes.visible = bloom
+		if h.has_node("YardPlants"):
+			h.get_node("YardPlants").visible = cold < 0.3   # im Winter ist das Beet leer
 
 
 ## Laub: liegt in Haufen ums Totem und an den Häusern; neu ausgestreut, wenn im Herbst gebaut wurde.
@@ -105,13 +107,13 @@ func _leaf_mesh() -> Mesh:
 
 ## Traufe eines Hauses aus dem Modell messen: Unterkante der äußersten Dachpunkte links und rechts.
 func _eave(h: Node3D) -> Array:
-	if _eaves.has(h.id):
-		return _eaves[h.id]
+	if _eaves.has(_eave_key(h)):
+		return _eaves[_eave_key(h)]
 	var pts := PackedVector3Array()
 	for m: MeshInstance3D in h.find_children("*", "MeshInstance3D", true, false):
 		if m.mesh == null or m.mesh is PrimitiveMesh:   # Fensterlicht und Blumenkästen zählen nicht
 			continue
-		var x := h.global_transform.affine_inverse() * m.global_transform
+		var x := Transform3D(Basis(), -_off(h)) * h.global_transform.affine_inverse() * m.global_transform
 		for v in m.mesh.get_faces():
 			pts.append(x * v)
 	var hi := Vector3.ZERO
@@ -123,15 +125,24 @@ func _eave(h: Node3D) -> Array:
 		if absf(v.x) > hi.x - 0.05 and v.y > hi.y * 0.35:
 			y = minf(y, v.y)
 			z = maxf(z, absf(v.z))
-	_eaves[h.id] = [y if y < INF else hi.y * 0.6, hi.x - 0.03, z]
-	return _eaves[h.id]
+	_eaves[_eave_key(h)] = [y if y < INF else hi.y * 0.6, hi.x - 0.03, z]
+	return _eaves[_eave_key(h)]
+
+
+func _eave_key(h: Node3D) -> String:
+	return h.id + (" small" if h.has_meta("small") else "")
+
+
+## Das Haus steht nicht mitten auf dem Grundstück (house_yard.gd).
+func _off(h: Node3D) -> Vector3:
+	return Vector3.ZERO if h.has_meta("small") else world.HouseYard.PLACE[h.id]
 
 
 func _icicles(h: Node3D) -> Node3D:
 	var e := _eave(h)
 	var root := Node3D.new()
 	root.name = "Icicles"
-	root.position.y = e[0]
+	root.position = _off(h) + Vector3.UP * e[0]
 	if not _parts.has("ice"):
 		var c := CylinderMesh.new()
 		c.top_radius = 0.02
@@ -179,7 +190,7 @@ func _flower_boxes(h: Node3D) -> Node3D:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(Vector3i(h.global_position)) + 5
 	for pane in win.get_children():
-		if not pane is MeshInstance3D:
+		if not pane is MeshInstance3D or pane.mesh.size.y < 0.45:   # nicht an kleinen Giebelfenstern
 			continue
 		var w: float = pane.mesh.size.x + 0.16
 		var box := Node3D.new()

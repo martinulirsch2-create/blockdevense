@@ -227,7 +227,7 @@ func _inside() -> void:
 ## Freien Platz suchen, der dem Wunsch am nächsten kommt; um jedes Haus bleibt ein Feld frei.
 func _put(id: String, a: int, b: int, d: float, size := Vector2i.ZERO) -> Vector2i:
 	if size == Vector2i.ZERO:
-		size = w.RECT[id] if w.RECT.has(id) else Vector2i.ONE * int(w.BIG.get(id, 1))
+		size = w.RECT[id] if w.RECT.has(id) else Vector2i.ONE * int(w.HouseYard.SMALL_SIDE.get(id, w.BIG.get(id, 1)))   # Häuser im fremden Lager: kleines Grundstück ohne Garten
 	var want := Vector2(_dir(a, b)) + Vector2(0.5, 0.5)
 	var best := Vector2i.MAX
 	var bd := INF
@@ -252,6 +252,8 @@ func _put(id: String, a: int, b: int, d: float, size := Vector2i.ZERO) -> Vector
 		rot = 0 if to.y >= 0.0 else 1
 	elif id in GUNS:
 		rot = _face(-1, 0)
+	if w.HouseYard.SMALL_SIDE.has(id):
+		rot += 4
 	if id != "pen":
 		out.append({"id": id, "c": at + best, "up": 0, "rot": rot, "d": d, "cells": [] if id in FREE else cells})
 	return at + best

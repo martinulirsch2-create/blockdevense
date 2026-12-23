@@ -22,7 +22,7 @@ const ICONS := {
 }
 ## Bauwerke mit eigenem Modell (assets/models/<Modell>.glb): schräg von oben, wie im Baumenü.
 const BUILDINGS := {
-	"hut": "hut", "workbench": "workbench", "oven": "oven", "watchtower": "watchtower",
+	"workbench": "workbench", "oven": "oven", "watchtower": "watchtower",
 	"catapult": "catapult", "cannon": "cannon", "ballista": "crossbow",
 	"ladder": "ladder", "palisade": "palisade", "well": "well_model", "storage": "storage1", "stone_wall": "stone_wall",
 	"rampart": "Steinmauer_mit_Zinnen",
@@ -32,7 +32,7 @@ const BUILDINGS := {
 	"campfire": "campfire_player", "heal_potion": "potion", "mana_potion": "potion_blue", "shield": "shield", "stable": "stable",
 }
 ## Aus dem Spielbau (world.gd make_visual), damit Turm/Mauerstück/Blocktextur mit drauf sind.
-const VISUALS := {"spikes": ["spikes"], "magic_table": ["magic_table"], "altar": ["altar"], "forge": ["forge"], "anvil": ["anvil"], "research_table": ["research_table"], "crossbow_tower": ["crossbow_tower"], "archer_tower": ["archer_tower"], "wall_crossbow": ["stone_wall", "wall_crossbow"],
+const VISUALS := {"hut": ["hut"], "house": ["house"], "big_house": ["big_house"], "spikes": ["spikes"], "magic_table": ["magic_table"], "altar": ["altar"], "forge": ["forge"], "anvil": ["anvil"], "research_table": ["research_table"], "crossbow_tower": ["crossbow_tower"], "archer_tower": ["archer_tower"], "wall_crossbow": ["stone_wall", "wall_crossbow"],
 	"market_post": ["market_post"], "worker_stall": ["worker_stall"], "resource_stall": ["resource_stall"], "arms_stall": ["arms_stall"],
 	"stone_gate": ["stone_gate"], "brazier": ["brazier"], "railing": ["railing"], "stairs": ["stairs"], "rope_bridge": ["rope_bridge"], "platform": ["platform"], "hoarding": ["hoarding"], "stone_pile": ["stone_pile"], "round_tower": ["round_tower"],
 	"beam": ["beam"], "bracket": ["bracket"], "wall_step": ["wall_step"], "wood_block": ["wood_block"], "dirt_block": ["dirt_block"], "stone_block": ["stone_block"], "gate": ["gate"], "torch": ["torch"],

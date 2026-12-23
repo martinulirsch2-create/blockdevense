@@ -12,23 +12,6 @@ func _ready() -> void:
 	await get_tree().create_timer(1.0).timeout
 	main.pause_menu._unlock_all()
 	var p = main.player
-	# Hausausbau: Wohnhaus mit Palisade im Weg
-	var hc := Vector3i(-14, 0, 12)
-	hc.y = main.anchor_height("house", hc)
-	main.place_structure("house", hc, 0)
-	var house = main.structures.get(hc)
-	print("TEST haus ", house != null)
-	var block_cell := Vector3i(hc.x + 2, 0, hc.z + 2)
-	block_cell.y = main.h_at(block_cell.x, block_cell.z)
-	main.place_structure("palisade", block_cell, 0)
-	print("TEST blocker: ", main.upgrade_blocker(house))
-	print("TEST prompt: ", house.get_prompt().replace("\n", " | "))
-	var pal = main.structures[block_cell]
-	for k in main.structures.keys():
-		if main.structures[k] == pal:
-			main.structures.erase(k)
-	pal.queue_free()
-	print("TEST frei: '", main.upgrade_blocker(house), "'")
 	# Arbeiter
 	var ws := []
 	var jobs := ["", "farm", "fish", "mason", "saw", "fletch", "ballista"]

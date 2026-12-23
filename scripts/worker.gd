@@ -2804,9 +2804,12 @@ func _sleep_time(ignore_threat := false) -> bool:
 	return h >= 19.2 + 0.7 * fposmod(worker_name.hash() * 0.001, 1.0) or h < 6.5   # Feierabend zwischen 19:12 und 19:54: sie gehen nach und nach heim
 
 
+const HouseYard := preload("res://scripts/house_yard.gd")
+
+
 func _bed_spot() -> Vector3:
 	if _has_home():
-		return home.global_position + home.global_transform.basis.z * 1.9
+		return home.global_transform * (Vector3(0, 0, 1.9) if home.has_meta("small") else Vector3(HouseYard.PLACE[home.id].x + HouseYard.DOOR[home.id], 0, 2.25))   # vor Tür oder Gartentor
 	return idle_spot
 
 
@@ -2864,7 +2867,7 @@ func _lie_down() -> void:
 	_sleep_walk = 0.0
 	if _has_home():
 		sleeping = 1
-		global_position = home.global_position + Vector3.UP * 0.1
+		global_position = home.global_transform * (Vector3.ZERO if home.has_meta("small") else HouseYard.PLACE[home.id]) + Vector3.UP * 0.1
 		visible = false
 		collision_layer = 0
 		home.hut_refresh()

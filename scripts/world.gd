@@ -126,7 +126,7 @@ The trader brings more and better workers.%s" % [CAMP_LEVELS[camp_level - 1].nam
 		{2: "
 New: house – huts can be upgraded (E at the hut).
 New: resource trader's stall for your market.", 3: "
-New: longhouse for 4 workers.
+New: town house for 4 workers.
 New: arms dealer's stall for your market."}.get(camp_level, "")])
 	Sfx.ui("levelup", 0.0)
 
@@ -141,7 +141,7 @@ func set_camp_level(lv: int) -> void:
 			Game.unlock_blueprint("resource_stall")   # weitere Händler: hier je Dorfstatus ergänzen
 		else:
 			Game.blueprints.erase("house")   # alter Spielstand: bekam es zu früh
-		if camp_level >= 3:   # ab Dorf: Langhaus für 4 Arbeiter
+		if camp_level >= 3:   # ab Dorf: Stadthaus für 4 Arbeiter
 			Game.unlock_blueprint("big_house")
 			Game.unlock_blueprint("arms_stall")
 		else:
@@ -1832,12 +1832,15 @@ func save_data() -> Dictionary:
 		npcs[n.npc_name] = {"stage": n.stage, "talked": n.talked, "hp": n.hp}
 	d.npcs = npcs
 	d.free_plots = true
+	d.yards = true
 	var sts := []
 	for s in get_children():
 		if not s.is_in_group("structures") or s.hp <= 0 or s.cells.is_empty():
 			continue
 		var e := {"id": s.id, "cell": s.cells[0], "hp": s.hp, "level": s.level, "rp": s.get_meta("rp", 0), "by": s.get_meta("by", "")}
 		e.rot = s.get_meta("axis", 0) + (2 if s.get_meta("axis", 0) >= 2 else 0) + (2 if s.get_meta("inner", 1) < 0 else 0) if s.id == "palisade" else (s.get_meta("diag") if s.has_meta("diag") else posmod(roundi(s.rotation.y / (PI / 2)), 4))
+		if s.has_meta("small"):
+			e.rot += 4
 		if s.has_meta("beam"):
 			e.rot = s.get_meta("beam")
 		elif s.has_meta("step") or s.has_meta("bracket"):
@@ -2177,6 +2180,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 		if e.id in OLD_PLOTS and not d.get("free_plots", false):   # älterer Spielstand: fester Platz und Drehung von früher
 			e.cell = plot_cell(e.id)
 			e.rot = OLD_PLOTS[e.id].rot
+		if e.id in Game.HOUSE_BEDS and not d.get("yards", false):   # bis 23. Dez 2026 ohne Garten: bleibt klein, damit nichts im Weg steht
+			e.rot = posmod(e.rot, 4) + 4
 		place_structure(e.id, e.cell, e.rot, int(e.get("rp", -1)), e.get("by", ""))   # ältere Stände: Forschung des Ladenden
 		var s = structures.get(e.cell)
 		if s == null:
@@ -13105,7 +13110,7 @@ func free_huts(except: Node = null) -> int:
 	return huts - get_tree().get_nodes_in_group("workers").size()
 
 
-## Wohnhaus ausbauen: Hütte -> Wohnhaus -> Langhaus (Bewohner ziehen mit um).
+## Wohnhaus ausbauen: Hütte -> Wohnhaus -> Stadthaus (Bewohner ziehen mit um).
 const HOUSE_NEXT := {"hut": "house", "house": "big_house"}
 
 
@@ -13123,15 +13128,33 @@ func house_upgrade_cost(s: Node) -> Dictionary:
 	return out
 
 
-## Warum der Ausbau hier nicht passt ("" = Platz ist da). Prüft Bauwerke, Gelände, Beete, Bäume und Steine.
+## Warum der Ausbau hier nicht passt ("" = Platz ist da). Auf dem großen Grundstück passt er immer.
 func upgrade_blocker(s: Node) -> String:
-	var to: String = HOUSE_NEXT.get(s.id, "")
-	if to == "" or s.cells.is_empty():
+	if not s.has_meta("small") or not HOUSE_NEXT.has(s.id) or s.cells.is_empty() or _yard_cell(s) != Vector3i.MAX:
 		return ""
+	small_plot = true
+	var why := _plot_blocker(s, s.cells[0])
+	small_plot = false
+	return why
+
+
+## Kleines Haus aus einem alten Stand: Platz für ein großes Grundstück rundherum (MAX = keiner).
+func _yard_cell(s: Node) -> Vector3i:
+	var n: int = BIG[s.id] - HouseYard.SMALL_SIDE[s.id]
+	for x in n + 1:
+		for z in n + 1:
+			var c: Vector3i = s.cells[0] - Vector3i(x, 0, z)
+			if (in_market(structure_center(s.id, c)) or not in_market(s.global_position)) and _plot_blocker(s, c) == "":
+				return c
+	return Vector3i.MAX
+
+
+## Prüft Bauwerke, Gelände, Beete, Bäume und Steine auf der neuen Grundfläche.
+func _plot_blocker(s: Node, cell: Vector3i) -> String:
+	var to: String = HOUSE_NEXT[s.id]
 	var nm: String = Game.BLUEPRINTS[to].name.get_slice(" (", 0)
-	var n: int = BIG.get(to, 2)
+	var n := side(to)
 	var head := "No room to upgrade: the %s needs %d×%d tiles" % [nm, n, n]
-	var cell: Vector3i = s.cells[0]
 	var area := {}
 	var mine := {}
 	for c in s.cells:
@@ -13159,7 +13182,7 @@ func upgrade_blocker(s: Node) -> String:
 func upgrade_house(s: Node) -> String:
 	var to: String = HOUSE_NEXT.get(s.id, "")
 	if to == "":
-		return "The longhouse is already the biggest house."
+		return "The town house is already the biggest house."
 	if to not in Game.blueprints:
 		return "You don't know the blueprint for the %s yet." % Game.BLUEPRINTS[to].name.get_slice(" (", 0)
 	var cost := house_upgrade_cost(s)
@@ -13170,10 +13193,17 @@ func upgrade_house(s: Node) -> String:
 	if block != "":
 		return block
 	var rot := posmod(roundi(s.rotation.y / (PI / 2)), 4)
+	var old := cell
+	if s.has_meta("small"):
+		var wide := _yard_cell(s)
+		if wide != Vector3i.MAX:
+			cell = wide
+		else:
+			rot += 4
 	var residents: Array = s.hut_residents()
 	Game.remove_items(cost)
 	# altes Haus still entfernen (ohne dass Bewohner ausziehen), neues an seine Stelle
-	net_send("remove", [cell])
+	net_send("remove", [old])
 	_on_structure_destroyed(s)
 	s.remove_from_group("huts")
 	s.queue_free()
@@ -13184,7 +13214,7 @@ func upgrade_house(s: Node) -> String:
 			w.home = ns
 	if ns:
 		ns.hut_refresh()
-		upgrade_fx(ns.global_position, float(BIG.get(to, 2)))
+		upgrade_fx(ns.global_position, 3.0)
 	return ""
 
 
@@ -13515,9 +13545,9 @@ func _cells_for(id: String, cell: Vector3i, rot := 0) -> Array[Vector3i]:
 				for dz in 3:
 					if (dx or y or dz) and (y < high.TOWER_H - 1 or dx == 1 or dz == 1):
 						cells.append(cell + Vector3i(dx, y, dz))
-	elif id in Game.HOUSE_BEDS:   # Hütte/Wohnhaus 2x2, Langhaus 3x3 Felder, 3 hoch
+	elif id in Game.HOUSE_BEDS:   # Grundstück mit Garten 4x4 Felder, 3 hoch
 		cells.clear()
-		var n: int = BIG[id]
+		var n := side(id)
 		for y in 3:
 			for dx in n:
 				for dz in n:
@@ -13547,7 +13577,7 @@ func _cells_for(id: String, cell: Vector3i, rot := 0) -> Array[Vector3i]:
 const FLAT_FALLOFF := 2
 const FLAT_REVERT := true
 ## Erlaubter Höhenunterschied im Fußabdruck je Kantenlänge: sehr große Gebäude nur auf fast ebenem Grund.
-const FLAT_MAX_DIFF := {2: 2, 3: 1}
+const FLAT_MAX_DIFF := {2: 2, 3: 1, 4: 2}
 var flat_claims := {}   # Vector2i -> Anzahl Gebäude, die diese Kachel planiert haben
 
 
@@ -14159,7 +14189,7 @@ const OLD_PLOTS := {
 	"altar": {"cell": Vector2i(-5, 0), "rot": 1},   # links vom Feuer
 }
 ## Frei baubare Bauwerke, die mehr als ein Feld groß sind (Kantenlänge).
-const BIG := {"storage": 2, "food_storage": 2, "ammo_depot": 2, "round_tower": 3, "worker_stall": 3, "resource_stall": 3, "arms_stall": 3, "well": 2, "hut": 2, "house": 2, "big_house": 3}
+const BIG := {"storage": 2, "food_storage": 2, "ammo_depot": 2, "round_tower": 3, "worker_stall": 3, "resource_stall": 3, "arms_stall": 3, "well": 2, "hut": 4, "house": 4, "big_house": 4}
 ## Rechteckige Produktionsgebäude: Felder in x und z (2 hoch). Drehen nur um 180°, die Fläche bleibt gleich.
 const RECT := {"farmhouse": Vector2i(5, 4), "sawmill": Vector2i(6, 5), "stonemason": Vector2i(4, 4), "arrow_workshop": Vector2i(5, 4), "charcoal_kiln": Vector2i(4, 4), "foundry": Vector2i(5, 4), "stable": Vector2i(5, 5)}
 const PROD_H := {"farmhouse": 3.8, "sawmill": 4.4, "stonemason": 4.0, "arrow_workshop": 3.6, "charcoal_kiln": 2.6, "foundry": 4.6, "stable": 3.9}   # höchstens so hoch (Steinmetz 4x4x4)
@@ -14171,11 +14201,21 @@ func wooden(id: String) -> bool:
 	return not Game.BLUEPRINTS.get(id, {}).has("item") and c.get("wood", 0) > c.get("stone", 0)
 
 
+const HouseYard := preload("res://scripts/house_yard.gd")
+## Gerade geht es um ein Wohnhaus auf kleinem Grundstück (alter Spielstand, fremdes Lager; Drehung + 4).
+var small_plot := false
+
+
+## Kantenlänge eines Bauwerks in Feldern.
+func side(id: String) -> int:
+	return HouseYard.SMALL_SIDE[id] if small_plot and id in Game.HOUSE_BEDS else BIG.get(id, 1)
+
+
 ## Mitte eines Bauwerks auf dieser Zelle (2x2-Bauwerke liegen auf der Kreuzung ihrer vier Zellen).
 func structure_center(id: String, cell: Vector3i) -> Vector3:
 	if id in RECT:
 		return Vector3(cell) + Vector3(RECT[id].x / 2.0, 0, RECT[id].y / 2.0)
-	var size: int = BIG.get(id, 1)
+	var size := side(id)
 	return Vector3(cell) + Vector3(size / 2.0, 0, size / 2.0)
 
 
@@ -14876,15 +14916,13 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			fl.size = 1.25
 			fl.position = Vector3(0, 0.22, 0)
 			root.add_child(fl)
-		"hut":
-			# Holzhütte (Modell, 2x2 Felder, für einen Arbeiter): Tür vorn (+Z)
-			_model_parts(root, "res://assets/models/hut.glb")
-		"house", "big_house":
-			# Platzhalter, bis die eigenen Modelle da sind: Hütte größer gezogen
+		"hut", "house", "big_house":   # Tür vorn (+Z)
 			var hs := Node3D.new()
-			hs.scale = Vector3(1.0, 1.3, 1.0) if id == "house" else Vector3(1.5, 1.4, 1.5)
+			hs.transform = HouseYard.xf(id, small_plot)
 			root.add_child(hs)
-			_model_parts(hs, "res://assets/models/hut.glb")
+			_model_parts(hs, "res://assets/models/%s.glb" % id)
+			if not ghost and not small_plot:
+				HouseYard.add_to(root, id)
 	if ghost:
 		ghost_mats(root)
 	return root
@@ -15600,6 +15638,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	if id in Game.HOUSE_BEDS and rot < 0 and player:   # Tür zeigt zum Bauenden
 		var dh: Vector3 = player.global_position - structure_center(id, cell)
 		rot = posmod(roundi(atan2(dh.x, dh.z) / (PI / 2)), 4)
+	small_plot = id in Game.HOUSE_BEDS and rot >= 4
 	if perks < 0:
 		perks = Game.my_perks()
 		by = Net.my_name if Net.active else ""
@@ -15732,8 +15771,12 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		"magic_table":
 			box.size = Vector3(0.95, 1.0, 0.95)
 		"hut", "house", "big_house":
-			var bn: float = BIG[id] - 0.08
-			box.size = Vector3(bn, 3.2, bn)
+			var bn := side(id) - 0.08
+			box.size = Vector3(bn, 3.2, bn) if small_plot else HouseYard.BOX[id]
+			if small_plot:
+				s.set_meta("small", true)
+			else:   # Haus steht hinten auf dem Grundstück, der Garten bleibt begehbar
+				cs.position = HouseYard.PLACE[id]
 		"farmhouse", "sawmill", "stonemason", "arrow_workshop", "charcoal_kiln", "foundry", "stable":
 			box.size = Vector3(RECT[id].x - 0.1, PROD_H[id] - 0.4, RECT[id].y - 0.1)
 		"ladder":
@@ -15871,7 +15914,6 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		zz.add_to_group("name_tags")
 		zz.set_meta("wide", 1.4)
 		zz.modulate = Color(0.75, 0.85, 1.0)
-		zz.position.y = 4.0
 		zz.visible = false
 		s.add_child(zz)
 		# Lagerleben: Rauch aus dem Schornstein und Licht im Fenster, wenn jemand zu Hause ist
@@ -15879,8 +15921,9 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		smoke.name = "Smoke"
 		smoke.amount = 16
 		smoke.lifetime = 5.5
-		var hk: Vector3 = {"house": Vector3(1.0, 1.3, 1.0), "big_house": Vector3(1.5, 1.4, 1.5)}.get(id, Vector3.ONE)   # so weit ist die Hütte gestreckt (make_visual)
-		smoke.position = Vector3(0.37, 3.0, -0.54) * hk
+		var hx := HouseYard.xf(id, small_plot)
+		smoke.position = hx * HouseYard.SMOKE[id]
+		zz.position = hx * Vector3(0, HouseYard.SMOKE[id].y + 0.9, 0)
 		smoke.direction = Vector3.UP
 		smoke.spread = 12.0
 		smoke.gravity = Vector3(0.12, 0.05, 0)
@@ -15913,20 +15956,22 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		win.name = "WinLight"
 		win.visible = false
 		s.add_child(win)
-		var pane := QuadMesh.new()
-		pane.size = Vector2(0.44 * hk.z, 0.5 * hk.y)
-		pane.material = _window_mat()
-		for side in [-1.0, 1.0]:
+		for wi in HouseYard.WINDOWS[id]:
+			var pane := QuadMesh.new()
+			pane.size = wi[2] * Vector2(hx.basis.x.x, hx.basis.y.y)
+			pane.material = _window_mat()
 			var pm := MeshInstance3D.new()
 			pm.mesh = pane
-			pm.position = Vector3(0.738 * side, 1.17, 0) * hk
-			pm.rotation.y = PI / 2 * side
+			pm.position = hx * wi[0]
+			pm.rotation.y = wi[1]
 			pm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			win.add_child(pm)
+			if not wi[3]:
+				continue
 			var wl := OmniLight3D.new()
 			wl.light_color = Color(1, 0.62, 0.28)
 			wl.omni_range = 3.6
-			wl.position = Vector3(1.25 * side, 1.15, 0) * hk
+			wl.position = pm.position + pm.basis.z * 0.5
 			wl.distance_fade_enabled = true
 			wl.distance_fade_begin = 45.0
 			wl.distance_fade_length = 15.0
@@ -16050,6 +16095,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	nav_rev += 1
 	nav_cache.clear()
 	enemy_nav.clear()
+	small_plot = false
 
 
 ## Feste Einzelteile eines Bauwerks (namenlose Kästen/Zylinder) zu einem Mesh verschmelzen:

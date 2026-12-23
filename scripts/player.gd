@@ -654,7 +654,10 @@ func _on_hotbar_changed() -> void:
 		if bp != "" and world:
 			ghost = world.make_visual(bp, true)
 			if bp in Game.HOUSE_BEDS or bp in world.STALLS:
-				ghost.add_child(_door_arrow(world.BIG.get(bp, 2) / 2.0))
+				var arrow := _door_arrow(world.BIG.get(bp, 2) / 2.0)
+				if bp in Game.HOUSE_BEDS:   # vor dem Gartentor
+					arrow.position.x = world.HouseYard.PLACE[bp].x + world.HouseYard.DOOR[bp]
+				ghost.add_child(arrow)
 			world.add_child(ghost)
 			ghost.visible = false
 
