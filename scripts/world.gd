@@ -9065,12 +9065,15 @@ var bloom_noise: FastNoiseLite
 
 
 ## 0..1: wie sehr hier eine Blumenwiese ist (außerhalb davon nur Gras). Eigener Zufall: Welt bleibt gleich.
+const BLOOM := Vector2(0.16, 0.42)   # ab hier einzelne Blumen .. volle Blumenwiese
+
+
 func bloom_at(x: float, z: float) -> float:
 	if bloom_noise == null:
 		bloom_noise = FastNoiseLite.new()
 		bloom_noise.seed = world_seed + 5150
 		bloom_noise.frequency = 0.02
-	return smoothstep(0.3, 0.45, bloom_noise.get_noise_2d(x, z))
+	return smoothstep(BLOOM.x, BLOOM.y, bloom_noise.get_noise_2d(x, z))
 
 
 ## Welche Blüte auf dieser Wiese vorherrscht (jede Wiese hat ihre zwei Hauptsorten).
@@ -9330,7 +9333,8 @@ func _meadow_part(cx: int, cz: int, gc: int, rock_cells: Dictionary, petals: Arr
 			var clump := bloomn.get_noise_2d(mx * 3.0 + 400.0, mz * 3.0)   # Farn und Kräuter in Nestern
 			var kind := -1
 			var ur := ug.randf()
-			if wood and ur < 0.012 or not wood and ur < 0.0012:
+			var thick := not wood and bloomn.get_noise_2d(mx * 1.7 - 700.0, mz * 1.7) > 0.24   # Buschgruppen im offenen Land
+			if wood and ur < 0.012 or not wood and ur < (0.07 if thick else 0.0012):
 				kind = 2
 			elif wood and clump > 0.05 and ur < 0.4:
 				kind = 0
@@ -9339,6 +9343,8 @@ func _meadow_part(cx: int, cz: int, gc: int, rock_cells: Dictionary, petals: Arr
 			var ux := x + ug.randf()
 			var uz := z + ug.randf()
 			var us := ug.randf_range(0.7, 1.3)
+			if thick and kind == 2:
+				us *= 1.35
 			var ua := ug.randf() * TAU
 			if kind >= 0 and Vector2(mx, mz).length() > CAMP_FLAT + 3.0:
 				var ub := int((mx + HALF) / BIOME_RES) + int((mz + HALF) / BIOME_RES) * bn
@@ -9369,6 +9375,10 @@ func _meadow_part(cx: int, cz: int, gc: int, rock_cells: Dictionary, petals: Arr
 			var y1 := _corner_cache[ci * 4 + 1]
 			var y2 := _corner_cache[ci * 4 + 2]
 			var y3 := _corner_cache[ci * 4 + 3]
+			# hohes, strohiges Gras in Wellen neben kurzem Rasen
+			var tall := smoothstep(-0.3, 0.45, bloomn.get_noise_2d(mx * 1.3 + 70.0, mz * 1.3 - 210.0))
+			var hk := lerpf(0.68, 1.22, tall)
+			tint = tint.lerp(Color(0.92, 0.74, 0.34), 0.8 * smoothstep(0.55, 0.95, tall))
 			for k in dens:
 				var qx := x + g.randf()
 				var qz := z + g.randf()
@@ -9380,12 +9390,12 @@ func _meadow_part(cx: int, cz: int, gc: int, rock_cells: Dictionary, petals: Arr
 				else:
 					qy = y0 + (y2 - y3) * (qx - x) + (y3 - y0) * (qz - z)
 				var tr := Transform3D(Basis(Vector3.UP, g.randf() * TAU).scaled(Vector3.ONE * g.randf_range(0.75, 1.35)), Vector3(qx, qy, qz))
-				tufts.append(tr)
+				tufts.append(tr.scaled_local(Vector3(1.0, hk, 1.0)))
 				tcols.append(tint.lerp(Color(0.38, 0.62, 0.18), g.randf() * 0.45))
 				tcell.append(c)
 				var fch := (0.07 if GRASS_CARDS else (0.025 if NEW_GRASS else 0.05))   # dichteres Gras: gleich viele Blumen je Fläche
 				if GRASS_CARDS and blossoms:   # Blumen nur auf Blumenwiesen, dort reichlich
-					fch = 1.1 * smoothstep(0.3, 0.45, bloomn.get_noise_2d(qx, qz)) if v < FOREST else 0.0   # wie bloom_at
+					fch = 0.012 + 1.1 * pow(smoothstep(BLOOM.x, BLOOM.y, bloomn.get_noise_2d(qx, qz)), 1.6) if v < FOREST else 0.0   # wie bloom_at
 				for fi in (2 if fch > 1.0 and g.randf() < fch - 1.0 else (1 if g.randf() < fch else 0)):
 					flowers.append(tr * up if fi == 0 else tr.translated_local(Vector3(-0.3, 0, 0.25)))
 					fcols.append(petals[g.randi() % petals.size()])
