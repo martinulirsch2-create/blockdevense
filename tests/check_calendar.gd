@@ -36,14 +36,14 @@ func _ready() -> void:
 			m.camp_level = 3
 			Game.camp_level = 3
 		var ev := []
-		for i in 2:
+		for i in 4:
 			r.camps[i].army = r.army_cap(i)
 			r.camps[i].age = maxf(r.camps[i].age, 3.3)
 		for h in [8.2, 9.2, 9.8, 12.0, 14.5, 17.2, 18.3]:
 			m.hour = h
 			m.player.hp = 100.0
 			await w(0.65)
-			for i in 2:
+			for i in 4:
 				for e in r._party[i].duplicate():
 					if not is_instance_valid(e) or e.is_queued_for_deletion():
 						continue

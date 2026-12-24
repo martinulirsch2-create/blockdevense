@@ -1,5 +1,5 @@
 extends Node3D
-## Zwei fremde Lager weit draußen mit eigener KI (rot und blau). Sie machen dasselbe wie der Spieler: Holz fällen, Stein
+## Vier fremde Lager weit draußen mit eigener KI (rot und blau in den Wiesen, eines in der Wüste, eines im Schnee). Sie machen dasselbe wie der Spieler: Holz fällen, Stein
 ## holen, Hütten, Palisade und Werkstätten bauen, Krieger ausbilden. Später spähen sie das Lager des Spielers aus und
 ## schicken Krieger. Am Feuer sitzt nur der alte Mann mit einer Krone; fällt er, sterben alle seine Leute.
 ## Gebaut wird mit den Bauwerken des Spielers (rival_plan.gd sagt, was wann wo). Gerechnet wird nur beim Host; Figuren stehen erst da, wenn ein Spieler in der Nähe ist (die Wirtschaft läuft immer).
@@ -10,8 +10,8 @@ const Gun := preload("res://scripts/castle_gun.gd")
 const AnimUtil := preload("res://scripts/anim_util.gd")
 const R := 14                 # Halbmesser der Palisade
 const SITE_R := 18.0          # eingeebneter Platz (landmark.r)
-const NAMES := ["Crimson King", "Azure King"]
-const CLOTH := [Color(0.72, 0.05, 0.04), Color(0.05, 0.17, 0.72)]     # Kleidung der Leute, Kartensymbol
+const NAMES := ["Crimson King", "Azure King", "Amber Prince", "White Jarl"]   # die letzten beiden leben in der Wüste und im Schnee
+const CLOTH := [Color(0.72, 0.05, 0.04), Color(0.05, 0.17, 0.72), Color(0.82, 0.45, 0.05), Color(0.68, 0.8, 0.9)]     # Kleidung der Leute, Kartensymbol
 const NEAR := 125.0           # so nah an einem Spieler stehen die Leute wirklich da
 const FAR := 155.0
 const BUILD := 200.0          # so nah werden die Bauwerke wirklich hingestellt (dann bleiben sie stehen)
@@ -48,20 +48,20 @@ var _hour := -1.0
 var cells := {}               # belegte Felder für die Wegsuche (world._nav_obstacles)
 
 
-## Zwei Plätze suchen: weit weg vom Lager, weit auseinander, möglichst eben (eigener Zufall, der Rest der Welt bleibt gleich).
+## Plätze suchen: weit weg vom Lager, weit auseinander, möglichst eben (eigener Zufall, der Rest der Welt bleibt gleich).
 static func plan(world: Node, save: Dictionary) -> void:
 	var have: Array = save.get("rivals", [])
-	if not have.is_empty():
-		for c in have:
-			_site(world, c.at)
-		return
+	for c in have:
+		_site(world, c.at)
 	var r := RandomNumberGenerator.new()
 	r.seed = world.world_seed + 9191
 	var built := []   # älterer Spielstand: nicht auf Bauten des Spielers
 	for s in save.get("structures", []):
 		built.append(Vector2(s.cell.x, s.cell.z))
 	var got: Array[Vector2i] = []
-	for i in 2:
+	for c in have:
+		got.append(c.at)
+	for i in range(have.size(), 2):
 		for attempt in 1200:   # eins ganz im Westen, eins ganz im Osten
 			var lax := mini(attempt / 300, 2)   # erst streng, dann großzügiger
 			var c := Vector2i(roundi(r.randf_range([240.0, 225.0, 190.0][lax], 300.0)), roundi(r.randf_range(-1.0, 1.0) * [90.0, 150.0, 220.0][lax]))
@@ -86,8 +86,39 @@ static func plan(world: Node, save: Dictionary) -> void:
 				continue
 			got.append(c)
 			break
-	for c in got:
-		_site(world, c)
+	for i in range(maxi(2, have.size()), NAMES.size()):   # Wüste und Schnee; auch für Spielstände, die erst zwei Lager kennen
+		_wild_site(world, i, got, built)
+	for i in range(have.size(), got.size()):
+		_site(world, got[i])
+
+
+## Platz im eigenen Landstrich: tief in der Wüste oder im Schnee, eben, fern von allem anderen.
+static func _wild_site(world: Node, i: int, got: Array[Vector2i], built: Array) -> void:
+	var land: int = world.BIOME_DESERT if i == 2 else world.BIOME_SNOW
+	var r := RandomNumberGenerator.new()
+	r.seed = hash([world.world_seed, "volk", i])
+	for attempt in 6000:
+		var lax := mini(attempt / 1500, 3)
+		var c := Vector2i(r.randi_range(-300, 300), r.randi_range(-300, 300))
+		if c.length() < 130.0 or world.biome_amount(c.x, c.y, land) < [0.95, 0.85, 0.7, 0.55][lax] or [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)].any(func(o): return world.biome_amount(c.x + o.x * 24, c.y + o.y * 24, land) < [0.8, 0.6, 0.4, 0.0][lax]) or not world._wild_free(c, [22.0, 17.0, 14.0, 9.0][lax]):
+			continue
+		if got.any(func(o): return Vector2(o).distance_to(Vector2(c)) < [130.0, 100.0, 80.0, 70.0][lax]):
+			continue
+		if world.lakes.any(func(l): return Vector2(l.center).distance_to(Vector2(c)) < l.r * 1.3 + SITE_R + 4.0):
+			continue
+		if built.any(func(b): return b.distance_to(Vector2(c)) < SITE_R + 14.0):
+			continue
+		var lo := 999
+		var hi := -999
+		for dx in range(-20, 21, 4):
+			for dz in range(-20, 21, 4):
+				var h: int = world.h_at(c.x + dx, c.y + dz)
+				lo = mini(lo, h)
+				hi = maxi(hi, h)
+		if hi - lo <= [5, 8, 11, 14][lax]:
+			got.append(c)
+			return
+	print("rival: kein Platz für Volk ", i)
 
 
 static func _site(world: Node, c: Vector2i) -> void:
@@ -116,6 +147,71 @@ func setup(world: Node) -> void:
 		add_child(root)
 		_roots.append(root)
 		_fire(root)
+		if i >= 2:
+			_outside(i, root)
+
+
+## Vor dem Tor zeigt sich, wer hier wohnt: Banner und Zelte, in der Wüste auch Palmen.
+func _outside(i: int, root: Node3D) -> void:
+	var desert := i == 2
+	for q in [[23, 8, 0], [24, -9, 0], [-20, 8, 0], [21, 13, 1], [27, 5, 1], [27, -5, 1], [22, -14, 1], [-21, 2, 1], [-20, -9, 1], [3, 21, 1], [-4, -21, 1], [21, 4, 2], [21, -4, 2]]:
+		if q[2] == 1 and not desert:   # im Norden steht schon Wald um das Lager
+			continue
+		var p := _local(i, q[0], q[1])
+		p.y = w.ground_y(root.position.x + p.x, root.position.z + p.z) - root.position.y
+		if q[2] == 2:   # Banner in der Farbe des Volkes
+			w._banner_pole(root.position + p)
+			root.add_child(w._flag(Vector2(2.4, 1.3), CLOTH[i], p + Vector3(0, 3.2, 0)))
+			continue
+		var n := Node3D.new()
+		n.position = p
+		n.rotation.y = q[0] * 1.7 + q[1]
+		root.add_child(n)
+		if q[2] == 1:
+			var palm := MeshInstance3D.new()
+			palm.mesh = w.palm_mesh()
+			palm.scale = Vector3.ONE * (0.8 + 0.4 * fposmod(q[0] * 0.37, 1.0))
+			n.add_child(palm)
+		else:
+			w._fit_model(n, "res://assets/models/tent.glb", Vector3(3.6, 3.0, 3.6))
+			dress(n, CLOTH[i])
+		var body := StaticBody3D.new()
+		body.name = "StaticBody3D"
+		var cs := CollisionShape3D.new()
+		var sh := CylinderShape3D.new()
+		sh.radius = 1.3 if q[2] == 0 else 0.3
+		sh.height = 4.0
+		cs.shape = sh
+		cs.position.y = 2.0
+		body.add_child(cs)
+		n.add_child(body)
+		_block(root, p, sh.radius)
+		w.far_cull(n, 190.0)
+
+
+const STONE := [Color.WHITE, Color.WHITE, Color(2.0, 1.6, 1.15), Color(1.05, 1.25, 1.5)]   # Mauerwerk: Sandstein in der Wüste, blaugrauer Fels im Norden
+var _stone := {}               # Material -> eingefärbte Fassung (Lager 2 und 3)
+
+
+func _tint_stone(i: int) -> void:
+	for s in _made[i].values():
+		if not is_instance_valid(s):
+			continue
+		for mi: MeshInstance3D in s.find_children("*", "MeshInstance3D", true, false):
+			var m := mi.get_active_material(0) if mi.mesh != null and mi.mesh.get_surface_count() > 0 else null
+			if m == null or m in _stone.values() or not (m == w.WallMesh.material() or m is BaseMaterial3D and m.albedo_texture != null and ["stone_wall", "rampart_merlon", "well_model"].any(func(t): return m.albedo_texture.resource_path.get_file().begins_with(t))):
+				continue
+			var key := [m, i]
+			if not _stone.has(key):
+				_stone[key] = m.duplicate()
+				if m is ShaderMaterial:
+					_stone[key].set_shader_parameter("tint", Vector3(STONE[i].r, STONE[i].g, STONE[i].b) * (1.6 if i == 2 else 1.25))   # dieses Mauerbild ist dunkler
+				else:
+					_stone[key].albedo_color = m.albedo_color * STONE[i]
+			if mi.material_override == m:
+				mi.material_override = _stone[key]
+			else:
+				mi.set_surface_override_material(0, _stone[key])
 
 
 func _lm(i: int) -> Dictionary:
@@ -128,7 +224,7 @@ func _lm(i: int) -> Dictionary:
 func number(c: Vector2i) -> int:
 	for i in camps.size():
 		if camps[i].at == c:
-			return i % 2
+			return i
 	return 0
 
 
@@ -216,6 +312,8 @@ func _raise(i: int) -> void:
 		if Time.get_ticks_usec() - t1 > 25000:
 			slow[plans[i][k].id] = maxi(slow.get(plans[i][k].id, 0), (Time.get_ticks_usec() - t1) / 1000)
 	if _queue[i].is_empty():
+		if i >= 2:
+			get_tree().create_timer(1.5).timeout.connect(_tint_stone.bind(i))   # erst müssen sich die Mauern verbunden haben
 		_recell()
 
 
@@ -339,6 +437,9 @@ func _recell() -> void:
 	cells.clear()
 	for i in camps.size():
 		_block(_roots[i], Vector3.ZERO, 1.0)
+		for n in _roots[i].get_children():
+			if n.has_node("StaticBody3D"):
+				_block(_roots[i], n.position, 1.0)
 		for k in _made[i]:
 			if plans[i][k].id != "gate":
 				for c in plans[i][k].cells:
@@ -632,7 +733,7 @@ func _revenge(i: int) -> void:
 			c.revenge = maxf(c.revenge, (w.day_count + 1) * 24.0 + 9.0)
 		Game.letter_all("This will have consequences", "You have spilled the blood of my people. %s\n\nThey carried axes and baskets, not swords. For this you will pay.\n\nI am calling every man who can hold a weapon. %s they march on your camp from the %s. Count your arrows." % [
 				"A man who only did his work is dead." if c.slain == 1 else "%d of my workers are dead." % c.slain, "Today" if today else "Tomorrow", _side(Vector2(c.at))],
-			"The " + NAMES[i], CLOTH[i % 2])
+			"The " + NAMES[i], CLOTH[i])
 	elif c.revenge >= 0.0 and _now() >= c.revenge and w.tax.d.army != w.day_count and w.hour >= 9.0 and w.hour <= MARCH_LAST and not w.wave_near \
 			and not _party[i].any(func(e): return e.base_kind == "rival_warrior"):
 		var n := revenge_size(i)
@@ -650,6 +751,7 @@ func _send(i: int, n: int, stronger := 0) -> void:
 		var e := _march(i, role(i, k), k)
 		if stronger > 0:
 			e.set_level(1 + c.waves / 3 + stronger)
+		e.killed.connect(func(_e): w.diplo.slew(i))
 		_party[i].append(e)
 	c.army = maxi(0, c.army - n)
 	c.waves += 1
@@ -670,7 +772,7 @@ func stand_down(i: int) -> void:
 
 func ready_to_attack(i: int) -> bool:
 	var c: Dictionary = camps[i]
-	return not c.dead and not w.diplo.peace(i) and not (i == w.diplo.loved() and w.tax.protects()) and c.scout == 2 and w.day_count >= c.next and c.army >= band()
+	return not c.dead and w.diplo.hostile(i) and c.scout == 2 and w.day_count >= c.next and c.army >= band()
 
 
 ## Wert eines Bauwerks nach seinen Kosten: zehn Stachelspieße sind so viel wie eine Steinmauer, nicht wie zehn.
@@ -783,7 +885,7 @@ func _war(i: int) -> void:
 		_revenge(i)   # Drohbrief auch nachts
 		return
 	_revenge(i)
-	if w.diplo.peace(i) or i == w.diplo.loved() and w.tax.protects():   # Vertrag, oder Osric hält seinen Liebling zurück
+	if not w.diplo.hostile(i):   # Vertrag, zufrieden, oder Osric hält seinen Liebling zurück
 		return
 	if Game.rule("rv_often") <= 0.0 or c.age < WAR_AT or w.day_count < WAR_DAY or _seen(i, 95.0):   # solange ein Spieler am Lager ist, bleibt die Truppe zur Verteidigung da
 		return
@@ -855,7 +957,7 @@ func _side(d: Vector2) -> String:
 func _march(i: int, what: String, k: int) -> Node:
 	var d := Vector2(camps[i].at).normalized()
 	var p := d * (104.0 + k / 8 * 1.8) + d.orthogonal() * (k % 8 - 3.5) * 1.6   # Reihen zu acht
-	var e = w._spawn_enemy("r%d_%s" % [i % 2, what], Vector3(p.x, w.ground_y(p.x, p.y) + 0.5, p.y))
+	var e = w._spawn_enemy("r%d_%s" % [i, what], Vector3(p.x, w.ground_y(p.x, p.y) + 0.5, p.y))
 	e.set_level(1 + camps[i].waves / 3)
 	e.set_meta("rival", i)
 	e.set_meta("job", what)
@@ -907,7 +1009,7 @@ func _folk_add(i: int, what: String, at := Vector3.INF) -> Node:
 	if at == Vector3.INF:
 		var a: float = _folk[i].size() * 2.4   # verteilt ums Feuer, nicht aufeinander
 		at = _roots[i].position + Vector3(cos(a), 0, sin(a)) * 3.4
-	var e = w._spawn_enemy("r%d_%s" % [i % 2, what], at + Vector3.UP * (0.0 if what == "king" else 0.4))
+	var e = w._spawn_enemy("r%d_%s" % [i, what], at + Vector3.UP * (0.0 if what == "king" else 0.4))
 	e.guard = true
 	e.home = at if what == "king" else _roots[i].position
 	e.aggro_range = (17.0 if what == "warrior" else 24.0) if what in SOLDIERS else 0.0   # Arbeiter und König wehren sich erst, wenn man sie angreift
@@ -1062,7 +1164,7 @@ func _scout(e: Node, i: int, delta: float) -> Vector3:
 		Game.notify_all("The scout of the %s got away. Expect an attack." % NAMES[i])
 		var n := maxi(1, mini(band(), army_cap(i)))
 		Game.letter_all("A great attack" if camps[i].waves >= 2 else "My warriors are coming", "So this is your camp. My scout has told me everything about your walls.\n\nFrom tomorrow on, expect my warriors: %s%s, marching from the %s.\n\nOpen your gate, or we will break it." % ["one man" if n == 1 else "%d men" % n, ", more than ever before" if camps[i].waves >= 2 else "", _side(Vector2(camps[i].at))],
-			"The " + NAMES[i], CLOTH[i % 2])
+			"The " + NAMES[i], CLOTH[i])
 		e.set_physics_process(false)
 		e.queue_free()
 		q = me
@@ -1197,7 +1299,8 @@ func fall(i: int) -> void:
 	Sfx.ui("levelup", 0.0)
 	_ruin(i)
 	_share(i)
-	w.tax.rival_fell(NAMES[i], i == w.diplo.loved())
+	if i in [w.diplo.loved(), w.diplo.hated()]:
+		w.tax.rival_fell(NAMES[i], i == w.diplo.loved())
 	w.diplo.fell(i)
 
 

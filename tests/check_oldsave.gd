@@ -15,6 +15,7 @@ func _ready() -> void:
 	var ids := {}
 	for s in get_tree().get_nodes_in_group("structures"):
 		ids[s.id] = ids.get(s.id, 0) + 1
+	print("TEST Lager ", main.rivals.camps.map(func(c): return [c.at, main.biome(c.at.x, c.at.y)]), " Diplo ", main.diplo.d.rep, main.diplo.d.word)
 	print("TEST loaded night=", Game.get("night"), " hour=", main.hour, " structures=", ids)
 	print("TEST animals=", get_tree().get_nodes_in_group("livestock").size(), " workers=", get_tree().get_nodes_in_group("workers").size())
 	main.player.hp = 1.0e6

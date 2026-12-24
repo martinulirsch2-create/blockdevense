@@ -495,7 +495,7 @@ func _guest(i: int, until: int, house := 0) -> void:
 
 
 func _guests() -> void:
-	for house in 3:
+	for house in 5:
 		var due := guests(house).filter(func(g): return w.day_count > g.guest() or w.day_count == g.guest() and w.hour >= 12.0)
 		for g in due:
 			g.leave_camp()

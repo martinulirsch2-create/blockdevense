@@ -27,7 +27,7 @@ func _check() -> void:
 		if dp.d.met and dp.d.rep[0] > 0.0:
 			break
 	var heard := []
-	dp.changed.connect(func(s): if s != "": heard.append(s))
+	dp.changed.connect(func(s, _g): if s != "": heard.append(s))
 	print("TEST join getroffen=", dp.d.met, " ruf=", dp.d.rep, " liebling=", dp.loved(), " briefe=", Game.letters.map(func(l): return l.title))
 	dp.choose(0, "gift1")
 	await get_tree().create_timer(1.5).timeout

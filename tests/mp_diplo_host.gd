@@ -19,7 +19,7 @@ func _ready() -> void:
 	main.day_count = 3
 	main.hour = 10.0
 	await get_tree().create_timer(2.0).timeout
-	main.diplo.d.rep = [15.0, -15.0]
+	main.diplo.d.rep = [15.0, -15.0, 5.0, -5.0]
 	main.diplo._share()
 	var g0: int = Game.money
 	for i in 100:

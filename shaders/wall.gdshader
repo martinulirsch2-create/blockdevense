@@ -10,6 +10,7 @@ uniform sampler2D stone : source_color, filter_linear_mipmap_anisotropic, repeat
 uniform sampler2D stone_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 const float ROW = 0.068;   // wie ROW in wall_mesh.gd
 uniform float relief = 0.03;
+uniform vec3 tint = vec3(1.0);   // heller Sandstein bzw. bläulicher Fels der fremden Völker (rival.gd)
 instance uniform float world_map = 0.0;
 instance uniform float worn = 1.0;               // Schaden: dunkler
 instance uniform float foot = 0.0;               // Mauerfuß so weit nach unten ziehen (Hang)
@@ -51,7 +52,7 @@ void fragment() {
 	vec2 d = texture(stone_n, us).xy * 2.0 - 1.0;
 	float z = sqrt(max(0.0, 1.0 - dot(d, d)));
 	NORMAL = normalize(t * d.x + b * d.y + n * z);
-	ALBEDO = c.rgb * worn;
+	ALBEDO = c.rgb * worn * tint;
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.25;
 	AO = mix(0.55, 1.0, c.a);

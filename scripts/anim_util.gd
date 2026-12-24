@@ -8,10 +8,23 @@ const Motion := preload("res://scripts/motion.gd")
 
 ## motion: "" = Animationen aus dem Modell; sonst neu berechnete Bewegungen
 ## (scripts/motion.gd): "melee", "archer", "worker" oder "animal".
+static var _seated := {}   # Bewegungen des Modells -> eigene Kopie für den sitzenden König
+
+
 static func setup(model: Node, motion := "") -> AnimationPlayer:
 	var ap := _find(model)
 	if ap == null:
 		return null
+	if motion == "king" and not ap.get_animation_library("") in _seated.values():   # Sitzhaltung nur für ihn: Leute mit demselben Modell teilen sich sonst die Bewegungen
+		var lib := ap.get_animation_library("")
+		if not _seated.has(lib):
+			_seated[lib] = lib.duplicate()
+			if _seated[lib].has_meta("motion"):
+				_seated[lib].remove_meta("motion")
+			if _seated[lib].has_animation("idle"):   # manche Modelle bringen eine Stehbewegung mit, die sonst Vorrang hätte
+				_seated[lib].remove_animation("idle")
+		ap.remove_animation_library("")
+		ap.add_animation_library("", _seated[lib])
 	if motion != "":
 		Motion.apply(ap, motion)
 	Motion.add_fall(ap)

@@ -988,7 +988,7 @@ func toggle_diplomacy() -> void:
 	diplo_panel.hud = self
 	diplo_panel.w = get_parent()
 	add_child(diplo_panel)
-	_place(diplo_panel, Control.PRESET_CENTER, -560, -320, 560, 320)
+	_place(diplo_panel, Control.PRESET_CENTER, -620, -322, 620, 322)
 	Game.set_ui_open(true)
 
 
@@ -1568,8 +1568,8 @@ func _sym_place(to: Control, p: Vector2, o: Dictionary) -> void:
 			v.draw_colored_polygon(PackedVector2Array([p + Vector2(0, 6), p + Vector2(0, -6), p + Vector2(8, 6)]), Color(0.28, 0.19, 0.12))
 			v.draw_line(p + Vector2(0, -6), p + Vector2(0, -12), Color(0.2, 0.13, 0.07), 1.0)
 			v.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -12), p + Vector2(6, -10.5), p + Vector2(0, -9)]), Color(0.85, 0.15, 0.1))
-		"rival0", "rival1":   # Palisade mit Krone in der Farbe des Lagers
-			var rc := Color(0.85, 0.12, 0.1) if o.kind == "rival0" else Color(0.2, 0.4, 0.95)
+		"rival0", "rival1", "rival2", "rival3":   # Palisade mit Krone in der Farbe des Lagers
+			var rc: Color = [Color(0.85, 0.12, 0.1), Color(0.2, 0.4, 0.95), Color(0.95, 0.6, 0.12), Color(0.8, 0.9, 1.0)][int(o.kind.right(1))]
 			_shadow(v, p + Vector2(0, 5), 11, 4)
 			for k in 5:
 				v.draw_rect(Rect2(p + Vector2(-9 + k * 3.7, -1 - (k % 2)), Vector2(3.0, 7)), rc.darkened(0.12 * (k % 2)))

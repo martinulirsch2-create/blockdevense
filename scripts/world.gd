@@ -1163,7 +1163,7 @@ func _snow_caps(delta: float) -> void:
 		_snow_cap.shader = preload("res://shaders/snow_cap.gdshader")
 		_snow_cap.set_shader_parameter("village_r", season_deco.VILLAGE_R)
 	_snow_cap.set_shader_parameter("village", season_deco.frost)
-	var all: Array = get_tree().get_nodes_in_group("structures")
+	var all: Array = get_tree().get_nodes_in_group("structures") + get_tree().get_nodes_in_group("rival_built")
 	for c in get_children():
 		if c is Node3D and (c.name.begins_with("Burg") or c.name.begins_with("Feindlager") or c.name.contains("Ruin")):
 			all.append(c)
@@ -1697,7 +1697,7 @@ func net_apply(kind: String, a: Array) -> void:
 		"diplo":   # Host: Stand der Diplomatie
 			diplo.load_state(a[0])
 		"diplosay":   # Host: Antwort eines Königs
-			diplo.changed.emit(a[0])
+			diplo.changed.emit(a[0], a[1])
 		"diplodo":   # Mitspieler hat im Diplomatie-Menü etwas gewählt
 			if Net.hosting:
 				net_quiet = false
@@ -7082,11 +7082,10 @@ var cacti_count := 0
 var palm_count := 0
 
 
-## Oase: Palmen in lockeren Gruppen rund um die Wüstenseen. Feste Plätze aus dem Hash, kein Welt-Zufall.
-func _make_palms(taken: Dictionary, built: Array) -> void:
+func palm_mesh() -> Mesh:
 	var mesh := _glb_mesh("res://assets/models/palm.glb")
 	if mesh == null:
-		return
+		return null
 	for si in mesh.get_surface_count():   # Wedel: Fiedern ausgestanzt, von beiden Seiten sichtbar, Sonne scheint durch
 		var fm := mesh.surface_get_material(si) as BaseMaterial3D
 		if fm and fm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
@@ -7095,6 +7094,14 @@ func _make_palms(taken: Dictionary, built: Array) -> void:
 			fm.cull_mode = BaseMaterial3D.CULL_DISABLED
 			fm.backlight_enabled = true
 			fm.backlight = Color(0.25, 0.3, 0.1)
+	return mesh
+
+
+## Oase: Palmen in lockeren Gruppen rund um die Wüstenseen. Feste Plätze aus dem Hash, kein Welt-Zufall.
+func _make_palms(taken: Dictionary, built: Array) -> void:
+	var mesh := palm_mesh()
+	if mesh == null:
+		return
 	var shape := CylinderShape3D.new()
 	shape.radius = 0.28
 	shape.height = 5.0
@@ -10209,7 +10216,7 @@ func _plan_landmarks(save := {}) -> void:
 				continue
 			landmarks.append({"kind": kind, "center": c, "h": h_at(c.x, c.y), "looted": false, "r": rad, "face": dr.randi() % 4})
 			break
-	RivalScript.plan(self, save)   # zwei fremde Lager mit eigener KI
+	RivalScript.plan(self, save)   # vier fremde Lager mit eigener KI
 	# ebener Platz mit sanftem Übergang
 	for lm in landmarks:
 		var c: Vector2i = lm.center

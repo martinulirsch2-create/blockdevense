@@ -56,6 +56,20 @@ const STATS := {
 	"r0_xbow": {"hp": 85.0, "speed": 3.0, "damage": 15.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_warrior.glb", "name": "Crimson Crossbowman", "base": "rival_warrior", "tint": Color(0.75, 0.07, 0.05), "rival": true, "ranged": true, "range": 25.0, "shooter": "crossbow"},
 	"r1_archer": {"hp": 70.0, "speed": 3.2, "damage": 8.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_hunter.glb", "name": "Azure Archer", "base": "rival_warrior", "tint": Color(0.08, 0.2, 0.8), "rival": true, "ranged": true, "range": 22.0, "shooter": "bow"},
 	"r1_xbow": {"hp": 85.0, "speed": 3.0, "damage": 15.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_warrior.glb", "name": "Azure Crossbowman", "base": "rival_warrior", "tint": Color(0.08, 0.2, 0.8), "rival": true, "ranged": true, "range": 25.0, "shooter": "crossbow"},
+	"r2_king": {"hp": 450.0, "speed": 0.1, "damage": 0.0, "height": 1.4, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/trader.glb", "name": "Amber Prince", "base": "rival_king", "tint": Color(0.85, 0.47, 0.06), "rival": true, "still": true},
+	"r2_worker": {"hp": 50.0, "speed": 3.0, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_lumber.glb", "name": "Amber Worker", "base": "rival_worker", "tint": Color(0.85, 0.47, 0.06), "rival": true, "hand": "axe"},
+	"r2_miner": {"hp": 50.0, "speed": 3.0, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_stone.glb", "name": "Amber Miner", "base": "rival_worker", "tint": Color(0.85, 0.47, 0.06), "rival": true, "hand": "pickaxe"},
+	"r2_scout": {"hp": 40.0, "speed": 4.6, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_hunter.glb", "name": "Amber Scout", "base": "rival_scout", "tint": Color(0.85, 0.47, 0.06), "rival": true},
+	"r2_warrior": {"hp": 95.0, "speed": 3.4, "damage": 10.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_warrior.glb", "name": "Amber Warrior", "base": "rival_warrior", "tint": Color(0.85, 0.47, 0.06), "rival": true, "hand": "sword"},
+	"r2_archer": {"hp": 70.0, "speed": 3.2, "damage": 8.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_hunter.glb", "name": "Amber Archer", "base": "rival_warrior", "tint": Color(0.85, 0.47, 0.06), "rival": true, "ranged": true, "range": 22.0, "shooter": "bow"},
+	"r2_xbow": {"hp": 85.0, "speed": 3.0, "damage": 15.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_warrior.glb", "name": "Amber Crossbowman", "base": "rival_warrior", "tint": Color(0.85, 0.47, 0.06), "rival": true, "ranged": true, "range": 25.0, "shooter": "crossbow"},
+	"r3_king": {"hp": 450.0, "speed": 0.1, "damage": 0.0, "height": 1.4, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_hunter.glb", "name": "White Jarl", "base": "rival_king", "tint": Color(0.74, 0.86, 0.95), "rival": true, "still": true},
+	"r3_worker": {"hp": 50.0, "speed": 3.0, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_lumber.glb", "name": "Frost Worker", "base": "rival_worker", "tint": Color(0.74, 0.86, 0.95), "rival": true, "hand": "axe"},
+	"r3_miner": {"hp": 50.0, "speed": 3.0, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_stone.glb", "name": "Frost Miner", "base": "rival_worker", "tint": Color(0.74, 0.86, 0.95), "rival": true, "hand": "pickaxe"},
+	"r3_scout": {"hp": 40.0, "speed": 4.6, "damage": 5.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_hunter.glb", "name": "Frost Scout", "base": "rival_scout", "tint": Color(0.74, 0.86, 0.95), "rival": true},
+	"r3_warrior": {"hp": 95.0, "speed": 3.4, "damage": 10.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_warrior.glb", "name": "Frost Warrior", "base": "rival_warrior", "tint": Color(0.74, 0.86, 0.95), "rival": true, "hand": "sword"},
+	"r3_archer": {"hp": 70.0, "speed": 3.2, "damage": 8.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_hunter.glb", "name": "Frost Archer", "base": "rival_warrior", "tint": Color(0.74, 0.86, 0.95), "rival": true, "ranged": true, "range": 22.0, "shooter": "bow"},
+	"r3_xbow": {"hp": 85.0, "speed": 3.0, "damage": 15.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_warrior.glb", "name": "Frost Crossbowman", "base": "rival_warrior", "tint": Color(0.74, 0.86, 0.95), "rival": true, "ranged": true, "range": 25.0, "shooter": "crossbow"},
 	# Soldaten des Königs jenseits der Karte (scripts/tax.gd)
 	"royal_man": {"hp": 110.0, "speed": 3.3, "damage": 11.0, "height": 1.86, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_knight.glb", "name": "King's Soldier", "base": "rival_warrior", "tint": Color(0.3, 0.08, 0.36), "rival": true, "hand": "sword"},
 	"royal_archer": {"hp": 75.0, "speed": 3.2, "damage": 9.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_hunter.glb", "name": "King's Archer", "base": "rival_warrior", "tint": Color(0.3, 0.08, 0.36), "rival": true, "ranged": true, "range": 22.0, "shooter": "bow"},
@@ -204,7 +218,7 @@ func setup(k: String, the_player: Node3D) -> void:
 		add_child(model)
 		if s.has("tint"):
 			if s.get("rival", false):
-				preload("res://scripts/rival.gd").dress(model, s.tint, s.base == "rival_king")
+				preload("res://scripts/rival.gd").dress(model, s.tint, s.scene.ends_with("/king.glb"))
 			else:
 				_tint(model, s.tint, s.get("skin", ""))
 		var own := _own_anims(model)   # Modell mit eigenen Animationen (Walking, Running, RunFast, Attack, Skill_01, Dead)
@@ -391,7 +405,7 @@ func _give_crown(s: Dictionary) -> void:
 
 
 ## Krone auf den Kopf einer Figur im Bildnis (diplomacy_panel.gd).
-static func crown_on(fig: Node3D, sk: Skeleton3D) -> void:
+static func crown_on(fig: Node3D, sk: Skeleton3D, big := 0.35) -> void:
 	var ba := BoneAttachment3D.new()
 	ba.bone_name = "head"
 	sk.add_child(ba)
@@ -402,7 +416,7 @@ static func crown_on(fig: Node3D, sk: Skeleton3D) -> void:
 	var crown := MeshInstance3D.new()
 	crown.mesh = _crown_mesh()
 	ba.add_child(crown)
-	crown.transform = rest.affine_inverse() * Transform3D(Basis().scaled(Vector3.ONE * 0.35), Vector3(rest.origin.x, top - 0.07, rest.origin.z + 0.02))
+	crown.transform = rest.affine_inverse() * Transform3D(Basis().scaled(Vector3.ONE * big), Vector3(rest.origin.x, top - 0.2 * big, rest.origin.z + 0.02))
 
 
 ## Geschmiedete Krone: gewölbter Reif mit dickem Rand, sechs geschwungene Zacken mit Kugeln, Edelsteine und dunkles Futter.
