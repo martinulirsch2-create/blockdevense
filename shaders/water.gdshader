@@ -16,6 +16,7 @@ global uniform float winter;
 #include "res://shaders/water_mirror.gdshaderinc"
 #include "res://shaders/rain_rings.gdshaderinc"
 uniform float rain = 0.0;
+uniform float view_end = 9999.0;   // Sichtweite: davor läuft das Meer in den Dunst aus
 
 varying vec3 wpos;
 varying float shore;
@@ -130,4 +131,5 @@ void fragment() {
 		ROUGHNESS = mix(ROUGHNESS, 0.25, ice);
 		ALPHA = mix(ALPHA, 0.96, ice);
 	}
+	ALPHA *= 1.0 - sea * smoothstep(0.45, 0.97, length(VERTEX) / view_end);
 }

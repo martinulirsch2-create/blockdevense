@@ -365,12 +365,6 @@ static func _scene(path: String) -> PackedScene:
 
 
 func _give_crown(s: Dictionary) -> void:
-	var gold := StandardMaterial3D.new()
-	gold.albedo_color = Color(1.0, 0.78, 0.2)
-	gold.metallic = 0.8
-	gold.roughness = 0.3
-	gold.emission_enabled = true
-	gold.emission = Color(0.35, 0.25, 0.02)
 	var crown := Node3D.new()
 	crown.position.y = s.height - 0.15
 	var sks := model.find_children("*", "Skeleton3D", true, false)
@@ -385,26 +379,70 @@ func _give_crown(s: Dictionary) -> void:
 		while n != self:
 			at = n.transform * at
 			n = n.get_parent()
-		crown.transform = at.affine_inverse() * Transform3D(Basis(), Vector3(at.origin.x, crown.position.y, at.origin.z + 0.05))
+		crown.transform = at.affine_inverse() * Transform3D(Basis(), Vector3(at.origin.x, crown.position.y + 0.04, at.origin.z + 0.09))
 		ba.add_child(crown)
-	var band := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.42
-	cyl.bottom_radius = 0.42
-	cyl.height = 0.25
-	cyl.material = gold
-	band.mesh = cyl
-	crown.add_child(band)
+	var mi := MeshInstance3D.new()
+	mi.mesh = _crown_mesh()
+	crown.add_child(mi)
+
+
+## Geschmiedete Krone: gewölbter Reif mit dickem Rand, sechs geschwungene Zacken mit Kugeln, Edelsteine und dunkles Futter.
+static func _crown_mesh() -> ArrayMesh:
+	const N := 72
+	var gold := StandardMaterial3D.new()
+	gold.albedo_color = Color(0.86, 0.6, 0.2)
+	gold.metallic = 0.85
+	gold.roughness = 0.34
+	gold.cull_mode = BaseMaterial3D.CULL_DISABLED
+	gold.emission_enabled = true
+	gold.emission = Color(0.12, 0.075, 0.01)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Profil von unten nach oben: [Halbmesser, Höhe, Anteil der Zackenhöhe], außen hoch, innen wieder hinunter
+	var prof := [[0.4, -0.12, 0.0], [0.445, -0.12, 0.0], [0.455, -0.09, 0.0], [0.445, -0.06, 0.0], [0.42, -0.05, 0.0], [0.415, 0.03, 0.0], [0.44, 0.04, 0.0], [0.44, 0.065, 0.0], [0.425, 0.075, 0.0],
+		[0.435, 0.08, 0.5], [0.47, 0.08, 1.0], [0.455, 0.08, 1.0], [0.41, 0.08, 0.5], [0.395, 0.05, 0.0], [0.395, -0.12, 0.0]]
+	for i in N:
+		for k in prof.size() - 1:
+			for q in [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]:
+				var a: float = TAU * (i + q[0]) / N
+				var r: Array = prof[k + q[1]]
+				var u := absf(fposmod(a / TAU * 6.0, 1.0) - 0.5) * 2.0   # 1 = Zacke, 0 = Bogen dazwischen
+				st.set_smooth_group(k)
+				st.add_vertex(Vector3(cos(a) * r[0], r[1] + r[2] * (0.03 + 0.27 * pow(u, 2.6)), sin(a) * r[0]))
+	st.generate_normals()
 	for i in 6:
 		var a := TAU * i / 6.0
-		var spike := MeshInstance3D.new()
-		var pr := PrismMesh.new()
-		pr.size = Vector3(0.2, 0.32, 0.08)
-		pr.material = gold
-		spike.mesh = pr
-		spike.position = Vector3(cos(a) * 0.4, 0.27, sin(a) * 0.4)
-		spike.rotation.y = -a + PI / 2
-		crown.add_child(spike)
+		_ball(st, Vector3(cos(a) * 0.465, 0.4, sin(a) * 0.465), Vector3.ONE * 0.036, a)
+	st.set_material(gold)
+	var mesh := st.commit()
+	for c in [Color(0.45, 0.015, 0.03), Color(0.02, 0.2, 0.09)]:   # Rubine unter den Zacken, Smaragde dazwischen
+		var g := SurfaceTool.new()
+		g.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in 6:
+			var a: float = TAU * (i + (0.0 if c.r > 0.3 else 0.5)) / 6.0
+			_ball(g, Vector3(cos(a) * 0.43, -0.01, sin(a) * 0.43), Vector3(0.022, 0.034, 0.045 if c.r > 0.3 else 0.03), a)
+		var m := StandardMaterial3D.new()
+		m.albedo_color = c
+		m.roughness = 0.08
+		m.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
+		m.emission_enabled = true
+		m.emission = c * 0.35
+		g.set_material(m)
+		g.commit(mesh)
+	return mesh
+
+
+## Kugel oder Linse (Halbachsen e: nach außen, hoch, quer), um a gedreht.
+static func _ball(st: SurfaceTool, at: Vector3, e: Vector3, a: float) -> void:
+	var b := Basis(Vector3.UP, -a)
+	for i in 8:
+		for k in 5:
+			for q in [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]:
+				var t: float = TAU * (i + q[0]) / 8.0
+				var v: float = PI * (k + q[1]) / 5.0 - PI / 2
+				var n := Vector3(cos(v) * cos(t), sin(v), cos(v) * sin(t))
+				st.set_normal(b * (n / e).normalized())
+				st.add_vertex(at + b * (n * e))
 
 
 ## Hexe: spitzer Hut, grünlich-violettes Gewand.

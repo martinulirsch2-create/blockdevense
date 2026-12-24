@@ -660,6 +660,7 @@ func _make_environment() -> void:
 	sm.sky_top_color = Color(0.35, 0.55, 0.85)
 	sm.sky_horizon_color = Color(0.75, 0.8, 0.85)
 	sm.ground_horizon_color = Color(0.5, 0.5, 0.45)
+	sm.ground_curve = 0.6   # Erdfarbe erst weit unten (Vorgabe 0,02 kippt schon knapp unter dem Horizont)
 	sky.sky_material = sm
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
@@ -798,6 +799,11 @@ func _update_daylight() -> void:
 	# schwache Sonne nicht mehr an den Himmel malen: sie wäre dunkler als das Abendrot (dunkler Fleck)
 	sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY if sun.light_energy > 0.8 else DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	_color_mood(day, dusk, wk)
+	# Unter dem Horizont: derselbe Dunst wie darüber, nur einen Hauch dunkler. Das Meer läuft an der Sichtgrenze darin aus (water.gdshader),
+	# sonst sieht man von oben einen dunklen Balken.
+	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.lerp(Color(0.015, 0.025, 0.05).lerp(Color(0.2, 0.33, 0.5), day), 0.06)
+	if water_mat:
+		water_mat.set_shader_parameter("view_end", Game.gfx_view())
 	if nights.world:
 		nights.tint()
 	# Wind-Takt selbst aufsummieren: TIME * Windstärke im Shader ließe das Gras bei jeder Änderung rasend zittern
@@ -11896,7 +11902,7 @@ func _make_caves() -> void:
 		if royal:   # Banner der Königsburg auf dem Bergfried und den Ecktürmen
 			for bp in [Vector3(0, KT + 1, kcz), Vector3(-TC, st.corner[1] + 1, -TC), Vector3(TC, st.corner[1] + 1, -TC)]:
 				var base: Vector3 = wpos.call(bp.x, bp.y, bp.z)
-				add_child(_mesh_box(Vector3(0.15, 4.0, 0.15), _part_mat_plain(Color(0.3, 0.22, 0.12)), base + Vector3(0, 2.0, 0)))
+				_banner_pole(base)
 				add_child(_flag(Vector2(2.4, 1.4), Color(0.55, 0.05, 0.05), base + Vector3(0, 3.2, 0)))
 		# Spitzpfähle vor der Mauer (außer vor dem Tor): verletzen und bremsen, brechen mit der Zeit
 		for side in 4:
@@ -12032,7 +12038,7 @@ func _castle_from_model(ci: int, cave: Dictionary, st: Dictionary, tier: int, k:
 	if royal:   # Banner auf dem Dachfirst des Haupthauses und den vorderen Türmen
 		for bp in [Vector3(-9.0, 12.0, -7.0), Vector3(-10.0, 11.0, 6.3), Vector3(10.7, 11.0, 6.3)]:
 			var base: Vector3 = cm.call(bp.x, bp.y - 0.4, bp.z)
-			add_child(_mesh_box(Vector3(0.15, 4.0, 0.15), _part_mat_plain(Color(0.3, 0.22, 0.12)), base + Vector3(0, 2.0, 0)))
+			_banner_pole(base)
 			add_child(_flag(Vector2(2.8, 1.5), Color(0.55, 0.05, 0.05), base + Vector3(0, 3.2, 0)))
 	_make_chest(stock, _pool_loot("supply", stock, 2), "")
 	# Wächter im Hof
@@ -12371,6 +12377,26 @@ func _paint(st: SurfaceTool, m: PrimitiveMesh, tr: Transform3D, col: Color) -> v
 
 ## Fahne am Mast (at = Mitte der Mastseite), weht nach +z (shaders/flag.gdshader).
 var _flag_mats := []
+
+
+## Bannermast: runder Stamm, oben dünner, mit Eisenringen und goldener Spitze.
+func _banner_pole(base: Vector3) -> void:
+	var wood := _part_mat_plain(Color(0.23, 0.15, 0.08))
+	var n := Node3D.new()
+	n.position = base
+	add_child(n)
+	for p in [[0.05, 0.085, 4.0, 2.0, wood], [0.1, 0.1, 0.07, 0.25, _part_mat_plain(Color(0.09, 0.09, 0.1))], [0.075, 0.075, 0.05, 2.4, _part_mat_plain(Color(0.09, 0.09, 0.1))], [0.09, 0.03, 0.06, 4.0, _part_mat_plain(Color(0.7, 0.48, 0.14))], [0.0, 0.06, 0.32, 4.19, _part_mat_plain(Color(0.7, 0.48, 0.14))]]:
+		var mi := MeshInstance3D.new()
+		var c := CylinderMesh.new()
+		c.top_radius = p[0]
+		c.bottom_radius = p[1]
+		c.height = p[2]
+		c.radial_segments = 10
+		c.rings = 1
+		mi.mesh = c
+		mi.material_override = p[4]
+		mi.position.y = p[3]
+		n.add_child(mi)
 
 
 func _flag(size: Vector2, col: Color, at: Vector3) -> MeshInstance3D:
