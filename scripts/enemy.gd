@@ -812,10 +812,20 @@ func _update_bar() -> void:
 ## Alle paar Bilder: Balken zeigen, wenn der eigene Spieler nah ist (und der Gegner lebt).
 func _bar_tick() -> void:
 	_bar_t += 1
-	if hp_bar == null or _bar_t % 8 != 0:
+	if hp_bar == null:
+		return
+	var cam := get_viewport().get_camera_3d() if hp_bar.visible or _bar_t % 8 == 0 else null
+	if hp_bar.visible and cam:   # auf dem Schirm immer etwa gleich groß, auch wenn er direkt vor einem steht
+		hp_bar.scale = Vector3.ONE * clampf(cam.global_position.distance_to(hp_bar.global_position) / 5.5, 0.3, 1.6)
+	if _bar_t % 8 != 0:
 		return
 	var p = player if player and is_instance_valid(player) else null
-	var show := p != null and hp > 0 and visible and global_position.distance_squared_to(p.global_position) < BAR_RANGE * BAR_RANGE
+	var show: bool = p != null and hp > 0 and visible and global_position.distance_squared_to(p.global_position) < BAR_RANGE * BAR_RANGE
+	if show and cam:   # nur bei Verletzten und bei dem, den man ansieht
+		var to := (global_position + Vector3.UP * hp_bar.position.y * 0.5 - cam.global_position).normalized()
+		var aimed := to.dot(-cam.global_basis.z) > 0.985
+		show = aimed or hp < float(get_meta("max_hp", STATS[kind].hp)) * 0.995
+		lv_label.visible = aimed
 	if show != hp_bar.visible:
 		hp_bar.visible = show
 		if show:

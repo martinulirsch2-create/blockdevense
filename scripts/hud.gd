@@ -33,9 +33,9 @@ uniform float flash = 0.0;
 void fragment() {
 	vec2 uv = UV - 0.5;
 	float d = length(uv * vec2(1.0, 0.75)) * 1.7;
-	float edge = smoothstep(0.45, 1.05, d);
-	float a = clamp(edge * vignette + flash * (0.18 + 0.55 * edge), 0.0, 0.85);
-	COLOR = vec4(0.7, 0.0, 0.0, a);
+	float edge = smoothstep(0.62, 1.15, d);   // nur der Rand: die Gegner bleiben zu sehen
+	float a = clamp(edge * vignette * 0.75 + flash * (0.05 + 0.4 * edge), 0.0, 0.62);
+	COLOR = vec4(0.5, 0.01, 0.0, a);
 }
 """
 

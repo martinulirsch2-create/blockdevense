@@ -1152,6 +1152,8 @@ func _name_tags(delta: float) -> void:
 
 
 ## Schnee auf Dächern, Mauern, Ruinen und Burgen in der Nähe, sobald dort Schnee liegt (zweite Materialschicht).
+var _cap_big := []
+var _cap_t0 := 0
 func _snow_caps(delta: float) -> void:
 	_cap_t -= delta
 	if _cap_t > 0.0:
@@ -1166,9 +1168,10 @@ func _snow_caps(delta: float) -> void:
 		_snow_cap.set_shader_parameter("village_r", season_deco.VILLAGE_R)
 	_snow_cap.set_shader_parameter("village", season_deco.frost)
 	var all: Array = get_tree().get_nodes_in_group("structures") + get_tree().get_nodes_in_group("rival_built")
-	for c in get_children():
-		if c is Node3D and (c.name.begins_with("Burg") or c.name.begins_with("Feindlager") or c.name.contains("Ruin")):
-			all.append(c)
+	if _cap_t0 <= Time.get_ticks_msec():   # alle Kinder nach Namen durchsehen dauert: nur selten
+		_cap_t0 = Time.get_ticks_msec() + 30000
+		_cap_big = get_children().filter(func(c): return c is Node3D and (c.name.begins_with("Burg") or c.name.begins_with("Feindlager") or c.name.contains("Ruin")))
+	all += _cap_big.filter(func(c): return is_instance_valid(c))
 	for s: Node3D in all:
 		var p := s.global_position
 		var on := cam.global_position.distance_to(p) < 110.0 and (season_amount(p.x, p.z, BIOME_SNOW) > 0.02 or season_deco.frost > 0.02 and p.length() < season_deco.VILLAGE_R)
@@ -15704,13 +15707,26 @@ func make_visual(id: String, ghost := false) -> Node3D:
 
 
 ## Durchscheinendes Vorschaumaterial für alle Teile (Farbe setzt tint_ghost).
+var _ghost_white: ImageTexture
+
+
 func ghost_mats(root: Node3D) -> void:
+	if _ghost_white == null:
+		var im := Image.create(4, 4, false, Image.FORMAT_RGB8)
+		im.fill(Color.WHITE)
+		_ghost_white = ImageTexture.create_from_image(im)
 	for c in root.find_children("*", "MeshInstance3D", true, false):
 		var m := StandardMaterial3D.new()
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.no_depth_test = true
+		var src: Material = c.get_active_material(0) if c.mesh and c.mesh.get_surface_count() > 0 else null
+		m.albedo_texture = _ghost_white   # immer mit Bild: so gibt es nur einen Shader, der einmal übersetzt wird
+		if src is BaseMaterial3D and src.albedo_texture and not src.uv1_triplanar and c.mesh.get_surface_count() == 1:   # Balken, Dach und Tür bleiben erkennbar
+			m.albedo_texture = src.albedo_texture
+			m.uv1_scale = src.uv1_scale
+		m.roughness = 1.0
+		m.emission_enabled = true   # auch nachts zu sehen
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS   # nur die Außenseite, keine Wände hinter Wänden
 		c.material_override = m
+		c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 ## Teile eines Modells (GLB) direkt unter root hängen; eigene Materialkopien, damit Schaden sie abdunkeln kann.
@@ -15758,7 +15774,7 @@ func _stretch_wall(root: Node3D) -> void:
 			c.scale.y *= WALL_TOP / 2.0
 
 
-const CIRCLE_MODEL := "res://assets/models/Steinkreis.glb"
+const CIRCLE_MODEL := "res://assets/models/Steinkreis_lod.glb"
 # Steinmetz.glb ist jetzt die Figur des Steinmetz-Arbeiters: die Werkstatt braucht ein eigenes Modell
 # (bis dahin die eingebaute Ersatzform)
 ## Pfeilmanufaktur: vereinfachte Fassung (_lod) bevorzugen, das Original hat 450 000 Dreiecke.
@@ -15768,7 +15784,7 @@ func _arrow_shop_model() -> String:
 
 
 const FARM_MODEL := "res://assets/models/Bauernhof_lod.glb"   # vereinfacht (Original 400 000 Dreiecke, tools/make_farm_spike.py)
-const PROD_MODELS := {"sawmill": "res://assets/models/Sägewerk.glb", "stonemason": "res://assets/models/Steinmetzhaus_lod.glb",   # vereinfacht (Original 320 000 Dreiecke)
+const PROD_MODELS := {"sawmill": "res://assets/models/Sägewerk_lod.glb", "stonemason": "res://assets/models/Steinmetzhaus_lod.glb",   # vereinfacht (Original 320 000 Dreiecke)
 	"charcoal_kiln": "res://assets/models/Köhlerei_lod.glb", "foundry": "res://assets/models/Gieserei_lod.glb"}   # ohne Bodenplatte (tools/cut_ground_plates.py)
 const ANVIL_MODEL := "res://assets/models/Amboss_lod.glb"
 const KILN_TOP := Vector3(-0.159, 0.41, -0.102)   # Rauchloch im Köhlerei-Modell (Modellkoordinaten)
@@ -16079,12 +16095,13 @@ func _crossbow_parts(root: Node3D, at: Vector3) -> void:
 
 ## strain: Auslastung 0..1 – je näher an der Grenze, desto hellgrüner.
 func tint_ghost(ghost: Node3D, ok: bool, loose := false, strain := 0.0) -> void:
-	var c := Color(0.08, 0.6, 0.2, 0.45).lerp(Color(0.85, 1.0, 0.62, 0.7), clampf(strain, 0.0, 1.0)) if ok else Color(1, 0.25, 0.2, 0.4)
+	var c := Color(0.5, 1.0, 0.55, 0.8).lerp(Color(1.0, 1.0, 0.6, 0.85), clampf(strain, 0.0, 1.0)) if ok else Color(1, 0.3, 0.22, 0.7)
 	if loose:
-		c = Color(1, 0.62, 0.1, 0.45)   # lässt sich setzen, hat aber keinen Halt: stürzt gleich ein
+		c = Color(1, 0.66, 0.2, 0.75)   # lässt sich setzen, hat aber keinen Halt: stürzt gleich ein
 	for m in ghost.find_children("*", "MeshInstance3D", true, false):
 		if m.name != "DoorArrow":   # Türpfeil bleibt gelb
 			m.material_override.albedo_color = c
+			m.material_override.emission = Color(c.r, c.g, c.b) * (0.34 if m.material_override.albedo_texture != _ghost_white else 0.12)
 
 
 ## Sägewerk 4 x 3 Felder, 2 m hoch: offener Schuppen mit Bretterboden und Pultdach, Sägetisch mit

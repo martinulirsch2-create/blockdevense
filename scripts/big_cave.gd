@@ -30,12 +30,12 @@ const FAR := 52.0
 var world: Node3D
 var sites := []        # {at, rot, dead (Boss besiegt), back (Tag), cut: {Kristall-Nr: Tag}, node, pts, live}
 var _seen := {}        # Räume, deren Name schon dran war
-var _t := 3.0
+var _t := 0.35   # noch hinter dem Ladebildschirm: das Setzen kostet einmal rund 0,2 s
 var _busy := false
 
 
 func _process(delta: float) -> void:
-	_t -= delta
+	_t -= minf(delta, 0.1)   # ein langes erstes Bild zählt nicht voll: erst muss die Physik stehen
 	if _t > 0.0 or world.player == null:
 		return
 	_t = 0.5

@@ -13,11 +13,11 @@ const BACK := {"wild_wolf": 4, "bear": 6}   # Tage, bis ein ausgerottetes Revier
 var world: Node
 var homes := []          # {kind, home, rot, n, back, live: [Tiere], mood, t, goal, foe, prey}
 var dens := []           # [Ort, Drehung] – auch beim Mitspieler
-var _t := 4.0
+var _t := 0.6   # wie big_cave.gd: noch hinter dem Ladebildschirm
 
 
 func _process(delta: float) -> void:
-	_t -= delta
+	_t -= minf(delta, 0.1)
 	if _t > 0.0 or Net.is_client() or world.player == null or world.game_over:
 		return
 	_t = 0.5
