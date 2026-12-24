@@ -3204,6 +3204,8 @@ func open_pact(tot: Node) -> void:
 	var need: Dictionary = tot.price(id)
 	var rows := [["Fuel for the night", 24, Color(0.6, 1.0, 0.65)], [tot.PACTS[id].name, 20, Color(1.0, 0.5, 0.4) if id == "greed" else Color(1.0, 0.85, 0.45)],
 		[tot.PACTS[id].text, 16, Color.WHITE], ["Lasts until morning. The price rises every night.", 14, Color(1, 1, 1, 0.65)]]
+	if tot.stage >= tot.quests.size() and tot.get_node("Look").level() < 4:
+		rows.append(["Keep the fire well fed, evening after evening, and the old stone tower will rise again.", 15, Color(1.0, 0.8, 0.55)])
 	for r in rows:
 		var l := _label(r[0], r[1], v)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

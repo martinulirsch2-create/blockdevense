@@ -210,6 +210,8 @@ func _flame() -> Node3D:
 	var n := Node3D.new()
 	var fl := FB._particles(40, 0.3, 0.22, [Color(1, 0.75, 0.25, 0.95), Color(1, 0.36, 0.04, 0.85), Color(0.4, 0.05, 0.01, 0.0)], false)
 	fl.gravity = Vector3(0, 2.4, 0)
+	fl.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX   # so lang wie der Weg in einem Bild, sonst einzelne Bälle
+	fl.emission_box_extents = Vector3(0.03, 0.03, 0.4)
 	var em := FB._particles(12, 0.6, 0.035, [Color(1, 0.85, 0.4), Color(1, 0.35, 0.05, 0.0)])
 	em.spread = 180.0
 	em.initial_velocity_max = 1.2

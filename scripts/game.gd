@@ -1909,6 +1909,9 @@ func has_room(id: String) -> bool:
 	return cheat_carry or count(id) > 0 or hotbar.has(id) or used_slots() < INV_SLOTS
 
 
+var net_slot := -1   # aus diesem Hotbarplatz wurde das Netz geworfen: dorthin kommt es zurück
+
+
 func add_item(id: String, amount: int = 1) -> void:
 	if amount > 0 and not has_room(id):
 		notify("Inventory full")
@@ -1922,6 +1925,11 @@ func add_item(id: String, amount: int = 1) -> void:
 	if id == "silver_bar":
 		unlock_blueprint("silver_sword", false)   # erster Silberbarren: Silberwaffen
 		unlock_blueprint("silver_arrows", false)
+	if id == "throw_net" and net_slot >= 0:
+		if hotbar[net_slot] == "" and not hotbar.has(id):
+			hotbar[net_slot] = id
+			hotbar_changed.emit()
+		net_slot = -1
 	inventory_changed.emit()
 	if amount > 0:
 		Sfx.ui("pickup", -14.0)

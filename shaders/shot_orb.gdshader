@@ -39,13 +39,17 @@ void fragment() {
 	float face = clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
 	vec3 q = lp * vec3(3.4, 3.4, 2.2) + vec3(seed, 0.0, -t * 5.5);
 	float n = n3(q) * 0.55 + n3(q * 2.1 + 4.0) * 0.3 + n3(q * 4.3) * 0.15;
-	float vein = pow(1.0 - abs(n * 2.0 - 1.0), 15.0);
+	float fine = n3(q * 1.6 + n * 3.0 + 9.0);   // verwirbelte, dünne Fäden statt eines Netzes
+	float vein = pow(1.0 - abs(fine * 2.0 - 1.0), 12.0) * smoothstep(0.25, 0.7, n);
 	float rim = 1.0 - face;
-	vec3 magic = mix(dark, glow, smoothstep(0.3, 1.05, rim + (n - 0.5) * 0.9)) + mix(glow, core, 0.55) * vein * 1.6;
+	// innen ein heißer Kern, der durch dunklere Schwaden scheint; außen dünner, farbiger Dunst
+	float hot = smoothstep(0.55, 1.2, face + (n - 0.5) * 0.9 - back * 0.5);
+	vec3 magic = mix(mix(dark, glow, 0.35), glow, smoothstep(0.25, 0.7, n));
+	magic = mix(magic, mix(glow, core, 0.7) * 1.5, hot * hot) + mix(glow, core, 0.4) * vein * 0.8;
 	float b = clamp(face * 0.95 + (n - 0.5) * 1.3 - back * 0.65, 0.0, 1.0);
 	vec3 fire = mix(dark, glow, smoothstep(0.05, 0.4, b)) * (0.7 + b);
 	fire = mix(fire, core * 1.9, smoothstep(0.45, 0.9, b));
 	ALBEDO = mix(magic, fire, heat) * (1.0 + 0.3 * (1.0 - fade));
-	float edge = face * 1.5 + (n - 0.5) * 1.7 - back * 1.15 + 0.15;
-	ALPHA = smoothstep(0.05, 0.5, edge - fade * 2.3) * (1.0 - fade * 0.6);
+	float edge = face * 1.5 + (n - 0.5) * 1.9 - back * 1.15;
+	ALPHA = smoothstep(0.0, mix(0.85, 0.5, heat), edge - fade * 2.3) * (1.0 - fade * 0.6);
 }

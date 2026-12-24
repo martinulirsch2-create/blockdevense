@@ -123,6 +123,11 @@ func _physics_process(delta: float) -> void:
 	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to + Vector3.DOWN * 0.1, 1))
 	if not hit.is_empty() or _t > 6.0:
 		var at: Vector3 = hit.position if not hit.is_empty() else to
+		for a in get_tree().get_nodes_in_group("animals"):   # rutscht beim Aufkommen noch ein Stück: ein flinkes Huhn dicht daneben hängt auch drin
+			if a.hp > 0 and a.has_method("snare") and a.kind in a.CATCH and not a.caught and a.global_position.distance_to(at) < REACH * 1.6:
+				a.snare(wear, torn)
+				queue_free()
+				return
 		Sfx.play("land", at, -10.0, 0.1, 0.05)
 		if at.y > -60.0 and not torn:
 			world.drop_items(at + Vector3.UP * 0.25, {"throw_net": 1}, false, wear)

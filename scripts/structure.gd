@@ -179,6 +179,8 @@ func get_prompt() -> String:
 		return "[E] Drink (barrel: %d/%d)" % [get_meta("water", 0), BARREL_MAX]
 	if id == "pitch_nose":
 		var b := _pitch_bucket()
+		if get_meta("pitch", 0) == 0 and Game.count("pitch") == 0 and b == null:
+			return "Pitch nose – empty. Scoop pitch with a bucket at a pitch spring."
 		return "[E] Fill in pitch  (pitch nose: %d/%d%s)" % [get_meta("pitch", 0), NOSE_MAX, ("  · bucket: %d" % b.inv.count("pitch")) if b else ""]
 	if id == "brazier":
 		if is_lit():
@@ -396,7 +398,7 @@ func interact(p: Node) -> void:
 	if id == "pitch_nose" and (hp >= max_hp - 0.5 or get_meta("pitch", 0) < NOSE_MAX and Game.count("pitch") > 0):
 		var n := mini(NOSE_MAX - int(get_meta("pitch", 0)), Game.count("pitch"))
 		if n <= 0:
-			Game.notify("The pitch nose is full." if get_meta("pitch", 0) >= NOSE_MAX else "No pitch with you")
+			Game.notify("The pitch nose is full." if get_meta("pitch", 0) >= NOSE_MAX else "No pitch with you. Scoop some with a bucket at a pitch spring.")
 			return
 		Game.remove_items({"pitch": n})
 		set_meta("pitch", get_meta("pitch", 0) + n)

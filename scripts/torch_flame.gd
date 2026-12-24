@@ -1,13 +1,13 @@
 extends Node3D
-## Flamme für Fackeln, Wandfackeln und Feuerschalen: züngelnde Flammenpartikel, Funken,
-## ein Hauch Rauch und ein Licht, das unruhig flackert. Farbe: normal orange, Kultisten violett.
+## Flamme für Fackeln, Wandfackeln und Feuerschalen: gerechnete Flammenzungen (shaders/flame.gdshader), Funken
+## und ein Licht, das unruhig flackert. Farbe: normal orange, Kultisten violett.
 
 @export var color := Color(1.0, 0.55, 0.18)
 @export var size := 1.0
 @export var light_range := 7.0
 @export var light_energy := 1.4
 @export var with_light := true
-@export var tongues := false   # Lagerfeuer: Flammenzungen statt runder Flecken, mehr und feinere Teilchen
+@export var tongues := false   # Lagerfeuer: ein Kranz von Zungen statt einer Flamme
 
 var light: OmniLight3D
 var _seed := 0.0
@@ -46,7 +46,10 @@ func _process(delta: float) -> void:
 					c.emitting = near
 					c.visible = near
 					c.process_mode = Node.PROCESS_MODE_INHERIT if near else Node.PROCESS_MODE_DISABLED
-	if light == null or not _awake:
+	if not _awake:
+		return
+	_wind(delta)
+	if light == null:
 		return
 	var t := Time.get_ticks_msec() / 1000.0 + _seed
 	# Flackern aus drei Schwingungen: ruhig mit gelegentlichem Zucken
@@ -83,28 +86,6 @@ func _pick_shadow() -> void:
 
 
 static var _soft: GradientTexture2D
-static var _tongue: ImageTexture
-
-
-## Flammenzunge: unten breit und rund, oben spitz auslaufend, weicher Rand (64 x 128).
-static func tongue_tex() -> ImageTexture:
-	if _tongue == null:
-		var img := Image.create(64, 128, false, Image.FORMAT_RGBA8)
-		for y in 128:
-			var v := 1.0 - y / 127.0   # 0 unten, 1 oben
-			var w := pow(clampf(1.0 - v, 0.0, 1.0), 0.75) * clampf(v * 5.0, 0.0, 1.0) * 0.95
-			for x in 64:
-				var u := absf(x - 31.5) / 31.5
-				var a := 0.0
-				if w > 0.001:
-					a = 1.0 - smoothstep(0.45, 1.0, u / w)
-				a *= smoothstep(0.0, 0.12, v) * (1.0 - smoothstep(0.75, 1.0, v))
-				img.set_pixel(x, y, Color(1, 1, 1, a))
-		img.generate_mipmaps()
-		_tongue = ImageTexture.create_from_image(img)
-	return _tongue
-
-
 ## Weicher, runder Fleck (Mitte voll, Rand durchsichtig) für Flammen und Funken.
 static func soft_dot() -> GradientTexture2D:
 	if _soft == null:
@@ -138,52 +119,77 @@ func _glow(col: Color, energy: float) -> StandardMaterial3D:
 	return m
 
 
-func _flames() -> CPUParticles3D:
-	var p := CPUParticles3D.new()
-	p.amount = 18
-	p.lifetime = 0.55
-	p.local_coords = false
-	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	p.emission_sphere_radius = 0.06 * size
-	p.direction = Vector3.UP
-	p.spread = 12.0
-	p.gravity = Vector3(0, 1.2, 0)
-	p.initial_velocity_min = 0.35 * size
-	p.initial_velocity_max = 0.7 * size
-	p.scale_amount_min = 0.8
-	p.scale_amount_max = 1.3
-	var sc := Curve.new()
-	sc.add_point(Vector2(0, 0.7))
-	sc.add_point(Vector2(0.25, 1.0))
-	sc.add_point(Vector2(1, 0.1))
-	p.scale_amount_curve = sc
-	var g := Gradient.new()
-	g.set_color(0, Color(1, 0.95, 0.65, 0.95))
-	g.set_color(1, Color(color.r * 0.8, color.g * 0.3, color.b * 0.3, 0.0))
-	g.add_point(0.35, Color(color.r, color.g, color.b, 0.85))
-	p.color_ramp = g
+static var _mats := {}   # Farbe -> Material (alle Flammen einer Farbe teilen es)
+
+
+static func flame_mat(col: Color) -> ShaderMaterial:
+	if not _mats.has(col):
+		var m := ShaderMaterial.new()
+		m.shader = preload("res://shaders/flame.gdshader")
+		if not _mats.has("noise"):
+			var fn := FastNoiseLite.new()
+			fn.frequency = 0.02
+			fn.fractal_octaves = 3
+			var nt := NoiseTexture2D.new()
+			nt.noise = fn
+			nt.seamless = true
+			nt.width = 128
+			nt.height = 128
+			_mats.noise = nt
+		m.set_shader_parameter("noise", _mats.noise)
+		m.set_shader_parameter("tint", Vector3(col.r, col.g, col.b))
+		_mats[col] = m
+	return _mats[col]
+
+
+## Zungen: [Abstand von der Mitte, Breite, Höhe], Fackel zwei dicht beieinander, Lagerfeuer eine hohe und ein Kranz kleiner.
+const ONE := [[0.0, 0.5, 0.66], [0.025, 0.34, 0.5]]
+const MANY := [[0.0, 0.42, 0.74], [0.05, 0.36, 0.6], [0.12, 0.3, 0.46], [0.13, 0.28, 0.4], [0.12, 0.3, 0.5], [0.13, 0.26, 0.38], [0.12, 0.28, 0.43]]
+var _mm: MultiMesh
+var _lean := Vector2.ZERO
+var _last := Vector3.INF
+
+
+func _flames() -> MultiMeshInstance3D:
+	var l: Array = MANY if tongues else ONE
+	_mm = MultiMesh.new()
+	_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_mm.use_custom_data = true
 	var q := QuadMesh.new()
-	q.size = Vector2(0.24, 0.3) * size
-	q.material = _glow(color, 1.3)
-	if tongues:   # schmale, hohe Zungen, viele davon, die schnell aufsteigen und vergehen
-		p.amount = 46
-		p.lifetime = 0.7
-		p.emission_sphere_radius = 0.11 * size
-		p.initial_velocity_min = 0.25 * size
-		p.initial_velocity_max = 0.55 * size
-		p.scale_amount_min = 0.6
-		p.scale_amount_max = 1.2
-		p.angle_min = -12.0
-		p.angle_max = 12.0
-		q.size = Vector2(0.13, 0.32) * size
-		q.center_offset = Vector3(0, 0.1 * size, 0)
-		q.material.albedo_texture = tongue_tex()
-		var g2 := Gradient.new()
-		g2.offsets = PackedFloat32Array([0.0, 0.2, 0.55, 1.0])
-		g2.colors = PackedColorArray([Color(1, 0.92, 0.6, 0.9), Color(1, 0.7, 0.25, 0.85), Color(0.95, 0.35, 0.08, 0.55), Color(0.5, 0.1, 0.02, 0.0)])
-		p.color_ramp = g2
-	p.mesh = q
-	return p
+	q.center_offset.y = 0.5
+	_mm.mesh = q
+	_mm.instance_count = l.size()
+	for i in l.size():
+		var a := TAU * i / l.size() * 1.35 + _seed
+		_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(l[i][1], l[i][2], 1.0) * size), Vector3(cos(a) * l[i][0], -0.1, sin(a) * l[i][0]) * size))
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = _mm
+	mi.material_override = flame_mat(color)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.custom_aabb = AABB(Vector3(-0.8, -0.3, -0.8) * size, Vector3(1.6, 1.5, 1.6) * size)
+	_blow()
+	return mi
+
+
+func _blow() -> void:
+	for i in _mm.instance_count:
+		_mm.set_instance_custom_data(i, Color(fposmod(_seed * 0.13 + i * 0.37, 1.0), _lean.x, _lean.y, 1.0 / sqrt(maxf(size, 0.3))))
+
+
+## Wird die Flamme getragen oder geschossen, weht sie nach hinten.
+func _wind(delta: float) -> void:
+	var p := global_position
+	if _last == Vector3.INF:
+		_last = p
+	var v := Vector2(p.x - _last.x, p.z - _last.z) / maxf(delta, 0.001)
+	_last = p
+	var to := -v * 0.14
+	if to.length() > 1.1:
+		to = to.normalized() * 1.1
+	var was := _lean
+	_lean = _lean.lerp(to, minf(1.0, delta * 7.0))
+	if was.distance_to(_lean) > 0.002:
+		_blow()
 
 
 func _sparks() -> CPUParticles3D:
@@ -203,7 +209,7 @@ func _sparks() -> CPUParticles3D:
 	g.set_color(1, Color(1, 0.3, 0.1, 0))
 	p.color_ramp = g
 	var q := QuadMesh.new()
-	q.size = Vector2(0.05, 0.05) * size
+	q.size = Vector2(0.028, 0.028) * sqrt(size)
 	q.material = _glow(color.lerp(Color(1, 0.8, 0.4), 0.5), 2.0)
 	p.mesh = q
 	return p

@@ -61,7 +61,7 @@ func _ready() -> void:
 		_ok(kind + " auf dem Arm", p.carried == kind)
 		p.cam.rotation = Vector3(-0.15, 0, 0)
 		await get_tree().create_timer(0.8).timeout
-		_ok("Netz zurück", Game.count("throw_net") == 1 and Game.wear.get("throw_net", 0) >= 1)
+		_ok("Netz zurück", Game.selected_item() == "throw_net" and Game.count("throw_net") == 1 and Game.wear.get("throw_net", 0) >= 1)
 		await _shot(kind + "_arm")
 		var r := Node3D.new()
 		r.set_script(preload("res://scripts/remote_player.gd"))

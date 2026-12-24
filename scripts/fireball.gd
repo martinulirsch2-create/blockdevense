@@ -72,6 +72,8 @@ static func _glow_mat(col: Color, additive := true) -> StandardMaterial3D:
 	return m
 
 
+static var _blaze: ShaderMaterial
+
 ## Partikel-Schweif: Farbverlauf von hell nach dunkel/durchsichtig, Größe schrumpft.
 static func _particles(amount: int, lifetime: float, size: float, cols: Array, additive := true, swell := false) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
@@ -98,6 +100,12 @@ static func _particles(amount: int, lifetime: float, size: float, cols: Array, a
 		p.angular_velocity_min = -60.0
 		p.angular_velocity_max = 60.0
 	qm.material = gm
+	if size > 0.12 and not swell and not additive and cols[0].r > cols[0].b * 1.6 and cols[0].r > 0.9:   # Feuer
+		if _blaze == null:
+			_blaze = ShaderMaterial.new()
+			_blaze.shader = preload("res://shaders/blaze.gdshader")
+			_blaze.set_shader_parameter("noise", preload("res://scripts/torch_flame.gd").flame_mat(Color(1.0, 0.55, 0.18)).get_shader_parameter("noise"))
+		qm.material = _blaze
 	p.mesh = qm
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 	p.emission_sphere_radius = size * 0.4

@@ -309,7 +309,11 @@ func get_prompt() -> String:
 
 func interact(player: Node) -> void:
 	if caught and player.carry_animal(kind):
-		drop_net()
+		if not _net_torn and Game.has_room("throw_net") and Game.count("throw_net") == 0:   # Netz gleich wieder in die Tasche, samt Abnutzung
+			Game.add_item("throw_net")
+			Game.wear["throw_net"] = _net_wear
+		else:
+			drop_net()
 		queue_free()
 
 

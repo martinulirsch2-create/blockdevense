@@ -948,6 +948,7 @@ func _throw_net() -> void:
 		if before + 1.0 >= Game.max_wear("throw_net"):   # letzter Wurf: danach ist es zerrissen
 			Game.notify("%s broke!" % Game.item_name("throw_net"))
 			n.torn = true
+		Game.net_slot = Game.hotbar.find("throw_net") if not n.torn else -1
 		Game.remove_items({"throw_net": 1})
 		Game.wear["throw_net"] = 0
 		n.wear = before + 1.0

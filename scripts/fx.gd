@@ -121,6 +121,16 @@ static func burst(at: Node, pos: Vector3, color: Color, amount := 14, speed := 3
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	p.mesh = _bit("lump")
+	if color.s > 0.8 and color.get_luminance() < 0.2:   # Blut: Tropfen in Flugrichtung und ein feiner Nebel
+		p.particle_flag_rotate_y = false
+		p.particle_flag_align_y = true
+		p.mesh = _bit("splinter")
+		p.amount = amount * 2
+		p.scale_amount_min *= 0.2
+		p.scale_amount_max *= 0.4
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+		m.roughness = 0.25
+		_dust(at, pos, Color(color.darkened(0.25), 0.5), 4, 0.24)
 	p.material_override = m
 	at.get_tree().current_scene.add_child(p)
 	p.global_position = pos
@@ -312,7 +322,9 @@ static func _bit(kind: String) -> Mesh:
 			if kind == "splinter":
 				v = Vector3(v.x * 0.32, v.y * 2.0 * rng.randf_range(0.8, 1.15), v.z * 0.2)
 			elif r > 0 and r < RINGS:
-				v *= Vector3(1.0, 0.75, 1.15) * rng.randf_range(0.72, 1.15)
+				v *= Vector3(1.0, 0.75, 1.15) * rng.randf_range(0.6, 1.2)
+			if kind == "lump":   # schräg, sonst drehen sich alle wie Kreisel
+				v = v.rotated(Vector3(0.6, 0.0, 0.8), 0.9)
 			row.append(v)
 		pts.append(row)
 	for r in RINGS:
@@ -322,7 +334,7 @@ static func _bit(kind: String) -> Mesh:
 			var c: Vector3 = pts[r + 1][s]
 			var d: Vector3 = pts[r + 1][(s + 1) % SEG]
 			for v in ([a, b, c, b, d, c] if r % 2 == 1 else [a, b, d, a, d, c]):
-				st.set_smooth_group(0)
+				st.set_smooth_group(-1 if kind == "lump" else 0)   # Bruchstein hat Kanten
 				st.add_vertex(v)
 	st.index()
 	st.generate_normals()
@@ -359,7 +371,7 @@ static func mine_hit(at: Node, pos: Vector3, mat: String, big := true, sparks :=
 			_dust(at, pos, Color(0.6, 0.58, 0.56, 0.4), int(5 * n), 0.4)
 			_sparks(at, pos, int(10 * n) + (8 if sparks else 0))
 		_:   # Stein
-			_chips(at, pos, [Color(0.55, 0.55, 0.56), Color(0.42, 0.42, 0.44), Color(0.68, 0.67, 0.65)], int(12 * n), 2.8, 0.055)
+			_chips(at, pos, [Color(0.55, 0.55, 0.56), Color(0.42, 0.42, 0.44), Color(0.68, 0.67, 0.65)], int(20 * n), 2.8, 0.055)
 			_dust(at, pos, Color(0.72, 0.7, 0.67, 0.45), int(6 * n), 0.45)
 			if sparks or big:
 				_sparks(at, pos, 4 + (8 if sparks else 0))
@@ -404,7 +416,7 @@ static func _chips(at: Node, pos: Vector3, cols: Array, amount: int, speed: floa
 	p.angular_velocity_max = 400.0
 	p.particle_flag_rotate_y = kind != "splinter"
 	p.particle_flag_align_y = kind == "splinter"   # Späne fliegen mit der Spitze voran
-	p.scale_amount_min = 0.5 * size * 1.2
+	p.scale_amount_min = 0.2 * size * 1.2   # viel Grus, wenige große Stücke
 	p.scale_amount_max = 1.4 * size * 1.2
 	_shrink(p)
 	p.color_initial_ramp = _ramp(cols)
@@ -436,10 +448,11 @@ static func _dust(at: Node, pos: Vector3, col: Color, amount: int, size: float) 
 	p.damping_max = 2.0
 	p.scale_amount_min = 0.7
 	p.scale_amount_max = 1.4
-	p.color_ramp = _ramp([Color(col, col.a * 0.6), Color(col, 0.0)])
+	p.color_ramp = _ramp([Color(col, minf(1.0, col.a * 1.4)), Color(col, col.a * 0.6), Color(col, 0.0)])
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 	p.emission_sphere_radius = size * 0.35
-	p.mesh = _soft_quad(size)
+	p.mesh = _soft_quad(size * 1.5)
+	smoky(p)
 	_emit(at, p, pos)
 
 
@@ -494,6 +507,8 @@ static func muzzle_smoke(at: Node, pos: Vector3, fwd: Vector3) -> void:
 			_emit(at, w, pos))
 
 
+static var _spark_mat: StandardMaterial3D
+
 ## Funken: winzige, helle Striche, die schnell wegspritzen und verglühen.
 static func _sparks(at: Node, pos: Vector3, amount: int) -> void:
 	if amount <= 0:
@@ -505,10 +520,23 @@ static func _sparks(at: Node, pos: Vector3, amount: int) -> void:
 	p.direction = Vector3.UP
 	p.spread = 110.0
 	p.initial_velocity_min = 3.0
-	p.initial_velocity_max = 6.0
+	p.initial_velocity_max = 6.5
 	p.gravity = Vector3(0, -9, 0)
-	p.color_ramp = _ramp([Color(1, 0.95, 0.6, 1), Color(1, 0.55, 0.15, 1), Color(0.9, 0.3, 0.05, 0)])
-	p.mesh = _soft_quad(0.04, true)
+	p.damping_min = 1.0
+	p.damping_max = 4.0
+	p.particle_flag_align_y = true   # Strich in Flugrichtung
+	p.scale_amount_min = 0.018
+	p.scale_amount_max = 0.05
+	_shrink(p)
+	p.color_ramp = _ramp([Color(1, 0.95, 0.7), Color(1, 0.6, 0.18), Color(0.85, 0.2, 0.03)])
+	p.mesh = _bit("splinter")
+	if _spark_mat == null:
+		_spark_mat = StandardMaterial3D.new()
+		_spark_mat.vertex_color_use_as_albedo = true
+		_spark_mat.vertex_color_is_srgb = true
+		_spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_spark_mat.albedo_color = Color(2.2, 1.7, 1.1)
+	p.material_override = _spark_mat
 	_emit(at, p, pos)
 
 

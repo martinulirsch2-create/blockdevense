@@ -1,6 +1,6 @@
 extends "res://scripts/npc.gd"
 ## Das Signalfeuer in der Dorfmitte: sein Licht lockt Händler und Siedler, aber auch alle Orks an; fällt es, ist das Spiel verloren.
-## Gegen Baustoff und Brennstoff wächst der Turm (beacon_look.gd), und das Logbuch des letzten Türmers verrät die Baupläne.
+## Gegen Baustoff und Brennstoff wächst es von der Feuerstelle bis zum Steinturm (beacon_look.gd), und das Logbuch des letzten Türmers verrät die Baupläne.
 ## Bis Dez 2026 stand hier ein sprechendes Totem; die inneren Namen ("Totem", totem_gold ...) blieben wegen der Spielstände.
 
 const FxLib := preload("res://scripts/fx.gd")
@@ -8,7 +8,7 @@ const TorchFlame := preload("res://scripts/torch_flame.gd")
 const HudScript := preload("res://scripts/hud.gd")
 const Look := preload("res://scripts/beacon_look.gd")
 const HP := 500.0
-const HEIGHT := 5.0       # Leiste, Kollision; der Turm selbst wächst bis 8 m
+const HEIGHT := 5.0       # Leiste und Kollision des Steinturms; kleinere Stufen: set_body
 const EMBER := Color(1.0, 0.42, 0.1)
 const SPIRIT := Color(1.0, 0.72, 0.3)   # frisch nachgelegt
 ## Nur wenige Aufträge, und als Lohn nur, was man in die Hand nimmt oder isst. Bauwerke erforscht man am Forschungstisch
@@ -16,13 +16,13 @@ const SPIRIT := Color(1.0, 0.72, 0.3)   # frisch nachgelegt
 ## Die ersten Game.INTRO_TOTEM Aufträge sind die Einleitung, danach gibt es Erfahrung.
 const QUESTS := [
 	{
-		"intro": "The last keeper left his log in the hatch: 'Whoever finds this, light the fire again. Without it no trader and no settler will ever find you. But the orcs will see it too, every night.' It needs 10 wood.",
+		"intro": "The last keeper left his log under a stone by the hearth: 'Whoever finds this, light the fire again. Without it no trader and no settler will ever find you. But the orcs will see it too, every night.' It needs 10 wood.",
 		"need": {"wood": 10},
 		"reward": {"gold": 20, "blueprint": ["bread", "baked_potato", "cooked_meat", "axe", "pickaxe"]},
 		"thanks": "The embers catch. 'Day one: baked bread, bound stone to wood with sinew. Axe and pickaxe. For both you need a workbench – the plan is a few pages further on.'",
 	},
 	{
-		"intro": "'The wall has come down on the west side. Hands alone build nothing that lasts.' Bring 5 stone and 3 sticks for the first course.",
+		"intro": "'The old tower has fallen, only the fire pit is left. Hands alone build nothing that lasts.' Bring 5 stone and 3 sticks for a proper hearth.",
 		"need": {"stone": 5, "stick": 3},
 		"reward": {"gold": 20, "blueprint": ["workbench", "research_table"]},
 		"thanks": "Two drawings were folded into the page: a workbench, and a table to think at. 'Palisades and spikes first, if you are clever. I was not.'",
@@ -34,14 +34,14 @@ const QUESTS := [
 		"thanks": "'A blade of hard oak, a bow and arrows. Aim for the head. And a fishing rod, for the quiet hours. There are few.'",
 	},
 	{
-		"intro": "Two nights, and the tower still stands. The next courses need 30 stone, 6 iron for clamps and 4 hides for the bellows.",
+		"intro": "Two nights, and the fire still burns. Now lift it off the ground: 30 stone for the footing, 6 iron for a fire basket and 4 hides for the lashings.",
 		"need": {"stone": 30, "iron": 6, "hide": 4},
 		"reward": {"item": "copper_armor", "gold": 180},
 		"thanks": "Behind a loose stone lies the keeper's breastplate. He no longer needs it.",
 		"requires_waves": 2,
 	},
 	{
-		"intro": "'Something large is coming. Nobody keeps watch on an empty stomach.' 6 cooked meat, 4 bread and 10 feather arrows for the watch on the tower.",
+		"intro": "'Something large is coming. Nobody keeps watch on an empty stomach.' 6 cooked meat, 4 bread and 10 feather arrows for the watch by the fire.",
 		"need": {"cooked_meat": 6, "bread": 4, "feather_arrow": 10},
 		"reward": {"item": "ring_guard", "gold": 300},
 		"thanks": "The last page: 'I took this ring from the Orc King's father, at my own door. Take it. The fire is yours now, keeper.'",
@@ -52,7 +52,7 @@ const QUESTS := [
 ## Brennstoff für die Nacht (ab 16 Uhr): je Abend steht genau eines im Logbuch, Preis steigt jede Nacht (offer). Wirkung: ballista.gd, player.gd, world.gd.
 const PACTS := {
 	"iron": {"name": "Red-Hot Bolts", "text": "Your turrets and siege weapons deal 10 % more damage tonight.", "need": {"iron": 12}},
-	"blood": {"name": "Feast by the Fire", "text": "You heal half again as fast tonight, and the tower is mended half again as fast.", "need": {"meat": 12}},
+	"blood": {"name": "Feast by the Fire", "text": "You heal half again as fast tonight, and the beacon is mended half again as fast.", "need": {"meat": 12}},
 	"mist": {"name": "Thick Smoke", "text": "One in ten of tonight's attackers loses its way.", "need": {"wood": 60, "hide": 8}},
 	"greed": {"name": "The High Fire", "text": "The light carries across the whole land: half as many attackers again, and half again as much gold at the beacon.", "need": {"stone": 40}},
 }
@@ -61,8 +61,9 @@ const REGEN := 0.15   # 9 Leben pro Minute: von fast tot bis heil knapp ein Tag 
 
 var girth := 1.6   # Halbmesser: Gegner schlagen vom Rand aus zu (enemy.gd)
 var world: Node
-var body := Node3D.new()    # Turm, Korb, Gerüst (beacon_look.gd)
-var decay := 0.0            # 1 = verfallen, 0 = erholt
+var body := Node3D.new()    # Feuerstelle, Gestell, Turm (beacon_look.gd)
+var cyl := CylinderShape3D.new()
+var cs := CollisionShape3D.new()
 var fire_y := 2.0           # hier brennt es gerade (beacon_look.gd)
 var t := 0.0
 var flare_t := 0.0
@@ -84,12 +85,8 @@ func _ready() -> void:
 	super()
 	apply_kind()
 	add_child(body)
-	var cs := CollisionShape3D.new()
-	var cyl := CylinderShape3D.new()
-	cyl.radius = 1.65
-	cyl.height = HEIGHT
 	cs.shape = cyl
-	cs.position.y = HEIGHT / 2
+	set_body(1.65, HEIGHT)
 	add_child(cs)
 	set_label_height(HEIGHT + 0.5)
 	_make_pile()
@@ -101,6 +98,14 @@ func _ready() -> void:
 	snd.position.y = 3.0
 	add_child(snd)
 	crackle = Sfx.loop(snd, "fire_loop", -60.0, 6.0)
+
+
+## Größe der Stufe: Kollision und wie nah Gegner zum Zuschlagen herankommen.
+func set_body(r: float, h: float) -> void:
+	cyl.radius = r
+	cyl.height = h
+	cs.position.y = h / 2
+	girth = r - 0.05
 
 
 ## Mitternacht, das Horn: das Feuer lodert auf (bei jedem Spieler selbst).

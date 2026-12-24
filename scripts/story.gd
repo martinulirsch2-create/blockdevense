@@ -9,7 +9,7 @@ const FINALE := 1.6     # letzte Nacht: so viel stärker, dazu der Blutmond
 
 ## [ab so vielen überstandenen Nächten, genährt, dazwischen, hungrig]
 const LORE := [
-	[3, "'This tower is older than the kings. When its fire burns, traders and settlers find the way through the hills. When it is dark, the land forgets that we are here.'"],
+	[3, "'This fire is older than the kings. When it burns, traders and settlers find the way through the hills. When it is dark, the land forgets that we are here.'"],
 	[6, "'The orcs see it too. The father of their king came to put the fire out, and he died at my door. The son has not forgotten. Every night he sends more.'"],
 	[9, "'A high fire calls everyone: carts by day, claws by night. We had full barns and fresh graves. I would light it again.'",
 		"'Some evenings I had no wood to spare. They came all the same. For an orc, an ember is enough.'",

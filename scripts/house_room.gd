@@ -179,10 +179,10 @@ func _build() -> void:
 	hb.transform = h.transform
 	add_child(hb)
 	_col(hb, Vector3(1.7, 2.4, 0.85), Vector3(0, 1.2, 0.4))
-	var fl := FB._particles(16, 0.8, 0.34, [Color(1, 0.8, 0.35, 0.95), Color(1, 0.4, 0.06, 0.8), Color(0.2, 0.06, 0.02, 0.0)])
-	fl.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	fl.emission_box_extents = Vector3(0.24, 0.02, 0.1)
-	fl.gravity = Vector3(0, 1.5, 0)
+	var fl := preload("res://scripts/torch_flame.gd").new()
+	fl.tongues = true
+	fl.with_light = false
+	fl.size = 1.0
 	fl.position = Vector3(0, 0.2, 0.32)
 	h.add_child(fl)
 	_fire = OmniLight3D.new()
