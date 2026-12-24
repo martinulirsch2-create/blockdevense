@@ -8,7 +8,7 @@ const USE := {
 	"storage": "Wood, stone, planks, metal: workers bring it here and craftsmen fetch it here.",
 	"food_storage": "Keeps the harvest and meals. Without it nobody farms, hunts or cooks.",
 	"personal_chest": "Your own chest. Workers do not touch it.",
-	"stable": "Comes with a horse to ride.",
+	"stable": "Home for a tamed horse. You can call it here.",
 	"market_post": "The heart of the village: homes, well and stalls count only on the square.",
 	"worker_stall": "A trader brings new people who want to work for you.",
 	"resource_stall": "A trader buys what you have too much of.",

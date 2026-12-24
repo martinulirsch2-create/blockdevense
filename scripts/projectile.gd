@@ -163,6 +163,12 @@ func _physics_process(delta: float) -> void:
 	velocity.y -= fall * delta
 	var from := global_position
 	position += velocity * delta
+	if fall > 0.0 and velocity.y < 0.0:   # ins Wasser: Spritzer, dann sinkt es müde ab
+		var w := get_parent()
+		var wl: float = w.water_level(global_position.x, global_position.z) if w and w.get("water_fx") else -INF
+		if from.y >= wl and global_position.y < wl:
+			w.water_fx.splash(Vector3(global_position.x, wl, global_position.z), 0.3)
+			velocity *= 0.25
 	if velocity.length_squared() > 200.0:
 		if hit_enemies and not visual:
 			_sweep_foe(from)

@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b34jponrqifyp"
-path="res://.godot/imported/horse_Image_0.jpg-5e7be731e3fcb391ff809a72e5b07f70.ctex"
+uid="uid://b3islve7p8sgr"
+path="res://.godot/imported/horse_normal.jpg-b5b952add5ab88790ea57a017dd15114.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "caf582cf1942471bf39179f0b6812fd7"
+"md5": "4b7fad888039d2c0babdfd9c7b56b3e4"
 }
 
 [deps]
 
-source_file="res://assets/models/horse_Image_0.jpg"
-dest_files=["res://.godot/imported/horse_Image_0.jpg-5e7be731e3fcb391ff809a72e5b07f70.ctex"]
+source_file="res://assets/models/horse_normal.jpg"
+dest_files=["res://.godot/imported/horse_normal.jpg-b5b952add5ab88790ea57a017dd15114.ctex"]
 
 [params]
 

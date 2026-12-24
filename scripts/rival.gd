@@ -774,6 +774,8 @@ func _send(i: int, n: int, stronger := 0) -> void:
 		var e := _march(i, role(i, k), k)
 		if absf(angle_difference(a, home)) > 0.2:   # im Bogen ums Dorf gezogen
 			e.global_position = w._edge_pos(a + randf_range(-0.12, 0.12))
+		if k % 5 == 2 and c.waves > 0:   # ab dem zweiten Angriff haben sie Reiter dabei
+			e.set_mount([0, 1, 4, 2][i % 4])
 		w.raid.send(e, st.want, 0)   # alle Nahkämpfer; die Schützen halten ihnen den Rücken frei
 		if stronger > 0:
 			e.set_level(1 + c.waves / 3 + stronger)

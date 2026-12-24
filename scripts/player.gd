@@ -527,6 +527,7 @@ const STRIKES := {
 	# (dicht unter die Augen, aber so, dass Hand und Essen im Bild bleiben)
 	"eat": [[0.18, Vector3(-0.17, 0.07, 0.14), Vector3(0.25, 0.2, 0.25)], [0.14, Vector3(-0.23, 0.07, 0.25), Vector3(0.5, 0.2, 0.3)], [0.16, Vector3(-0.2, 0.03, 0.17), Vector3(0.25, 0.2, 0.2)], [0.14, Vector3(-0.23, 0.07, 0.25), Vector3(0.5, 0.2, 0.3)], [0.12, Vector3(-0.2, 0.03, 0.17), Vector3(0.25, 0.2, 0.2)], [0.26, Vector3.ZERO, Vector3.ZERO]],
 	"sip": [[0.22, Vector3(-0.2, 0.05, 0.18), Vector3(0.3, 0.0, 0.1)], [0.16, Vector3(-0.23, 0.1, 0.24), Vector3(0.7, 0.0, 0.1)], [0.32, Vector3(-0.23, 0.12, 0.25), Vector3(1.05, 0.0, 0.1)], [0.3, Vector3.ZERO, Vector3.ZERO]],
+	"give": [[0.3, Vector3(-0.16, 0.08, -0.16), Vector3(-0.2, 0.1, 0.1)], [0.4, Vector3(-0.17, 0.06, -0.18), Vector3(-0.25, 0.1, 0.1)], [0.3, Vector3.ZERO, Vector3.ZERO]],
 	"cast": [[0.2, Vector3(0.02, 0.1, 0.1), Vector3(0.45, 0.0, 0.0)], [0.22, Vector3(-0.08, 0.03, -0.16), Vector3(-0.7, 0.0, 0.1)], [0.14, Vector3(-0.08, 0.02, -0.14), Vector3(-0.75, 0.0, 0.1)], [0.2, Vector3(-0.12, -0.05, 0.03), Vector3(-0.3, 0.1, 0.15), true], [0.24, Vector3.ZERO, Vector3.ZERO]],
 }
 const FoodLook := preload("res://scripts/food_look.gd")
@@ -810,7 +811,8 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e.is_action_pressed("attack") and carried != "":
 		Game.notify("Set the animal down first")
 	elif e.is_action_pressed("interact") and horse:
-		dismount()
+		if _buck <= 0.0:
+			dismount()
 	elif e.is_action_pressed("interact"):
 		var target = _target() if busy == "" else null
 		if target:
@@ -2767,7 +2769,7 @@ func _step_sounds(delta: float, sprinting: bool) -> void:
 		take_damage(dmg)
 	fall_v = 0.0
 	var hv := Vector2(velocity.x, velocity.z).length()
-	if hv < 1.0:
+	if hv < 1.0 or horse:   # die Hufe klingen selbst (horse.gd)
 		step_t = 0.0
 		return
 	step_t -= delta
@@ -2869,13 +2871,14 @@ func _physics_process(delta: float) -> void:
 			_regen_stamina(delta)
 			return
 	var ladder: Node = world.ladder_at(global_position) if world else null
+	swimming = not (ladder and not Game.ui_open) and _swim_tick(delta)
 	if ladder and not Game.ui_open:
 		# Klettern: vorwärts/Springen = hoch, rückwärts = runter, sonst festhalten
 		var up := Input.is_action_pressed("move_forward") or Input.is_action_pressed("jump")
 		var down := Input.is_action_pressed("move_back")
 		velocity.y = 3.2 if up else (-3.2 if down else 0.0)
 		tired_jump = false
-	elif _swim_tick(delta):
+	elif swimming:
 		pass
 	elif not is_on_floor():
 		# erschöpfter Sprung: träge und langsam, reicht aber noch für einen Block
@@ -2914,11 +2917,22 @@ func _physics_process(delta: float) -> void:
 		tar_slow -= delta
 		speed *= 0.4    # zähes Pech
 	var v := (transform.basis * Vector3(dir.x, 0, dir.y)) * speed
-	v = _ice_slide(v, sprinting, delta)
+	if horse:
+		v = _ride_drive(dir, speed, delta)
+	elif swimming:   # Züge schieben an, dazwischen gleitet man aus
+		_glide = _glide.move_toward(v, 5.5 * delta)
+		v = _glide
+	else:
+		v = _ice_slide(v, sprinting, delta)
+		_glide = v
+	if world and horse == null:
+		v += world.water_fx.drag(global_position)   # der Bach nimmt mit
 	velocity.x = v.x + knock.x
 	velocity.z = v.z + knock.z
 	knock = knock.move_toward(Vector3.ZERO, 16.0 * delta)
 	move_and_slide()
+	if horse and is_on_wall():   # vor einem Hindernis bleibt es stehen
+		horse.v = clampf(get_real_velocity().dot(horse.global_transform.basis.z), minf(horse.v, 0.0), maxf(horse.v, 0.0))
 	_cactus_check(delta)
 	if world and is_on_floor():
 		world.track(self, 1.0, 0.7)   # Fußspuren im Schnee
@@ -2947,6 +2961,8 @@ func _physics_process(delta: float) -> void:
 			pr = "[E] Drink water"
 		if pr == "" and fishing.is_empty() and Game.selected_item() in ["fishing_rod", "fine_rod"] and _water_point(14.0) != Vector3.INF:
 			pr = "Hold the left mouse button: cast the line"
+		if _buck > 0.0:
+			pr = "Hold on! Steer against the tilt"
 		if place_hint != "" and ghost_id != "":
 			pr = place_hint
 		hud.set_prompt(pr if route_for == null else route_text())
@@ -2992,10 +3008,13 @@ func _slip() -> void:
 const AIR_MAX := 20.0     # Sekunden Luft
 const FAINT_TIME := 10.0  # danach wird es von außen dunkel, bis man ohnmächtig wird
 var air := AIR_MAX
+var swimming := false
+var _glide := Vector3.ZERO   # Schwimmtempo ohne Strömung
 var underwater := false   # Kamera unter Wasser (HUD: Unterwasseransicht)
 func _swim_tick(delta: float) -> bool:
 	var wl: float = world.water_level(global_position.x, global_position.z) if world else -INF
 	underwater = cam.global_position.y < (world.water_level(cam.global_position.x, cam.global_position.z) if world else -INF)
+	Sfx.muffle(underwater)
 	if underwater:
 		air -= delta
 		if air <= -FAINT_TIME and downed <= 0.0:
@@ -3015,7 +3034,7 @@ func _swim_tick(delta: float) -> bool:
 	elif Input.is_action_pressed("move_forward") and cam.rotation.x < -0.25 and not Game.ui_open:
 		vy = sin(cam.rotation.x) * 3.5   # abtauchen
 	else:
-		vy = clampf((float_y - global_position.y) * 2.0, -1.5, 2.0)   # Auftrieb: Kopf bleibt knapp über Wasser
+		vy = clampf((float_y + 0.05 * sin(Time.get_ticks_msec() * 0.0019) - global_position.y) * 2.0, -1.5, 2.0)   # Auftrieb: Kopf bleibt knapp über Wasser
 	velocity.y = move_toward(velocity.y, vy, 20.0 * delta)
 	tired_jump = false
 	return true
@@ -3448,26 +3467,7 @@ func _update_fishing(delta: float) -> void:
 
 ## Ringe auf dem Wasser um den Schwimmer.
 func _ring(at: Vector3, size: float) -> void:
-	var mi := MeshInstance3D.new()
-	var tm := TorusMesh.new()
-	tm.inner_radius = 0.86
-	tm.outer_radius = 1.0
-	tm.rings = 40
-	tm.ring_segments = 4
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.9, 0.96, 1.0, 0.75)
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.roughness = 0.2
-	tm.material = m
-	mi.mesh = tm
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	world.add_child(mi)
-	mi.global_position = at + Vector3.UP * 0.015
-	mi.scale = Vector3(0.05, 0.02, 0.05)
-	var tw := mi.create_tween()
-	tw.tween_property(mi, "scale", Vector3(size, 0.02, size), 1.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_property(m, "albedo_color:a", 0.0, 1.1)
-	tw.tween_callback(mi.queue_free)
+	world.water_fx.ring(at, size)
 
 
 ## Rechtzeitig angeschlagen: der Fisch fliegt im Bogen aus dem Wasser zum Angler.
@@ -3651,7 +3651,74 @@ func mount(h: Node3D) -> void:
 	_dry = global_position
 	h.set_rider(multiplayer.get_unique_id(), h.global_position, h.rotation.y)
 	h.tell()
+	_buck = 0.0 if h.tame else BUCK_TIME
+	_sway = 0.0
+	_shove = 0.0
 
+
+## Zügel: Vorwärts treibt an, Rückwärts bremst (aus dem Stand: rückwärts treten), Seiten lenken. Ohne Seite folgt es im Bogen dem Blick.
+func _ride_drive(dir: Vector2, speed: float, delta: float) -> Vector3:
+	if _buck > 0.0:
+		return _bucking(dir, delta)
+	var want := 0.0
+	if dir.y < -0.1:
+		want = speed
+	elif dir.y > 0.1:
+		want = -1.3 if horse.v < 0.2 else -0.01
+	var w := 0.0
+	if absf(dir.x) > 0.1:
+		w = -dir.x * 2.0 * (-1.0 if horse.v < -0.1 else 1.0)
+	elif want > 0.0:
+		w = wrapf(rotation.y + PI - horse.rotation.y, -PI, PI) * 2.5
+	var before: float = horse.rotation.y
+	horse.steer(want, w, delta)
+	if absf(dir.x) > 0.1:   # der Blick geht mit in die Kurve
+		rotation.y += horse.rotation.y - before
+	return horse.global_transform.basis.z * horse.v
+
+
+# Bocken: das wilde Pferd wirft den Reiter hin und her, man hält mit den Seitentasten dagegen
+const BUCK_TIME := 9.0
+var _buck := 0.0         # so lange bockt es noch
+var _sway := 0.0         # Schräglage, ab 1 fliegt man
+var _shove := 0.0
+var _shove_t := 0.0
+
+
+func _bucking(dir: Vector2, delta: float) -> Vector3:
+	_buck -= delta
+	_shove_t -= delta
+	if _shove_t <= 0.0:
+		_shove_t = randf_range(0.9, 1.7)
+		_shove = randf_range(0.28, 0.5) * (1.0 if _shove < 0.0 else -1.0)
+	_sway += (_shove + _sway * 0.4 + dir.x * 1.15) * delta
+	cam.rotation.z = -_sway * 0.45
+	horse.steer(2.2, sin(_buck * 1.9) * 2.4, delta)
+	rotation.y = lerp_angle(rotation.y, horse.rotation.y - PI, minf(1.0, delta * 3.0))
+	if absf(_sway) >= 1.0:
+		var h := horse
+		cam.rotation.z = 0.0
+		_buck = 0.0
+		dismount()
+		h.trust = preload("res://scripts/horse.gd").TRUST - 1
+		h.flee(global_position, 4.0)
+		Net.world_event("horse", ["x", h.id, h.trust, global_position])
+		knock = global_transform.basis.x * signf(_sway) * 5.0
+		take_damage(6.0)
+		Game.notify("It threw you off – calm it with food")
+		return Vector3.ZERO
+	if _buck <= 0.0:
+		cam.rotation.z = 0.0
+		world.herds.tamed(horse)
+		Game.notify("The horse is yours now" if horse.stable != null else "The horse is yours now – build a stable for it")
+	return horse.global_transform.basis.z * horse.v
+
+
+## Futter hinhalten (horse.gd)
+func offer() -> void:
+	_show_act("sow", 0.9)
+	if tools.has(Game.selected_item()):
+		_swing_view(tools[Game.selected_item()], Callable(), "give", 0.9)
 
 
 ## Absitzen: links, sonst rechts oder hinten neben das Pferd. back: es geht zurück zum letzten guten Platz (Wasser, Höhle).
@@ -3673,7 +3740,7 @@ func dismount(back := false) -> void:
 func _ride_tick(delta: float) -> void:
 	ride_h = move_toward(ride_h, preload("res://scripts/horse.gd").SEAT if horse else 0.0, delta * 3.0)
 	if ride_h > 0.0 or cam.position.y > 1.6:
-		cam.position.y = 1.6 + ride_h
+		cam.position.y = 1.6 + ride_h + (horse.bob if is_instance_valid(horse) else 0.0)
 	if horse == null:
 		return
 	if not is_instance_valid(horse):

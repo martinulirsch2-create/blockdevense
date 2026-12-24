@@ -12,7 +12,7 @@ signal killed(enemy: Node)
 const AnimUtil := preload("res://scripts/anim_util.gd")
 const FxLib := preload("res://scripts/fx.gd")
 const STATS := {
-	"orc": {"hp": 60.0, "speed": 3.2, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc_rage.glb", "name": "Ork"},   # eigenes animiertes Modell (vorher orc.glb mit Keule)
+	"orc": {"hp": 60.0, "speed": 3.2, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc_brawler.glb", "name": "Ork"},   # Meshy-Figur seit dem 24. Dezember, Bewegungen vom alten orc_rage.glb
 	"dwarf": {"hp": 100.0, "speed": 2.4, "damage": 12.0, "height": 1.65, "radius": 0.45, "scale": 1.1, "scene": "res://assets/models/dwarf.glb", "name": "Dwarf"},
 	"cultist": {"hp": 45.0, "speed": 2.6, "damage": 9.0, "height": 1.9, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/cultist.glb", "name": "Cultist", "ranged": true, "blood": Color(0.4, 0.02, 0.05)},
 	"orc_archer": {"hp": 50.0, "speed": 3.0, "damage": 10.0, "height": 1.7, "radius": 0.45, "scale": 1.0, "scene": "res://assets/models/orc_archer.glb", "name": "Orc Archer", "ranged": true, "range": 18.0},
@@ -34,8 +34,8 @@ const STATS := {
 	"king": {"hp": 6000.0, "speed": 2.0, "damage": 42.0, "height": 5.4, "radius": 1.2, "scale": 2.18, "scene": "res://assets/models/orc_chief.glb", "name": "Orc King", "reach": 3.6, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
 	"chief": {"hp": 1500.0, "speed": 1.8, "damage": 32.0, "height": 4.2, "radius": 1.0, "scale": 1.68, "scene": "res://assets/models/orc_chief.glb", "name": "Orc Chieftain", "reach": 3.0, "heavy": true, "boss": true, "fire": true, "blood": Color(0.35, 0.05, 0.03)},
 	"dark_knight": {"hp": 1100.0, "speed": 2.7, "damage": 28.0, "height": 2.6, "radius": 0.6, "scale": 1.05, "scene": "res://assets/models/dark_knight.glb", "name": "Black Knight", "reach": 2.6, "heavy": true, "boss": true, "blood": Color(0.3, 0.02, 0.02)},
-	"ram": {"hp": 140.0, "speed": 2.4, "damage": 22.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Battering Ram", "ram": true, "reach": 2.7},
-	"ladder": {"hp": 70.0, "speed": 3.0, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc.glb", "name": "Orc Ladder Carrier", "ladder": true},
+	"ram": {"hp": 140.0, "speed": 2.4, "damage": 22.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc_brawler.glb", "name": "Battering Ram", "ram": true, "reach": 2.7},
+	"ladder": {"hp": 70.0, "speed": 3.0, "damage": 8.0, "height": 2.3, "radius": 0.5, "scale": 1.15, "scene": "res://assets/models/orc_brawler.glb", "name": "Orc Ladder Carrier", "ladder": true},
 	# Belagerungsgerät (scripts/siege_engine.gd): fährt und kämpft selbst, enemy.gd liefert Leben, Treffer und das Abbild beim Mitspieler
 	"siege_tower": {"hp": 700.0, "speed": 1.9, "damage": 10.0, "height": 9.0, "radius": 1.35, "scale": 1.0, "name": "Siege Tower", "engine": true, "heavy": true, "blood": Color(0.45, 0.32, 0.18)},
 	"siege_catapult": {"hp": 300.0, "speed": 2.2, "damage": 15.0, "height": 2.0, "radius": 0.95, "scale": 1.0, "name": "Orc Catapult", "engine": true, "heavy": true, "blood": Color(0.45, 0.32, 0.18)},
@@ -159,6 +159,7 @@ var _direct := false          # freie, ebene Strecke bis zum Ziel: ohne Weg dire
 var _direct_t := 0.0
 var wall_goal: Node = null    # Bauwerk auf dem Weg, das zerschlagen wird
 # Taktik: Wellen sammeln sich erst und greifen dann gemeinsam an; Verwundete ziehen sich kurz zurück
+var mount: Node3D = null      # sein Pferd (scripts/mount.gd), null = zu Fuß
 var rally := Vector3.INF
 var rally_until := 0.0
 var retreat_t := 0.0
@@ -221,10 +222,12 @@ func setup(k: String, the_player: Node3D) -> void:
 				preload("res://scripts/rival.gd").dress(model, s.tint, s.scene.ends_with("/king.glb"))
 			else:
 				_tint(model, s.tint, s.get("skin", ""))
-		var own := _own_anims(model)   # Modell mit eigenen Animationen (Walking, Running, RunFast, Attack, Skill_01, Dead)
-		anim = null if s.get("still", false) else AnimUtil.setup(model, "" if own else ("archer" if k == "orc_archer" else ("melee_old" if k.begins_with("skeleton") else "melee")))   # sonst neu berechnete Bewegungen
+		anim = null if s.get("still", false) else AnimUtil.setup(model, "archer" if k == "orc_archer" else ("melee_old" if k.begins_with("skeleton") else "melee"))   # sonst neu berechnete Bewegungen
 	if kind == "dwarf":
 		_give_axe(model)
+	if kind == "orc":
+		anim.set_meta("stride", 1.0)
+		anim.set_meta("act_speed", {"attack": 2.0})   # 2.8 s Angriff -> 1.4 s, passt zur Angriffspause
 	if ARMS.has(String(s.get("scene", "")).get_file().get_basename()):
 		_arm(ARMS[String(s.scene).get_file().get_basename()])
 	if kind == "orc" and not s.get("ladder", false):   # Leiterträger ziehen sie erst, wenn die Leiter steht
@@ -286,6 +289,13 @@ func setup(k: String, the_player: Node3D) -> void:
 	path_t = randf() * 2.0
 	if s.get("rival", false):   # beim Arbeiten schon von Weitem zu sehen
 		SLEEP_DIST = 100.0
+
+## Aufsitzen (gleich nach dem Setzen in die Welt).
+func set_mount(coat: int) -> void:
+	mount = preload("res://scripts/mount.gd").new()
+	mount.setup(self, coat)
+	add_child(mount)
+
 
 func _damage_number(amount: float, pos: Vector3, text := "") -> void:
 	var l := Label3D.new()
@@ -1383,7 +1393,7 @@ func _pick_target_raw() -> Node3D:
 	for n in get_tree().get_nodes_in_group("inhabitants") + get_tree().get_nodes_in_group("workers"):
 		if n.is_alive() and n.get("sleeping") != 1:   # in der Hütte Schlafende sieht er nicht
 			var d := global_position.distance_to(n.global_position)
-			if d > 9.0 and n.is_in_group("workers"):   # alle wollen zum Totem, Arbeiter nur, wenn sie im Weg sind
+			if d > 9.0 and n.is_in_group("workers") and mount == null:   # Reiter jagen, wer draußen ist:   # alle wollen zum Totem, Arbeiter nur, wenn sie im Weg sind
 				d += 1000.0
 			if n == _tgt:
 				d *= 0.7   # bisheriges Ziel bevorzugen
@@ -1567,7 +1577,7 @@ func _physics_process(delta: float) -> void:
 	to.y = 0
 	var dist := to.length()
 	var moving := false
-	if dist > 0.05:
+	if dist > 0.05 and mount == null:
 		rotation.y = lerp_angle(rotation.y, atan2(to.x, to.z), 8 * delta)
 	if _pose and target and td < STATS[kind].range + 4.0:
 		_aim_t = maxf(_aim_t, 0.5)   # Schütze legt an
@@ -1581,7 +1591,12 @@ func _physics_process(delta: float) -> void:
 			path_t = 0.0
 			smash = null
 			attack_cd = 0.6
-	if STATS[kind].get("fire", false) and target and attack_cd <= 0 and fire_cd <= 0 and td > 4.5 and td < 24.0:
+	if mount and not (mount.ride(delta, target, td, goal, walk_speed / speed) or mount):   # gerade abgesessen: ab dem nächsten Bild zu Fuß
+		velocity.x = 0
+		velocity.z = 0
+	elif mount:
+		moving = mount.v > 0.3
+	elif STATS[kind].get("fire", false) and target and attack_cd <= 0 and fire_cd <= 0 and td > 4.5 and td < 24.0:
 		# Häuptling: Feuerbälle aus dem Stab
 		fire_cd = randf_range(5.0, 8.0)
 		attack_cd = 1.8
@@ -2277,19 +2292,22 @@ func _attack(target: Node) -> void:
 	act_anim = "attack"
 	_voice()
 	Sfx.play("swing", global_position + Vector3.UP, -10.0, 0.15)
+	var push_k: float = mount.force() if mount else 1.0
 	await get_tree().create_timer(0.47).timeout   # Treffer, wenn die Waffe unten ist (nach dem Ausholen)
 	if hp > 0 and stun <= 0.0 and is_instance_valid(target) and target.is_inside_tree() and is_inside_tree() and target.has_method("take_damage"):
 		if target.global_position.distance_to(global_position) < 3.6 + _girth(target) * 2.0:   # auch Schützen auf Geschützen
 			Sfx.play("hit_wood" if target.is_in_group("structures") else "hit", target.global_position + Vector3.UP, -6.0, 0.1, 0.15)
 			if target.is_in_group("player"):
-				target.take_damage(damage, global_position)
+				target.take_damage(damage * push_k, global_position)
+				if push_k > 1.4:   # Anprall im Galopp
+					target.knock *= 1.4
 				if kind == "troll":   # Keulenschlag schleudert weit weg
 					target.knock *= 1.8
 					target.shake = maxf(target.shake, 0.6)
 				elif kind == "wraith":   # eisige Berührung raubt Ausdauer – nur dem Getroffenen (Mitspieler: übers Netz)
 					target.chill()
 			else:
-				target.take_damage(damage * (0.5 if base_kind == "wraith" and not target is CharacterBody3D else 1.0))   # Geisterhände schaden Bauten und Feuer weniger
+				target.take_damage(damage * push_k * (0.5 if base_kind == "wraith" and not target is CharacterBody3D else 1.0))   # Geisterhände schaden Bauten und Feuer weniger
 				if raid != "" and target == raid_at:
 					get_parent().raid.bite(self, target)
 			if leader.get("trait") == "fire" and (target.is_in_group("structures") or target.is_in_group("player")):
@@ -2345,6 +2363,10 @@ func take_damage(amount: float, trap := false) -> void:
 	hp -= amount
 	if not leader.is_empty() and hp > 0 and hp < float(get_meta("max_hp", hp)) * 0.3:
 		flee()
+	if mount:
+		var full := float(get_meta("max_hp", STATS[kind].hp))
+		if hp <= 0 or trap and amount >= 1.0 and mount.v > 4.0 or amount >= full * 0.3 or hp < full * 0.4:   # aus dem Sattel geholt
+			mount.drop(true)
 	_check_rage()
 	_check_boss_phase()
 	# schwer verwundet: manche ziehen sich kurz zurück (nicht Bosse, Wächter und Rammböcke)
@@ -2381,10 +2403,10 @@ func take_damage(amount: float, trap := false) -> void:
 		elif STATS[kind].get("heavy", false):
 			force *= 0.25   # ein Troll lässt sich kaum wegstoßen
 		if not sentry:   # Schützen auf Posten werden nicht heruntergestoßen
-			knock = push.normalized() * force
-		if is_on_floor():
+			knock = push.normalized() * force * (0.2 if mount else 1.0)
+		if is_on_floor() and mount == null:
 			velocity.y = 3.0
-		if amount >= 6.0 and hp > 0:
+		if amount >= 6.0 and hp > 0 and mount == null:
 			_stagger()
 	if hp <= 0:
 		set_physics_process(false)
@@ -2494,7 +2516,7 @@ func _death_fx() -> void:
 # ---------------------------------------------------------------- Mehrspieler-Abbild
 ## Zustand für Mitspieler: [id, Art, Platz, Drehung, Leben, Angriffe, Angriffsart, Burgherr, trägt Leiter, Tarnung, Wut]
 func snap() -> Array:
-	return [net_id, kind, global_position, rotation.y, hp, act_n, act_anim, has_meta("castle"), carried != null, cloak_alpha, enraged, boss_phase, level, get_meta("circle", -1), leader]
+	return [net_id, kind, global_position, rotation.y, hp, act_n, act_anim, has_meta("castle"), carried != null, cloak_alpha, enraged, boss_phase, level, get_meta("circle", -1), leader, mount.coat if mount else -1]
 
 
 ## Augen der Kreiswächter im Kopfknochen: [rechtes Auge, linkes Auge, Halbmesser]
@@ -2571,6 +2593,8 @@ func puppet_start(s: Array) -> void:
 		circle_mark(int(s[13]))
 	if s.size() > 14 and not s[14].is_empty():
 		make_leader(s[14])
+	if s.size() > 15 and int(s[15]) >= 0 and mount == null:
+		set_mount(int(s[15]))
 	if s[7]:
 		set_meta("castle", -1)
 		make_castle_boss()
@@ -2603,6 +2627,8 @@ func puppet_apply(s: Array) -> void:
 	if kind == "wraith" and not is_equal_approx(cloak_alpha, s[9]):
 		cloak_alpha = s[9]
 		_apply_cloak()
+	if s.size() > 15 and int(s[15]) < 0 and mount:
+		mount.drop(true)
 	if s[10] and not enraged:
 		enraged = true
 		_update_label()
@@ -2663,6 +2689,8 @@ func remote_die() -> void:
 	if hp <= 0 and not is_physics_processing():
 		return
 	hp = 0
+	if mount:
+		mount.drop(true)
 	set_physics_process(false)
 	collision_layer = 0
 	_update_label()
@@ -2673,6 +2701,9 @@ func remote_die() -> void:
 
 
 func _loop(n: String, sp := 1.0) -> void:
+	if mount:
+		n = "idle"
+		sp = 1.0
 	if carried and anim and anim.has_animation("ladder_" + n):
 		AnimUtil.loop(anim, "ladder_" + n, sp)
 		return
@@ -2693,44 +2724,22 @@ func _loop(n: String, sp := 1.0) -> void:
 		AnimUtil.loop(anim, n, sp)
 
 
-## Animationen aus Meshy/Mixamo auf die Spielnamen umbenennen. Ein Standbild aus "Walking" dient als "idle".
-const OWN_ANIMS := {"Walking": "walk", "Running": "run", "RunFast": "sprint", "Attack": "attack", "Skill_01": "rage", "Dead": "dead"}
-
-
-func _own_anims(m: Node) -> bool:
-	var ap := AnimUtil._find(m)
-	if ap == null or not ap.has_animation("Walking"):
-		return false
-	var lib := ap.get_animation_library("")
-	for from in OWN_ANIMS:
-		if lib.has_animation(from):
-			lib.rename_animation(from, OWN_ANIMS[from])
-	var idle: Animation = lib.get_animation("walk").duplicate()
-	idle.length = 0.05
-	lib.add_animation("idle", idle)
-	ap.set_meta("stride", 1.0)
-	ap.set_meta("act_speed", {"attack": 2.0})   # 2.8 s Angriff -> 1.4 s, passt zur Angriffspause
-	return true
-
-
 ## Normale Orks tragen eine Holzkeule in der rechten Hand.
-const CLUB_XF := Vector3(-PI / 2, 0, 0)   # Drehung der Keule im Handknochen
 
 
 func _give_club(m: Node3D) -> void:
 	var skels := m.find_children("*", "Skeleton3D", true, false)
 	if skels.is_empty() or m.find_child("Club", true, false) != null:
 		return
-	if skels[0].find_bone("hand.R") < 0:
-		_club_fist(m, skels[0])
-		return
 	var ba := BoneAttachment3D.new()
 	ba.bone_name = "hand.R"
 	skels[0].add_child(ba)
-	var club: Node3D = load("res://assets/models/items/club.glb").instantiate()
-	club.name = "Club"
-	club.rotation = CLUB_XF
-	ba.add_child(club)
+	var hold := Node3D.new()
+	hold.name = "Club"
+	hold.position.y = CLUB_PALM
+	hold.basis = AnimUtil.grip(skels[0], "hand.R", -20.0)
+	hold.add_child(AnimUtil.item_model("club", Vector3.ZERO, 0.0, 0.0, CLUB_SCALE))
+	ba.add_child(hold)
 
 
 ## Waffen der neuen Figuren: [Knochen, Modell, Abstand Handgelenk–Faustmitte, Neigung (Grad, positiv = Spitze hoch), Größe]
@@ -2785,42 +2794,8 @@ func _give_axe(m: Node3D) -> void:
 	ba.add_child(hold)
 
 
-## Der neue Ork hat ein anderes Rig (mixamorig): die Keule liegt quer in der Faust, vom kleinen Finger zum Zeigefinger.
-func _club_fist(m: Node3D, sk: Skeleton3D) -> void:
-	var b := {}
-	for n in ["RightHand", "RightHandIndex1", "RightHandPinky1", "RightHandMiddle1", "RightHandMiddle3"]:
-		for i in sk.get_bone_count():
-			if sk.get_bone_name(i).trim_prefix("mixamorig").trim_prefix(":").trim_prefix("_") == n:
-				b[n] = i
-		if not b.has(n):
-			return
-	var hand := sk.get_bone_global_rest(b.RightHand)
-	var at := func(n: String) -> Vector3: return hand.affine_inverse() * sk.get_bone_global_rest(b[n]).origin
-	var up: Vector3 = (at.call("RightHandIndex1") - at.call("RightHandPinky1")).normalized()
-	var fingers: Vector3 = at.call("RightHandMiddle1")
-	var fwd := (fingers - up * fingers.dot(up)).normalized()
-	var ba := BoneAttachment3D.new()
-	ba.bone_name = sk.get_bone_name(b.RightHand)
-	sk.add_child(ba)
-	var k := 1.0   # Maßstab des Skeletts herausrechnen: die Keule ist in Metern modelliert
-	var n3: Node = sk
-	while n3 != m and n3 is Node3D:
-		k *= (n3 as Node3D).scale.x
-		n3 = n3.get_parent()
-	k *= hand.basis.get_scale().x
-	var club: Node3D = load("res://assets/models/items/club.glb").instantiate()
-	club.name = "Club"
-	var palm := up.cross(fwd)
-	var ax := (up + fwd * CLUB_TILT.x + palm * CLUB_TILT.y).normalized()   # Keulenkopf nach oben und vom Körper weg: sonst geht er beim Gehen durchs Bein
-	var side := palm.slide(ax).normalized()
-	var bas := Basis(side, ax, side.cross(ax)).orthonormalized()
-	club.transform = Transform3D(bas.scaled(Vector3.ONE * CLUB_SCALE / k), fingers * 0.8 + up.cross(fwd) * CLUB_PALM / k - ax * 0.12 * CLUB_SCALE / k)
-	ba.add_child(club)
-
-
 const CLUB_SCALE := 1.1
-static var CLUB_TILT := Vector2(-0.6, -0.6)
-const CLUB_PALM := 0.05   # Meter von der Handmitte in die Handfläche
+const CLUB_PALM := 0.1    # Meter vom Handgelenk bis zur Faustmitte
 
 
 ## Zwei Orks hintereinander, der Stamm mit Eisenkappe rechts unter ihren Armen.
@@ -3018,9 +2993,9 @@ func _path_goal(delta: float, target: Node3D, reach: float, at := Vector3.INF) -
 		path_walls.clear()
 		path_found = true
 		if flat > reach + 1.0 or not open:
-			var bc := 0.0 if carried else speed * 1.2 / maxf(damage, 1.0)   # Leiterträger: Mauern sind kein Hindernis
+			var bc := 0.0 if carried else speed * (6.0 if mount else 1.2) / maxf(damage, 1.0)   # Reiter suchen lieber die Lücke; Leiterträger: Mauern sind kein Hindernis
 			w.path_wary = not w.nav_dread.is_empty() and not guard and not base_kind in w.raid.DULL
-			var r: Dictionary = w.enemy_path(global_position, dest, maxf(reach - 0.3, 0.8) if open or flat > reach + 2.0 else 0.9, bc, STATS[kind].radius > 0.5, 0.0 if carried or base_kind in NO_DIG else speed * w.BURROW_S)
+			var r: Dictionary = w.enemy_path(global_position, dest, maxf(reach - 0.3, 0.8) if open or flat > reach + 2.0 else 0.9, bc, STATS[kind].radius > 0.5, 0.0 if carried or mount or base_kind in NO_DIG else speed * w.BURROW_S)
 			w.path_wary = false
 			path_pts = r.pts
 			path_walls = r.walls
@@ -3057,7 +3032,7 @@ func _path_goal(delta: float, target: Node3D, reach: float, at := Vector3.INF) -
 			if d < 1.6:
 				wall_goal = wl
 			return p
-		if d < 0.6:
+		if d < (2.3 if mount else 0.6):
 			path_pts.pop_front()
 			path_walls.pop_front()
 			if path_pts.is_empty() and path_leg:   # am Burgtor: gleich den Rest des Weges suchen
@@ -3282,6 +3257,8 @@ func _end_climb() -> void:
 
 
 func _armor_step(delta: float) -> void:
+	if mount:
+		return
 	if kind != "dark_knight":
 		return
 	_step_t -= delta

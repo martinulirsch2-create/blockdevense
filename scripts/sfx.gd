@@ -61,6 +61,19 @@ func _ready() -> void:
 	Game.announced.connect(func(_t): ui("notify", -10.0))
 
 
+## Kopf unter Wasser: alles klingt dumpf.
+func muffle(on: bool) -> void:
+	for b in ["SFX", "Ambience", "Music"]:
+		var i := AudioServer.get_bus_index(b)
+		if AudioServer.get_bus_effect_count(i) == 0:
+			if not on:
+				continue
+			var f := AudioEffectLowPassFilter.new()
+			f.cutoff_hz = 520.0
+			AudioServer.add_bus_effect(i, f)
+		AudioServer.set_bus_effect_enabled(i, 0, on)
+
+
 var was_open := false
 
 

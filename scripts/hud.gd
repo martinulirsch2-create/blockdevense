@@ -81,7 +81,7 @@ uniform float dark = 0.0;
 void fragment() {
 	vec2 uv = UV - 0.5;
 	float d = length(uv * vec2(1.0, 0.75)) * 1.7;
-	vec4 c = vec4(0.04, 0.22, 0.3, water * (0.42 + 0.25 * smoothstep(0.3, 1.1, d)));
+	vec4 c = vec4(0.04, 0.22, 0.3, water * 0.45 * smoothstep(0.45, 1.2, d));
 	float r = mix(1.25, -0.15, dark);   // Rand des dunklen Rings wandert nach innen
 	float black = smoothstep(r, r + 0.35, d);
 	COLOR = vec4(c.rgb * (1.0 - black), clamp(c.a + black, 0.0, 1.0));

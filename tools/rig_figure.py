@@ -11,6 +11,9 @@ FEIND = ("chest", "upperarm", "forearm", "hand", "thigh", "shin"); GANG = {"Walk
 FIG = {
  "orc_archer": dict(n=FEIND, hips=.95, back=(1.04, 1.13, 1.23), neck=1.42, head=1.49, top=1.75, clav=(.035, 1.37), sh=(.20, 1.35), el=(.325, 1.14), wr=(.465, .94), tip=(.51, .765), th=(.11, .90), kn=(.20, .47), an=(.30, .10),
     faust=60, clips=GANG, starr=[("chest", lambda x, y, z: (y > .105) & (z > 1.0) & (x < .02))]),
+ "orc_brawler": dict(n=FEIND, hips=1.05, back=(1.18, 1.33, 1.47), neck=1.62, head=1.68, top=1.9, clav=(.05, 1.58), sh=(.325, 1.55), el=(.42, 1.225), wr=(.53, .98), tip=(.555, .785), th=(.165, .98), kn=(.235, .60), an=(.31, .13),
+    faust=50, clips={"Walking": "walk", "Running": "run", "RunFast": "sprint", "Attack": "attack", "Skill_01": "rage", "Dead": "dead"}, mehr=("assets/models/orc.glb", {"carry": "carry"}), kb=.2,
+    starr=[(("clavicle.R", "upperarm.R"), lambda x, y, z: (x < -.235) & (z > 1.40))]),
  "troll": dict(n=FEIND, hips=1.13, back=(1.35, 1.58, 1.80), neck=2.0, head=2.08, top=2.5, clav=(.06, 2.05), sh=(.43, 2.05), el=(.73, 1.56), wr=(.935, 1.15), tip=(.98, .74), th=(.27, 1.05), kn=(.41, .56), an=(.53, .23),
     faust=40, clips=GANG, kb=.26, starr=[("chest", lambda x, y, z: (y > .10) & (z > 1.9))]),
  "golem": dict(n=FEIND, hips=1.65, back=(1.88, 2.14, 2.42), neck=2.74, head=2.82, top=3.16, clav=(.10, 2.74), sh=(.68, 2.72), el=(.90, 2.25), wr=(1.04, 1.70), tip=(1.05, 1.30), th=(.37, 1.52), kn=(.51, .95), an=(.66, .31),
@@ -107,7 +110,7 @@ W /= W.sum(1, keepdims=True); L = P[:, 0] > 0; I = {b: i for i, b in enumerate(B
 # Bart, Haar und Helm über dem Kopfgelenk gehören zum Kopf; Finger nur unterhalb des Handgelenks
 kopf = P[:, 2] > FIG["head"] + .03; arm = np.abs(P[:, 0]) > FIG.get("kb", FIG["sh"][0] * .8)
 m = kopf & ~arm; W[m] = 0; W[m, I["head"]] = 1
-for b, f in FIG.get("starr", ()): m = f(*P.T); W[m] = 0; W[m, I[b]] = 1
+for b, f in FIG.get("starr", ()): m = f(*P.T); W[m] = 0; b = (b,) if isinstance(b, str) else b; W[np.ix_(m, [I[q] for q in b])] = 1 / len(b)   # mehrere Knochen: Platte bewegt sich zwischen ihnen, ohne sich zu dehnen
 e = np.empty(len(me.edges) * 2, np.int64); me.edges.foreach_get("vertices", e); e = e.reshape(-1, 2)
 _, wo = np.unique(np.round(P / 1e-5).astype(np.int64), axis=0, return_inverse=True); wo = wo.ravel(); nw = wo.max() + 1
 def glatt(W, n, maske=None):   # Ecken an derselben Stelle (UV-Nähte) bleiben zusammen
@@ -132,51 +135,53 @@ for sd in (".L", ".R"):
 bpy.ops.object.mode_set(mode="OBJECT")
 alt = B; B = [b.name for b in ar.data.bones]; W = W[:, [alt.index(b) for b in B]]; schreiben(W); I = {b: i for i, b in enumerate(B)}
 # Bewegungen übertragen
-vor = set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath="assets/models/orc_rage.glb"); neu = [o for o in bpy.data.objects if o not in vor]; ork = next(o for o in neu if o.type == "ARMATURE")
-X = {"hips": "Hips", "back01": "Spine", "back02": "Spine1", N[0]: "Spine2", "neck": "Neck", "head": "Head"}
-for sd, S_ in ((".L", "Left"), (".R", "Right")): X.update({"clavicle" + sd: S_ + "Shoulder", N[1] + sd: S_ + "Arm", N[2] + sd: S_ + "ForeArm", N[3] + sd: S_ + "Hand", N[4] + sd: S_ + "UpLeg", N[5] + sd: S_ + "Leg", "foot" + sd: S_ + "Foot"})
-X = {k: "mixamorig:" + v for k, v in X.items()}; mo = ork.matrix_world.copy(); so = mo.to_scale().x
-rot = lambda M: M.to_quaternion()
-rO = {k: rot(mo @ ork.data.bones[v].matrix_local) for k, v in X.items()}; rZ = {k: rot(ar.data.bones[k].matrix_local) for k in X}
-kO = lambda n: mo @ ork.data.bones[X[n]].head_local; kZ = lambda n: ar.data.bones[n].head_local
-A = {}
-for k in X: A[k] = Quaternion()
-for sd in (".L", ".R"):   # Arme und Beine: Ruherichtung des Orks angleichen (Gelenk zu Gelenk)
-    for k, f in ((N[1], N[2]), (N[2], N[3]), (N[4], N[5]), (N[5], "foot")): A[k + sd] = (kZ(f + sd) - kZ(k + sd)).rotation_difference(kO(f + sd) - kO(k + sd))
-    A[N[3] + sd] = A[N[2] + sd]
-kb = (kO("hips").z - kO("foot.L").z) ; kb = (kZ("hips").z - kZ("foot.L").z) / kb
-ord_ = [b.name for b in ar.data.bones]; clips = []
-for pb in ar.pose.bones: pb.rotation_mode = "QUATERNION"
-ar.animation_data_create(); ork.animation_data_create(); quellen = {x.name: x for x in bpy.data.actions}; fps = sc.render.fps
-def setz(ad, ac): ad.action = ac; ad.action_slot = ac.slots[0] if ac.slots else None
-def netz():
-    d = bpy.context.evaluated_depsgraph_get(); q = np.empty(len(me.vertices) * 3, np.float32); ob.evaluated_get(d).data.vertices.foreach_get("co", q); return q.reshape(-1, 3)
-sc.render.fps = 24
-for von, nach in FIG["clips"].items():
-    ac = quellen[von]; setz(ork.animation_data, ac); T = ac.frame_range[1] / fps; n = max(2, round(T * 24)); posen = []; last = {}
-    for f in range(n + 1):
-        t = f / n * T * fps; sc.frame_set(int(t), subframe=t % 1); po = {}
-        G = {k: rot(mo @ ork.pose.bones[v].matrix) @ rO[k].inverted() @ A[k] @ rZ[k] for k, v in X.items()}
-        for k in ord_:
-            p = ar.data.bones[k].parent; r = rZ[p.name].inverted() @ rZ[k] if p else rZ[k]; q = (r.inverted() @ (G[p.name].inverted() @ G[k] if p else G[k])).normalized()
-            if k in last and last[k].dot(q) < 0: q.negate()
-            last[k] = q; po[k] = q
-        d = (mo @ ork.pose.bones[X["hips"]].head - kO("hips")) * kb; posen.append((po, d))
-    # Füße auf den Boden: beim Rennen eine Höhe für alle Bilder, sonst jedes Bild
-    ar.animation_data.action = None; hoch = []
-    for po, d in posen:
-        for k, q in po.items(): ar.pose.bones[k].rotation_quaternion = q
-        ar.pose.bones["hips"].location = rZ["hips"].inverted() @ d; bpy.context.view_layer.update(); hoch.append(float(np.sort(netz()[:, 2])[20]))
-    hoch = np.array(hoch)
-    if nach in ("run", "sprint"): hoch[:] = hoch.min()
-    neuac = bpy.data.actions.new(nach + "_"); ar.animation_data.action = neuac
-    for f, (po, d) in enumerate(posen):
-        for k, q in po.items(): ar.pose.bones[k].rotation_quaternion = q; ar.pose.bones[k].keyframe_insert("rotation_quaternion", frame=f)
-        if nach in ("walk", "run", "sprint"): d = Vector((d.x, d.y * .3, d.z))
-        ar.pose.bones["hips"].location = rZ["hips"].inverted() @ (d - Vector((0, 0, hoch[f]))); ar.pose.bones["hips"].keyframe_insert("location", frame=f)
-    clips.append((neuac, nach, n)); print("CLIP", nach, round(T, 2), "s Bodenkorrektur", hoch.min().round(3), hoch.max().round(3))
-for o in neu: bpy.data.objects.remove(o)
-for x in list(quellen.values()): bpy.data.actions.remove(x)
+clips = []
+for datei, liste in [("assets/models/orc_rage.glb", FIG["clips"])] + ([FIG["mehr"]] if "mehr" in FIG else []):
+    vor = set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=datei); neu = [o for o in bpy.data.objects if o not in vor]; ork = next(o for o in neu if o.type == "ARMATURE")
+    X = {"hips": "Hips", "back01": "Spine", "back02": "Spine1", N[0]: "Spine2", "neck": "Neck", "head": "Head"}
+    for sd, S_ in ((".L", "Left"), (".R", "Right")): X.update({"clavicle" + sd: S_ + "Shoulder", N[1] + sd: S_ + "Arm", N[2] + sd: S_ + "ForeArm", N[3] + sd: S_ + "Hand", N[4] + sd: S_ + "UpLeg", N[5] + sd: S_ + "Leg", "foot" + sd: S_ + "Foot"})
+    X = {k: "mixamorig:" + v for k, v in X.items()} if "rage" in datei else {k: k for k in X}; mo = ork.matrix_world.copy(); so = mo.to_scale().x
+    rot = lambda M: M.to_quaternion()
+    rO = {k: rot(mo @ ork.data.bones[v].matrix_local) for k, v in X.items()}; rZ = {k: rot(ar.data.bones[k].matrix_local) for k in X}
+    kO = lambda n: mo @ ork.data.bones[X[n]].head_local; kZ = lambda n: ar.data.bones[n].head_local
+    A = {}
+    for k in X: A[k] = Quaternion()
+    for sd in (".L", ".R"):   # Arme und Beine: Ruherichtung des Orks angleichen (Gelenk zu Gelenk)
+        for k, f in ((N[1], N[2]), (N[2], N[3]), (N[4], N[5]), (N[5], "foot")): A[k + sd] = (kZ(f + sd) - kZ(k + sd)).rotation_difference(kO(f + sd) - kO(k + sd))
+        A[N[3] + sd] = A[N[2] + sd]
+    kb = (kO("hips").z - kO("foot.L").z) ; kb = (kZ("hips").z - kZ("foot.L").z) / kb
+    ord_ = [b.name for b in ar.data.bones]
+    for pb in ar.pose.bones: pb.rotation_mode = "QUATERNION"
+    ar.animation_data_create(); ork.animation_data_create(); quellen = {x.name: x for x in bpy.data.actions if x not in [c[0] for c in clips]}; fps = sc.render.fps
+    def setz(ad, ac): ad.action = ac; ad.action_slot = ac.slots[0] if ac.slots else None
+    def netz():
+        d = bpy.context.evaluated_depsgraph_get(); q = np.empty(len(me.vertices) * 3, np.float32); ob.evaluated_get(d).data.vertices.foreach_get("co", q); return q.reshape(-1, 3)
+    sc.render.fps = 24
+    for von, nach in liste.items():
+        ac = quellen[von]; setz(ork.animation_data, ac); T = ac.frame_range[1] / fps; n = max(2, round(T * 24)); posen = []; last = {}
+        for f in range(n + 1):
+            t = f / n * T * fps; sc.frame_set(int(t), subframe=t % 1); po = {}
+            G = {k: rot(mo @ ork.pose.bones[v].matrix) @ rO[k].inverted() @ A[k] @ rZ[k] for k, v in X.items()}
+            for k in ord_:
+                p = ar.data.bones[k].parent; r = rZ[p.name].inverted() @ rZ[k] if p else rZ[k]; q = (r.inverted() @ (G[p.name].inverted() @ G[k] if p else G[k])).normalized()
+                if k in last and last[k].dot(q) < 0: q.negate()
+                last[k] = q; po[k] = q
+            d = (mo @ ork.pose.bones[X["hips"]].head - kO("hips")) * kb; posen.append((po, d))
+        # Füße auf den Boden: beim Rennen eine Höhe für alle Bilder, sonst jedes Bild
+        ar.animation_data.action = None; hoch = []
+        for po, d in posen:
+            for k, q in po.items(): ar.pose.bones[k].rotation_quaternion = q
+            ar.pose.bones["hips"].location = rZ["hips"].inverted() @ d; bpy.context.view_layer.update(); hoch.append(float(np.sort(netz()[:, 2])[20]))
+        hoch = np.array(hoch)
+        if nach in ("run", "sprint"): hoch[:] = hoch.min()
+        neuac = bpy.data.actions.new(nach + "_"); ar.animation_data.action = neuac
+        for f, (po, d) in enumerate(posen):
+            for k, q in po.items(): ar.pose.bones[k].rotation_quaternion = q; ar.pose.bones[k].keyframe_insert("rotation_quaternion", frame=f)
+            if nach in ("walk", "run", "sprint"): d = Vector((d.x, d.y * .3, d.z))
+            ar.pose.bones["hips"].location = rZ["hips"].inverted() @ (d - Vector((0, 0, hoch[f]))); ar.pose.bones["hips"].keyframe_insert("location", frame=f)
+        clips.append((neuac, nach, n)); print("CLIP", nach, round(T, 2), "s Bodenkorrektur", hoch.min().round(3), hoch.max().round(3))
+    for o in neu: bpy.data.objects.remove(o)
+    for x in list(quellen.values()): bpy.data.actions.remove(x)
 for ac, nach, n in clips: ac.name = nach
 # Dehnung messen: Kanten, die in einer Bewegung mehr als doppelt so lang werden
 def kl(q): return np.linalg.norm(q[e[:, 0]] - q[e[:, 1]], axis=1)

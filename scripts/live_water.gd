@@ -368,7 +368,7 @@ func _process(delta: float) -> void:
 		var s: Dictionary = _shown[key]
 		if s.k < 1.0:
 			s.k = minf(1.0, s.k + delta / (DT * DRAW_EVERY * (1.6 if not Net.is_client() else 5.5)))
-			s.mat.set_shader_parameter("k", s.k)
+			s.mat.set_shader_parameter("glide", s.k)
 	if _task >= 0:
 		if not WorkerThreadPool.is_task_completed(_task):
 			return
@@ -385,7 +385,7 @@ func _process(delta: float) -> void:
 		for k in live_lakes:
 			w._lake_live(k)
 		for key in _shown:
-			for p in ["night", "rain", "mirror"]:
+			for p in ["night", "rain", "mirror", "sky_color"]:
 				_shown[key].mat.set_shader_parameter(p, w.water_mat.get_shader_parameter(p))
 	if Net.is_client():
 		return
@@ -742,12 +742,12 @@ func _show(key: Vector2i, px: PackedFloat32Array) -> void:
 		mi.position = Vector3(key.x * TILE - H, 0, key.y * TILE - H)
 		mi.custom_aabb = AABB(Vector3(0, -8, 0), Vector3(TILE, 80, TILE))
 		add_child(mi)
-		mat.set_shader_parameter("b", tex)
+		mat.set_shader_parameter("state_new", tex)
 		_shown[key] = {"mi": mi, "mat": mat, "b": tex, "k": 1.0}
 	var s: Dictionary = _shown[key]
-	s.mat.set_shader_parameter("a", s.b)
-	s.mat.set_shader_parameter("b", tex)
-	s.mat.set_shader_parameter("k", 0.0)
+	s.mat.set_shader_parameter("state_old", s.b)
+	s.mat.set_shader_parameter("state_new", tex)
+	s.mat.set_shader_parameter("glide", 0.0)
 	s.b = tex
 	s.k = 0.0
 	s.mi.visible = true

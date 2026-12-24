@@ -444,6 +444,8 @@ func _send() -> void:
 		var e = w._spawn_enemy(kind, Vector3(p.x, w.ground_y(p.x, p.y) + 0.5, p.y))
 		e.set_level(d.strikes + w.day_count / 6)
 		e.set_meta("royal", true)
+		if kind == "royal_captain" or kind == "royal_man" and i % 5 == 2 and n >= 5:   # Hauptmann und Flügelleute zu Pferd
+			e.set_mount(3)
 		men.append(e)
 	Game.announce_all("The king's soldiers are here!\nThey come from %s to collect what you owe." % side())
 	_share()

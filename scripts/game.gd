@@ -487,7 +487,7 @@ const RESEARCH := {
 		"blueprint": ["market_post", "worker_stall", "hut", "well", "storage", "personal_chest", "food_storage", "water_barrel", "fence", "bridge"]},
 	"stoves": {"name": "Stove Building", "desc": "Oven for bread, meat and potions.", "cost": {"stone": 12, "wood": 6}, "time": 0.0, "blueprint": ["oven"]},
 	"smithy": {"name": "Forge", "desc": "Forge and anvil: smelt ore, forge metal.", "cost": {"stone": 25, "wood": 20}, "time": 0.0, "blueprint": ["forge", "anvil"]},
-	"horses": {"name": "Horse Keeping", "desc": "Stable with a riding horse.", "cost": {"wood": 30, "wheat": 10, "hide": 3, "gold": 60}, "time": 0.0, "blueprint": ["stable"]},
+	"horses": {"name": "Horse Keeping", "desc": "Stable for horses you have tamed.", "cost": {"wood": 30, "wheat": 10, "hide": 3, "gold": 60}, "time": 0.0, "blueprint": ["stable"]},
 	"copper": {"name": "Smithing", "desc": "Copper armor and the foundry.", "cost": {"copper_bar": 6, "hide": 4, "wood": 20, "gold": 40}, "time": 60.0,
 		"blueprint": ["copper_helmet", "copper_armor", "copper_legs", "copper_boots", "foundry"]},
 	"iron_tools": {"name": "Iron Tools", "desc": "Iron axe and pickaxe.", "cost": {"iron": 10, "wood": 20, "gold": 50}, "time": 60.0,

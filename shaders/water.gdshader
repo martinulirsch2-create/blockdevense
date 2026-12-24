@@ -15,6 +15,7 @@ global uniform float winter;
 #include "res://shaders/lake_ice.gdshaderinc"
 #include "res://shaders/season.gdshaderinc"
 #include "res://shaders/water_mirror.gdshaderinc"
+#include "res://shaders/water_look.gdshaderinc"
 #include "res://shaders/rain_rings.gdshaderinc"
 uniform float rain = 0.0;
 uniform float view_end = 9999.0;   // Sichtweite: davor läuft das Meer in den Dunst aus
@@ -31,9 +32,6 @@ float noise(vec2 p) {
 	vec2 f = fract(p);
 	f = f * f * (3.0 - 2.0 * f);
 	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-}
-float waves(vec2 p, float t) {
-	return noise(p * 0.9 + vec2(t * 0.35, t * 0.2)) * 0.55 + noise(p * 2.3 - vec2(t * 0.5, -t * 0.3)) * 0.3 + noise(p * 5.1 + vec2(t * 0.9, t * 0.7)) * 0.15;
 }
 
 // Eisschollen: Vieleckmuster der Kantenlänge g. x = Abstand zur Bruchkante (m), y = Zufall je Scholle, z = Eisdichte an ihrer Mitte
@@ -83,30 +81,27 @@ void fragment() {
 	float t = TIME;
 	// Bach: Wellenmuster treibt mit der Strömung. Zwei Phasen, die sich abwechselnd zurücksetzen – sonst
 	// zieht sich das Muster überall dort mit der Zeit in Streifen, wo sich die Fließrichtung ändert (Mündung, Kurven).
-	float e = 0.08;
-	float h;
-	float hx;
-	float hz;
+	vec3 view_w = (INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz;
+	float foot = length(VERTEX) * 0.0012 / max(abs(view_w.y), 0.12);
+	vec3 wf;
 	float streak = 0.0;   // Strömung: Schaumfäden, die mit dem Bach treiben
 	if (dot(flow, flow) < 0.0004) {
-		h = waves(wpos.xz, t);
-		hx = waves(wpos.xz + vec2(e, 0.0), t);
-		hz = waves(wpos.xz + vec2(0.0, e), t);
+		wf = wave_field(wpos.xz, t, foot);
 	} else {
 		float p0 = fract(t * 0.4);
 		float p1 = fract(t * 0.4 + 0.5);
 		float m = abs(p0 * 2.0 - 1.0);   // 0: Phase 0 frisch, 1: Phase 1 frisch
 		vec2 w0 = wpos.xz - flow * p0 * 2.75;
 		vec2 w1 = wpos.xz - flow * p1 * 2.75 + vec2(3.7, 1.3);
-		h = mix(waves(w0, t), waves(w1, t), m);
-		hx = mix(waves(w0 + vec2(e, 0.0), t), waves(w1 + vec2(e, 0.0), t), m);
-		hz = mix(waves(w0 + vec2(0.0, e), t), waves(w1 + vec2(0.0, e), t), m);
+		wf = mix(wave_field(w0, t, foot), wave_field(w1, t, foot), m);
 		float r0 = 1.0 - abs(noise(w0 * 2.1 + noise(w0 * 0.9) * 2.0) * 2.0 - 1.0);
 		float r1 = 1.0 - abs(noise(w1 * 2.1 + noise(w1 * 0.9) * 2.0) * 2.0 - 1.0);
 		float br = noise(wpos.xz * 9.0 + t * 0.4);
 		streak = mix(smoothstep(0.9, 1.0, r0), smoothstep(0.9, 1.0, r1), m) * smoothstep(0.3, 0.7, br) * smoothstep(0.05, 0.4, length(flow));
 	}
-	vec3 n = normalize(vec3((h - hx) * 2.2, 1.0, (h - hz) * 2.2));
+	float h = wf.x;
+	float rough = mix(0.13, 0.2, max(sea, min(1.0, length(flow)))) * mix(0.55, 1.3, noise(wpos.xz * 0.06 + t * 0.03));   // Böen: hier glatt, dort gekräuselt
+	vec3 n = normalize(vec3(-wf.y * rough, 1.0, -wf.z * rough));
 	if (rain > 0.05 && length(VERTEX) < 30.0) {   // Regentropfen
 		vec2 rg = rain_rings(wpos.xz, t) * rain * (1.0 - smoothstep(15.0, 30.0, length(VERTEX)));
 		n = normalize(n + vec3(rg.x, 0.0, rg.y) * 0.5);
@@ -139,19 +134,30 @@ void fragment() {
 		foam = clamp(smoothstep(0.3, 0.62, grain + crest * 0.7 - 0.25) * crest * 1.5 + lick * smoothstep(0.2, 0.6, grain + 0.15), 0.0, 1.0) * (1.0 - winter * 0.5);
 		water = mix(vec3(0.2, 0.55, 0.55), water, smoothstep(0.1, 2.4, real));
 	}
+	vec4 th = water_through(SCREEN_UV, VERTEX, (VIEW_MATRIX * vec4(n.x, 0.0, n.z, 0.0)).xy * 0.4, real, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, t, night);
+	bool below = view_w.y < 0.0;   // Blick von unten gegen die Fläche
+	float clear = below ? 0.0 : mix(1.0, 1.0 - smoothstep(0.0, 1.9, real), sea);
+	water *= 1.0 - th.a * 0.85 * clear;
+	EMISSION = th.rgb * clear * (1.0 - foam) * (1.0 - fres * 0.75);
 	water = mix(water, vec3(0.88, 0.94, 0.96), foam);
 	ALBEDO = water * mix(0.8, 0.3, night);
 	ROUGHNESS = mix(0.04, 0.5, foam);
 	SPECULAR = 0.65;
-	ALPHA = clamp(mix(0.38, 0.9, 1.0 - exp(-vert * 3.0)) + fres * 0.25 + foam * 0.4, 0.0, 0.97) * smoothstep(0.0, 0.03, vert);
+	ALPHA = smoothstep(0.0, 0.05, vert);
 	ALBEDO = mix(ALBEDO, ALBEDO * vec3(0.8, 0.92, 1.0), sea * 0.5);
-	ALPHA = mix(ALPHA, max(mix(0.2, 1.0, smoothstep(0.0, 1.9, real)), foam) * smoothstep(0.0, 0.04, real), sea);
+	ALPHA = mix(ALPHA, smoothstep(0.0, 0.05, real), sea);
+	if (below) {   // steil nach oben sieht man hinaus, flach spiegelt die Fläche das Dunkel
+		float out_k = smoothstep(0.55, 0.8, abs(dot(n, view_w)));
+		ALBEDO = mix(vec3(0.05, 0.2, 0.24), vec3(0.4, 0.62, 0.66), out_k * 0.6 + h * 0.3) * mix(0.8, 0.25, night);
+		ALPHA = mix(0.95, 0.35, out_k);
+		ROUGHNESS = 0.6;
+	}
 	// Winter: Eis (nicht in der Wüste) – hell, matt, mit Rissen
 	float ice = smoothstep(0.4, 0.6, season_cover(wpos.xz).x);   // Winter: wo der Schnee hingewandert ist
-	if (mirror > 0.5 && ice < 0.5) {   // Hoch: Bäume und Ufer spiegeln sich, je flacher der Blick, desto klarer
+	if (mirror > 0.5 && !below && ice < 0.5) {   // Hoch: Bäume und Ufer spiegeln sich, je flacher der Blick, desto klarer
 		vec4 mr = water_mirror(VERTEX, normalize(mix(NORMAL, (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz, 0.55)), PROJECTION_MATRIX, INV_PROJECTION_MATRIX);
 		float mk = mr.a * clamp(0.12 + fres * 1.3, 0.0, 0.75) * (1.0 - foam);
-		EMISSION = mr.rgb * mk;
+		EMISSION = mix(EMISSION, mr.rgb, mk);
 		ALBEDO *= 1.0 - mk;
 		SPECULAR *= 1.0 - mk;
 		ALPHA = max(ALPHA, mk);
@@ -181,6 +187,7 @@ void fragment() {
 			ROUGHNESS = mix(ROUGHNESS, mix(0.18, 0.85, snow), ice);
 			SPECULAR = mix(SPECULAR, 0.4, ice);
 			ALPHA = mix(ALPHA, smoothstep(0.0, 0.1, real), ice);
+			EMISSION *= 1.0 - ice;
 		}
 	} else if (ice > 0.01) {
 		vec2 bump;
@@ -189,6 +196,7 @@ void fragment() {
 		NORMAL = normalize(mix(NORMAL, normalize((VIEW_MATRIX * vec4(-bump.x, 1.0, -bump.y, 0.0)).xyz), ice));
 		ROUGHNESS = mix(ROUGHNESS, li.a, ice);
 		ALPHA = mix(ALPHA, 0.96, ice);
+		EMISSION *= 1.0 - ice;
 	}
 	ALPHA *= 1.0 - sea * smoothstep(0.45, 0.97, length(VERTEX) / view_end);
 }

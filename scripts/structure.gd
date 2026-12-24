@@ -162,8 +162,10 @@ func get_prompt() -> String:
 	if id == get_parent().MARKET and hp >= max_hp - 0.5:
 		return "[E] Show the border of the market square" if get_meta("noline", false) else "[E] Hide the border of the market square"
 	if id == "stable" and hp >= max_hp - 0.5:
-		var h: Node3D = get_node_or_null("Horse")
-		return "[E] Call the horse" if h and h.rider == null and h.global_position.distance_to(global_position) > 9.0 else "Stable"
+		var h: Node3D = get_parent().herds.of(self)
+		if h == null:
+			return "Stable – empty: tame a wild horse"
+		return "[E] Call the horse" if h.rider == null and h.global_position.distance_to(global_position) > 9.0 else "Stable"
 	if id == "well":
 		return "[E] Fill bucket with water" if _fill_bucket_wanted() else "[E] Drink water"
 	if id in Game.HOUSE_BEDS:
@@ -420,9 +422,8 @@ func interact(p: Node) -> void:
 			Net.send("meta", [cells[0], "water", get_meta("water")])
 		return
 	if hp >= max_hp - 0.5:
-		if id == "stable" and has_node("Horse") and get_node("Horse").rider == null and get_node("Horse").global_position.distance_to(global_position) > 9.0:
-			get_node("Horse").home()
-			get_node("Horse").tell()
+		if id == "stable" and get_parent().herds.of(self) and get_prompt().begins_with("[E]"):
+			get_parent().herds.call_home(self)
 			Sfx.play("hit_wood", global_position, -8.0)
 		if id in Game.HOUSE_BEDS and _by_door():
 			get_parent().room.enter(self)

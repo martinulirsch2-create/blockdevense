@@ -61,7 +61,7 @@ func build(the_host: Node3D, k: String, world: Node3D) -> void:
 		_build_catapult()
 	var at := [Vector3(-0.6, 0, -TOWER_R - 0.75), Vector3(0.6, 0, -TOWER_R - 0.75)] if k == "siege_tower" else [Vector3(-0.55, 0, -1.7), Vector3(0.55, 0, -1.7)]
 	for p in at:   # zwei Orks schieben
-		var o: Node3D = load("res://assets/models/orc.glb").instantiate()
+		var o: Node3D = load("res://assets/models/orc_brawler.glb").instantiate()
 		o.scale = Vector3.ONE * 1.1
 		o.position = p
 		add_child(o)

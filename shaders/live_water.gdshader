@@ -3,9 +3,9 @@ shader_type spatial;
 // Rechenschritten weich. Farbe nach echter Wassertiefe (Tiefenbild), Schaum an Ufern, Stufen und in schneller Strömung.
 render_mode blend_mix, cull_disabled, specular_schlick_ggx, depth_draw_opaque;
 
-uniform sampler2D a : filter_linear, repeat_disable, hint_default_black;   // voriger Stand: R Höhe, G Tiefe, BA Strömung
-uniform sampler2D b : filter_linear, repeat_disable, hint_default_black;   // neuer Stand
-uniform float k = 1.0;
+uniform sampler2D state_old : filter_linear, repeat_disable, hint_default_black;   // voriger Stand: R Höhe, G Tiefe, BA Strömung
+uniform sampler2D state_new : filter_linear, repeat_disable, hint_default_black;   // neuer Stand
+uniform float glide = 1.0;   // nicht "k": so heißen Werte in den eingebundenen Dateien
 uniform vec3 deep_color : source_color = vec3(0.04, 0.17, 0.3);
 uniform vec3 shallow_color : source_color = vec3(0.12, 0.4, 0.46);
 uniform vec3 sky_color : source_color = vec3(0.55, 0.7, 0.9);
@@ -14,6 +14,7 @@ global uniform float winter;
 #include "res://shaders/lake_ice.gdshaderinc"
 #include "res://shaders/season.gdshaderinc"
 #include "res://shaders/water_mirror.gdshaderinc"
+#include "res://shaders/water_look.gdshaderinc"
 #include "res://shaders/rain_rings.gdshaderinc"
 uniform float rain = 0.0;
 
@@ -29,14 +30,11 @@ float noise(vec2 p) {
 	f = f * f * (3.0 - 2.0 * f);
 	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
 }
-float waves(vec2 p, float t) {
-	return noise(p * 0.9 + vec2(t * 0.35, t * 0.2)) * 0.55 + noise(p * 2.3 - vec2(t * 0.5, -t * 0.3)) * 0.3 + noise(p * 5.1 + vec2(t * 0.9, t * 0.7)) * 0.15;
-}
 varying float fall;
 
 vec4 cell(ivec2 c) {   // Rand von einem Feld
 	c = clamp(c + 1, ivec2(0), ivec2(33));
-	return mix(texelFetch(a, c, 0), texelFetch(b, c, 0), k);
+	return mix(texelFetch(state_old, c, 0), texelFetch(state_new, c, 0), glide);
 }
 
 void vertex() {
@@ -76,18 +74,17 @@ void fragment() {
 	float t = TIME;
 	float speed = length(flow);
 	vec2 dir = flow * 0.55;
-	float e = 0.08;
 	// Muster treibt mit der Strömung, zwei Phasen wechseln sich ab (sonst Streifen in Kurven)
 	float p0 = fract(t * 0.4);
 	float p1 = fract(t * 0.4 + 0.5);
 	float m = abs(p0 * 2.0 - 1.0);
 	vec2 w0 = wpos.xz - dir * p0 * 2.75;
 	vec2 w1 = wpos.xz - dir * p1 * 2.75 + vec2(3.7, 1.3);
-	float h = mix(waves(w0, t), waves(w1, t), m);
-	float hx = mix(waves(w0 + vec2(e, 0.0), t), waves(w1 + vec2(e, 0.0), t), m);
-	float hz = mix(waves(w0 + vec2(0.0, e), t), waves(w1 + vec2(0.0, e), t), m);
-	float rough = 2.2 + min(speed, 2.5) * 1.1;
-	vec3 n = normalize(up + vec3((h - hx) * rough, 0.0, (h - hz) * rough));
+	float foot = length(VERTEX) * 0.0012 / max(abs((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).y), 0.12);
+	vec3 wf = mix(wave_field(w0, t, foot), wave_field(w1, t, foot), m);
+	float h = wf.x;
+	float rough = (0.13 + min(speed, 2.5) * 0.07) * mix(0.55, 1.3, noise(wpos.xz * 0.06 + t * 0.03));   // Böen: hier glatt, dort gekräuselt
+	vec3 n = normalize(up - vec3(wf.y, 0.0, wf.z) * rough);
 	if (rain > 0.05 && length(VERTEX) < 30.0) {   // Regentropfen
 		vec2 rg = rain_rings(wpos.xz, t) * rain * (1.0 - smoothstep(15.0, 30.0, length(VERTEX)));
 		n = normalize(n + vec3(rg.x, 0.0, rg.y) * 0.5);
@@ -110,12 +107,23 @@ void fragment() {
 	float rapid = smoothstep(1.3, 3.0, speed) * 0.7 + steep;
 	float foam = smoothstep(0.62, 0.9, grain + edge * 0.35) * edge * 0.7;
 	foam = max(foam, smoothstep(0.72 - 0.42 * clamp(rapid, 0.0, 1.0), 0.95, grain) * clamp(rapid * 1.4, 0.0, 1.0) * 0.85);
+	vec4 th = water_through(SCREEN_UV, VERTEX, (VIEW_MATRIX * vec4(n.x, 0.0, n.z, 0.0)).xy * 0.4, vert, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, t, night);
+	bool below = view_w.y < 0.0;   // Blick von unten gegen die Fläche
+	if (fall <= 0.5 && !below) {
+		water *= 1.0 - th.a * 0.85;
+		EMISSION = th.rgb * (1.0 - foam) * (1.0 - fres * 0.75);
+	}
 	water = mix(water, vec3(0.88, 0.94, 0.96), foam);
 	ALBEDO = water * mix(0.8, 0.3, night);
 	ROUGHNESS = mix(0.04, 0.55, foam);
 	SPECULAR = 0.65;
-	float body = mix(0.4, 0.86, 1.0 - exp(-vert * 4.0));
-	ALPHA = clamp(body + fres * 0.25 + foam * 0.35, 0.0, 0.97) * smoothstep(0.0, 0.035, vert) * smoothstep(0.0, 0.03, deep);
+	ALPHA = smoothstep(0.0, 0.05, vert) * smoothstep(0.0, 0.03, deep);
+	if (below && fall <= 0.5) {   // steil nach oben sieht man hinaus, flach spiegelt die Fläche das Dunkel
+		float out_k = smoothstep(0.55, 0.8, abs(dot(n, view_w)));
+		ALBEDO = mix(vec3(0.05, 0.2, 0.24), vec3(0.4, 0.62, 0.66), out_k * 0.6 + h * 0.3) * mix(0.8, 0.25, night);
+		ALPHA = mix(0.95, 0.35, out_k);
+		ROUGHNESS = 0.6;
+	}
 	if (fall > 0.5) {   // Wasserfall an einer Stufe
 		float side = wpos.x + wpos.z;
 		float st = noise(vec2(side * 5.0, wpos.y * 0.9 + t * 3.4)) * 0.6 + noise(vec2(side * 14.0, wpos.y * 1.7 + t * 5.0)) * 0.4;
@@ -125,10 +133,10 @@ void fragment() {
 		ALPHA = (0.6 + white * 0.35) * smoothstep(0.02, 0.1, deep);
 	}
 	float ice = smoothstep(0.4, 0.6, season_cover(wpos.xz).x);
-	if (mirror > 0.5 && max(ice, fall) < 0.5) {   // Hoch: Bäume und Ufer spiegeln sich, je flacher der Blick, desto klarer
+	if (mirror > 0.5 && !below && max(ice, fall) < 0.5) {   // Hoch: Bäume und Ufer spiegeln sich, je flacher der Blick, desto klarer
 		vec4 mr = water_mirror(VERTEX, normalize(mix(NORMAL, (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz, 0.55)), PROJECTION_MATRIX, INV_PROJECTION_MATRIX);
 		float mk = mr.a * clamp(0.12 + fres * 1.3, 0.0, 0.75) * (1.0 - foam);
-		EMISSION = mr.rgb * mk;
+		EMISSION = mix(EMISSION, mr.rgb, mk);
 		ALBEDO *= 1.0 - mk;
 		SPECULAR *= 1.0 - mk;
 		ALPHA = max(ALPHA, mk);
@@ -138,5 +146,6 @@ void fragment() {
 		vec4 li = lake_ice(wpos.xz, normalize(wpos - CAMERA_POSITION_WORLD), length(VERTEX), bump);
 		ALBEDO = mix(ALBEDO, li.rgb * mix(1.0, 0.35, night), ice * 0.9);
 		ROUGHNESS = mix(ROUGHNESS, li.a, ice);
+		EMISSION *= 1.0 - ice;
 	}
 }

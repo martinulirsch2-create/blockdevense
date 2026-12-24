@@ -307,6 +307,7 @@ var road: Node = preload("res://scripts/road_events.gd").new()   # Ereignisse un
 var bigcave: Node3D = preload("res://scripts/big_cave.gd").new()   # große Höhlen mit See und Boss
 var room: Node3D = preload("res://scripts/house_room.gd").new()   # Wohnstube, in der der Spieler gerade ist
 var film: Node3D = preload("res://scripts/pitch_film.gd").new()   # Pech auf Graben und Boden
+var herds: Node = preload("res://scripts/herds.gd").new()   # Wildpferde und gezähmte Pferde
 var wildlife: Node = preload("res://scripts/wildlife.gd").new()   # Wolfsrudel und Bären
 var hood := preload("res://scripts/hood.gd").new()   # was den Häusern in der Nachbarschaft gefällt und was sie stört
 var hood_ids := Game.HOUSE_BEDS.keys() + hood.NEAR.keys()
@@ -552,6 +553,8 @@ func _ready() -> void:
 	live_water.name = "LiveWater"
 	add_child(live_water)
 	live_water.setup(self)
+	water_fx.world = self
+	add_child(water_fx)
 	_make_landmarks()
 	_make_trees_and_rocks(save)
 	_build_splat()
@@ -1573,10 +1576,8 @@ func net_apply(kind: String, a: Array) -> void:
 			var pe = net_nodes.get(a[0])
 			if Net.hosting and is_instance_valid(pe) and not pe.puppet:
 				pe.parried()
-		"horse":   # auf- oder abgesessen [Stall, Peer (0 = steht), Ort, Drehung]
-			var st = net_struct(a[0])
-			if st and is_instance_valid(st) and st.has_node("Horse"):
-				st.get_node("Horse").set_rider(a[1], a[2], a[3])
+		"horse":
+			herds.net(a)
 		"road":
 			road.net(a)
 		"wild":
@@ -1918,7 +1919,7 @@ func save_data() -> Dictionary:
 	d.wild = wildlife.save()
 	d.bigcave = bigcave.save()
 	d.film = film.save()
-	d.horses = get_tree().get_nodes_in_group("horses").filter(func(h): return not h.get_parent().cells.is_empty()).map(func(h): return [h.get_parent().cells[0], h.global_position, h.rotation.y])
+	d.herds = herds.save()
 	d.live_water = live_water.save()
 	d.heat = heating.save()
 	d.wave_foes = get_tree().get_nodes_in_group("wave_foes").filter(func(e): return e.hp > 0 and not e.is_queued_for_deletion()).map(func(e): return [e.kind, e.global_position, e.hp, e.level])
@@ -2412,10 +2413,7 @@ func _load_rest_inner(d: Dictionary) -> void:
 		w.tool_wear = e.get("tool_wear", 0)
 		w._refresh_gear()
 		w._update_label()
-	for hd in d.get("horses", []):
-		var hs = structures.get(hd[0])
-		if hs and is_instance_valid(hs) and hs.has_node("Horse"):
-			hs.get_node("Horse").place(hd[1], hd[2])
+	herds.load_state(d.get("herds", {}), d.get("horses", []))
 	var p: Dictionary = d.get("player", {})
 	if p.has("pos"):
 		player.global_position = p.pos + Vector3.UP * 0.2
@@ -10151,6 +10149,7 @@ var streams: Array = []         # je Bach {"cells": Feld -> Wasserspiegel, "hi",
 var mount_streams := true        # Quellen am Hang mit einem Bach zum See (mountain_streams.gd)
 var oasis := true                # in der Wüste liegen immer zwei Oasen (nur neue Welten)
 var high_lake := true            # der See am Dorf liegt höher als das Dorf (nur neue Welten)
+var water_fx: Node3D = preload("res://scripts/water_fx.gd").new()   # Strömung, Spritzer, Ringe
 var live_water: Node3D          # lebendiges Wasser, sobald jemand am Ufer gräbt (live_water.gd)
 var stream_dir := {}           # Bachzelle -> Fließrichtung (Vector2, vom höheren zum tieferen See)
 const RivalScript := preload("res://scripts/rival.gd")
@@ -11471,7 +11470,7 @@ func _make_water_plants() -> void:
 	var m_b: Mesh = bloom
 	if reed_model:
 		m_s = _glb_mesh("res://assets/models/reed.glb")
-		m_h = null
+		m_h = _reed_leaves(m_s.get_aabb().size.y)
 	if ResourceLoader.exists("res://assets/models/lily.glb"):
 		m_p = _glb_mesh("res://assets/models/lily.glb")
 		m_b = null
@@ -11689,6 +11688,37 @@ func _make_wild_crops() -> void:
 
 
 ## wl: Wasserspiegel daneben – Halme stehen nur dort, wo der Boden darüber liegt (Fuß in Erde/Gras, nicht im Wasser).
+## Blätter eines Rohrkolbens: sechs lange, schmale Halme, die sich oben nach außen neigen.
+func _reed_leaves(tall: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 6:
+		var a := i * 2.4
+		var out := Vector3(cos(a), 0, sin(a))
+		var side := out.cross(Vector3.UP)
+		var h := tall * (0.72 + 0.09 * (i % 4))
+		var bow := 0.16 + 0.05 * (i % 3)
+		for s in 4:
+			var q := []
+			for e in 2:
+				var t := (s + e) / 4.0
+				var mid := out * (0.03 + bow * t * t) + Vector3.UP * h * (t - 0.12 * t * t * t)
+				var wide := side * 0.017 * (1.0 - t * t)
+				for sg in [-1.0, 1.0]:
+					q.append([mid + wide * sg, Color(0.16, 0.25, 0.08).lerp(Color(0.36, 0.46, 0.16), t)])
+			for k in [0, 1, 2, 1, 3, 2]:
+				st.set_color(q[k][1])
+				st.set_normal((Vector3.UP + out * 0.5).normalized())   # Licht von oben wie das Gras
+				st.add_vertex(q[k][0])
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.roughness = 0.75
+	st.set_material(m)
+	return st.commit()
+
+
 func _reed_tuft(g: Dictionary, x: int, z: int, gy: int, hv: float, wl := -INF) -> void:
 	if biome_amount(x, z, BIOME_SNOW) > 0.3:
 		return   # im Schnee wächst kein Schilf
@@ -11704,7 +11734,9 @@ func _reed_tuft(g: Dictionary, x: int, z: int, gy: int, hv: float, wl := -INF) -
 		if base.y < wl + 0.08:
 			continue
 		if reed_model:   # Modell steht mit dem Fuß im Ursprung
-			g.s.append(Transform3D(lean * Basis(Vector3.UP, hv * 50.0 + k) * Basis.from_scale(Vector3.ONE * tall * 1.1), base))
+			var turn := lean * Basis(Vector3.UP, hv * 50.0 + k)
+			g.s.append(Transform3D(turn * Basis.from_scale(Vector3(0.6, 1.1, 0.6) * tall), base))   # schlanker als das Modell
+			g.h.append(Transform3D(turn * Basis.from_scale(Vector3.ONE * tall), base))
 			continue
 		g.s.append(Transform3D(b, base + lean * Vector3(0, tall * 0.5, 0)))
 		if _hash01(x, k + 7, z) < 0.45:
@@ -13137,6 +13169,9 @@ func _make_camp() -> void:
 	wildlife.world = self
 	wildlife.name = "Wildlife"
 	add_child(wildlife)
+	herds.world = self
+	herds.name = "Herds"
+	add_child(herds)
 	bigcave.world = self
 	bigcave.name = "BigCave"
 	add_child(bigcave)
@@ -16957,11 +16992,6 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 	if id in SPAN:
 		s.add_to_group("span")
 	add_child(s)
-	if id == "stable" and not foreign:
-		var horse := preload("res://scripts/horse.gd").new()
-		horse.name = "Horse"
-		s.add_child(horse)
-		horse.home()
 	if flattens(id) and not foreign:
 		_add_foundation(s, id, cell)
 	if id in STORE_SLOTS:
@@ -18499,6 +18529,10 @@ const TROOPS := {
 ## Kampfkraft je Gegner (Ork = 0,8): davon hängt ab, wie viele in einen Trupp passen.
 const KIND_POWER := {"rat": 0.35, "wolf": 0.6, "skeleton_small": 0.4, "skeleton": 1.0, "orc": 0.8, "orc_archer": 0.8, "spider": 1.0,
 	"cultist": 0.8, "witch": 1.2, "wraith": 1.4, "dwarf": 1.5, "troll": 3.0, "ice_wolf": 0.8, "scorpion": 1.1}
+## Reiter der Wellen (scripts/mount.gd): [wer im Sattel sitzt, Fellfarbe]. Sie kommen ab RIDERS_FROM, höchstens einer und je vier Nächte einer mehr.
+const RIDERS := {"orc_rider": ["orc", 3], "bone_rider": ["skeleton", 2]}
+const RIDER_TROOPS := {"orcs": "orc_rider", "warband": "orc_rider", "undead": "bone_rider"}
+const RIDERS_FROM := 4
 const TOWERS := false   # Belagerungstürme ausgeschaltet (Wunsch), der Code bleibt
 const LEADERS := ["chief", "dark_knight", "ram", "ladder", "siege_tower", "siege_catapult"]   # zählen nicht zum Fußvolk
 
@@ -18636,6 +18670,20 @@ func _wave_troops(n: int) -> Array:
 			continue
 		if k in LEADERS:
 			out[out.size() - 1 if k in ["chief", "dark_knight"] else at][1].append(k)
+	if n >= RIDERS_FROM:
+		for i in ids.size():
+			var riders := 1 + int(n / 4.0) if RIDER_TROOPS.has(ids[i]) else 0
+			var foot: Array = out[i][1]
+			var j := foot.size() - 1
+			while riders > 0 and j > 0:   # zwei Fußkämpfer weniger, dafür ein Reiter: die Stärke der Nacht bleibt gleich
+				if foot[j] == RIDERS[RIDER_TROOPS[ids[i]]][0]:
+					var other := foot.find(foot[j])
+					foot[j] = RIDER_TROOPS[ids[i]]
+					riders -= 1
+					if other < j and foot.size() > 4:
+						foot.remove_at(other)
+						j -= 1
+				j -= 1
 	var witches := 2 + int(n / 4.0)   # jede ruft Skelette: zwei Trupps voller Hexen wären eine Lawine
 	for t in out:
 		for i in t[1].size():
@@ -18709,6 +18757,7 @@ const STAGE_DELAY := 45.0   # Sekunden zwischen den Trupps einer Welle
 ## Ein Trupp einer Welle: kommt am Rand an, sammelt sich kurz und greift dann an.
 func _spawn_troop(troop: Array, ga: float, want := "") -> void:
 	var until := Time.get_ticks_msec() / 1000.0 + 18.0
+	var flank := ga + (1.0 if rng.randf() < 0.5 else -1.0)   # Reiter umgehen das Dorf und fallen ein, wenn die Verteidiger vorn gebunden sind
 	for i in troop.size():
 		var kind: String = troop[i]
 		var e = _wave_spawn(kind, _edge_pos(ga + rng.randf_range(-0.35, 0.35)))
@@ -18719,6 +18768,9 @@ func _spawn_troop(troop: Array, ga: float, want := "") -> void:
 			rp.y = ground_y(rp.x, rp.z) + 0.5
 			e.rally = rp
 			e.rally_until = until
+			if e.mount:
+				e.rally = Vector3(cos(flank) * 58.0 + rng.randf_range(-4, 4), 0, sin(flank) * 58.0 + rng.randf_range(-4, 4))
+				e.rally_until = until + 10.0
 
 
 ## Bossmusik: ein lebender Boss in der Nähe, der kämpft (Welle oder aufgeweckter Burgherr).
@@ -18733,7 +18785,10 @@ func _boss_fight() -> bool:
 
 
 func _wave_spawn(kind: String, pos: Vector3) -> Node:
-	var e = _spawn_enemy(kind, pos)
+	var on: Array = RIDERS.get(kind, [])
+	var e = _spawn_enemy(kind if on.is_empty() else on[0], pos)
+	if not on.is_empty():
+		e.set_mount(on[1])
 	e.set_level(wave_level(wave))
 	e.add_to_group("wave_foes")   # bleibt auch nach 6 Uhr am Leben (wave_dawn)
 	e.killed.connect(_on_wave_enemy_killed)

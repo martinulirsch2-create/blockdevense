@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c502royyyq2wl"
-path="res://.godot/imported/horse_Image_2.jpg-665ebf97bc83aa1d271d47d12dcfa2b4.ctex"
+uid="uid://cfx8vvoeenc47"
+path="res://.godot/imported/orc_brawler_farbe.jpg-1549e8ab59df72753b3f0feea8048413.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "92e66f93d2f542d7b6dbe1c0d3c15026"
+"md5": "e7bf5672c8a2311bde7106671c5f8ef7"
 }
 
 [deps]
 
-source_file="res://assets/models/horse_Image_2.jpg"
-dest_files=["res://.godot/imported/horse_Image_2.jpg-665ebf97bc83aa1d271d47d12dcfa2b4.ctex"]
+source_file="res://assets/models/orc_brawler_farbe.jpg"
+dest_files=["res://.godot/imported/orc_brawler_farbe.jpg-1549e8ab59df72753b3f0feea8048413.ctex"]
 
 [params]
 

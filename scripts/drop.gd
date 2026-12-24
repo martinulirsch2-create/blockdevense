@@ -123,7 +123,30 @@ func _physics_process(delta: float) -> void:
 				vel = Vector3(vel.x * 0.4, -vel.y * 0.3, vel.z * 0.4)
 			else:
 				landed = true
+	elif Engine.get_physics_frames() % 3 == uid % 3:
+		_float(delta * 3.0)
 	sprite.position.y = 0.3 + sin(age * 2.5 + uid) * 0.06
+
+
+## Beute im Wasser schwimmt oben und treibt mit dem Bach, bis sie ans Ufer stößt.
+func _float(delta: float) -> void:
+	var w := get_parent()
+	if w.get("water_fx") == null:
+		return
+	var p := global_position
+	var wl: float = w.water_level(p.x, p.z)
+	if wl < p.y - 0.4 and p.y > ground_y + 0.05:   # abgetrieben oder Wasser weg: fällt wieder
+		landed = false
+		vel = Vector3.ZERO
+		_find_ground()
+	elif wl > ground_y + 0.1:
+		global_position.y = move_toward(p.y, wl - 0.1, 1.5 * delta)
+		var to: Vector3 = p + w.water_fx.flow(p) * delta
+		var g: float = w.ground_y(to.x, to.z)
+		if g < wl - 0.1 and w.water_level(to.x, to.z) > wl - 1.5:
+			global_position.x = to.x
+			global_position.z = to.z
+			ground_y = g
 
 
 func _take() -> void:

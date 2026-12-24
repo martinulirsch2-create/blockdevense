@@ -110,4 +110,6 @@ func _process(delta: float) -> void:
 	if new and shield:
 		_shadow_only(shield)
 	_place_shield()
-	model.position = Vector3.ZERO if down else Vector3(-n.x, player.ride_h, -NECK_BACK - n.z - _back)
+	var side: float = wrapf(player.horse.rotation.y - PI - player.rotation.y, -PI, PI) if riding and is_instance_valid(player.horse) else 0.0   # im Sattel sitzt der Körper wie das Pferd, auch beim Umsehen
+	model.rotation.y = side
+	model.position = Vector3.ZERO if down else Vector3(-n.x, player.ride_h + (player.horse.bob if riding and is_instance_valid(player.horse) else 0.0), -NECK_BACK - n.z - _back).rotated(Vector3.UP, side)

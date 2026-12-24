@@ -253,10 +253,10 @@ func _turn(sk: Skeleton3D, bone: String, axis: Vector3, angle: float) -> void:
 
 
 # ------------------------------------------------------------------ Ganze Arbeitsbewegungen
-const BONES := {"hips": ["hips", "root"], "b1": ["back01"], "b2": ["back02"], "chest": ["spine03"], "neck": ["neck"], "head": ["head"],
+const BONES := {"hips": ["hips", "root", "mixamorig_Hips"], "b1": ["back01"], "b2": ["back02"], "chest": ["spine03"], "neck": ["neck"], "head": ["head"],
 	"cl.L": ["clavicle.L"], "cl.R": ["clavicle.R"], "up.L": ["upperarm01.L"], "lo.L": ["lowerarm01.L"], "ha.L": ["wrist.L"],
-	"up.R": ["upperarm01.R"], "lo.R": ["lowerarm01.R"], "ha.R": ["wrist.R"], "th.L": ["upperleg01.L"], "sh.L": ["lowerleg01.L"], "fo.L": ["foot.L"],
-	"th.R": ["upperleg01.R"], "sh.R": ["lowerleg01.R"], "fo.R": ["foot.R"]}
+	"up.R": ["upperarm01.R"], "lo.R": ["lowerarm01.R"], "ha.R": ["wrist.R"], "th.L": ["upperleg01.L", "thigh.L", "mixamorig_LeftUpLeg"], "sh.L": ["lowerleg01.L", "shin.L", "mixamorig_LeftLeg"], "fo.L": ["foot.L", "mixamorig_LeftFoot"],
+	"th.R": ["upperleg01.R", "thigh.R", "mixamorig_RightUpLeg"], "sh.R": ["lowerleg01.R", "shin.R", "mixamorig_RightLeg"], "fo.R": ["foot.R", "mixamorig_RightFoot"]}
 const PALM := 0.08   # Griffstelle vor dem Handgelenk
 
 
@@ -271,10 +271,11 @@ func _rest_data(sk: Skeleton3D) -> void:
 	_r = {"b": b, "g": {}}
 	for k in b:
 		_r.g[k] = sk.get_bone_global_rest(b[k])
+	if b.has("fo.R"):   # auch Orks und Skelette (nur zum Reiten): deren Arme bleiben bei ihrer Bewegung
+		_r["leg"] = _r.g["th.R"].origin.distance_to(_r.g["sh.R"].origin) + _r.g["sh.R"].origin.distance_to(_r.g["fo.R"].origin)
 	if not b.has("ha.R") or not b.has("fo.R"):
 		return
 	_r["arm"] = _r.g["up.R"].origin.distance_to(_r.g["lo.R"].origin) + _r.g["lo.R"].origin.distance_to(_r.g["ha.R"].origin) + PALM
-	_r["leg"] = _r.g["th.R"].origin.distance_to(_r.g["sh.R"].origin) + _r.g["sh.R"].origin.distance_to(_r.g["fo.R"].origin)
 	if tool:
 		_tool_rest = tool.transform
 	if bow:

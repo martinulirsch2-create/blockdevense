@@ -110,7 +110,7 @@ func resume(p: Array) -> void:
 # ------------------------------------------------------------ Unterwegs
 ## Zwei von drei Fußkämpfern des Trupps haben das Ziel im Kopf, der Rest zieht gleich zum Signalfeuer.
 func send(e: Node, want: String, i: int) -> void:
-	if want == "" or i % 3 == 2 or e.STATS[e.kind].get("ranged", false) or e.kind in w.LEADERS:
+	if want == "" or i % 3 == 2 or e.STATS[e.kind].get("ranged", false) or e.kind in w.LEADERS or e.mount:   # Reiter jagen, wer draußen ist
 		return
 	e.raid = want
 	e.raid_left = HITS[want]
