@@ -9,6 +9,9 @@ uniform sampler2D moss_n : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform float moss = 0.5;
 uniform vec3 tint : source_color = vec3(1.0);
 uniform float blocks = 0.0;    // > 0: Mauerwerk aufmalen (für Modelle mit glatten Wänden); Wert = Modellmaß je Meter, macht aus p Meter
+uniform float courses = 0.0;   // Ruinen: scharfes Mauerwerk aus der Wandtextur auf allen steilen Flächen, das Modell gibt nur noch Hell und Dunkel
+uniform sampler2D stone : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D stone_n : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float sand = 0.0;      // Wüstengrab: Sand am Fuß angeweht (m hoch), Regenrinnen und Schichten
 uniform float runes = 0.0;     // Steinkreis: Leuchtkraft des eingemeißelten Runenbands auf den Innenseiten
 uniform vec3 rune_at = vec3(0.0);   // Mitte des Kreises, Höhe des Bands (Welt)
@@ -89,6 +92,21 @@ void fragment() {
 		c *= mix(mix(1.0, 0.72 + 0.5 * h2(id), 0.8), 1.0, gone) * (0.85 + 0.3 * noise(vec2(along, pm.y) * 14.0));
 		c = mix(c, c * 0.42, joint * (1.0 - gone));
 	}
+	float wall = 0.0;
+	vec3 wall_n = vec3(0.0);
+	if (courses > 0.0) {
+		vec3 wd = normalize(wn);
+		vec3 flat_n = abs(cross(dFdx(wp), dFdy(wp)));   // wahre Flächenrichtung: die weichen Normalen des Modells zögen das Muster in Laibungen lang
+		bool side = flat_n.x > flat_n.z;
+		vec2 us = vec2((side ? wp.z : wp.x) + 0.12 * (noise(wp.xz + wp.y) - 0.5), -wp.y) * vec2(0.25, 0.5) * courses;
+		wall = 1.0 - smoothstep(0.45, 0.7, abs(wd.y) + (noise(vec2(wp.x + wp.z, wp.y) * 3.0) - 0.5) * 0.3);
+		vec4 s = texture(stone, us);
+		vec3 broad = textureLod(tex, UV, 4.5).rgb * tint;   // nur die groben Flecken des Modells, seine verwaschenen Fugen nicht
+		vec3 grey = mix(vec3(dot(s.rgb, vec3(0.33))), s.rgb, 0.45);
+		c = mix(c, grey * broad / max(dot(broad, vec3(0.33)), 0.02) * clamp(dot(broad, vec3(0.33)) * 4.2, 0.55, 1.35) * mix(0.6, 1.0, s.a), wall);
+		vec2 d = texture(stone_n, us).xy * 2.0 - 1.0;
+		wall_n = (side ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)) * d.x + vec3(0.0, 1.0, 0.0) * d.y;
+	}
 	if (sand > 0.0) {
 		c = mix(c, dot(c, vec3(0.35, 0.5, 0.15)) * vec3(1.22, 1.0, 0.74), 0.72);   // ausgeblichen statt orange
 		float along = abs(nn.x) > abs(nn.z) ? p.z : p.x;
@@ -133,6 +151,11 @@ void fragment() {
 	ALBEDO = mix(c, mc * moss_tint, k);
 	if (stand < 100.0 && !FRONT_FACING) ALBEDO *= 0.3;
 	NORMAL_MAP = mix(texture(nor, UV).rgb + cut_n, mn, k);
+	if (wall > 0.0) {
+		float bare = wall * (1.0 - k);
+		NORMAL_MAP = mix(NORMAL_MAP, vec3(0.5, 0.5, 1.0), bare);
+		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(wall_n, 0.0)).xyz * bare);
+	}
 	ROUGHNESS = max(mix(texture(rm, UV).g, 1.0, k), rough_add);
 	SPECULAR = mix(0.4, 0.2, k);
 	vec2 to = wp.xz - rune_at.xz;

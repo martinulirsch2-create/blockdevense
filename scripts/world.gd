@@ -7836,24 +7836,14 @@ func _make_sea() -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_color(Color(0.0, 1.0, 0.0, 1.0))   # kein Uferschaum, keine Strömung; Kennung "Meer" für den Shader
-	var ring := func(y: float, a: float, b: float) -> void:   # Rahmen zwischen Quadrat a und b
-		for r in [[-b, -b, b, -a], [-b, a, b, b], [-b, -a, -a, a], [a, -a, b, a]]:
-			var x0: float = r[0]
-			var z0: float = r[1]
-			var x1: float = r[2]
-			var z1: float = r[3]
-			for v in [Vector3(x0, y, z0), Vector3(x1, y, z0), Vector3(x1, y, z1), Vector3(x0, y, z0), Vector3(x1, y, z1), Vector3(x0, y, z1)]:
-				st.add_vertex(v)
-	ring.call(SEA_Y, inner, outer)
 	var k := HALF - ISLAND_ROUND   # runde Inselecken: dort liegt Meer auch innerhalb von inner
-	for sx in [-1.0, 1.0]:
-		for sz in [-1.0, 1.0]:
-			var x0: float = minf(sx * k, sx * inner)
-			var x1: float = maxf(sx * k, sx * inner)
-			var z0: float = minf(sz * k, sz * inner)
-			var z1: float = maxf(sz * k, sz * inner)
-			for v in [Vector3(x0, SEA_Y, z0), Vector3(x1, SEA_Y, z0), Vector3(x1, SEA_Y, z1), Vector3(x0, SEA_Y, z0), Vector3(x1, SEA_Y, z1), Vector3(x0, SEA_Y, z1)]:
-				st.add_vertex(v)
+	var line := [-outer, -inner, -k, k, inner, outer]
+	for i in 5:   # ein gemeinsames Gitter: ungleiche Ecken an der Naht flimmerten als Punktlinie durchs Wasser
+		for j in 5:
+			if not (i % 4 == 0 or j % 4 == 0 or i != 2 and j != 2):
+				continue
+			for v in [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]:
+				st.add_vertex(Vector3(line[i + v[0]], SEA_Y, line[j + v[1]]))
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	mi.material_override = water_mat
@@ -9973,12 +9963,15 @@ func _make_ruins() -> void:
 				m.create_trimesh_collision()
 			var clime := biome(cx, cz)
 			mossy(rm, 0.12 if clime == BIOME_DESERT else 0.3, Color(1.15, 1.0, 0.78) if clime == BIOME_DESERT else Color(0.92, 0.93, 0.9))
-			if clime != BIOME_DESERT:
-				for m: MeshInstance3D in rm.find_children("*", "MeshInstance3D", true, false):
-					if m.material_override is ShaderMaterial:
-						m.material_override.set_shader_parameter("moss_tint", Vector3(0.72, 0.68, 0.55))
-						if ri % RUIN_MODELS.size() == 1:   # dieses Modell hat glatte Wände wie aus Beton
-							m.material_override.set_shader_parameter("blocks", rm.get_child(0).scale.x)
+			for m: MeshInstance3D in rm.find_children("*", "MeshInstance3D", true, false):
+				if m.material_override is ShaderMaterial:
+					var sm: ShaderMaterial = m.material_override
+					sm.set_shader_parameter("courses", 1.0)
+					sm.set_shader_parameter("stone", preload("res://assets/textures/wall_stone.png"))
+					sm.set_shader_parameter("stone_n", preload("res://assets/textures/wall_stone_n.png"))
+					if clime != BIOME_DESERT:
+						sm.set_shader_parameter("moss_tint", Vector3(0.72, 0.68, 0.55))
+				if clime != BIOME_DESERT:
 					Ivy.grow(rm, m, dr.seed, 8 if clime == BIOME_SNOW else 16, 4.5)
 			far_cull(rm, 160.0)
 		else:
