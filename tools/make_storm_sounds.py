@@ -1,4 +1,4 @@
-import numpy as np, wave, sys
+import numpy as np, wave, sys   # Aufruf: python make_storm_sounds.py ZIELORDNER
 R=44100; rng=np.random.default_rng(4); out=sys.argv[1]
 def band(n,lo,hi,slope=0.0):   # Rauschen im Band, periodisch (FFT) -> Schleife ohne Naht
     f=np.fft.rfftfreq(n,1/R); m=np.zeros(len(f)); k=(f>0)
@@ -32,3 +32,9 @@ for k in range(3):   # fern: rollendes Grollen
     for q in range(8):
         d=rng.uniform(0,T*.55); e+=np.where(t>d,(1-np.exp(-(t-d)*7))*np.exp(-(t-d)*rng.uniform(1.2,2.6)),0)*rng.uniform(.3,1)
     save(f'thunder_far_{k}.wav',band(n,30,150+60*k,-.7)*e*np.minimum(1,(T-t)*1.2)*np.minimum(1,t*6),.8)
+n=R*21; t=np.arange(n)/R   # Brandung: drei Wellen je Schleife, anrollen und zurücklaufen
+s=.12*band(n,200,3000,-.4)
+for d,g in ((1.0,1.0),(8.3,.75),(14.9,.9)):
+    u=(t-d)%21; e=np.where(u<7,np.minimum(1,u/2.0)**2*np.exp(-np.maximum(u-2.0,0)*.75),0)
+    s+=g*(e*band(n,110,2600,-.45)+.55*np.where(u<8,np.clip((u-2.2)/1.2,0,1)*np.exp(-np.maximum(u-3.4,0)*.8),0)*band(n,1500,8000,-.2))
+save('surf_loop.wav',s,.6)

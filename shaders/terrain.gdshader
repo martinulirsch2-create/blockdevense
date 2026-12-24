@@ -348,8 +348,6 @@ void fragment() {
 				vec3 gcol = vec3(0.1, 0.17, 0.045) * (0.72 + 0.5 * streak) * mix(vec3(1.0), vec3(1.55, 1.06, 0.62), dryk);
 				col = mix(col, gcol, far * 0.85);
 			}
-			float beach = smoothstep(2.2, 1.3, wpos.y) * step(world_half - 26.0, max(abs(wpos.x), abs(wpos.z)));   // Strand und Meeresgrund am Weltrand
-			col = mix(col, vec3(0.72, 0.62, 0.42) * (0.92 + 0.16 * fbm(wpos.xz * 0.3 + 3.0)), beach);
 		} else {
 			col *= 0.95 + 0.1 * fbm(wpos.xz * 0.11 + 11.0);
 			if (tile == t_gravel && abs(mtile - t_grass) < 0.5) {
@@ -366,6 +364,16 @@ void fragment() {
 				col = mix(col, vec3(0.74, 0.78, 0.85) * (0.9 + 0.8 * (lum - 0.3)), smoothstep(0.45, 0.6, bm.r + jit) * smoothstep(0.35, 0.6, n.y));
 				col = mix(col, vec3(0.66, 0.5, 0.3) * (0.9 + 0.7 * (lum - 0.3)) * (0.94 + 0.12 * fbm(wpos.xz * 0.05 + 7.0)), smoothstep(0.45, 0.6, bm.g + jit));
 			}
+		}
+		// Strand und Meeresgrund am Weltrand: unten nass und dunkel, oben trocken mit Rippeln
+		float beach = smoothstep(2.2, 1.3, wpos.y) * step(world_half - 40.0, max(abs(wpos.x), abs(wpos.z)));
+		if (beach > 0.0) {
+			vec2 bw = max(texture(biome_map, (wpos.xz + world_half) / world_size).rg, season_cover(wpos.xz));   // im Schneeland liegt auch am Strand Schnee, nur der Spülsaum bleibt frei
+			beach *= 1.0 - smoothstep(0.45, 0.6, bw.r + (fbm(wpos.xz * 0.21 + 17.0) - 0.5) * 0.5) * smoothstep(0.95, 1.25, wpos.y);
+			float grains = vnoise(wpos.xz * 23.0) * 0.6 + vnoise(wpos.xz * 9.0) * 0.4;
+			vec3 sandc = vec3(0.56, 0.45, 0.28) * (0.8 + 0.18 * grains + 0.2 * fbm(wpos.xz * 0.3 + 3.0));
+			sandc *= mix(0.55, 1.0, smoothstep(0.92, 1.2, wpos.y + (fbm(wpos.xz * 0.35) - 0.5) * 0.25));
+			col = mix(col, sandc, beach);
 		}
 	} else {
 		// Seitenwand (Höhle, Gewölbe, Klippe): Mesh-UV wie bei den Blöcken

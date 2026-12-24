@@ -82,7 +82,8 @@ void fragment() {
 	float zb = textureLod(depth_tex, SCREEN_UV, 0.0).r;
 	vec4 qb = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, zb, 1.0);
 	float thick = max(0.0, length(qb.xyz / qb.w) - length(VERTEX));
-	float vert = mix(thick * clamp(abs((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).y), 0.08, 1.0), 3.0, sea);
+	float real = thick * clamp(abs((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).y), 0.08, 1.0);
+	float vert = mix(real, 3.0, sea);
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
 	vec3 water = mix(shallow_color, deep_color, 1.0 - exp(-vert * 2.6));
 	water = mix(water, shallow_color, h * 0.22);
@@ -96,14 +97,21 @@ void fragment() {
 	float foam = clamp(smoothstep(0.35, 0.75, grain + edge * 0.45) * edge * 0.6 + smoothstep(0.45, 0.75, grain) * line * 0.35, 0.0, 1.0);
 	// Strömung sichtbar: helle Schlieren ziehen mit dem Bach
 	foam = max(foam, streak * 0.4 * smoothstep(0.02, 0.1, vert));
-	foam *= 1.0 - sea;
+	if (sea > 0.5) {   // Brandung: Wellenkämme laufen auf den Strand zu und brechen im Flachen, am Saum leckt das Wasser hoch
+		float run = real * 0.55 + t * 0.13 + noise(wpos.xz * 0.11) * 1.3;
+		float f = fract(run);
+		float crest = smoothstep(0.0, 0.05, f) * exp(-f * 5.5) * (1.0 - smoothstep(0.5, 2.3, real));
+		float lick = 1.0 - smoothstep(0.0, 0.12 + 0.07 * sin(t * 0.8 + noise(wpos.xz * 0.3) * 8.0), real);
+		foam = clamp(smoothstep(0.3, 0.62, grain + crest * 0.7 - 0.25) * crest * 1.5 + lick * smoothstep(0.2, 0.6, grain + 0.15), 0.0, 1.0) * (1.0 - winter * 0.5);
+		water = mix(vec3(0.2, 0.55, 0.55), water, smoothstep(0.1, 2.4, real));
+	}
 	water = mix(water, vec3(0.88, 0.94, 0.96), foam);
 	ALBEDO = water * mix(0.8, 0.3, night);
 	ROUGHNESS = mix(0.04, 0.5, foam);
 	SPECULAR = 0.65;
 	ALPHA = clamp(mix(0.38, 0.9, 1.0 - exp(-vert * 3.0)) + fres * 0.25 + foam * 0.4, 0.0, 0.97) * smoothstep(0.0, 0.03, vert);
 	ALBEDO = mix(ALBEDO, ALBEDO * vec3(0.8, 0.92, 1.0), sea * 0.5);
-	ALPHA = mix(ALPHA, 0.96, sea);
+	ALPHA = mix(ALPHA, max(mix(0.2, 1.0, smoothstep(0.0, 1.9, real)), foam) * smoothstep(0.0, 0.04, real), sea);
 	// Winter: Eis (nicht in der Wüste) – hell, matt, mit Rissen
 	float ice = smoothstep(0.4, 0.6, season_cover(wpos.xz).x);   // Winter: wo der Schnee hingewandert ist
 	if (mirror > 0.5 && ice < 0.5) {   // Hoch: Bäume und Ufer spiegeln sich, je flacher der Blick, desto klarer

@@ -492,6 +492,7 @@ func _ready() -> void:
 	else:
 		rng.seed = save.seed
 	world_seed = rng.seed
+	bays = save.is_empty() or save.get("bays", false)   # ältere Welten behalten ihre gerade Küste (dort stehen womöglich Häuser)
 	print("World seed: ", rng.seed)
 	_plan_ruins()
 	_plan_pitch()
@@ -1868,6 +1869,7 @@ func save_data() -> Dictionary:
 	d.yield_days = yield_days
 	d.rivals = rivals.save()
 	d.citadel = citadel
+	d.bays = bays
 	d.road = road.save()
 	d.wild = wildlife.save()
 	d.bigcave = bigcave.save()
@@ -7760,7 +7762,20 @@ const SEA_FLOOR := -5.0
 const SEA_BORDER := 60.0
 ## Abstand zur Küste wie bei einem Quadrat, aber mit runden Ecken (Radius ISLAND_ROUND): die Insel hat keine spitzen Ecken.
 const ISLAND_ROUND := 110.0
+const BAY := 14.0       # so weit greift das Meer höchstens ins Land
+var bays := false       # Buchten und Landzungen statt gerader Küste
+
+
 func coast_d(x: float, z: float) -> float:
+	var d := _coast_plain(x, z)
+	if not bays or d < HALF - 80.0 or d > HALF + 4.0:
+		return d
+	var ph := fmod(world_seed * 0.0137, TAU)
+	var b := 3.0 + 6.0 * sin(x * 0.029 + z * 0.025 + ph) + 4.5 * sin(x * 0.061 - z * 0.057 + ph * 2.0) + 2.2 * sin(x * 0.137 + z * 0.149 + ph * 3.0)
+	return d + clampf(b, -8.0, BAY) * smoothstep(HALF - 80.0, HALF - 50.0, d) * (1.0 - smoothstep(HALF - 6.0, HALF + 4.0, d))
+
+
+func _coast_plain(x: float, z: float) -> float:
 	var k := HALF - ISLAND_ROUND
 	var ax := absf(x)
 	var az := absf(z)
@@ -7770,7 +7785,7 @@ func coast_d(x: float, z: float) -> float:
 
 
 func _make_sea() -> void:
-	var inner := HALF - SEA_BAND   # darunter liegt überall Land (>= 1), die Fläche verschwindet dort im Boden
+	var inner := HALF - SEA_BAND - BAY   # darunter liegt überall Land (>= 1), die Fläche verschwindet dort im Boden
 	var outer := HALF + 900.0      # bis zum Horizont
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -8928,6 +8943,10 @@ func _make_trees_and_rocks(save := {}) -> void:
 	_make_palms(taken, save.get("structures", []))
 	_make_cacti(taken)
 	preload("res://scripts/biome_deco.gd").build(self, taken, save.get("structures", []))
+	var shore := preload("res://scripts/shore.gd").new()
+	shore.name = "Shore"
+	add_child(shore)
+	shore.build(self, taken, save.get("structures", []))
 	# Felsbrocken: jeder Steinwürfel ist einzeln mit der Spitzhacke abbaubar
 	var rocks := 0
 	tries = 0
