@@ -109,7 +109,8 @@ while t < .985:
         for i in range(n):   # erst hängen, die Spitze hebt sich wieder
             d = (d + UP * (-.13 if i < 3 else .1) * (1.2 - tt)).normalized(); pts.append(pts[-1] + d * L / n)
         r0 = min(tr(tt) * .45, .027)
-        tube(pts, [r0 * (1 - .85 * i / n) for i in range(n + 1)], 5, [.75, .65, .55, .5, .45, .4, .4], 0)
+        sf = tr(tt); d0 = (pts[1] - pts[0]).normalized(); neck = [(.8, 2.6), (1.05, 2.1), (1.3, 1.5)] if tt < .6 else []   # Astansatz läuft breit in den Stamm
+        tube([pts[0]] + [pts[0] + d0 * sf * f for f, _ in neck] + pts[1:], [r0 * 2.6 if neck else r0] + [r0 * g for _, g in neck] + [r0 * (1 - .85 * i / n) for i in range(1, n + 1)], 6 if tt < .4 else 5, [.95] * (len(neck) + 1) + [.65, .55, .5, .45, .4, .4], 0)
         P = lambda s: pts[min(int(s * n), n - 1)].lerp(pts[min(int(s * n), n - 1) + 1], s * n - min(int(s * n), n - 1))
         D = lambda s: (pts[min(int(s * n), n - 1) + 1] - pts[min(int(s * n), n - 1)]).normalized()
         m = max(3, int(L / .24)); s0 = .2 if tt < .6 else .06

@@ -8136,7 +8136,7 @@ func _imp_tick(delta: float) -> void:
 ## Neue Baummodelle (vereinfacht, *_lod.glb): ersetzen Eiche, Birke und Fichte; Eiche und Buche: tools/make_leaf_tree.py.
 const NEW_TREES := {0: "eiche", 1: "birke3", 2: "fichte2", 3: "buche"}
 # Rinde je Baumart leicht umgefärbt: Eiche warm graubraun, Birke kühles Weiß, Fichte rötlich, Buche silbergrau
-const BARK_TINT := {0: Color(1.05, 0.9, 0.73), 1: Color(1.0, 0.99, 0.96), 2: Color(1.7, 1.42, 1.25), 3: Color(0.74, 0.74, 0.72)}
+const BARK_TINT := {0: Color(1.0, 0.92, 0.8), 1: Color(1.0, 0.99, 0.96), 2: Color(1.12, 1.1, 1.06), 3: Color(1.0, 0.95, 0.87)}
 const NEW_TREE_STANDIN := {0: 1, 3: 2}   # Eiche fehlt noch: Eichen werden Birken, Buchen Fichten
 const NEW_TREE_H := {0: 7.5, 1: 8.5, 2: 9.5, 3: 7.5}   # Höhe in Metern (vor der Zufallsgröße)
 
@@ -8191,10 +8191,10 @@ func _new_tree_model(kind: int) -> Mesh:
 					var bm := ShaderMaterial.new()
 					bm.shader = preload("res://shaders/tree_bark.gdshader")
 					bm.set_shader_parameter("atlas", mat.albedo_texture)
-					bm.set_shader_parameter("bark", load("res://assets/textures/bark_%s.png" % ("birch2" if "birke" in path else ("beech" if "buche" in path else "oak"))))   # bark_oak: tools/make_bark_blender.py
+					bm.set_shader_parameter("bark", load("res://assets/textures/bark_%s.png" % ("birch2" if "birke" in path else ("beech" if "buche" in path else ("scale" if "fichte" in path else "ridge")))))   # ridge/scale: tools/make_bark_plates.py
 					bm.set_shader_parameter("scale", 9.0 if "birke" in path else 7.0)
 					bm.set_shader_parameter("brown_mask", not ("birke" in path or "fichte2" in path))
-					bm.set_shader_parameter("depth", 0.035 if "birke" in path or "buche" in path else 0.075)
+					bm.set_shader_parameter("depth", 0.035 if "birke" in path or "buche" in path else 0.05)
 					bm.set_shader_parameter("tint", BARK_TINT.get(kind, Color.WHITE))
 					out.surface_set_material(i, bm)
 					bark_surfs.append(i)
@@ -8237,6 +8237,16 @@ func _new_tree_model(kind: int) -> Mesh:
 				var f: float = _tree_norm[kind].k / src.k
 				tk = {"trunk_r": src.get("trunk_r", 0.4) * f, "trunk_c": src.get("trunk_c", Vector2.ZERO) * f} if src.has("trunk_r") else {}
 			_tree_norm[kind].merge(tk)
+			if _tree_norm[kind].has("trunk_r"):   # Wurzelanlauf dort, wo der Stamm aus dem Boden kommt (0,7 m steckt er darin, siehe spawn_tree)
+				var nk: float = _tree_norm[kind].k
+				var tcx: Vector2 = _tree_norm[kind].trunk_c / nk + Vector2(ab.get_center().x, ab.get_center().z)
+				var foot := Vector4(tcx.x, tcx.y, ab.position.y + 0.65 / nk, 1.0 / nk)
+				var tms := bark_surfs.map(func(i): return out.surface_get_material(i))
+				for i in bark_surfs:
+					if _tree_snow.has(kind) and _tree_snow[kind].has(i):
+						tms.append(_tree_snow[kind][i])
+				for fm in tms:
+					fm.set_shader_parameter("foot", foot)
 	_tree_models[key] = out
 	return out
 

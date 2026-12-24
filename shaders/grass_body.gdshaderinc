@@ -40,10 +40,11 @@ bool card_blades(vec2 uv, float seed, out float v, out float hue) {
 			float c = c0 + float(k);
 			float s = c * 1.37 + float(l) * 91.7 + seed;
 			float bh = mix(0.45, 1.0, h1(s)) * rim;
-			if (uv.y > bh) { continue; }
+			float foot = h1(s + 21.7) * 0.13;   // jeder Halm beginnt auf eigener Höhe und unten schmal: sonst endet das Büschel in einer geraden, dunklen Kante
+			if (uv.y > bh || uv.y < foot) { continue; }
 			float tt = uv.y / bh;
 			float cx = c + 0.5 + (h1(s + 3.1) - 0.5) * 0.5 + (h1(s + 7.7) - 0.5) * 1.8 * tt * tt;   // nach oben zur Seite gebogen
-			float w = mix(0.17, 0.32, h1(s + 5.3)) * (1.0 - tt) + aa;
+			float w = mix(0.17, 0.32, h1(s + 5.3)) * (1.0 - tt) * mix(0.3, 1.0, smoothstep(foot, foot + 0.3, uv.y)) + aa;
 			if (abs(x - cx) < w) {
 				hue = h1(s + 13.3);
 				v = mix(0.78, 1.12, h1(s + 9.9)) * (0.66 + 0.17 * float(l));   // hintere Schicht etwas dunkler: Tiefe
@@ -212,7 +213,7 @@ void fragment() {
 	}
 	col = mix(col, vec3(0.62, 0.58, 0.3), step(0.88, hue) * 0.55);   // einzelne strohige Halme
 	col = mix(col, vec3(0.34, 0.52, 0.26), step(hue, 0.18) * 0.6);   // und bläulich-grüne
-	col *= bv * mix(mix(0.45, 0.8, far_card), 1.0, sqrt(UV.y));   // Fernkarten kaum dunkel am Fuß: sonst Streifen wie gestapelte Scheiben
+	col *= bv * mix(mix(0.6, 0.8, far_card), 1.0, sqrt(UV.y));   // Fernkarten kaum dunkel am Fuß: sonst Streifen wie gestapelte Scheiben
 	// unten im Rasen dunkel (Eigenschatten), Spitzen hell
 	NORMAL = normalize(mix(NORMAL, (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz, 0.6));   // beleuchtet wie eine Wiese, nicht wie eine Wand
 #endif
@@ -227,7 +228,7 @@ void fragment() {
 	}
 	float k = mix(1.0, mix(0.5, 1.18, hgt), shade);
 #ifdef CARDS
-	k = mix(k, 0.9 + 0.12 * hgt, far_card);   // fern: Fuß und Spitze fast gleich hell, sonst hat jeder Hang Querstreifen
+	k = mix(max(k, 0.62 + 0.3 * tuft), 0.9 + 0.12 * hgt, far_card);   // fern: Fuß und Spitze fast gleich hell, sonst hat jeder Hang Querstreifen
 #endif
 	ALBEDO = col * k;
 	if (shade < 0.5) {

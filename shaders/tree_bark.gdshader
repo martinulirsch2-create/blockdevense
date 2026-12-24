@@ -12,6 +12,7 @@ uniform float snow = 0.0;   // Schneegebiet: Schnee auf allem, was nach oben zei
 global uniform float winter;
 #include "res://shaders/season.gdshaderinc"
 varying vec3 lp;
+uniform vec4 foot = vec4(0.0);   // Stammmitte xz, Bodenhöhe, ein Meter (alles in Modelleinheiten): dort läuft der Stamm in Wurzeln aus
 
 // Höhe der Rinde (Helligkeit gegen ihre weiche Umgebung) für Relief und dunkle Furchen
 float bark_h(vec3 p, vec3 w) {
@@ -33,6 +34,13 @@ varying float scov;
 varying vec3 ln;
 
 void vertex() {
+	if (foot.w > 0.0) {
+		vec2 o = VERTEX.xz - foot.xy;
+		float up = (VERTEX.y - foot.z) / foot.w;
+		float a = atan(o.y, o.x);
+		float root = 0.5 + 0.35 * cos(a * 4.0 + 0.7) + 0.2 * cos(a * 7.0 + 2.0);
+		VERTEX.xz += o * step(up, 1.3) * exp(-max(up, -0.35) / 0.32) * mix(0.25, 1.0, root) * 0.75;
+	}
 	lp = VERTEX;
 	scov = season_cover((MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xz).x;
 	ln = NORMAL;
@@ -55,15 +63,14 @@ void fragment() {
 		vec3 cam = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
 		vec3 v = normalize(lp - cam);
 		float vn = max(-dot(v, n0), 0.22);
-		float lod = max(0.0, textureQueryLod(bark, q0.xy).x);
+		float lod = max(0.0, textureQueryLod(bark, q0.xy).x) + 1.5;   // geglättete Höhe: feines Korn würde sonst ausfransen
 		float mean = bark_l(q0, w, 5.0);
 		const float STEPS = 18.0;
-		float jit = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715)))) / STEPS;
 		float t0 = 0.0;
 		float g0 = -1.0;
 		vec3 q = q0;
 		for (float i = 0.0; i < STEPS; i++) {
-			float t1 = i / STEPS + jit;
+			float t1 = i / STEPS;
 			vec3 qn = q0 + v * (t1 * dk / vn);
 			float hole = clamp(0.35 - (bark_l(qn, w, lod) - mean) * 2.6, 0.0, 1.0);   // 0 = Platte oben, 1 = tiefste Furche
 			float g1 = t1 - hole;

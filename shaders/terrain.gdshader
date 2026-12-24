@@ -148,7 +148,13 @@ vec3 relief_pos(vec3 p, vec3 v, float lay, float k) {
 		float d1 = float(s) / 6.0;
 		float gap = 1.0 - textureGrad(ground_c, vec3(uv0 + uvs * d1, lay), gx, gy).a - d1;
 		if (gap <= 0.0) {
-			d = d1 - (1.0 / 6.0) * (-gap) / max(gap0 - gap, 0.001);   // genauer zwischen den beiden Schritten
+			float lo = d1 - 1.0 / 6.0;   // genauer zwischen den beiden Schritten, sonst bekommen Laub und Steine Treppenkanten
+			float hi = d1;
+			for (int r = 0; r < 3; r++) {
+				d = mix(lo, hi, clamp(gap0 / max(gap0 - gap, 0.001), 0.15, 0.85));
+				float g = 1.0 - textureGrad(ground_c, vec3(uv0 + uvs * d, lay), gx, gy).a - d;
+				if (g > 0.0) { lo = d; gap0 = g; } else { hi = d; gap = g; }
+			}
 			break;
 		}
 		gap0 = gap;

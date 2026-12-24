@@ -35,5 +35,6 @@ void fragment() {
 	ALBEDO = mix(ALBEDO, vec3(0.9, 0.93, 0.98), evergreen * max(snow, scov) * smoothstep(0.1, 0.75, up_y + (rnd - 0.5) * 0.5 + (t.g - 0.3) * 0.8) * 0.9);
 	ROUGHNESS = 0.9;
 	NORMAL = normalize(nv);   // auch auf der Rückseite: die Krone wird als Ganzes beleuchtet, nicht je Karte
-	BACKLIGHT = vec3(0.22, 0.26, 0.14);
+	SPECULAR = 0.12;   // matter: am Kronenrand spiegelte sonst der Himmel und die Blätter wurden weiß
+	BACKLIGHT = ALBEDO * vec3(0.75, 0.85, 0.4);   // durchscheinendes Licht hat die Farbe des Blatts
 }
