@@ -444,6 +444,9 @@ var cheat_carry := false     # "Alles bekommen": unendlich tragen (Gewicht und P
 var inv_n: Array = []       # je Platz: Größe eines abgeteilten Stapels, 0 = Hauptstapel (scripts/piles.gd)
 var selected := 0
 var quests: Dictionary = {}
+var has_book := false          # zerrissenes Buch gefunden (torn_book.gd); jeder Spieler für sich
+var book_at := 0               # zuletzt aufgeschlagene Doppelseite
+var lore: Array = []           # lose Seiten: welche Fassung (story.gd)
 var npc_progress: Dictionary = {}   # Bewohner-Name -> [Auftrag, schon angesprochen]; pro Spieler
 var player_hp := 100.0
 const STAMINA_MAX := 150.0
@@ -846,7 +849,7 @@ func research_cost_text(cost: Dictionary) -> String:
 const RULE_DEFS := [
 	{"key": "tempo", "tab": "game", "name": "Game Speed", "desc": "How fast days and nights pass",
 		"opts": [["Leisurely", 0.6], ["Normal", 1.0], ["Brisk", 1.4], ["Rapid", 2.0]]},
-	{"key": "intro", "tab": "game", "name": "Tutorial", "desc": "The first tasks at the beacon teach the basics. Off: you get their blueprints and a hand axe at once and gain experience from the start",
+	{"key": "intro", "tab": "game", "name": "Tutorial", "desc": "The torn book and the first three stages of the fire teach the basics. Off: you know the whole book, own a hand axe and gain experience from the start",
 		"opts": [["Off", 0.0], ["On", 1.0]]},
 	{"key": "count", "tab": "foes", "name": "Enemy Count", "desc": "How many enemies each wave brings",
 		"opts": [["Few", 0.6], ["Fewer", 0.8], ["Normal", 0.9], ["Advanced", 1.0], ["More", 1.25], ["Hordes", 1.6], ["Hosts", 2.0]]},
@@ -864,6 +867,8 @@ const RULE_DEFS := [
 		"opts": [["Keep inventory", 0.0], ["Drop inventory", 1.0], ["Lose inventory", 2.0]]},
 	{"key": "map", "tab": "game", "name": "Map", "desc": "Hidden: the world is revealed as you explore. Revealed: the whole map including camps and castles is visible from the start",
 		"opts": [["Hidden", 1.0], ["Revealed", 0.0]]},
+	{"key": "tax", "tab": "game", "name": "Royal Taxes", "desc": "From the stage Village on, a distant king demands gold and goods every few days. Whoever refuses meets his soldiers",
+		"opts": [["Off", 0.0], ["Light", 0.6], ["Normal", 0.8], ["Advanced", 1.0], ["Heavy", 1.4]]},
 	{"key": "speed", "tab": "foes", "name": "Enemy Speed", "desc": "How fast the enemies move",
 		"opts": [["Slow", 0.8], ["Normal", 1.0], ["Fast", 1.15], ["Rushing", 1.3]]},
 	{"key": "boss", "tab": "foes", "name": "Boss Strength", "desc": "Health and damage of chieftains and other bosses, on top of the values above",
@@ -890,15 +895,15 @@ const RULE_TABS := [["foes", "Enemies"], ["rivals", "AI Rivals"], ["game", "Game
 ## Schwierigkeitsstufen setzen mehrere Regeln auf einmal (Spieltempo, Pflanzen, Erfahrung und "Beim Tod" bleiben, wie sie sind).
 const DIFFICULTIES := [
 	["Easy", {"count": 0.8, "hp": 0.8, "dmg": 0.75, "roam": 0.5, "gold": 1.3, "map": 0.0, "speed": 1.0, "boss": 1.0,   # leicht: Karte aufgedeckt
-		"rv_often": 0.6, "rv_size": 0.5, "rv_grow": 0.8, "rv_hp": 0.8, "rv_dmg": 0.75, "hunger": 0.75, "cold": 0.5}],
+		"rv_often": 0.6, "rv_size": 0.5, "rv_grow": 0.8, "rv_hp": 0.8, "rv_dmg": 0.75, "hunger": 0.75, "cold": 0.5, "tax": 0.6}],
 	["Normal", {"count": 0.9, "hp": 0.9, "dmg": 0.88, "roam": 0.75, "gold": 1.15, "map": 1.0, "speed": 1.0, "boss": 1.0,   # Mitte zwischen leicht und dem früheren Normal
-		"rv_often": 0.75, "rv_size": 0.75, "rv_grow": 0.9, "rv_hp": 0.9, "rv_dmg": 0.88, "hunger": 0.88, "cold": 0.75}],
+		"rv_often": 0.75, "rv_size": 0.75, "rv_grow": 0.9, "rv_hp": 0.9, "rv_dmg": 0.88, "hunger": 0.88, "cold": 0.75, "tax": 0.8}],
 	["Advanced", {"count": 1.0, "hp": 1.0, "dmg": 1.0, "roam": 1.0, "gold": 1.0, "map": 1.0, "speed": 1.0, "boss": 1.0,
-		"rv_often": 1.0, "rv_size": 1.0, "rv_grow": 1.0, "rv_hp": 1.0, "rv_dmg": 1.0, "hunger": 1.0, "cold": 1.0}],
+		"rv_often": 1.0, "rv_size": 1.0, "rv_grow": 1.0, "rv_hp": 1.0, "rv_dmg": 1.0, "hunger": 1.0, "cold": 1.0, "tax": 1.0}],
 	["Hard", {"count": 1.25, "hp": 1.3, "dmg": 1.3, "roam": 1.6, "gold": 0.8, "map": 1.0, "speed": 1.0, "boss": 1.0,
-		"rv_often": 1.5, "rv_size": 1.5, "rv_grow": 1.25, "rv_hp": 1.3, "rv_dmg": 1.3, "hunger": 1.25, "cold": 1.5}],
+		"rv_often": 1.5, "rv_size": 1.5, "rv_grow": 1.25, "rv_hp": 1.3, "rv_dmg": 1.3, "hunger": 1.25, "cold": 1.5, "tax": 1.4}],
 	["Nightmare", {"count": 1.6, "hp": 1.6, "dmg": 1.6, "roam": 1.6, "gold": 0.6, "map": 1.0, "speed": 1.0, "boss": 1.0,
-		"rv_often": 3.0, "rv_size": 2.0, "rv_grow": 1.5, "rv_hp": 1.6, "rv_dmg": 1.6, "hunger": 1.6, "cold": 1.5}],
+		"rv_often": 3.0, "rv_size": 2.0, "rv_grow": 1.5, "rv_hp": 1.6, "rv_dmg": 1.6, "hunger": 1.6, "cold": 1.5, "tax": 1.4}],
 ]
 const DIFFICULTIES_HIDDEN := ["Nightmare"]   # nicht zur Wahl (alte Welten damit laufen weiter)
 const DIFFICULTY_TEXT := {
@@ -1410,10 +1415,11 @@ func intro_done() -> bool:
 
 ## Regel "Tutorial: aus": alles, was die Einleitung gibt, sofort (totem.gd ruft das bei jedem Spieler auf).
 func skip_intro(quests: Array) -> void:
-	for q in quests.slice(intro_stage(), INTRO_TOTEM):   # nur diese drei haben alle Baupläne als Lohn
+	for id in load("res://scripts/torn_book.gd").plans():
+		unlock_blueprint(id, false)
+	has_book = true
+	for q in quests.slice(intro_stage(), INTRO_TOTEM):
 		add_money(q.reward.get("gold", 0))
-		for id in (q.reward.blueprint if q.reward.blueprint is Array else [q.reward.blueprint]):
-			unlock_blueprint(id, false)
 	npc_progress["Totem"] = [INTRO_TOTEM, false]
 	set_quest("Totem", {})
 	if not has_axe:
@@ -1711,6 +1717,9 @@ func reset() -> void:
 	player_gear = {"head": "", "chest": "", "legs": "", "feet": "", "shield": "", "ring1": "", "ring2": ""}
 	quests.clear()
 	npc_progress.clear()
+	has_book = false
+	book_at = 0
+	lore = []
 	hotbar.clear()
 	hotbar.resize(HOTBAR_SIZE)
 	hotbar.fill("")
@@ -1754,7 +1763,7 @@ const BINDS := [["move_forward", "Forward", KEY_W], ["move_back", "Backward", KE
 	["jump", "jump", KEY_SPACE], ["sprint", "sprint", KEY_SHIFT], ["interact", "use, talk, open", KEY_E], ["dash", "Dash", KEY_V],
 	["attack", "hit, mine, build", -MOUSE_BUTTON_LEFT], ["demolish", "rotate building, block", -MOUSE_BUTTON_RIGHT], ["tear_down", "demolish (hold)", KEY_X], ["wheel", "arrows, spells (hold)", KEY_R],
 	["inventory", "Inventory", KEY_TAB], ["build_menu", "Build menu", KEY_F], ["workers_menu", "Workers", KEY_G], ["map", "Map", KEY_M],
-	["skill_book", "Talent tree", KEY_K], ["production", "Production", KEY_H], ["drop", "drop one, ask worker", KEY_Q], ["news", "Latest news", KEY_Z], ["letter", "Open letter", KEY_B], ["chat", "Chat", KEY_T], ["squad", "troops: follow / hold, hold key: attack", KEY_C]]
+	["skill_book", "Talent tree", KEY_K], ["production", "Production", KEY_H], ["drop", "drop one, ask worker", KEY_Q], ["news", "Latest news", KEY_Z], ["letter", "Open letter", KEY_B], ["book", "Torn book", KEY_L], ["chat", "Chat", KEY_T], ["squad", "troops: follow / hold, hold key: attack", KEY_C]]
 
 
 func reset_keys(keep := true) -> void:
@@ -2064,6 +2073,7 @@ const ACHIEVEMENTS := [
 	["trees25", "Lumberjack", "Fell 25 trees."],
 	["stones25", "Stonebreaker", "Mine 25 stones."],
 	["built50", "Master Builder", "Build 50 things."],
+	["taxfree", "No Masters", "Defeat the king's soldiers three times and never pay taxes again."],
 	["wave1", "First Defense", "Fend off the first attack wave."],
 	["wave10", "Invincible", "Fend off 10 attack waves."],
 	["kills100", "A Hundred Foes", "Defeat 100 enemies together."],
@@ -2115,7 +2125,7 @@ func save_state() -> Dictionary:
 		"xp_unlocked": xp_unlocked, "scholar_paid": scholar_paid, "quest_ver": QUEST_VER,
 		"research": research.duplicate(), "research_active": research_active, "research_left": research_left, "research_paid": research_paid.duplicate(true),
 		"player_gear": player_gear.duplicate(), "axe_item": true, "wear": wear.duplicate(), "chests": opened_chests.duplicate(),
-		"achievements": achievements.duplicate(), "inv_order": inv_order.duplicate(), "inv_n": inv_n.duplicate(), "cheat_carry": cheat_carry, "wand_wear": wand_wear.duplicate(), "npc_progress": npc_progress.duplicate(true), "chest_slots": chest_inv().slots.duplicate(true)}
+		"achievements": achievements.duplicate(), "inv_order": inv_order.duplicate(), "inv_n": inv_n.duplicate(), "cheat_carry": cheat_carry, "wand_wear": wand_wear.duplicate(), "npc_progress": npc_progress.duplicate(true), "has_book": has_book, "book_at": book_at, "lore": lore.duplicate(), "chest_slots": chest_inv().slots.duplicate(true)}
 
 
 ## Ältere Spielstände: fertige Feuerpfeile werden überall (Rucksack, Lager, Arbeiter, Mitspieler) zu normalen Pfeilen.
@@ -2211,6 +2221,14 @@ func load_state(d: Dictionary) -> void:
 		var old := int(npc_progress["Totem"][0])
 		npc_progress["Totem"] = [0 if old < 7 else (3 if old == 7 else (4 if old < 10 else 5)), false]
 		quests.erase("Totem")
+	if int(d.get("quest_ver", 1)) < 3 and "sword" in blueprints and not npc_progress.has("Totem"):   # Einleitung noch beim Jungen und alten Mann gemacht
+		npc_progress["Totem"] = [INTRO_TOTEM, false]
+	has_book = d.get("has_book", intro_done())   # ältere Spielstände: das Logbuch las man am Feuer
+	book_at = d.get("book_at", 0)
+	lore = d.get("lore", [])
+	if not d.has("lore"):
+		for i in int(stats.get("lore", 0)):
+			lore.append(1)
 	if int(d.get("quest_ver", 1)) < 4 and "workbench" in blueprints and "research_table" not in blueprints:
 		blueprints.append("research_table")
 	for b in ["hand_axe", "campfire"]:

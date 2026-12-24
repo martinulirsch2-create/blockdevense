@@ -56,6 +56,10 @@ const STATS := {
 	"r0_xbow": {"hp": 85.0, "speed": 3.0, "damage": 15.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_warrior.glb", "name": "Crimson Crossbowman", "base": "rival_warrior", "tint": Color(0.75, 0.07, 0.05), "rival": true, "ranged": true, "range": 25.0, "shooter": "crossbow"},
 	"r1_archer": {"hp": 70.0, "speed": 3.2, "damage": 8.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_hunter.glb", "name": "Azure Archer", "base": "rival_warrior", "tint": Color(0.08, 0.2, 0.8), "rival": true, "ranged": true, "range": 22.0, "shooter": "bow"},
 	"r1_xbow": {"hp": 85.0, "speed": 3.0, "damage": 15.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_warrior.glb", "name": "Azure Crossbowman", "base": "rival_warrior", "tint": Color(0.08, 0.2, 0.8), "rival": true, "ranged": true, "range": 25.0, "shooter": "crossbow"},
+	# Soldaten des Königs jenseits der Karte (scripts/tax.gd)
+	"royal_man": {"hp": 110.0, "speed": 3.3, "damage": 11.0, "height": 1.86, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_knight.glb", "name": "King's Soldier", "base": "rival_warrior", "tint": Color(0.3, 0.08, 0.36), "rival": true, "hand": "sword"},
+	"royal_archer": {"hp": 75.0, "speed": 3.2, "damage": 9.0, "height": 1.8, "radius": 0.4, "scale": 1.0, "scene": "res://assets/models/worker_hunter.glb", "name": "King's Archer", "base": "rival_warrior", "tint": Color(0.3, 0.08, 0.36), "rival": true, "ranged": true, "range": 22.0, "shooter": "bow"},
+	"royal_captain": {"hp": 320.0, "speed": 3.1, "damage": 18.0, "height": 2.05, "radius": 0.45, "scale": 1.1, "scene": "res://assets/models/worker_knight.glb", "name": "King's Captain", "base": "rival_warrior", "tint": Color(0.3, 0.08, 0.36), "rival": true, "hand": "sword"},
 	"rat": {"hp": 22.0, "speed": 5.2, "damage": 5.0, "height": 0.55, "radius": 0.25, "scale": 0.7, "scene": "res://assets/models/rat.glb", "name": "Giant Rat", "reach": 1.3},
 }
 const CAST_RANGE := 12.0       # Kultisten zaubern aus dieser Entfernung
@@ -1438,8 +1442,8 @@ func _physics_process(delta: float) -> void:
 		reach = 0.6
 		if target and ranged:   # vom Posten aus schießen, nicht herunterlaufen
 			reach = 999.0
-	elif target == null and has_meta("rival") and roams:   # Leute der fremden Lager gehen ihrer Arbeit nach
-		goal = get_parent().rivals.goal(self, delta)
+	elif target == null and (has_meta("rival") or has_meta("royal")) and roams:   # Leute der fremden Lager gehen ihrer Arbeit nach, Soldaten des Königs heim
+		goal = (get_parent().tax if has_meta("royal") else get_parent().rivals).goal(self, delta)
 		walk_speed = speed * (0.95 if base_kind == "rival_scout" else 0.7)
 		reach = 0.7
 		var rv := _path_goal(delta, null, 1.0, goal)

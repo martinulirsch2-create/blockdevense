@@ -8,7 +8,7 @@ func _ready() -> void:
 	var miss := {}
 	var consts: Dictionary = Game.get_script().get_script_constant_map()
 	var todo := []
-	for k in ["ITEM_NAMES", "RINGS", "GEAR_NAMES", "BLUEPRINTS", "RESEARCH", "ELEMENT_NAMES", "ELEMENT_HINTS", "DIFFICULTY_TEXT", "SKILLS", "SPELL_DEFS", "MAGIC_RESEARCH", "CLASSES", "STAT_NAMES", "CATEGORIES"]:
+	for k in ["ITEM_NAMES", "RINGS", "GEAR_NAMES", "BLUEPRINTS", "RESEARCH", "ELEMENT_NAMES", "ELEMENT_HINTS", "DIFFICULTY_TEXT", "SKILLS", "SPELL_DEFS", "MAGIC_RESEARCH", "CLASSES", "STAT_NAMES", "CATEGORIES", "RULE_DEFS", "ACHIEVEMENTS"]:
 		todo.append([k, consts.get(k)])
 	while not todo.is_empty():
 		var t: Array = todo.pop_back()
@@ -23,6 +23,15 @@ func _ready() -> void:
 		elif v is String and v.length() > 2 and (v[0] == v[0].to_upper() and v[0].to_lower() != v[0].to_upper()):
 			if String(de._get_message(v, &"")) == v and not v in SAME:
 				miss[v] = t[0]
+	var lit := RegEx.create_from_string("\"([A-Z\\[][^\"]* [^\"]*)\"")   # ganze Sätze direkt aus dem Quelltext
+	for f in ["tax", "collector", "torn_book", "book_prop"]:
+		for line in FileAccess.get_file_as_string("res://scripts/%s.gd" % f).split("\n"):
+			if line.strip_edges().begins_with("#"):
+				continue
+			for r in lit.search_all(line):
+				var v := r.get_string(1).c_unescape()
+				if String(de._get_message(v, &"")) == v and not v in SAME:
+					miss[v] = f
 	for m in miss:
 		print("TEST fehlt ", miss[m], ": ", m.c_escape())
 	print("TEST ohne Deutsch: ", miss.size())

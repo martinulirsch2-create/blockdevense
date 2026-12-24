@@ -102,7 +102,7 @@ func camp_progress() -> Array:
 				have.house = have.get("house", 0) + 1
 			if s.id == "big_house":
 				have.big_house = have.get("big_house", 0) + 1
-	var ws := get_tree().get_nodes_in_group("workers").filter(func(w): return w.is_alive())
+	var ws := crew().filter(func(w): return w.is_alive())
 	have.workers = ws.size()
 	var m := 0.0
 	for w in ws:
@@ -579,6 +579,9 @@ func _ready() -> void:
 	rivals.name = "Rivals"
 	add_child(rivals)
 	rivals.setup(self)
+	tax.w = self
+	tax.name = "Tax"
+	add_child(tax)
 	heating = preload("res://scripts/heating.gd").new()
 	heating.name = "Heating"
 	heating.w = self
@@ -1644,8 +1647,8 @@ func net_apply(kind: String, a: Array) -> void:
 			if Net.hosting:
 				net_quiet = false
 				take_totem_gold()
-		"totem":   # ein Mitspieler hat geopfert: alle sehen die Offenbarung
-			get_node("Camp/Totem").vision(a[0])
+		"totem":   # ein Mitspieler hat das Feuer ausgebaut [Stufe]
+			get_node("Camp/Totem").grown(a[0])
 		"camplvl":
 			set_camp_level(a[0])
 		"gameover":
@@ -1686,6 +1689,12 @@ func net_apply(kind: String, a: Array) -> void:
 					Game.announce("A resource trader moves into the castle")
 		"rival":   # Host: Zustand eines fremden Lagers [Nummer, Zustand]
 			rivals.apply(a[0], a[1])
+		"tax":   # Host: Stand der Abgaben
+			tax.load_state(a[0])
+		"taxdo":   # Mitspieler hat mit dem Steuereintreiber gesprochen
+			if Net.hosting:
+				net_quiet = false
+				tax.act(a[0], player.global_position)
 		"rloot":   # jemand hat ein Lager eines fremden Königs geplündert [Lager, Stück, Stunde]
 			rivals.took(a[0], a[1], a[2])
 		"rhit":   # Mitspieler schlägt auf ein Bauwerk eines fremden Lagers ein [Lager, Stück, Schaden]
@@ -1878,6 +1887,7 @@ func save_data() -> Dictionary:
 	d.scholar = has_node("Camp/Scholar")
 	d.yield_days = yield_days
 	d.rivals = rivals.save()
+	d.tax = tax.save()
 	d.citadel = citadel
 	d.bays = bays
 	d.road = road.save()
@@ -1953,6 +1963,7 @@ func save_data() -> Dictionary:
 		sts.append(e)
 	d.structures = sts
 	d.letters = Game.letters.duplicate(true)
+	d.beacon = get_node("Camp/Totem").stage
 	d.bank_keep = bank_keep
 	d.mount_streams = mount_streams
 	d.high_lake = high_lake
@@ -2147,11 +2158,14 @@ func _load_rest_inner(d: Dictionary) -> void:
 		Game.research_left = d.get("research_left", 0.0)
 		Game.research_paid = d.get("research_paid", {})
 	heating.load_state(d.get("heat", {}))
+	get_node("Camp/Totem").grown(d.get("beacon", 0), true)   # Mitspieler: das Feuer ist so weit wie beim Host
 	if not Net.is_client():
 		Game.letters = d.get("letters", [])
 		if not Game.letters.is_empty():
 			Game.letter_came.emit()
 	live_water.load_state(d.get("live_water", {}))
+	if d.has("tax"):
+		tax.load_state(d.tax)
 	if d.has("rivals"):
 		rivals.load_state(d.rivals)
 	else:   # älterer Spielstand: am neuen Platz der fremden Lager Bäume und Felsen räumen
@@ -3968,7 +3982,7 @@ func winter_store() -> bool:
 	var n := 0
 	for s in get_tree().get_nodes_in_group("food_storages"):
 		n += s.inv.count("smoked_meat") + s.inv.count("smoked_fish")
-	return n >= get_tree().get_nodes_in_group("workers").size()
+	return n >= crew().size()
 
 
 ## Standhöhe einer Säule (Boden oder Oberkante begehbarer Bauwerke), NAV_BLOCK = nicht begehbar.
@@ -8196,6 +8210,9 @@ func _new_tree_model(kind: int) -> Mesh:
 					bm.set_shader_parameter("brown_mask", not ("birke" in path or "fichte2" in path))
 					bm.set_shader_parameter("depth", 0.035 if "birke" in path or "buche" in path else 0.05)
 					bm.set_shader_parameter("tint", BARK_TINT.get(kind, Color.WHITE))
+					if "birke" in path:   # schlanker Fuß: weit ausladend sah der weiße Stamm von fern wie ein Tuch aus
+						bm.set_shader_parameter("flare", 0.3)
+						bm.set_shader_parameter("dark_foot", 1.0)
 					out.surface_set_material(i, bm)
 					bark_surfs.append(i)
 					var sm := bm.duplicate() as ShaderMaterial   # Fassung mit Schnee (Schneegebiet)
@@ -10068,6 +10085,7 @@ var high_lake := true            # der See am Dorf liegt höher als das Dorf (nu
 var live_water: Node3D          # lebendiges Wasser, sobald jemand am Ufer gräbt (live_water.gd)
 var stream_dir := {}           # Bachzelle -> Fließrichtung (Vector2, vom höheren zum tieferen See)
 const RivalScript := preload("res://scripts/rival.gd")
+var tax: Node3D = preload("res://scripts/tax.gd").new()   # Abgaben an den König
 var rivals: Node3D      # fremde Lager (rival.gd)
 var heating: Node       # Heizen mit Holz und Kohle (heating.gd)
 const LandmarkScript := preload("res://scripts/landmark.gd")
@@ -13086,6 +13104,9 @@ func _make_camp() -> void:
 	totem.set_script(preload("res://scripts/totem.gd"))
 	totem.world = self
 	camp.add_child(totem)
+	var bk := preload("res://scripts/book_prop.gd").new()
+	bk.position = Vector3(1.75, 0, 1.85)
+	camp.add_child(bk)
 	totem.died.connect(_on_inhabitant_died)   # fällt es, ist das Spiel verloren
 	if not OLD_FIGURES:
 		return
@@ -13536,7 +13557,12 @@ func free_huts(except: Node = null) -> int:
 	for h in get_tree().get_nodes_in_group("huts"):
 		if h != except and h.hp > 0 and not h.is_queued_for_deletion():
 			huts += Game.HOUSE_BEDS.get(h.id, 1)
-	return huts - get_tree().get_nodes_in_group("workers").size()
+	return huts - crew().size()
+
+
+## Eigene Arbeiter, ohne die geliehenen Soldaten des Königs (tax.gd).
+func crew() -> Array:
+	return get_tree().get_nodes_in_group("workers").filter(func(x): return x.guest() == 0)
 
 
 ## Wohnhaus ausbauen: Hütte -> Wohnhaus -> Stadthaus (Bewohner ziehen mit um).
@@ -19330,7 +19356,7 @@ func _check_achievements() -> void:
 		"tree1": st.get("trees", 0) >= 1, "trees25": st.get("trees", 0) >= 25, "stones25": st.get("stones", 0) >= 25,
 		"built50": st.get("built", 0) >= 50, "wave1": Game.waves_done >= 1, "wave10": Game.waves_done >= 10,
 		"kills100": kill_count >= 100, "rich": Game.money >= 1000, "week": day_count >= 8,
-		"workers5": get_tree().get_nodes_in_group("workers").size() >= 5, "camp3": Game.camp_level >= 3,
+		"workers5": crew().size() >= 5, "camp3": Game.camp_level >= 3,
 		"castle": not castles_won.is_empty(),
 		"doors": dungeon_doors.filter(func(o): return o.opened).size() >= 3,
 		"nights20": Game.waves_done >= 20, "moons": ["blood", "fog", "thunder", "calm"].all(func(k): return st.get("sn_" + k, 0) > 0),

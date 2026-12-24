@@ -26,7 +26,7 @@ func _process(delta: float) -> void:
 	if _t > 0.0 or w == null or w.player == null or Net.is_client():
 		return
 	_t = 1.0
-	var n := get_tree().get_nodes_in_group("workers").size()
+	var n: int = w.crew().size()
 	if _hour < 0.0:
 		_hour = w.hour
 	var dh := fposmod(w.hour - _hour, 24.0)
@@ -93,7 +93,7 @@ func mood() -> int:
 
 ## Reicht noch so viele Tage (bei der jetzigen Jahreszeit).
 func days_left() -> float:
-	var n := maxi(1, get_tree().get_nodes_in_group("workers").size())
+	var n := maxi(1, w.crew().size())
 	var all := fuel
 	if mode < 2:
 		all += stock("coal") * float(VALUE.coal)

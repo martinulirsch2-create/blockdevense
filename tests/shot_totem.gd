@@ -46,7 +46,6 @@ func _ready() -> void:
 	await snap("nacht")
 	print("TEST quests=", Game.quests)
 	tot.stage = 3
-	tot.talked = true
 	Game.add_item("wood", 20)
 	Game.add_item("stone", 20)
 	print("TEST prompt=", tot.get_prompt())

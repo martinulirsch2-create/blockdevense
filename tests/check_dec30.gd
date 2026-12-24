@@ -14,13 +14,8 @@ func _ready() -> void:
 	main.hour = 11.0
 	var p = main.player
 	# --- Opfergaben: nur Werkbank und Forschungstisch sind Bauwerke
-	var T = preload("res://scripts/totem.gd")
-	var built := []
-	for q in T.QUESTS:
-		for b in q.reward.get("blueprint", []):
-			if not Game.BLUEPRINTS[b].has("item"):
-				built.append(b)
-	ok("nur zwei Bauwerke als Lohn", built == ["workbench", "research_table"], str(built))
+	var built: Array = load("res://scripts/torn_book.gd").plans().filter(func(b): return not Game.BLUEPRINTS[b].has("item"))
+	ok("Werkbank und Forschungstisch im Buch", "workbench" in built and "research_table" in built, str(built))
 	Game.skip_intro(load("res://scripts/totem.gd").QUESTS)
 	ok("Forschungstisch bekannt", "research_table" in Game.blueprints)
 	ok("Palisade noch nicht", not "palisade" in Game.blueprints and not "spikes" in Game.blueprints and not "hut" in Game.blueprints and not "stable" in Game.blueprints and not "forge" in Game.blueprints)

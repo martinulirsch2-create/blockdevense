@@ -6,10 +6,10 @@ extends Node3D
 
 const Small := preload("res://scripts/small_look.gd")
 const Fx := preload("res://scripts/fx.gd")
+const Logs := preload("res://scripts/log_look.gd")
 const Deco := preload("res://scripts/biome_deco.gd")
 const NIGHTS := 6         # so viele Abende mit Brennstoff bis zum Steinturm
 const H := 7.15           # Mauerwerk ohne Korb (tools/split_beacon.py)
-const LOGS := 26          # Brennholz daneben
 const RISE := 9.0         # Sekunden, bis der Steinturm steht
 ## Je Stufe: Boden des Feuers, Größe des Holzstoßes, Flammen, Lichtweite, Halbmesser und Höhe des Körpers, Trümmer, Scheite
 const LEVELS := [
@@ -28,7 +28,7 @@ var basket: Node3D
 var stone: ShaderMaterial
 var built: Node3D         # Steinkranz und Balkengestell der jetzigen Stufe
 var rubble: MultiMeshInstance3D
-var wood: MultiMeshInstance3D
+var wood := MeshInstance3D.new()   # Brennholz daneben
 var smoke: CPUParticles3D
 var halo: Sprite3D        # Schein ums Feuer, damit man es nachts von weitem sieht
 var hatch: OmniLight3D    # Glut hinter der Pforte des Steinturms
@@ -69,7 +69,10 @@ func _ready() -> void:
 			a += PI
 		var s := 0.4 if i % 4 == 0 else 0.16 + 0.13 * fposmod(i * 0.61, 1.0)
 		rubble.multimesh.set_instance_transform(i, _lump(i, Vector3(cos(a), 0, sin(a)) * (2.1 + 0.7 * fposmod(i * 0.37, 1.0)) + Vector3.UP * s * 0.2, s))
-	_make_wood()
+	wood.material_override = Logs.mat()
+	wood.material_override.set_shader_parameter("power", 0.0)
+	wood.visibility_range_end = 60.0
+	add_child(wood)
 	smoke = _make_smoke()
 	totem.body.add_child(smoke)
 	var soft := Gradient.new()
@@ -108,23 +111,29 @@ static func _lump(i: int, at: Vector3, s: float) -> Transform3D:
 	return Transform3D(Basis.from_euler(Vector3(i * 1.7, i * 2.9, i * 0.8)).scaled_local(Vector3(1.0, 0.75, 0.88) * s), at)
 
 
-## Gestapelte Scheite neben dem Feuer.
-func _make_wood() -> void:
-	var m := Small.lathe([[0.0, 0.0], [0.085, 0.004], [0.095, 0.4], [0.088, 0.85], [0.0, 0.854]], 8, 0.008, 0.04, 3.0)
-	wood = _stones(LOGS, _bark, m)
-	wood.visibility_range_end = 60.0
-	add_child(wood)
+## Gestapeltes Brennholz neben dem Feuer: zwei Unterleger, darauf n runde und gespaltene Scheite, die helle Spaltfläche nach außen.
+func _stack_wood(n: int) -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = 21
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for z in [1.95, 2.45]:
+		Logs.add(st, r, Vector3(-1.0, 0.05, z), Vector3(-2.5, 0.05, z), 0.05)
 	var i := 0
 	var row := 0
-	while i < LOGS:
-		var n := 7 - row
-		for q in n:
-			if i >= LOGS:
+	while i < n and row < 6:
+		for q in 7 - row:
+			if i >= n:
 				break
-			var at := Vector3(-1.05 - 0.19 * (q + row * 0.5), 0.09 + row * 0.165, 1.72 + 0.03 * sin(i * 4.0))
-			wood.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3.RIGHT, PI / 2) * Basis(Vector3.UP, i * 1.3), at).rotated_local(Vector3.FORWARD, 0.03 * sin(i * 2.0)))
+			var x := -1.12 - 0.205 * (q + row * 0.5) + r.randf_range(-0.015, 0.015)
+			var y := 0.19 + row * 0.172
+			var z := 1.75 + r.randf_range(-0.06, 0.06)
+			var part: float = [1.0, 0.5, 1.0, 0.3, 0.5][(i * 3 + row) % 5]
+			Logs.add(st, r, Vector3(x, y, z), Vector3(x + r.randf_range(-0.02, 0.02), y, z + r.randf_range(0.86, 0.98)), 0.1 if part >= 1.0 else 0.125, part, r.randf() * TAU)
 			i += 1
 		row += 1
+	st.generate_normals()
+	wood.mesh = st.commit()
 
 
 ## Rauchfahne: bei Tag dünn, nachts dichter; zieht mit dem Wind weg und löst sich auf.
@@ -226,7 +235,8 @@ func _build() -> void:
 	totem.world.pyre.holder.scale = Vector3.ONE * o.pile
 	smoke.scale = Vector3.ONE * lerpf(0.5, 1.25, lv / 4.0)
 	rubble.multimesh.visible_instance_count = o.rubble
-	wood.multimesh.visible_instance_count = o.logs
+	_stack_wood(o.logs)
+	totem.world.pyre.stack(lv < 2)
 	totem.set_body(o.r, o.h)
 	_seat(LEVELS[3].seat if rise < 1.0 else o.seat)
 

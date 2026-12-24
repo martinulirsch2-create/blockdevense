@@ -335,6 +335,7 @@ static func cheat_items() -> void:
 	if Game.intro_stage() < Game.INTRO_TOTEM:
 		Game.npc_progress["Totem"] = [Game.INTRO_TOTEM, false]
 		Game.set_quest("Totem", {})
+	Game.has_book = true
 	Game.check_intro(true)
 	for r in Game.MAGIC_RESEARCH:   # auch die ganze Magie-Forschung
 		Game.learn_magic_research(r, true)

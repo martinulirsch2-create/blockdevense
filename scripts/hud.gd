@@ -198,6 +198,9 @@ func _ready() -> void:
 	letters = preload("res://scripts/letters.gd").new()
 	letters.icon_at = Vector2(parch.position.x + 4, parch.position.y + parch.size.y + 10)
 	add_child(letters)
+	book = preload("res://scripts/torn_book.gd").new()
+	add_child(book)
+	book.icon.position = letters.icon_at + Vector2(86, -3)
 	_make_news(parch)
 
 	feed = VBoxContainer.new()
@@ -932,7 +935,7 @@ const KEY_HELP := [["move_forward", "Forward"], ["move_left", "Left"], ["move_ba
 	["attack", "hit, mine, build"], ["demolish", "rotate building / empty bucket"], ["1 – 9, mouse wheel", "choose hotbar slot"], ["Press mouse wheel", "zoom minimap (3 steps)"],
 	["inventory", "Inventory"], ["build_menu", "Build menu (look at troops: follow/stay)"], ["workers_menu", "Workers"], ["squad", "troops: follow / hold, hold key: attack"], ["map", "Map"], ["skill_book", "Talent tree"], ["dash", "Dash (learn in the talent tree)"],
 	["production", "Production"], ["drop", "look at a worker: why they are idle"], ["wheel", "choose arrow type / spell (hold)"], ["tear_down", "demolish (hold)"],
-	["news", "Latest news"], ["letter", "Open letter"], ["chat", "Chat (multiplayer)"], ["Esc", "Menu / close"], ["F11", "Fullscreen"]]
+	["news", "Latest news"], ["letter", "Open letter"], ["book", "Torn book"], ["chat", "Chat (multiplayer)"], ["Esc", "Menu / close"], ["F11", "Fullscreen"]]
 var keys_panel: PanelContainer
 
 
@@ -1336,7 +1339,7 @@ func _map_sites() -> Array:
 func _map_worker_buttons() -> void:
 	for c in map_workers.get_children():
 		c.queue_free()
-	var workers := get_tree().get_nodes_in_group("workers")
+	var workers: Array = get_parent().crew()
 	if workers.is_empty():
 		_label("No workers yet.", 15, map_workers)
 		map_sel = null
@@ -2064,7 +2067,7 @@ func _build_worker_view() -> void:
 func _build_worker_rows() -> void:
 	workers_title.text = "Your Workers"
 	workers_hint.text = ""
-	var workers := get_tree().get_nodes_in_group("workers")
+	var workers: Array = get_parent().crew()
 	if workers.is_empty():
 		_label("You have no workers yet. Set up a market square and build the worker trader's stall on it – he arrives one day later.", 17, workers_list)
 	var hz: Node = get_parent().heating   # Heizen: Zustand und Einstellung
@@ -2762,7 +2765,7 @@ func _chat_line(t: String) -> void:
 ## Nur Texte auffrischen (Zeilen bleiben, damit Klicks nicht verloren gehen).
 func _update_worker_rows() -> void:
 	var counts := {}
-	for w in get_tree().get_nodes_in_group("workers"):
+	for w in get_parent().crew():
 		counts[w.job] = counts.get(w.job, 0) + 1
 	for w in worker_rows:
 		var r: Dictionary = worker_rows[w]
@@ -3189,6 +3192,7 @@ var trade_npc: Node
 
 
 var pact_panel: PanelContainer
+var book: Control   # zerrissenes Buch (torn_book.gd)
 
 
 ## Opfer fürs Totem: drei Segen und ein Fluch, einer je Nacht.
@@ -3227,14 +3231,85 @@ func open_pact(tot: Node) -> void:
 			close_menus()
 			o[1].call())
 		row.add_child(b)
-	var li := Button.new()
-	li.text = "Just read the keeper's log"
-	li.focus_mode = Control.FOCUS_NONE
-	li.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	li.pressed.connect(func():
-		close_menus()
-		tot.listen(get_parent().player))
-	v.add_child(li)
+	move_child(pact_panel, -1)
+	pact_panel.show()
+	Game.set_ui_open(true)
+
+
+## Der Steuereintreiber spricht: Forderung mit dem, was da ist, dazu zahlen, Aufschub oder Weigerung; nach dem Zahlen vielleicht ein Angebot.
+func open_tax(tx: Node) -> void:
+	close_menus()
+	if pact_panel:
+		pact_panel.queue_free()
+	var deal: bool = tx.d.offer >= 0 and tx.d.state == "paid"
+	pact_panel = _panel(680, 350)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 12)
+	pact_panel.add_child(v)
+	var o: Dictionary = tx.OFFERS[tx.d.offer] if deal else {}
+	var say := "The king asks nothing for this and forgets nothing. Will you take it?" if deal else (
+		"A fifth more, as agreed. I will not come a third time." if tx.d.late else ("Always a pleasure to visit honest people." if tx.d.streak >= 3 else "In the name of the crown. I have a long way home, so let us be quick."))
+	for r in [["The king's offer" if deal else "The King's Tax Collector", 26, Color(0.88, 0.7, 0.97)], [say, 17, Color(1, 0.95, 0.85)]]:
+		var l := _label(r[0], r[1], v)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.add_theme_color_override("font_color", r[2])
+	var tiles := HBoxContainer.new()
+	tiles.alignment = BoxContainer.ALIGNMENT_CENTER
+	tiles.add_theme_constant_override("separation", 14)
+	v.add_child(tiles)
+	var goods: Dictionary = (o.goods.merged({"gold": o.gold}) if o.has("gold") else o.goods) if deal else tx.d.owed
+	for id in goods:
+		var box := VBoxContainer.new()
+		box.custom_minimum_size = Vector2(110, 0)
+		tiles.add_child(box)
+		var pic: Control = _coin(48)
+		if id != "gold":
+			pic = Control.new()
+			pic.custom_minimum_size = Vector2(48, 48)
+			pic.draw.connect(_draw_icon.bind(pic, id))
+		pic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		box.add_child(pic)
+		var enough: bool = deal or tx.have(id) >= goods[id]
+		for r in [["Gold" if id == "gold" else Game.item_name(id), 15, Color.WHITE], ["%d" % goods[id] if deal else "%d / %d" % [tx.have(id), goods[id]], 19, Color(0.7, 1.0, 0.6) if enough else Color(1.0, 0.5, 0.42)]]:
+			var l := _label(r[0], r[1], box)
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			l.add_theme_color_override("font_color", r[2])
+	var note := _label("Troops: %d soldiers for %d days. They follow your troop orders (C)." % [o.men, o.days] if deal else "Taken from your storages and your pack.", 15, v)
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.modulate.a = 0.8
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 12)
+	v.add_child(row)
+	var opts := [["Take the soldiers", "troops", false], ["Take the goods", "goods", false], ["Decline politely", "decline", false]] if deal else [
+		["Pay", "pay", not tx.can_pay()], ["Ask for one day", "late", tx.d.late], ["Refuse", "refuse", false]]
+	for q in opts:
+		var b := Button.new()
+		b.text = q[0]
+		b.disabled = q[2]
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(170, 46)
+		b.tooltip_text = {"late": "He returns tomorrow and wants a fifth more", "decline": "The king respects those who need no help"}.get(q[1], "")
+		b.pressed.connect(func():
+			if q[1] == "refuse" and not b.has_meta("sure"):   # erst warnen, dann gilt es
+				b.set_meta("sure", true)
+				b.text = "Really refuse?"
+				b.add_theme_color_override("font_color", Color(1.0, 0.45, 0.38))
+				note.text = "Tomorrow morning %d of the king's soldiers will stand at your walls." % (tx.army_next())
+				return
+			close_menus()
+			tx.choose(q[1])
+			if q[1] == "pay" and tx.d.offer >= 0:
+				open_tax(tx))
+		row.add_child(b)
+	var later := Button.new()
+	later.text = "Not yet"
+	later.focus_mode = Control.FOCUS_NONE
+	later.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	later.pressed.connect(close_menus)
+	v.add_child(later)
 	move_child(pact_panel, -1)
 	pact_panel.show()
 	Game.set_ui_open(true)
@@ -4820,7 +4895,7 @@ func _slot_style(sel: bool) -> StyleBoxTexture:
 func _gold_text() -> String:
 	var sum := 0.0
 	var n := 0
-	for w in get_tree().get_nodes_in_group("workers"):
+	for w in get_parent().crew():
 		if w.has_method("is_alive") and w.is_alive():
 			sum += w.mood
 			n += 1
@@ -4837,11 +4912,21 @@ func _refresh() -> void:
 		q.append("Introduction")
 		if not Game.has_axe:
 			q.append("• Craft a hand axe (F)")
+		if not Game.has_book:
+			q.append("• Pick up the torn book by the fire (E)")
+		elif book and book.known() < book.plans().size():
+			q.append("• Read the torn book (L): %d / %d blueprints" % [book.known(), book.plans().size()])
 		q.append("• Beacon repairs %d / %d" % [Game.intro_stage(), Game.INTRO_TOTEM])
+		q.append("")
+	var tx: Node = get_parent().tax if get_parent().get("tax") else null
+	if tx and tx.d.on and tx.d.state in ["", "here"] and get_parent().day_count >= tx.d.next - 1:
+		q.append("The king's taxes, today" if get_parent().day_count == tx.d.next else "The king's taxes, tomorrow")
+		for id in tx.d.owed:
+			q.append("%s %d / %d" % ["Gold" if id == "gold" else Game.item_name(id), mini(tx.have(id), tx.d.owed[id]), tx.d.owed[id]])
 		q.append("")
 	for giver in Game.quests:
 		var need: Dictionary = Game.quests[giver]
-		q.append("Quest – " + ("Beacon" if giver == "Totem" else giver))
+		q.append("To build up the fire" if giver == "Totem" else "Quest – " + giver)
 		for id in need:
 			q.append("%s %d / %d" % [Game.item_name(id), mini(Game.count(id), need[id]), need[id]])
 		q.append("")
@@ -6670,7 +6755,7 @@ func _book_class_page() -> void:
 	lines.append(["Level %d  ·  %d / %d experience (%d %%)" % [Game.level, Game.xp, Game.xp_need(Game.level), 100.0 * Game.xp / Game.xp_need(Game.level)], 13, 1.0])
 	lines.append(["Free talent points: %d" % Game.talent_points, 13, 1.0])
 	if not Game.xp_unlocked:
-		lines.append(["You only gain experience once you have completed the introduction: the first %d tasks at the beacon." % Game.INTRO_TOTEM, 12, 1.0])
+		lines.append(["You only gain experience once you have completed the introduction: build up the fire %d times." % Game.INTRO_TOTEM, 12, 1.0])
 	lines.append(["", 6, 1.0])
 	lines.append(["How to read the tree: crafting starts at the bottom. Above it branch resources (left), body & combat (middle) and supply & hunting (right). Every talent needs the one below it and a minimum level.", 11, 0.8])
 	lines.append(["Everything gives experience: felling trees, mining, harvesting, cooking, fighting.", 11, 0.8])

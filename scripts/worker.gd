@@ -474,6 +474,8 @@ func _defend(delta: float) -> bool:
 
 
 func take_damage(amount: float) -> void:
+	if guest() > 0:
+		amount *= 0.5   # Kettenhemd
 	if hp <= 0 or puppet:
 		return
 	threat_t = 5.0
@@ -490,6 +492,8 @@ func take_damage(amount: float) -> void:
 			Game.alert_all("⚠ %s (%s) is under attack!" % [worker_name, JOB_NAMES[job]])
 		return
 	# tot: Ausrüstung und Tasche fallen zu Boden
+	if guest() > 0:
+		gear.weapon = ""
 	var left := bag.contents()
 	for slot in gear:
 		if gear[slot] != "":
@@ -518,6 +522,8 @@ func take_damage(amount: float) -> void:
 
 func get_prompt() -> String:
 	if job in SQUAD:
+		if guest() > 0:
+			return "%s (King's Soldier) · [F] %s" % [worker_name, "follow" if hold else "stay here"]
 		return "[E] %s (%s) · [F] %s" % [worker_name, JOB_NAMES[job], "follow" if hold else "stay here"]
 	var s := "[E] %s (%s): inventory & job" % [worker_name, JOB_NAMES[job]]
 	if idle_reason() != "":
@@ -562,7 +568,9 @@ func toggle_hold() -> void:
 
 
 func interact(p: Node) -> void:
-	if p.get("hud"):
+	if guest() > 0:
+		Game.notify("%s serves the king and takes only troop orders (C)" % worker_name)
+	elif p.get("hud"):
 		p.hud.open_worker(self)
 
 
@@ -768,6 +776,11 @@ func _now_h() -> float:
 	return w.day_count * 24.0 + w.hour if w and "day_count" in w else 0.0
 
 
+## Geliehener Soldat des Königs (tax.gd): Tag, an dem er heimzieht; 0 = eigener Arbeiter. Er isst, wohnt und klagt nicht und nimmt nur Truppbefehle an.
+func guest() -> int:
+	return int(stats.get("guest", 0))
+
+
 ## Wie viele Spielstunden der Beruf noch gesperrt ist (0 = frei; ohne Beruf nie gesperrt).
 func job_lock_h() -> float:
 	return 0.0 if job == "" else maxf(0.0, job_t + JOB_LOCK_H - _now_h())
@@ -776,6 +789,8 @@ func job_lock_h() -> float:
 ## Beruf setzen (Inventarfenster oder Arbeiterübersicht). quiet: ohne Sprechblase.
 ## by_player: vom Spieler gewählt – dann gilt die 3-Tage-Sperre. Gibt false zurück, wenn gesperrt.
 func set_job(j: String, quiet := false, by_player := false) -> bool:
+	if by_player and guest() > 0:
+		return false
 	if by_player and j != job and job_lock_h() > 0.0 and not (j in PROD and (job in PROD or job == "craft")):   # Handwerker: Werkstatt jederzeit (Karte), anderer Beruf erst nach der Sperre
 		Game.say("%s: I'll stay for %s %s." % [worker_name, _lock_text(), JOB_NAMES[job]])
 		return false
@@ -846,8 +861,11 @@ func _physics_process(delta: float) -> void:
 	var slow := 0.4 if sleeping > 0 else 1.0   # im Schlaf kaum Hunger und Durst
 	hunger = maxf(0.0, hunger - HUNGER_RATE * delta * slow)
 	thirst = maxf(0.0, thirst - THIRST_RATE * delta * (minf(slow, 0.4) if _on_watch() else slow))   # Schütze im Dienst: teilt sich sein Wasser ein
+	if guest() > 0:
+		hunger = 100.0
+		thirst = 100.0
 	_mood_t -= delta
-	if _mood_t <= 0.0:
+	if _mood_t <= 0.0 and guest() == 0:
 		_mood_t = 1.0
 		mood = move_toward(mood, mood_target(), 1.5)   # ändert sich langsam
 		_find_home()
@@ -1680,7 +1698,7 @@ var model_key := ""
 
 ## Lädt die Figur passend zum Beruf (beim Berufswechsel neu, samt Werkzeug und Rüstung).
 func _build_model() -> void:
-	var key: String = JOB_MODELS.get(job, "boy")
+	var key: String = JOB_MODELS.get(job, "boy") if guest() == 0 else "worker_knight"
 	if not ResourceLoader.exists("res://assets/models/%s.glb" % key):   # Figur (noch) nicht da: Ersatz
 		key = {"fish": "worker_fisher"}.get(job, "boy")
 	if model and key == model_key:
@@ -1692,6 +1710,8 @@ func _build_model() -> void:
 	tools.clear()
 	_armor_parts.clear()
 	model = load("res://assets/models/%s.glb" % key).instantiate()
+	if guest() > 0:
+		preload("res://scripts/rival.gd").dress(model, preload("res://scripts/tax.gd").CLOTH)
 	model.scale = Vector3.ONE * (1.1 if key == "boy" else 1.0)
 	add_child(model)
 	anim = AnimUtil.setup(model, "worker")
@@ -2831,6 +2851,8 @@ func _check_leave() -> void:
 
 
 func leave_camp(why := "") -> void:
+	if guest() > 0:
+		gear.weapon = ""   # sein Schwert gehört dem König
 	if sleeping > 0:
 		_wake()
 	var left := bag.contents()   # Ausrüstung und Tasche lässt er am Lagerfeuer liegen
@@ -2852,7 +2874,8 @@ func leave_camp(why := "") -> void:
 	collision_layer = 0
 	leaving = 25.0
 	home = null
-	Game.announce_all(why if why != "" else "%s is unhappy and leaves the camp!\nTheir belongings lie at the campfire." % worker_name)
+	if guest() == 0 or why != "":   # die Soldaten des Königs melden sich gemeinsam ab (tax.gd)
+		Game.announce_all(why if why != "" else "%s is unhappy and leaves the camp!\nTheir belongings lie at the campfire." % worker_name)
 
 
 func _walk_away(delta: float) -> void:
@@ -3224,7 +3247,11 @@ func puppet_apply(s: Array) -> void:
 	_p_pos = s[2]
 	_p_rot = s[3]
 	worker_name = s[1]
+	var was := guest()
 	stats = s[13]
+	if was != guest():   # Abbild eines geliehenen Soldaten: jetzt erst bekannt
+		model_key = ""
+		_build_model()
 	if s[12] is Dictionary:   # Streifenweg kommt nur ab und zu mit (0 = unverändert)
 		area = s[12]
 	if s.size() > 21:

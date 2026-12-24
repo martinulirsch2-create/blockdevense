@@ -12,6 +12,8 @@ uniform float snow = 0.0;   // Schneegebiet: Schnee auf allem, was nach oben zei
 global uniform float winter;
 #include "res://shaders/season.gdshaderinc"
 varying vec3 lp;
+uniform float flare = 0.75;   // Ausladung der Wurzeln in Metern
+uniform float dark_foot = 0.0;   // Birke: unten dunkle, rissige Borke statt Weiß
 uniform vec4 foot = vec4(0.0);   // Stammmitte xz, Bodenhöhe, ein Meter (alles in Modelleinheiten): dort läuft der Stamm in Wurzeln aus
 
 // Höhe der Rinde (Helligkeit gegen ihre weiche Umgebung) für Relief und dunkle Furchen
@@ -39,7 +41,7 @@ void vertex() {
 		float up = (VERTEX.y - foot.z) / foot.w;
 		float a = atan(o.y, o.x);
 		float root = 0.5 + 0.35 * cos(a * 4.0 + 0.7) + 0.2 * cos(a * 7.0 + 2.0);
-		VERTEX.xz += o * step(up, 1.3) * exp(-max(up, -0.35) / 0.32) * mix(0.25, 1.0, root) * 0.75;
+		VERTEX.xz += o * step(up, 1.3) * exp(-max(up, -0.35) / 0.32) * mix(0.25, 1.0, root) * flare;
 	}
 	lp = VERTEX;
 	scov = season_cover((MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xz).x;
@@ -101,6 +103,11 @@ void fragment() {
 		vec3 g = (e1 * (bark_h(q + e1 * d, w) - h) + e2 * (bark_h(q + e2 * d, w) - h)) / d;
 		NORMAL = normalize(mix(NORMAL, normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(n - g * relief, 0.0)).xyz), near));
 		b *= mix(1.0, clamp(1.0 + h * 3.0, 0.35, 1.35), near);
+	}
+	if (dark_foot > 0.0 && foot.w > 0.0) {
+		float up = (lp.y - foot.z) / foot.w;
+		float rag = dot(texture(bark, vec2(atan(lp.z - foot.y, lp.x - foot.x) * 0.32, lp.y * scale * 0.35)).rgb, vec3(0.33));
+		b *= mix(vec3(1.0), vec3(0.34, 0.3, 0.27), dark_foot * (1.0 - smoothstep(0.2, 2.6, up + (rag - 0.5) * 3.0)));
 	}
 	ALBEDO = mix(o.rgb, b * tint.rgb, m) * mix(vec3(0.3, 0.2, 0.15), vec3(1.0), COLOR.r);   // dünne Birkenzweige sind braun (Vertexfarbe)
 	float snow2 = max(snow, scov);   // Winter: Schnee auch außerhalb des Schneegebiets

@@ -1,55 +1,26 @@
 extends "res://scripts/npc.gd"
 ## Das Signalfeuer in der Dorfmitte: sein Licht lockt Händler und Siedler, aber auch alle Orks an; fällt es, ist das Spiel verloren.
-## Gegen Baustoff und Brennstoff wächst es von der Feuerstelle bis zum Steinturm (beacon_look.gd), und das Logbuch des letzten Türmers verrät die Baupläne.
+## Gegen Baustoff und Brennstoff wächst es von der Feuerstelle bis zum Steinturm (beacon_look.gd).
 ## Bis Dez 2026 stand hier ein sprechendes Totem; die inneren Namen ("Totem", totem_gold ...) blieben wegen der Spielstände.
 
 const FxLib := preload("res://scripts/fx.gd")
 const TorchFlame := preload("res://scripts/torch_flame.gd")
-const HudScript := preload("res://scripts/hud.gd")
 const Look := preload("res://scripts/beacon_look.gd")
 const HP := 500.0
 const HEIGHT := 5.0       # Leiste und Kollision des Steinturms; kleinere Stufen: set_body
 const EMBER := Color(1.0, 0.42, 0.1)
 const SPIRIT := Color(1.0, 0.72, 0.3)   # frisch nachgelegt
-## Nur wenige Aufträge, und als Lohn nur, was man in die Hand nimmt oder isst. Bauwerke erforscht man am Forschungstisch
-## (Game.WORKSHOP_TREE); einzige Ausnahme: Werkbank und Forschungstisch selbst, sonst käme man nicht dorthin.
-## Die ersten Game.INTRO_TOTEM Aufträge sind die Einleitung, danach gibt es Erfahrung.
+## Wenige Ausbaustufen. Das Feuer spricht nicht: der Hinweis nennt den Baustoff, die Baupläne stehen im zerrissenen Buch (torn_book.gd).
+## Die ersten Game.INTRO_TOTEM Stufen sind die Einleitung, danach gibt es Erfahrung.
 const QUESTS := [
-	{
-		"intro": "The last keeper left his log under a stone by the hearth: 'Whoever finds this, light the fire again. Without it no trader and no settler will ever find you. But the orcs will see it too, every night.' It needs 10 wood.",
-		"need": {"wood": 10},
-		"reward": {"gold": 20, "blueprint": ["bread", "baked_potato", "cooked_meat", "axe", "pickaxe"]},
-		"thanks": "The embers catch. 'Day one: baked bread, bound stone to wood with sinew. Axe and pickaxe. For both you need a workbench – the plan is a few pages further on.'",
-	},
-	{
-		"intro": "'The old tower has fallen, only the fire pit is left. Hands alone build nothing that lasts.' Bring 5 stone and 3 sticks for a proper hearth.",
-		"need": {"stone": 5, "stick": 3},
-		"reward": {"gold": 20, "blueprint": ["workbench", "research_table"]},
-		"thanks": "Two drawings were folded into the page: a workbench, and a table to think at. 'Palisades and spikes first, if you are clever. I was not.'",
-	},
-	{
-		"intro": "'They come with claws and iron. I had a broom.' 14 wood and 7 sticks: fuel for the night and shafts for you.",
-		"need": {"wood": 14, "stick": 7},
-		"reward": {"gold": 20, "blueprint": ["sword", "bow", "arrows", "feather_arrows", "fishing_rod", "cooked_fish"]},
-		"thanks": "'A blade of hard oak, a bow and arrows. Aim for the head. And a fishing rod, for the quiet hours. There are few.'",
-	},
-	{
-		"intro": "Two nights, and the fire still burns. Now lift it off the ground: 30 stone for the footing, 6 iron for a fire basket and 4 hides for the lashings.",
-		"need": {"stone": 30, "iron": 6, "hide": 4},
-		"reward": {"item": "copper_armor", "gold": 180},
-		"thanks": "Behind a loose stone lies the keeper's breastplate. He no longer needs it.",
-		"requires_waves": 2,
-	},
-	{
-		"intro": "'Something large is coming. Nobody keeps watch on an empty stomach.' 6 cooked meat, 4 bread and 10 feather arrows for the watch by the fire.",
-		"need": {"cooked_meat": 6, "bread": 4, "feather_arrow": 10},
-		"reward": {"item": "ring_guard", "gold": 300},
-		"thanks": "The last page: 'I took this ring from the Orc King's father, at my own door. Take it. The fire is yours now, keeper.'",
-		"requires_waves": 4,
-	},
+	{"need": {"wood": 10}, "reward": {"gold": 20}},
+	{"need": {"stone": 5, "stick": 3}, "reward": {"gold": 20}},
+	{"need": {"wood": 14, "stick": 7}, "reward": {"gold": 20}},
+	{"need": {"stone": 30, "iron": 6, "hide": 4}, "reward": {"item": "copper_armor", "gold": 180}, "requires_waves": 2},
+	{"need": {"cooked_meat": 6, "bread": 4, "feather_arrow": 10}, "reward": {"item": "ring_guard", "gold": 300}, "requires_waves": 4},
 ]
 
-## Brennstoff für die Nacht (ab 16 Uhr): je Abend steht genau eines im Logbuch, Preis steigt jede Nacht (offer). Wirkung: ballista.gd, player.gd, world.gd.
+## Brennstoff für die Nacht (ab 16 Uhr): je Abend genau eines, Preis steigt jede Nacht (offer). Wirkung: ballista.gd, player.gd, world.gd.
 const PACTS := {
 	"iron": {"name": "Red-Hot Bolts", "text": "Your turrets and siege weapons deal 10 % more damage tonight.", "need": {"iron": 12}},
 	"blood": {"name": "Feast by the Fire", "text": "You heal half again as fast tonight, and the beacon is mended half again as fast.", "need": {"meat": 12}},
@@ -76,12 +47,10 @@ var pile: MultiMeshInstance3D   # der Wellenlohn vor dem Holzstoß
 func _ready() -> void:
 	npc_name = "Totem"
 	shown_name = "Beacon"
-	voice = "Keeper's log"
 	quests = QUESTS
 	max_hp = HP
 	hp = HP
 	regen = REGEN
-	done_text = "You know the log by heart. Search the ruins and caves – others have left their notes there."
 	super()
 	apply_kind()
 	add_child(body)
@@ -188,30 +157,20 @@ func _process(delta: float) -> void:
 		_tick = 1.0
 		if Game.rule("intro") == 0.0 and Game.intro_stage() < Game.INTRO_TOTEM:
 			Game.skip_intro(quests)
-		_skip_known()
+		world.story.turn_pages()
+		_show_need()
 
 
-func _near(r: float) -> bool:
-	return is_instance_valid(world.player) and world.player.global_position.distance_to(global_position) < r
+## Nächte, die vor der nächsten Stufe noch zu überstehen sind.
+func _wait() -> int:
+	return maxi(0, int(quests[stage].get("requires_waves", 0)) - Game.waves_done) if stage < quests.size() else 0
 
 
-## Was das Lager schon kann, fragt das Totem nicht mehr ab: alte Spielstände, Funde aus Truhen
-## und im Mehrspieler die Gaben der anderen (Baupläne gehören allen).
-func _skip_known() -> void:
-	var was := stage
-	while stage < quests.size():
-		var bp = quests[stage].reward.get("blueprint", [])
-		if bp is Array and bp.is_empty():   # Gold und Ausrüstung: nie überspringen
-			break
-		if not (bp if bp is Array else [bp]).all(func(id): return id in Game.blueprints):
-			break
-		stage += 1
-	if stage == was:
-		return
-	talked = false
-	Game.set_quest(npc_name, {})
-	Game.check_intro()
-	Game.quest_changed.emit()
+## Der Baustoff der nächsten Stufe steht auf dem Pergament, sobald er gebraucht wird.
+func _show_need() -> void:
+	var need: Dictionary = quests[stage].need if is_alive() and stage < quests.size() and _wait() == 0 else {}
+	if Game.quests.get(npc_name, {}) != need:
+		Game.set_quest(npc_name, need)
 
 
 func get_prompt() -> String:
@@ -219,47 +178,58 @@ func get_prompt() -> String:
 		return ""
 	if world.totem_gold > 0:
 		return "[E] Take the gold: %d" % world.totem_gold
-	if world.story.has_lore():
-		return "[E] Read on in the keeper's log"
 	if world.story.ready_to_choose():
 		return "[E] Decide what becomes of the fire"
-	if talked and stage < quests.size() and Game.has_items(quests[stage].need):
-		return "[E] Bring: %s" % Game.cost_text(quests[stage].need)
-	if world.pact_open() and (talked or stage >= quests.size()):
+	if stage < quests.size() and _wait() == 0 and Game.has_items(quests[stage].need):
+		return "[E] Build up the fire: %s" % Game.cost_text(quests[stage].need)
+	if world.pact_open():
 		return "[E] Stoke the fire for the night"
-	return "[E] Read the keeper's log"
+	if stage < quests.size():
+		return "To build up the fire: %s" % Game.cost_text(quests[stage].need) if _wait() == 0 else "Nights until the fire can grow: %d" % _wait()
+	return ""
 
 
 func interact(p: Node) -> void:
-	if is_alive() and world.totem_gold > 0:   # erst der Lohn der Nacht, dann erlischt das Feuer
+	if not is_alive():
+		return
+	if world.totem_gold > 0:   # erst der Lohn der Nacht, dann erlischt das Feuer
 		world.take_totem_gold()
-		return
-	if is_alive() and world.story.has_lore():
-		vision_t = 2.0
-		Sfx.play("fire_whoosh", global_position + Vector3.UP * fire_y, -2.0)
-		world.story.tell()
-		return
-	if is_alive() and world.story.ready_to_choose():
+	elif world.story.ready_to_choose():
 		p.hud.open_choice(self)
-		return
-	if world.pact_open() and (stage >= quests.size() or talked and not Game.has_items(quests[stage].need)):
+	elif stage < quests.size() and _wait() == 0 and Game.has_items(quests[stage].need):
+		_build_up()
+	elif world.pact_open():
 		p.hud.open_pact(self)
+
+
+## Nächste Stufe bezahlt: das Feuer wächst, der Lohn kommt als Randmeldung.
+func _build_up() -> void:
+	var q: Dictionary = quests[stage]
+	Game.remove_items(q.need)
+	Game.add_money(q.reward.gold)
+	Game.notify("+%d gold" % q.reward.gold)
+	if q.reward.has("item"):
+		Game.add_item(q.reward.item, 1)
+		Game.notify("Found under a loose stone: %s" % Game.item_name(q.reward.item))
+	grown(stage + 1)
+	world.net_send("totem", [stage])
+	if stage >= quests.size():
+		all_done.emit(self)
+
+
+## Das Feuer hat Stufe n erreicht (auch von einem Mitspieler gebaut oder aus dem Spielstand des Hosts).
+func grown(n: int, quiet := false) -> void:
+	if n <= stage:
 		return
-	listen(p)
-
-
-func listen(p: Node) -> void:
-	var was := stage
-	var first := not talked
-	super.interact(p)
-	if stage > was:
-		var bp = quests[was].reward.get("blueprint", [])
-		var ids: Array = bp if bp is Array else [bp]
-		vision(ids)
-		world.net_send("totem", [ids])
-	elif first and talked:   # erste Seite: die Glut im Schutt flackert auf
-		vision_t = 1.6
-		Sfx.play("fire_whoosh", global_position + Vector3.UP * fire_y, -2.0)
+	stage = n
+	_show_need()
+	var was_unlocked := Game.xp_unlocked
+	Game.check_intro(quiet)   # Einleitung geschafft? Dann gibt es ab jetzt Erfahrung
+	if Game.xp_unlocked and not was_unlocked:
+		share_intro_unlock()
+	Game.quest_changed.emit()
+	if not quiet:
+		blaze_up(3.0)
 
 
 ## Womit heute Abend geschürt wird (nur von Weltsaat und Tag abhängig: bei allen Spielern gleich).
@@ -303,54 +273,6 @@ func take_damage(amount: float) -> void:
 	_soak -= amount
 	if amount > 0.0:
 		super(amount)
-
-
-## Ein Auftrag ist erfüllt: das Feuer lodert auf, und die Zeichnungen aus dem Logbuch schweben als Bilder vor dem Spieler.
-func vision(ids: Array) -> void:
-	blaze_up(3.0)
-	var at := global_position
-	if not _near(22.0):
-		return
-	var p: Node3D = world.player
-	var dir := p.global_position - at
-	dir.y = 0.0
-	dir = dir.normalized() if dir.length() > 0.1 else Vector3.BACK
-	var show := ids.slice(0, 5)
-	for i in show.size():
-		_ghost(show[i], at + dir * 2.2 + dir.cross(Vector3.UP) * (i - (show.size() - 1) / 2.0) * 0.95 + Vector3.UP * 2.3, at + Vector3(0, 0.9, 1.9), 0.4 + i * 0.35)
-
-
-## Ein Bauplan als Geisterbild: kommt aus dem Schürloch, dreht sich vor dem Spieler, zerfällt zu Funken.
-func _ghost(id: String, to: Vector3, from: Vector3, delay: float) -> void:
-	var bp: Dictionary = Game.BLUEPRINTS[id]
-	var n := Node3D.new()
-	world.add_child(n)
-	n.global_position = from
-	n.scale = Vector3.ONE * 0.01
-	if bp.has("item"):
-		var icon: Texture2D = HudScript.model_icon(bp.item)
-		n.add_child(_glow(0.75, Color(1.0, 0.95, 0.85), icon) if icon else _glow(0.6, SPIRIT))
-	else:
-		var v: Node3D = world.make_visual(id)
-		var gm := StandardMaterial3D.new()   # warmer Schein über dem echten Modell
-		gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		gm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		gm.albedo_color = Color(SPIRIT, 0.22)
-		for mi in v.find_children("*", "MeshInstance3D", true, false):
-			mi.material_overlay = gm
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		v.scale = Vector3.ONE * 0.62 / maxf(1.0, world.BIG.get(id, 1))
-		v.position.y = -0.3
-		n.add_child(v)
-	n.add_child(_glow(1.3, Color(SPIRIT, 0.25)))
-	var tw := n.create_tween()
-	tw.tween_interval(delay)
-	tw.tween_property(n, "global_position", to, 1.1).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_property(n, "scale", Vector3.ONE, 1.1)
-	tw.parallel().tween_property(n, "rotation:y", TAU, 5.0)
-	tw.tween_callback(func(): FxLib.burst(world, to, SPIRIT, 18, 2.0, 0.05))
-	tw.tween_callback(n.queue_free)
 
 
 ## Fällt er, bricht das Mauerwerk in Staub und Brocken zusammen.

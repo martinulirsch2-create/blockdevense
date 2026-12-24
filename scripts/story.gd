@@ -1,5 +1,5 @@
 extends Node
-## Die Geschichte des Signalfeuers: was im Logbuch steht, wie oft man nachgelegt hat und wie es ausgeht.
+## Die Geschichte des Signalfeuers: was auf den losen Seiten des Buchs steht (torn_book.gd), wie oft man nachgelegt hat und wie es ausgeht.
 ## Gezählt wird bei jedem Spieler gleich (Opfer und Morgen sieht jeder), über das Ende entscheidet der Host.
 
 const FED := 0.7        # ab diesem Anteil geopferter Abende kann es erwachen
@@ -50,21 +50,20 @@ func share() -> float:
 
 
 func _due() -> Array:
-	var i: int = Game.stats.get("lore", 0)
+	var i: int = Game.lore.size()
 	return LORE[i] if i < LORE.size() and Game.intro_done() and Game.waves_done >= LORE[i][0] else []
 
 
-func has_lore() -> bool:
-	return not _due().is_empty()
-
-
-func tell() -> void:
-	var l := _due()
-	var i := 1
-	if l.size() > 2:
-		i = 1 if share() >= FED else (3 if share() <= STARVED else 2)
-	Game.add_stat("lore")
-	Game.say("%s: %s" % ["Keeper's log", l[i]])
+## Nach genug Nächten findet sich eine lose Seite: sie liegt dann im zerrissenen Buch. Welche Fassung, hängt vom Nachlegen ab.
+func turn_pages() -> void:
+	while not _due().is_empty():
+		var i := 1
+		if _due().size() > 2:
+			i = 1 if share() >= FED else (3 if share() <= STARVED else 2)
+		Game.lore.append(i)
+		if Game.has_book and world.player and world.player.hud:
+			world.player.hud.book.new_page()
+			Game.notify("A loose page of the torn book turned up")
 
 
 func ready_to_choose() -> bool:

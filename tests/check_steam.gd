@@ -51,20 +51,18 @@ func _ready() -> void:
 	var st: Node = w.story
 	Game.has_axe = true
 	Game.npc_progress["Totem"] = [tot.quests.size(), false]
-	ok(not st.has_lore(), "noch keine Geschichte")
+	ok(Game.lore.is_empty(), "noch keine Geschichte")
 	Game.waves_done = 9
 	st.seen = 10
 	st.given = 8
-	var said := []
-	Game.message.connect(func(t): said.append(t))
-	for i in 3:
-		tot.interact(w.player)
-	ok(said.size() == 3 and "You give, and I grow" in said[2], "drei Geschichten, genährt")
+	Game.has_book = true
+	st.turn_pages()
+	ok(Game.lore == [1, 1, 1], "drei lose Seiten, genährt")
 	ok(not st.ready_to_choose(), "Wahl noch zu")
 	Game.waves_done = 20
 	w.wave = 20
 	w.wave_paid = 20
-	st.tell(); st.tell()
+	st.turn_pages()
 	ok(st.ready_to_choose() and st.why_not("burn") != "" and st.why_not("feed") == "", "Wahl offen, Zerbrechen gesperrt")
 	st.choose("burn")
 	ok(st.finale == "", "gesperrtes Ende bleibt gesperrt")

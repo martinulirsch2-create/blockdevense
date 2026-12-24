@@ -28,7 +28,7 @@ const HOLD := {}   # die neuen Figuren bekommen ihre Waffen in die Faust (enemy.
 const AS_IS := ["orc"]
 ## Neue Figuren (tools/rig_figure.py): bringen Gehen, Rennen, Hieb und Sterben im Modell mit, nur der Rest wird berechnet.
 const OWN := ["player", "golem", "dwarf", "orc_archer", "orc_chief", "troll", "cultist", "witch", "skeleton", "skeleton_small", "dark_knight",
-	"worker_lumber", "worker_stone", "worker_farmer", "worker_idle", "worker_mason", "worker_chef", "worker_angler", "worker_warrior", "worker_hunter", "worker_sawyer", "worker_fletcher", "worker_archer", "worker_coal", "worker_knight", "worker_healer", "black_market", "trader", "king"]
+	"worker_lumber", "worker_stone", "worker_farmer", "worker_idle", "worker_mason", "worker_chef", "worker_angler", "worker_warrior", "worker_hunter", "worker_sawyer", "worker_fletcher", "worker_archer", "worker_coal", "worker_knight", "worker_healer", "worker_tax", "black_market", "trader", "king"]
 ## Zauberer: so lange dauert ihr Zauber (Sekunden)
 const CASTS := {"cultist": 1.25, "witch": 1.25, "orc_chief": 1.3}
 
