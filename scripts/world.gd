@@ -740,6 +740,10 @@ func _update_daylight() -> void:
 	sun.rotation = Vector3(-maxf(elev * PI / 2.2, 0.11), (hour - 12.5) / 13.5 * PI * 0.9 - 0.5, 0)
 	sun.light_energy = SUN_MAX * smoothstep(-0.06, 0.16, elev)   # am Horizont sanft weg
 	sun.visible = sun.light_energy > 0.01
+	var haze := Color(0.36, 0.38, 0.46).lerp(Color.WHITE, day)
+	if absf(haze.r - Fx.smoke_light.r) > 0.02 or (haze.r != Fx.smoke_light.r and day in [0.0, 1.0]):
+		Fx.smoke_light = haze
+		get_tree().set_group("smoke_lit", "color", haze)
 	sun.shadow_normal_bias = lerpf(4.0, 2.5, smoothstep(0.1, 0.4, elev))   # tiefe Sonne: keine Streifen
 	if SUN_RAYS:
 		# Strahlen vor allem bei tiefer Sonne, mittags nur zart; nachts und im Regen aus
@@ -13850,6 +13854,7 @@ func _campfire_fx(camp: Node3D, with_flame := true) -> void:
 	km.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED   # Helligkeit folgt dem Tageslicht (_update_daylight)
 	kq.material = km
 	sk.mesh = kq
+	Fx.smoky(sk)
 	# schon fertig aufgestiegen starten: noch nicht geborene Teilchen malte die Grafik sonst in den ersten
 	# Sekunden als schwarze Scheibe an die Startstelle über dem Feuer
 	sk.preprocess = sk.lifetime
@@ -15566,6 +15571,7 @@ func _kiln_smoke(root: Node3D, at: Vector3) -> void:
 	smat.vertex_color_use_as_albedo = true
 	sm.material = smat
 	smoke.mesh = sm
+	Fx.smoky(smoke)
 	var grad := Gradient.new()
 	grad.offsets = PackedFloat32Array([0.0, 0.25, 1.0])
 	grad.colors = PackedColorArray([Color(0.38, 0.36, 0.35, 0.0), Color(0.36, 0.35, 0.34, 0.4), Color(0.62, 0.62, 0.64, 0.0)])
@@ -16119,11 +16125,28 @@ func _stone_gate_parts(root: Node3D, col: Color) -> void:
 		door.name = "Door" if k == 0 else "Door2"
 		var sx := 1.0 if k == 0 else -1.0   # Flügel reicht von der Angel zur Mitte
 		door.position = Vector3(-sx * half, 0, 0)
-		for i in 5:
-			door.add_child(_part_box(Vector3(half / 5.0 - 0.01, SG_H - 0.06, 0.12), wood.darkened(0.08 * (i % 2)), Vector3(sx * (i + 0.5) * half / 5.0, (SG_H - 0.06) / 2.0, 0)))
-		for y in [0.45, 1.3, 2.15]:
-			door.add_child(_part_box(Vector3(half - 0.06, 0.1, 0.15), iron, Vector3(sx * half / 2.0, y, 0)))   # Eisenbänder
-		door.add_child(_part_box(Vector3(0.08, 0.08, 0.2), iron, Vector3(sx * (half - 0.15), 1.2, 0)))   # Ring
+		for i in 5:   # Bohlen: verschieden dick, unten ausgefranst
+			var cut := 0.04 * fposmod(i * 0.37 + k * 0.5, 1.0)
+			door.add_child(_part_box(Vector3(half / 5.0 - 0.012, SG_H - 0.06 - cut, 0.1 + 0.03 * fposmod(i * 0.61, 1.0)),
+				wood.darkened(0.2 * fposmod(i * 0.43 + k * 0.27, 1.0)), Vector3(sx * (i + 0.5) * half / 5.0, (SG_H - 0.06 + cut) / 2.0, 0)))
+		for y in [0.4, 1.3, 2.2]:   # geschmiedete Bänder: an der Angel breit, zur Mitte eine Spitze; Nägel auf jeder Bohle
+			door.add_child(_part_box(Vector3(half * 0.55, 0.13, 0.165), iron, Vector3(sx * half * 0.275, y, 0)))
+			door.add_child(_part_box(Vector3(half * 0.3, 0.08, 0.16), iron, Vector3(sx * half * 0.7, y, 0)))
+			var tip := _part_box(Vector3(0.11, 0.11, 0.155), iron, Vector3(sx * half * 0.86, y, 0))
+			tip.rotation.z = PI / 4.0
+			door.add_child(tip)
+			door.add_child(_part_cyl(0.075, 0.075, 0.2, iron.lightened(0.05), Vector3(sx * 0.03, y, 0)))   # Angel
+			for i in 4:
+				var nail := _part_cyl(0.028, 0.028, 0.2, iron.lightened(0.12), Vector3(sx * (i + 0.5) * half / 5.0, y, 0))
+				nail.rotation.x = PI / 2.0
+				door.add_child(nail)
+		for z in [-0.1, 0.1]:   # Zugring mit Platte auf beiden Seiten
+			var plate := _part_cyl(0.075, 0.075, 0.03, iron, Vector3(sx * (half - 0.14), 1.62, z * 0.75))
+			plate.rotation.x = PI / 2.0
+			door.add_child(plate)
+			var rm := _part_mesh(Small.ring(0.078, 0.013), iron.lightened(0.1), Vector3(sx * (half - 0.14), 1.54, z * 1.05))
+			rm.rotation.x = PI / 2.0
+			door.add_child(rm)
 		root.add_child(door)
 
 
@@ -16517,8 +16540,8 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		# Lagerleben: Rauch aus dem Schornstein und Licht im Fenster, wenn jemand zu Hause ist
 		var smoke := CPUParticles3D.new()
 		smoke.name = "Smoke"
-		smoke.amount = 16
-		smoke.lifetime = 5.5
+		smoke.amount = 26
+		smoke.lifetime = 6.5
 		var hx := HouseYard.xf(id, small_plot)
 		smoke.position = hx * HouseYard.SMOKE[id]
 		zz.position = hx * Vector3(0, HouseYard.SMOKE[id].y + 0.9, 0)
@@ -16533,7 +16556,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		fat.add_point(Vector2(1, 4.0))
 		smoke.scale_amount_curve = fat
 		var sm := QuadMesh.new()
-		sm.size = Vector2(0.32, 0.32)
+		sm.size = Vector2(0.42, 0.42)
 		var smat := StandardMaterial3D.new()
 		smat.albedo_texture = preload("res://scripts/torch_flame.gd").soft_dot()
 		smat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
@@ -16543,6 +16566,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		smat.vertex_color_use_as_albedo = true
 		sm.material = smat
 		smoke.mesh = sm
+		Fx.smoky(smoke)
 		var grad := Gradient.new()
 		grad.set_color(0, Color(0.6, 0.6, 0.6, 0.0))
 		grad.add_point(0.08, Color(0.6, 0.6, 0.6, 0.34))

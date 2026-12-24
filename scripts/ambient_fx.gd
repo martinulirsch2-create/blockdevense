@@ -363,6 +363,10 @@ func _make_fireflies() -> void:
 	curve.add_point(Vector2(1, 0))
 	fireflies.scale_amount_curve = curve
 	fireflies.mesh = Fx._soft_quad(0.17, true)   # weicher Lichtpunkt statt harter Kugel
+	var fm: StandardMaterial3D = fireflies.mesh.material
+	fm.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA   # dicht vor dem Gesicht verblassen statt als Ball im Bild zu stehen
+	fm.distance_fade_min_distance = 1.0
+	fm.distance_fade_max_distance = 4.0
 	fireflies.color = Color(0.75, 1.0, 0.25)
 	fireflies.emitting = false
 	add_child(fireflies)

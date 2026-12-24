@@ -833,8 +833,6 @@ func hut_refresh() -> void:
 	var smoke := get_node_or_null("Smoke")
 	if smoke:
 		smoke.emitting = home
-		var day := smoothstep(5.0, 7.0, h) if h < 12.0 else 1.0 - smoothstep(18.6, 20.5, h)
-		smoke.color = Color(0.2, 0.22, 0.3).lerp(Color.WHITE, day)   # leuchtet nachts nicht
 	var win := get_node_or_null("WinLight")
 	if win:
 		win.visible = home and (h >= 18.3 or h < 6.5)

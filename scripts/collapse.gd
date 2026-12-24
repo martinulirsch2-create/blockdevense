@@ -336,6 +336,7 @@ static func _cloud(world: Node, pos: Vector3, col: Color, amount: int, radius: f
 	m.proximity_fade_distance = 0.5
 	q.material = m
 	p.mesh = q
+	preload("res://scripts/fx.gd").smoky(p)
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	p.emitting = false
 	world.add_child(p)

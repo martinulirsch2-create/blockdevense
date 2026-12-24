@@ -71,7 +71,8 @@ static func damage_smoke(s: Node3D, k: float, h: float, wood: bool) -> void:
 	c.add_point(Vector2(1, 1))
 	p.scale_amount_curve = c
 	p.color_ramp = _ramp([Color(0.1, 0.09, 0.08, 0.0), Color(0.1, 0.09, 0.085, 0.7), Color(0.2, 0.19, 0.18, 0.4), Color(0.35, 0.34, 0.33, 0.0)])
-	p.mesh = _soft_quad(1.7)
+	p.mesh = _soft_quad(1.9)
+	smoky(p)
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	p.visibility_range_end = 70.0
 	root.add_child(p)
@@ -202,8 +203,63 @@ static func puff(at: Node, pos: Vector3, color: Color, amount := 6, speed := 0.9
 	p.color_ramp = _ramp([Color(color, 0.26), Color(color, 0.16), Color(color, 0.0)])
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE   # nicht alle aus einem Punkt: lockere Wolke
 	p.emission_sphere_radius = size * 1.2
-	p.mesh = _soft_quad(size * 2.6)
+	p.mesh = _soft_quad(size * 2.8)
+	smoky(p)
 	_emit(at, p, pos)
+
+
+static var _smoke_img: ImageTexture
+static var smoke_light := Color.WHITE   # Rauch und Staub sind unbeleuchtet gemalt: nachts dunkler (world.gd _update_daylight)
+
+## Vier weiche, unregelmäßige Schwaden auf einem Bild; Rand läuft lang aus.
+static func _smoke_tex() -> ImageTexture:
+	if _smoke_img == null:
+		var nz := FastNoiseLite.new()
+		nz.frequency = 0.022
+		nz.fractal_octaves = 4
+		var img := Image.create(256, 256, false, Image.FORMAT_RGBA8)
+		for y in 256:
+			for x in 256:
+				var o := Vector2(x % 128 - 63.5, y % 128 - 63.5) / 63.5
+				var sx := x + x / 128 * 400
+				var sy := y + y / 128 * 400
+				var n := nz.get_noise_2d(sx, sy)
+				var body := clampf(1.0 - o.length() + n * 0.7, 0.0, 1.0)
+				var a := body * body * (3.0 - 2.0 * body) * smoothstep(1.0, 0.55, o.length())
+				var l := clampf(0.88 + nz.get_noise_2d(sx + 900, sy + 300) * 0.45 - o.y * 0.1, 0.0, 1.0)
+				img.set_pixel(x, y, Color(l, l, l, a))
+		img.generate_mipmaps()
+		_smoke_img = ImageTexture.create_from_image(img)
+	return _smoke_img
+
+
+## Macht aus runden Rauchscheiben echte Schwaden: vier zerfranste Ballen, jeder gedreht und anders hell, die aufquellen.
+static func smoky(p: CPUParticles3D) -> void:
+	var m: StandardMaterial3D = p.mesh.material
+	m.albedo_texture = _smoke_tex()
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	m.billboard_keep_scale = true   # sonst gelten Teilchengrößen nicht, und ungeborene sind schwarze Scheiben
+	m.particles_anim_h_frames = 2
+	m.particles_anim_v_frames = 2
+	m.particles_anim_loop = false
+	m.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA   # man läuft hindurch, ohne dass ein Ballen das Bild füllt
+	m.distance_fade_min_distance = 0.4
+	m.distance_fade_max_distance = 2.2
+	p.anim_offset_max = 1.0
+	p.angle_max = 360.0
+	p.angular_velocity_min = -14.0
+	p.angular_velocity_max = 14.0
+	if p.scale_amount_curve == null:
+		var c := Curve.new()
+		c.add_point(Vector2(0, 0.3))
+		c.add_point(Vector2(1, 1))
+		p.scale_amount_curve = c
+	var vary := Gradient.new()
+	vary.set_color(0, Color(0.72, 0.72, 0.74))
+	vary.set_color(1, Color.WHITE)
+	p.color_initial_ramp = vary
+	p.color = smoke_light
+	p.add_to_group("smoke_lit")
 
 
 ## Weicher, runder Fleck, der zur Kamera schaut (Staub, Funken).
@@ -415,6 +471,7 @@ static func muzzle_smoke(at: Node, pos: Vector3, fwd: Vector3) -> void:
 	cloud.scale_amount_max = 2.4
 	cloud.color_ramp = _ramp([Color(0.62, 0.6, 0.57, 0.75), Color(0.55, 0.54, 0.52, 0.45), Color(0.5, 0.5, 0.5, 0.0)])
 	cloud.mesh = q
+	smoky(cloud)
 	_emit(at, cloud, pos)
 	# danach kräuselt noch ein paar Mal ein dünnes Wölkchen aus der Mündung
 	for i in 3:
@@ -433,6 +490,7 @@ static func muzzle_smoke(at: Node, pos: Vector3, fwd: Vector3) -> void:
 			w.scale_amount_max = 0.8
 			w.color_ramp = _ramp([Color(0.6, 0.6, 0.6, 0.45), Color(0.56, 0.56, 0.56, 0.0)])
 			w.mesh = q
+			smoky(w)
 			_emit(at, w, pos))
 
 
