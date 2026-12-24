@@ -623,6 +623,8 @@ func activity() -> String:
 	if job == "":
 		return "waits at the campfire"
 	if job == "craft":
+		if order.get("id", "") == "mend":
+			return "repairs damaged buildings"
 		if not order.is_empty():
 			return "makes %s" % Game.item_name(order.id) if _at_work else "has an order: " + Game.item_name(order.id)
 		return "waits for a workshop (map)"
@@ -998,7 +1000,11 @@ func _physics_process(delta: float) -> void:
 			unstuck_n += 1
 		if stuck_t > 6.0:
 			stuck_t = 0.0
-			if target and not delivering:
+			if order.get("id", "") == "mend" and not delivering and is_instance_valid(order.bench):   # kommt nicht hin: das nächste
+				ignore[order.bench.get_instance_id()] = clock + 180.0
+				order = {}
+				delivering = not carry.is_empty()
+			elif target and not delivering:
 				ignore[target.get_instance_id()] = clock + 60.0
 				_drop_target()
 			elif delivering and _drop_store() and _flat(_drop_store().global_position) < 2.8:   # hängt direkt am Lager: gilt als da
@@ -1574,7 +1580,31 @@ func _next_order() -> Dictionary:
 			var b := _order_bench(id)
 			if b:
 				return {"id": id, "bench": b, "stage": 0}
-	return {}
+	return _next_mend()
+
+
+## Nichts bestellt: am Tag das nächste beschädigte Bauwerk flicken (kostet Material aus dem Lager wie beim Spieler).
+## Häuser flicken ihre Bewohner selbst (structure.gd _home_repair).
+func _next_mend() -> Dictionary:
+	var w := get_parent()
+	if w.hour < 7.0 or w.hour > 18.0 or w.wave_near:
+		return {}
+	var best: Node = null
+	var bd := INF
+	for s in get_tree().get_nodes_in_group("structures"):
+		if s.hp <= 0 or s.hp > s.max_hp * 0.97 or s.has_meta("rival") or Game.HOUSE_BEDS.has(s.id) or s.repair_wait() > 0.0 or ignore.get(s.get_instance_id(), 0.0) > clock:
+			continue
+		var d := _flat(s.global_position) * (0.5 if s.id in w.raid.IDS.walls or s.id in w.raid.IDS.guns else 1.0)   # Verteidigung geht vor
+		if d >= bd or Vector2(s.global_position.x, s.global_position.z).length() > 75.0:
+			continue
+		if get_tree().get_nodes_in_group("workers").any(func(o): return o != self and o.get("order") != null and o.order.get("bench") == s):
+			continue
+		var cost: Dictionary = s.repair_cost()
+		if cost.keys().any(func(k): return _in_stores("storages", k) < cost[k]):
+			continue
+		bd = d
+		best = s
+	return {"id": "mend", "bench": best, "stage": 0, "cost": best.repair_cost()} if best else {}
 
 
 ## true = er hat zu tun (sonst wartet er am Feuer).
@@ -1589,8 +1619,9 @@ func _order_tick(delta: float) -> bool:
 		order = _next_order()
 		if order.is_empty():
 			return false
-	var cost: Dictionary = Game.BLUEPRINTS[order.id].cost
-	if not is_instance_valid(order.bench) or order.bench.hp <= 0:
+	var mend: bool = order.id == "mend"
+	var cost: Dictionary = order.cost if mend else Game.BLUEPRINTS[order.id].cost
+	if not is_instance_valid(order.bench) or order.bench.hp <= 0 or mend and (order.bench.hp >= order.bench.max_hp or order.bench.repair_wait() > 0.0):
 		order = {}
 		delivering = not carry.is_empty()
 		return true
@@ -1612,7 +1643,8 @@ func _order_tick(delta: float) -> bool:
 					carry[k] = carry.get(k, 0) + got
 			_refresh_bundle()
 		return true
-	if not _go(order.bench.global_position, 1.5, delta):
+	var around: float = get_parent().BIG.get(order.bench.id, 1) / 2.0 + 1.0
+	if not _go(order.bench.global_position, around if mend else 1.5, delta, 4.0 if mend else 2.5):
 		return true
 	_at_work = true
 	target = order.bench   # für die Arbeitsbewegung
@@ -1625,12 +1657,15 @@ func _order_tick(delta: float) -> bool:
 			carry[k] = carry.get(k, 0) - cost[k]
 			if carry[k] <= 0:
 				carry.erase(k)
-		carry[order.id] = carry.get(order.id, 0) + 1
+		if mend:
+			order.bench.mend()
+		else:
+			carry[order.id] = carry.get(order.id, 0) + 1
 		FxLib.burst(get_parent(), target.global_position + Vector3.UP, Color(1.0, 0.75, 0.4), 12, 1.8, 0.04)
 		Sfx.play("mine", target.global_position, -8.0)
 		order = {}
 		target = null
-		delivering = true
+		delivering = not carry.is_empty()
 		_refresh_bundle()
 	return true
 

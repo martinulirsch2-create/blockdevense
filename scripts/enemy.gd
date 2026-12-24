@@ -1352,6 +1352,10 @@ func _pick_target_raw() -> Node3D:
 		_tgt = me
 		_tgt_until = Time.get_ticks_msec() / 1000.0 + 3.0
 		return me
+	if STATS[kind].get("ranged", false):   # Schützen halten die Geschütze nieder, damit die anderen durchkommen
+		var gunner := _gunner()
+		if gunner:
+			return gunner
 	if raid != "":
 		var prey: Node3D = get_parent().raid.target(self)
 		if prey:
@@ -1376,6 +1380,26 @@ func _pick_target_raw() -> Node3D:
 	_tgt = best if best else player
 	_tgt_until = now + 6.0
 	return _tgt
+
+
+const GUNNER_R := 22.0
+
+
+## Nächster Schütze des Dorfs an einem Geschütz oder auf einem Turm in Schussweite.
+func _gunner() -> Node3D:
+	var best: Node3D = null
+	var bd := GUNNER_R * GUNNER_R
+	for n in get_tree().get_nodes_in_group("workers"):
+		if n.manning == null or not n.is_alive():
+			continue
+		var d := global_position.distance_squared_to(n.global_position) * (0.6 if n == _tgt else 1.0)
+		if d < bd:
+			bd = d
+			best = n
+	if best:
+		_tgt = best
+		_tgt_until = Time.get_ticks_msec() / 1000.0 + 3.0
+	return best
 
 
 var raid := ""             # was er im Dorf holen will (raid.gd), "" = das Signalfeuer

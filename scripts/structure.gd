@@ -446,10 +446,14 @@ func repair() -> bool:
 	if not Game.has_items(cost):
 		return false
 	Game.remove_items(cost)
+	mend()
+	return true
+
+
+func mend() -> void:
 	hp = max_hp
 	_shade()
 	Net.send("hp", [cells[0], hp])
-	return true
 
 
 ## Opferaltar: Manavorrat (Kapazität), der sich langsam wieder füllt, und Fächer für Zauberstäbe, die daraus geladen werden.

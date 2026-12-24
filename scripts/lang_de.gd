@@ -2,6 +2,7 @@ extends RefCounted
 ## Deutsche Texte: Original im Spiel (englisch) -> Deutsch. Platzhalter (%d, %s ...) behalten ihre Reihenfolge.
 
 const D := {
+	"repairs damaged buildings": "flickt beschädigte Bauwerke",
 	"Raid the camp of the %s together": "Gemeinsamer Überfall auf: %s",
 	"Raid an enemy camp together": "Gemeinsam ein feindliches Lager überfallen",
 	"You have no common enemy": "Ihr habt keinen gemeinsamen Feind",

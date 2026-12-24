@@ -168,6 +168,10 @@ func bite(e: Node, s: Node) -> void:
 
 # ------------------------------------------------------------ Morgens
 func broken(s: Node) -> void:
+	if s.id in IDS.walls and not Net.is_client():   # Bresche: wer in der Nähe ist, plant sofort neu und strömt hindurch
+		for e in w.get_tree().get_nodes_in_group("wave_foes"):
+			if e.global_position.distance_squared_to(s.global_position) < 900.0:
+				e.path_t = minf(e.path_t, randf() * 0.8)
 	if w.hour < 6.0 and not s.has_meta("rival") and not Net.is_client():
 		lost[s.id] = lost.get(s.id, 0) + 1
 		gaps[_side(Vector2(s.global_position.x, s.global_position.z))] += 1
