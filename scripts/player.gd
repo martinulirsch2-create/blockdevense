@@ -86,7 +86,7 @@ func _ready() -> void:
 	floor_max_angle = deg_to_rad(56.0)   # glattes Gelände: Rampen bis ~55° begehbar
 	add_to_group("player")
 	Game.look_changed.connect(_new_look)
-	collision_mask = 1 | 4
+	collision_mask = 1 | 4 | 2048   # 2048 = Einrichtung der Dungeons (dungeon_deco.gd)
 	var col := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = 0.35
