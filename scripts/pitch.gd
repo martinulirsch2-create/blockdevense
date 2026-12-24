@@ -83,13 +83,13 @@ static func puddle(parent: Node, pos: Vector3, secs := 9.0) -> Node3D:
 	return p
 
 
-static func make_pit(parent: Node, pos: Vector3, cells: Array, surface_y: float, spot := {}, rim: Array = []) -> StaticBody3D:
+static func make_pit(parent: Node, pos: Vector3, cells: Array, surface_y: float, spot := {}) -> StaticBody3D:
 	var pit := StaticBody3D.new()
 	pit.set_script(PitScript)
 	pit.spot = spot
 	parent.add_child(pit)
 	pit.global_position = pos
-	pit.build(cells, surface_y, rim)
+	pit.build(cells, surface_y)
 	return pit
 
 

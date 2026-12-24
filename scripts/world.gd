@@ -744,7 +744,7 @@ func _update_daylight() -> void:
 	var dusk := clampf(1.0 - absf(elev - 0.03) / 0.3, 0.0, 1.0) * (1.0 - cave_dim)
 	# Die Sonne wandert jedes Bild ein Stück weiter (flüssige Schatten); ganz flach nie (Streifen), aber tief: lange Schatten
 	sun.rotation = Vector3(-maxf(elev * PI / 2.2, 0.11), (hour - 12.5) / 13.5 * PI * 0.9 - 0.5, 0)
-	sun.light_energy = SUN_MAX * smoothstep(-0.06, 0.16, elev)   # am Horizont sanft weg
+	sun.light_energy = SUN_MAX * smoothstep(-0.16, 0.2, elev)   # am Horizont sanft weg, die Dämmerung behält Licht und Schatten
 	sun.visible = sun.light_energy > 0.01
 	var haze := Color(0.36, 0.38, 0.46).lerp(Color.WHITE, day)
 	if absf(haze.r - Fx.smoke_light.r) > 0.02 or (haze.r != Fx.smoke_light.r and day in [0.0, 1.0]):
@@ -11677,20 +11677,12 @@ func _make_pitch_pits() -> void:
 		var c: Vector2i = ps.center
 		var mid := Vector2(c.x + 0.5, c.y + 0.5)
 		var cells := []
-		var rim := []
 		for dx in range(-5, 6):
 			for dz in range(-5, 6):
 				var dd := Vector2(c.x + dx + 0.5, c.y + dz + 0.5).distance_to(mid)
 				if dd < PITCH_R:
 					cells.append(Vector2i(c.x + dx, c.y + dz))
-				elif dd < PITCH_R + 2.5:
-					var cn := cell_corners(c.x + dx, c.y + dz)
-					# nur wo das Gelände die Oberfläche schneidet; fällt es ganz darunter weg (Hang),
-					# hinge die Fläche sonst in der Luft
-					var lowc := minf(minf(cn[0], cn[1]), minf(cn[2], cn[3]))
-					if lowc < ps.h - PITCH_SINK and lowc > ps.h - PITCH_SINK - 0.8:   # nicht weit den Hang hinab
-						rim.append(Vector2i(c.x + dx, c.y + dz))
-		preload("res://scripts/pitch.gd").make_pit(self, Vector3(mid.x, ps.h, mid.y), cells, ps.h - PITCH_SINK, ps, rim)
+		preload("res://scripts/pitch.gd").make_pit(self, Vector3(mid.x, ps.h, mid.y), cells, ps.h - PITCH_SINK, ps)
 		preload("res://scripts/pitch_deco.gd").decorate(self, ps, k == far)
 		if k == far:
 			var out := mid.normalized()

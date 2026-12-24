@@ -133,6 +133,37 @@ static func _cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vect
 	return mi
 
 
+## Pechfleck: welliger Umriss, liegt auf dem Gelände, der Rand taucht in den Boden.
+static func _blot(root: Node3D, world: Node3D, p: Vector3, s: float, r: RandomNumberGenerator, mat: Material) -> void:
+	const SEG := 44
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var f := [r.randf() * TAU, r.randf() * TAU, r.randf() * TAU]
+	var rings := []
+	for i in 3:
+		var ring := []
+		for k in SEG:
+			var a := k * TAU / SEG
+			var d: float = s * [0.35, 0.75, 1.0][i] * (0.74 + 0.18 * sin(a * 2.0 + f[0]) + 0.13 * sin(a * 3.0 + f[1]) + 0.06 * sin(a * 5.0 + f[2]))
+			var x := p.x + cos(a) * d
+			var z := p.z + sin(a) * d
+			ring.append([Vector3(x, float(world.ground_y(x, z)) + [0.035, 0.03, -0.03][i], z), Vector3(cos(a) * [0.0, 0.15, 0.8][i], 1.0, sin(a) * [0.0, 0.15, 0.8][i]).normalized()])
+		rings.append(ring)
+	var mid := [Vector3(p.x, float(world.ground_y(p.x, p.z)) + 0.035, p.z), Vector3.UP]
+	for k in SEG:
+		var n := (k + 1) % SEG
+		var tris := [mid, rings[0][k], rings[0][n]]
+		for i in 2:
+			tris += [rings[i][k], rings[i + 1][k], rings[i + 1][n], rings[i][k], rings[i + 1][n], rings[i][n]]
+		for q in tris:
+			st.set_normal(q[1])
+			st.add_vertex(q[0])
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	root.add_child(mi)
+
+
 static func decorate(world: Node3D, ps: Dictionary, with_camp: bool) -> void:
 	var r := RandomNumberGenerator.new()
 	r.seed = int(ps.center.x) * 7919 + int(ps.center.y) * 104729 + 17
@@ -235,19 +266,13 @@ static func decorate(world: Node3D, ps: Dictionary, with_camp: bool) -> void:
 		if p == Vector3.INF:
 			continue
 		var s := r.randf_range(0.35, 0.9)
-		for q in r.randi_range(2, 4):   # zähe Tropfen, halb im Boden (flache Scheiben schwebten am Hang)
-			var a := r.randf() * TAU
-			var k := s * r.randf_range(0.25, 0.6)
-			var at := p + Vector3(cos(a) * s * 0.5, 0, sin(a) * s * 0.5) * float(q > 0)
-			at.y = world.ground_y(at.x, at.z)
-			_ball(root, Vector3(k, 0.09, k * r.randf_range(0.7, 1.2)), at, tar, Vector3(0, a, 0))
+		_blot(root, world, p, s * 0.6, r, tar)
 
 	# Dunkle, pechverschmierte Steine am Ufer
 	for i in r.randi_range(6, 10):
 		var a := r.randf() * TAU
 		var d := R + r.randf_range(0.2, 1.4)
-		var c := Vector2i(floori(mid.x + cos(a) * d), floori(mid.y + sin(a) * d))
-		var p := Vector3(mid.x + cos(a) * d, world.h_at(c.x, c.y), mid.y + sin(a) * d)
+		var p := Vector3(mid.x + cos(a) * d, float(world.ground_y(mid.x + cos(a) * d, mid.y + sin(a) * d)) - 0.05, mid.y + sin(a) * d)   # auf dem glatten Gelände, nicht auf Blockhöhe
 		var s := r.randf_range(0.25, 0.55)
 		var turn := Vector3(r.randf_range(-0.3, 0.3), r.randf() * TAU, r.randf_range(-0.3, 0.3))
 		for q in [[1.0, 0.0, rock], [0.97, 0.05, tar]]:   # Pech läuft oben über den Stein
@@ -259,8 +284,7 @@ static func decorate(world: Node3D, ps: Dictionary, with_camp: bool) -> void:
 	if with_camp:
 		var side := Vector2(-out.y, out.x)
 		var base2 := mid + side * (R + 2.6)
-		var bc := Vector2i(floori(base2.x), floori(base2.y))
-		var p := Vector3(base2.x, world.h_at(bc.x, bc.y), base2.y)
+		var p := Vector3(base2.x, world.ground_y(base2.x, base2.y), base2.y)
 		var camp := Node3D.new()
 		camp.position = p
 		camp.rotation.y = atan2(side.x, side.y)

@@ -404,6 +404,7 @@ void fragment() {
 				// Karawanenstraße: Sand und Schnee wehen vom Rand her darüber und sammeln sich zwischen den Steinen
 				float road = texture(soil, (wpos.xz + world_half) / world_size).b;
 				float drift = road <= 0.3 ? 1.0 : smoothstep(0.35, 0.75, 1.15 - smoothstep(0.38, 0.85, road) + (fbm(wpos.xz * 0.45 + 3.0) - 0.5) * 1.3 - (px.r - 0.45) * 0.9);
+				drift *= 1.0 - smoothstep(0.62, 0.95, texture(splat, (wpos.xz + world_half) / world_size).a + (vnoise(wpos.xz * 1.7) - 0.5) * 0.25);   // Pechboden: warm und klebrig, da bleibt nichts liegen
 				// Erd-/Kiesflecken in Wüste und Schnee: wie der Boden dort einfärben, sonst stehen braune Inseln im Sand
 				vec2 bm = max(texture(biome_map, (wpos.xz + world_half) / world_size).rg, season_cover(wpos.xz));
 				float jit = (fbm(wpos.xz * 0.21 + 17.0) - 0.5) * 0.5 + (vnoise(wpos.xz * 5.3) - 0.5) * 0.16 + (px.r - 0.5) * 0.18;
