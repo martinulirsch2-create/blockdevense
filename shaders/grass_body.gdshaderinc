@@ -23,12 +23,15 @@ varying vec3 wpos;
 // Gras-Karten: wenige senkrechte Flächen, auf die der Shader in drei Schichten viele spitze Halme zeichnet
 // (der Rest der Fläche wird verworfen). Ein Rasen aus ~18 Dreiecken je Stück statt hunderten.
 varying float cseed;
+varying float tuft;   // 1: einzeln stehendes Büschel (Wegrand, Strand): Halme werden nach außen kürzer, sonst sieht es aus wie ein Heckenstück
 uniform float far_card = 0.0;   // 1: Ferngras, fertig gemaltes Bild statt gerechneter Halme (tools/make_grass_far.py)
 uniform vec2 fade_in = vec2(-2.0, -1.0);   // Ferngras wächst zwischen diesen Abständen hoch, während das nahe Gras versinkt
 uniform sampler2D far_tex : filter_linear_mipmap, repeat_enable;
 float h1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
 bool card_blades(vec2 uv, float seed, out float v, out float hue) {
 	const float N[3] = float[](11.0, 17.0, 25.0);   // Halme je Fläche und Schicht
+	float off = uv.x * 2.0 - 1.0;
+	float rim = 1.0 - tuft * off * off * 0.95;
 	for (int l = 0; l < 3; l++) {
 		float x = uv.x * N[l];
 		float c0 = floor(x);
@@ -36,7 +39,7 @@ bool card_blades(vec2 uv, float seed, out float v, out float hue) {
 		for (int k = -1; k <= 1; k++) {
 			float c = c0 + float(k);
 			float s = c * 1.37 + float(l) * 91.7 + seed;
-			float bh = mix(0.45, 1.0, h1(s));
+			float bh = mix(0.45, 1.0, h1(s)) * rim;
 			if (uv.y > bh) { continue; }
 			float tt = uv.y / bh;
 			float cx = c + 0.5 + (h1(s + 3.1) - 0.5) * 0.5 + (h1(s + 7.7) - 0.5) * 1.8 * tt * tt;   // nach oben zur Seite gebogen
@@ -90,6 +93,7 @@ void vertex() {
 	hgt = uv2h > 0.5 ? UV2.x : clamp((wp.y - base_y + lift) / height, 0.0, 1.0);
 	wpos = wp;
 #ifdef CARDS
+	tuft = 0.0;
 	cseed = fract(base.x * 0.137 + base.z * 0.291) * 300.0;
 #endif
 	float t = wind_time;   // vom Spiel aufsummiert: Windänderungen ohne Phasensprung
@@ -127,6 +131,9 @@ void vertex() {
 		float edge = max(grass_edge(base.xz), 1.0 - smoothstep(10.0, 13.5, length(base.xz)));
 		VERTEX.xz *= mix(1.0, 0.5, edge * (1.0 - wild));   // im Ganzen kleiner: nur flachgedrückt lägen die Halme wie Sterne da
 		VERTEX.y *= mix(hk, 0.4, edge * (1.0 - wild));
+#ifdef CARDS
+		tuft = edge;
+#endif
 	}
 	gtint = mix(vec3(0.95, 0.97, 1.1), vec3(1.55, 1.06, 0.62), dry) * (0.84 + 0.3 * vnoise(base.xz * 0.27 + 2.0));
 	// weich ein- und ausblenden: je Stück nach Abstand zur Kamera flacher, statt am Sichtweitenrand aufzuploppen
@@ -146,6 +153,14 @@ void vertex() {
 		VERTEX = vec3(0.0);
 	}
 	VERTEX.y *= 1.0 - wk * 0.5;
+	if (max(abs(base.x), abs(base.z)) > world_half - 40.0) {   // Strand: Gras läuft in einzelnen, niedrigen Büscheln in den Sand aus statt an der Kachelkante
+		float dune = smoothstep(1.65, 3.0, base_y + (vnoise(base.xz * 0.35 + 2.0) - 0.5) * 0.9);
+		float roll = fract(sin(dot(base.xz, vec2(39.346, 11.135))) * 24634.63);
+		VERTEX *= step(roll, dune * 1.25) * mix(0.45, 1.0, dune);
+#ifdef CARDS
+		tuft = max(tuft, 1.0 - dune * dune);
+#endif
+	}
 	if (ground_check > 0.5) {
 		float wet = 0.0;
 		float gt = ground_tile(vec3(0.0, 1.0, 0.0), base.xz, wet);

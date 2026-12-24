@@ -35,6 +35,38 @@ float waves(vec2 p, float t) {
 	return noise(p * 0.9 + vec2(t * 0.35, t * 0.2)) * 0.55 + noise(p * 2.3 - vec2(t * 0.5, -t * 0.3)) * 0.3 + noise(p * 5.1 + vec2(t * 0.9, t * 0.7)) * 0.15;
 }
 
+// Eisschollen: Vieleckmuster der Kantenlänge g. x = Abstand zur Bruchkante (m), y = Zufall je Scholle, z = Eisdichte an ihrer Mitte
+float ice_amount(vec2 c) {   // außerhalb der Karte weiter wie am Rand, aber mit dem Abstand zur Insel dünner
+	float out_d = max(max(abs(c.x), abs(c.y)) - season_half + 6.0, 0.0);
+	vec2 w = (vec2(noise(c * 0.02 + 5.0), noise(c * 0.02 + 31.0)) - 0.5) * min(out_d, 120.0) * 1.6;   // sonst zieht der Kartenrand gerade Streifen
+	float lim = season_half - 6.0;
+	return season_cover(clamp(c + w, vec2(-lim), vec2(lim))).x * mix(0.35, 1.0, smoothstep(0.25, 0.6, noise(c * 0.045 + 11.0))) * (1.0 - 0.96 * smoothstep(8.0, 170.0, out_d + (noise(c * 0.03) - 0.5) * 60.0));
+}
+vec3 floe(vec2 p, float g) {
+	vec2 q = p / g;
+	vec2 i = floor(q);
+	float d1 = 9.0;
+	vec2 c1 = vec2(0.0);
+	vec2 id = vec2(0.0);
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec2 n = i + vec2(float(x), float(y));
+			vec2 c = n + 0.5 + (vec2(hash(n), hash(n + 57.3)) - 0.5) * 0.8;
+			float d = distance(q, c);
+			if (d < d1) { d1 = d; c1 = c; id = n; }
+		}
+	}
+	float e = 9.0;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec2 n = id + vec2(float(x), float(y));
+			vec2 c = n + 0.5 + (vec2(hash(n), hash(n + 57.3)) - 0.5) * 0.8;
+			if (x != 0 || y != 0) { e = min(e, dot((c1 + c) * 0.5 - q, normalize(c - c1))); }
+		}
+	}
+	return vec3(e * g, hash(id + 13.7), ice_amount(c1 * g));
+}
+
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	shore = COLOR.r;
@@ -123,7 +155,33 @@ void fragment() {
 		SPECULAR *= 1.0 - mk;
 		ALPHA = max(ALPHA, mk);
 	}
-	if (ice > 0.01) {
+	if (sea > 0.5) {
+		ice = 0.0;
+		float near_ice = ice_amount(wpos.xz);
+		if (near_ice > 0.02 || ice_amount(wpos.xz + vec2(9.0, 0.0)) + ice_amount(wpos.xz - vec2(9.0, 0.0)) + ice_amount(wpos.xz + vec2(0.0, 9.0)) + ice_amount(wpos.xz - vec2(0.0, 9.0)) > 0.02) {
+			vec2 q = wpos.xz + (vec2(noise(wpos.xz * 0.6), noise(wpos.xz * 0.6 + 40.0)) - 0.5) * 1.6 + vec2(sin(t * 0.11), cos(t * 0.09)) * 0.25;   // zackige Kanten, treibt sacht
+			vec3 big = floe(q, 11.0);
+			vec3 small = floe(q + 70.0, 3.2);
+			float eb = step(big.y * 0.8 + 0.12, big.z) * (big.x - 0.05 - 1.3 * (1.0 - big.z) * (0.4 + big.y));   // > 0: auf der Scholle
+			float es = step(small.y * 0.9 + 0.1, small.z) * (small.x - 0.04 - 0.35 * (1.0 - small.z));
+			float ed = max(eb == 0.0 ? -9.0 : eb, es == 0.0 ? -9.0 : es);
+			ice = smoothstep(0.0, 0.07, ed);
+			float under = smoothstep(-0.5, 0.0, ed) * (1.0 - ice);   // Fuß der Scholle schimmert türkis durchs Wasser
+			ALBEDO = mix(ALBEDO, vec3(0.1, 0.42, 0.46) * mix(1.0, 0.3, night), under * 0.7);
+			float rnd = eb > 0.0 ? big.y : small.y;
+			float snow = smoothstep(0.35, 0.62, noise(wpos.xz * 0.13 + rnd * 9.0) * 0.6 + noise(wpos.xz * 0.6) * 0.4 + (rnd - 0.5) * 0.3) * smoothstep(0.05, 0.5, ed);
+			float vein = 1.0 - smoothstep(0.0, 0.05, abs(noise(wpos.xz * 0.35 + noise(wpos.xz * 1.7) * 0.5) - 0.5));   // feine Risse im blanken Eis
+			vec3 bare = mix(vec3(0.09, 0.25, 0.34), vec3(0.2, 0.38, 0.46), noise(wpos.xz * 0.8)) + vein * 0.16;
+			vec3 icec = mix(bare, vec3(0.6, 0.65, 0.7) * (0.8 + 0.2 * noise(wpos.xz * 2.3)), snow);
+			icec = mix(icec, vec3(0.66, 0.74, 0.78), (1.0 - smoothstep(0.07, 0.2, ed)) * 0.6);   // aufgeworfener, bereifter Rand
+			ALBEDO = mix(ALBEDO, icec * mix(1.0, 0.35, night), ice);
+			vec3 nup = normalize((VIEW_MATRIX * vec4((noise(wpos.xz * 1.9) - 0.5) * 0.3, 1.0, (noise(wpos.xz * 1.9 + 20.0) - 0.5) * 0.3, 0.0)).xyz);
+			NORMAL = normalize(mix(NORMAL, nup, ice));
+			ROUGHNESS = mix(ROUGHNESS, mix(0.18, 0.85, snow), ice);
+			SPECULAR = mix(SPECULAR, 0.4, ice);
+			ALPHA = mix(ALPHA, smoothstep(0.0, 0.1, real), ice);
+		}
+	} else if (ice > 0.01) {
 		float crack = smoothstep(0.47, 0.5, noise(wpos.xz * 0.9)) * (1.0 - smoothstep(0.5, 0.53, noise(wpos.xz * 0.9)));
 		vec3 icec = mix(vec3(0.62, 0.76, 0.86), vec3(0.86, 0.92, 0.97), noise(wpos.xz * 0.35)) * (1.0 - crack * 0.35);
 		ALBEDO = mix(ALBEDO, icec * mix(1.0, 0.35, night), ice);

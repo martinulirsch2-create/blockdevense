@@ -122,6 +122,8 @@ func _crabs(p: Vector3, delta: float) -> void:
 		var c: Array = _crab[i]
 		if c[0] == Vector3.INF or c[0].distance_squared_to(p) > 24.0 * 24.0 or c[0].y < 0.35:   # weg oder im Wasser verschwunden: anderswo aus dem Sand
 			c[0] = _beach(p, 8.0, 20.0, 0.75, 1.6)
+			if c[0] != Vector3.INF and world.biome_amount(c[0].x, c[0].z, world.BIOME_SNOW) > 0.3:   # nicht im Schnee
+				c[0] = Vector3.INF
 			c[3] = 0.0
 			c[2] = 0.0
 			c[1] = randf() * TAU
