@@ -15090,17 +15090,11 @@ func make_visual(id: String, ghost := false) -> Node3D:
 				high._bar(pst, Vector3(0.07 * x, 2.72, 0), Vector3(0.5 * x, 3.2, 0), 0.07, 0.08, high.WOOD)
 			high._bar(pst, Vector3(-0.42, 1.95, 0.12), Vector3(0.42, 1.95, 0.12), 0.05, 0.34, high.WOOD * 1.25)
 			high.wood_part(root, pst, "Post")
-			for x in [-1.0, 1.0]:
-				var cloth: Color = Color(0.6, 0.12, 0.1) if x < 0.0 else Color(0.82, 0.6, 0.2)
-				root.add_child(_mesh_box(Vector3(0.36, 0.8, 0.02), _part_mat_plain(cloth), Vector3(0.62 * x, 2.78, 0)))
-				var tip := MeshInstance3D.new()
-				var tm := PrismMesh.new()
-				tm.size = Vector3(0.36, 0.22, 0.02)
-				tip.mesh = tm
-				tip.material_override = _part_mat_plain(cloth)
-				tip.position = Vector3(0.62 * x, 2.27, 0)
-				tip.rotation.z = PI
-				root.add_child(tip)
+			for x in [-1.0, 1.0]:   # hängende Tücher
+				var cloth := _flag(Vector2(0.95, 0.42), Color(0.45, 0.06, 0.05) if x < 0.0 else Color(0.1, 0.17, 0.4), Vector3(0.62 * x, 3.2, 0))
+				cloth.basis = Basis(Vector3.UP, PI / 2) * Basis(Vector3.RIGHT, PI / 2)
+				cloth.material_override.set_shader_parameter("sway", 0.12)
+				root.add_child(cloth)
 			for i in 3:   # drei Münzen auf dem Schild
 				var coin := _part_cyl(0.075, 0.075, 0.03, Color(0.9, 0.68, 0.2), Vector3((i - 1) * 0.22, 1.95, 0.155))
 				coin.rotation.x = PI / 2
@@ -15228,12 +15222,12 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			root.add_child(glow)
 		"pitch_bucket":
 			# Holzbottich mit Eisenreifen und Henkel; das Pech darin steigt mit dem Füllstand
-			root.add_child(_part_cyl(0.27, 0.23, 0.5, col, Vector3(0, 0.25, 0)))
+			root.add_child(_part_mesh(Small.tub(0.23, 0.27, 0.5), Color(0.38, 0.25, 0.13), Vector3.ZERO))
 			for y in [0.1, 0.4]:
-				root.add_child(_part_cyl(0.275 - (0.4 - y) * 0.08, 0.275 - (0.4 - y) * 0.08, 0.05, Color(0.25, 0.25, 0.27), Vector3(0, y, 0)))
-			for sx in [-0.27, 0.27]:
-				root.add_child(_part_box(Vector3(0.04, 0.14, 0.04), Color(0.25, 0.25, 0.27), Vector3(sx, 0.55, 0)))
-			root.add_child(_part_box(Vector3(0.58, 0.035, 0.035), Color(0.25, 0.25, 0.27), Vector3(0, 0.63, 0)))
+				root.add_child(_part_mesh(Small.ring(0.238 + y * 0.08, 0.022), Color(0.25, 0.25, 0.27), Vector3(0, y, 0), Vector3(1, 2.2, 1)))
+			for x in [-0.27, 0.27]:
+				root.add_child(_part_box(Vector3(0.03, 0.14, 0.05), Color(0.38, 0.25, 0.13), Vector3(x, 0.54, 0)))
+			root.add_child(_part_mesh(Small.arc(Vector3(-0.27, 0.57, 0), Vector3(0.27, 0.57, 0), 0.17, 0.014), Color(0.4, 0.3, 0.17), Vector3.ZERO))   # Seilhenkel
 		"ammo_box" when ResourceLoader.exists("res://assets/models/ammo_box.glb"):
 			# offene Kiste (Modell Kleine_Munitionskiste.glb, 0,75 m lang)
 			_model_parts(root, "res://assets/models/ammo_box.glb")
@@ -15344,9 +15338,14 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			# Werkbank als Pult: aufgeschlagenes Buch, Schriftrollen, Kerze und Globus
 			_model_parts(root, "res://assets/models/workbench.glb")
 			var top := 0.91
-			root.add_child(_part_box(Vector3(0.36, 0.04, 0.26), Color(0.92, 0.88, 0.76), Vector3(-0.12, top + 0.02, 0.05)))
-			root.add_child(_part_box(Vector3(0.38, 0.03, 0.28), Color(0.45, 0.12, 0.1), Vector3(-0.12, top, 0.05)))
-			root.add_child(_part_box(Vector3(0.28, 0.06, 0.06), Color(0.85, 0.8, 0.62), Vector3(0.22, top + 0.03, -0.12)))
+			var book := Small.book(0.37, 0.265)
+			book.position = Vector3(-0.12, top + 0.012, 0.05)
+			root.add_child(book)
+			root.add_child(_part_box(Vector3(0.4, 0.022, 0.285), Color(0.36, 0.09, 0.07), Vector3(-0.12, top, 0.05)))
+			for i in 3:   # Schriftrollen
+				var roll := _part_mesh(Small.lathe([[0.004, 0.0], [0.024, 0.002], [0.027, 0.13], [0.025, 0.27], [0.012, 0.272], [0.01, 0.26]], 12, 0.0, 0.05, i), Color(0.66, 0.56, 0.38), Vector3(0.36, top + [0.026, 0.026, 0.07][i], -0.14 + [0.0, 0.056, 0.028][i]), Vector3.ONE, "soft")
+				roll.rotation = Vector3(0, [0.1, -0.06, 0.2][i], PI / 2)
+				root.add_child(roll)
 			root.add_child(_part_cyl(0.03, 0.03, 0.12, Color(0.95, 0.93, 0.85), Vector3(0.3, top + 0.06, 0.15)))
 			if not ghost:
 				var fl := _mesh_box(Vector3(0.03, 0.05, 0.03), _glow_mat(Color(1, 0.75, 0.3)), Vector3(0.3, top + 0.15, 0.15))
@@ -15404,31 +15403,40 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			_crossbow_parts(root, Vector3.ZERO)
 		"pitch_nose":
 			# Holzgestell mit Eisenkessel, Ausguss nach vorn (+z), darunter glimmende Kohlen
+			var log_c := Color(0.36, 0.24, 0.13)
 			for x in [-0.35, 0.35]:
 				for z in [-0.35, 0.35]:
-					root.add_child(_part_box(Vector3(0.1, 0.7, 0.1), col, Vector3(x, 0.35, z)))
-			root.add_child(_part_box(Vector3(0.85, 0.08, 0.85), col.darkened(0.2), Vector3(0, 0.12, 0)))
-			root.add_child(_part_cyl(0.32, 0.24, 0.42, Color(0.22, 0.22, 0.24), Vector3(0, 0.55, 0)))
-			root.add_child(_part_cyl(0.28, 0.28, 0.02, Color(0.03, 0.025, 0.02), Vector3(0, 0.765, 0)))
-			var spout := _part_box(Vector3(0.14, 0.08, 0.55), Color(0.22, 0.22, 0.24), Vector3(0, 0.7, 0.45))
-			spout.rotation.x = 0.35
-			root.add_child(spout)
+					root.add_child(_part_mesh(Small.post(0.78, 0.055, x * 7.0 + z * 3.0), log_c, Vector3(x, 0, z)))
+			for x in [-0.35, 0.35]:   # Balken, an denen der Kessel hängt
+				var hold := _part_mesh(Small.rail(0.84, 0.075, x * 4.0), log_c.lightened(0.05), Vector3(x, 0.62, 0))
+				hold.rotation.y = PI / 2
+				root.add_child(hold)
+			for i in 6:
+				root.add_child(_part_box(Vector3(0.13, 0.05, 0.86), log_c.darkened(0.06 * (i % 3)), Vector3(-0.355 + i * 0.142, 0.11, 0)))
+			root.add_child(_part_mesh(Small.lathe([[0.02, 0.0], [0.16, 0.03], [0.26, 0.12], [0.31, 0.25], [0.3, 0.36], [0.27, 0.42], [0.31, 0.45], [0.31, 0.47], [0.27, 0.47], [0.25, 0.4]], 18), Color(0.2, 0.2, 0.22), Vector3(0, 0.33, 0)))
+			root.add_child(_part_cyl(0.262, 0.262, 0.02, Color(0.03, 0.025, 0.02), Vector3(0, 0.765, 0)))
+			for x in [-0.32, 0.32]:   # Zapfen des Kessels
+				root.add_child(_part_mesh(Small.ring(0.045, 0.02), Color(0.2, 0.2, 0.22), Vector3(x, 0.69, 0)))
+			for q in [[Vector3(0.13, 0.02, 0.5), Vector3(0, 0.655, 0.45)], [Vector3(0.02, 0.07, 0.5), Vector3(-0.07, 0.685, 0.45)], [Vector3(0.02, 0.07, 0.5), Vector3(0.07, 0.685, 0.45)]]:   # Rinne
+				var spout := _part_box(q[0], Color(0.2, 0.2, 0.22), q[1])
+				spout.rotation.x = 0.35
+				root.add_child(spout)
 			for i in 9:   # glimmende Kohlen
 				var lump := _part_box(Vector3(0.1, 0.07, 0.09), Color(0.1, 0.05, 0.04), Vector3(sin(i * 2.4) * 0.045 * sqrt(i) * 1.1, 0.19, cos(i * 2.4) * 0.045 * sqrt(i) * 1.1))
 				lump.rotation = Vector3(i * 0.7, i * 1.3, i * 0.4)
 				var hot: StandardMaterial3D = lump.material_override
 				hot.emission_enabled = true
 				hot.emission = Color(1.0, 0.24, 0.04)
-				hot.emission_energy_multiplier = 0.35 + 0.35 * (i % 3)
+				hot.emission_energy_multiplier = 0.12 + 0.2 * (i % 3)
 				root.add_child(lump)
 		"brazier":
 			_brazier_parts(root, ghost)
 		"torch":
 			# Holzstab, Eisenring, Kopf aus umwickeltem Pechtuch, darauf eine echte Flamme
-			root.add_child(_part_cyl(0.05, 0.065, 1.15, col.darkened(0.55), Vector3(0, 0.575, 0)))
-			root.add_child(_part_cyl(0.075, 0.075, 0.06, Color(0.25, 0.24, 0.23), Vector3(0, 1.05, 0)))
-			root.add_child(_part_cyl(0.1, 0.075, 0.2, Color(0.2, 0.13, 0.08), Vector3(0, 1.18, 0)))
-			root.add_child(_part_cyl(0.09, 0.1, 0.04, Color(0.3, 0.2, 0.12), Vector3(0, 1.13, 0)))
+			root.add_child(_part_mesh(Small.lathe([[0.03, 0.0], [0.052, 0.06], [0.044, 0.3], [0.05, 0.55], [0.04, 0.8], [0.046, 1.12]], 9, 0.006, 0.09, 2.0), Color(0.33, 0.22, 0.12), Vector3.ZERO))
+			root.add_child(_part_mesh(Small.lathe([[0.045, 0.0], [0.078, 0.02], [0.07, 0.05], [0.088, 0.075], [0.077, 0.105], [0.094, 0.13], [0.082, 0.16], [0.092, 0.19], [0.05, 0.215]], 11, 0.0, 0.08, 1.0), Color(0.21, 0.15, 0.1), Vector3(-0.004, 1.07, 0.011), Vector3.ONE, "soft"))
+			for y in [1.1, 1.22]:   # Drahtringe um das Pechtuch
+				root.add_child(_part_mesh(Small.ring(0.086, 0.014), Color(0.24, 0.23, 0.22), Vector3(-0.004, y, 0.011)))
 			var fl := Node3D.new()
 			fl.set_script(TorchFlame)
 			fl.name = "Flame"
@@ -16140,6 +16148,7 @@ func _stone_gate_frame() -> StaticBody3D:
 
 
 const Parts := preload("res://scripts/parts.gd")
+const Small := preload("res://scripts/small_look.gd")
 
 
 func _part_box(size: Vector3, col: Color, pos: Vector3) -> MeshInstance3D:
@@ -16163,6 +16172,16 @@ func _part_cyl(top: float, bottom: float, height: float, col: Color, pos: Vector
 	mi.mesh = cm
 	mi.position = pos
 	_part_mat(mi, col)
+	return mi
+
+
+## Bauteil mit eigener Form (small_look.gd); kind erzwingt die Oberfläche ("soft" = Stoff).
+func _part_mesh(mesh: Mesh, col: Color, pos: Vector3, size := Vector3.ONE, kind := "?") -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.position = pos
+	mi.scale = size
+	mi.set_meta("base", Parts.dress(mi, col, kind))
 	return mi
 
 
@@ -17174,14 +17193,13 @@ func on_path(p: Vector3) -> bool:
 ## rise: Richtung -> so viel höher (tiefer) steht der Pfosten des Nachbarn, die Latten laufen schräg dorthin.
 func _fence_parts(_cell: Vector2i, arms: Array, rise := {}) -> Array:
 	var col: Color = Game.BLUEPRINTS.fence.color
-	var out := [_part_box(Vector3(0.13, 1.05, 0.13), col.darkened(0.15), Vector3(0, 0.52, 0))]
-	out.append(_part_box(Vector3(0.17, 0.05, 0.17), col.darkened(0.3), Vector3(0, 1.07, 0)))
+	var out := [_part_mesh(Small.post(1.14, 0.068, _cell.x * 1.7 + _cell.y * 2.9), col.darkened(0.15), Vector3(0, -0.04, 0))]
 	if arms.is_empty():
 		arms = [Vector2i(1, 0), Vector2i(-1, 0)]
 	for a in arms:
 		for h in [0.4, 0.82]:
 			var up: float = rise.get(a, 0.0) / 2.0   # bis zur Mitte zwischen den Pfosten
-			var rail := _part_box(Vector3(Vector2(0.5, up).length() + 0.01, 0.08, 0.05), col.lightened(0.08), Vector3(a.x * 0.25, h + up / 2.0, a.y * 0.25))
+			var rail := _part_mesh(Small.rail(Vector2(0.5, up).length() + 0.03, 0.085, absf(_cell.x + a.x * 0.5) * 3.1 + absf(_cell.y + a.y * 0.5) * 5.3 + h), col.lightened(0.04), Vector3(a.x * 0.25, h + up / 2.0, a.y * 0.25))
 			rail.rotation = Vector3(0, atan2(-float(a.y), float(a.x)), atan2(up, 0.5))
 			out.append(rail)
 	return out

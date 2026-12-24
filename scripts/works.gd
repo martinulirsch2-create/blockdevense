@@ -3,6 +3,7 @@ extends Node3D
 ## Gefüllt und geleert werden sie vom Spieler (E) oder von ihrem Arbeiter: Bäcker, Räucherer, Imker (worker.gd _haul).
 ## Merkmal "work" ({"fuel", "half", "on", "n", "flow"}): gespeichert und bei allen gleich, nur der Host lässt arbeiten.
 
+const Small := preload("res://scripts/small_look.gd")
 const GOODS := {"windmill": {"wheat": "flour"}, "watermill": {"wheat": "flour"}, "smokehouse": {"meat": "smoked_meat", "fish": "smoked_fish"}, "beehives": {}}
 const SECS := {"windmill": 16.0, "watermill": 16.0, "smokehouse": 10.0, "beehives": 75.0}   # Mühle nährt rund 10 Bewohner (tests/check_supply); so lange dauert ein Stück
 const ENOUGH := 30   # so viel davon im Lager: dann bringt der Arbeiter nichts mehr
@@ -395,17 +396,25 @@ static func make_sails() -> Node3D:
 				_bar(wood, turn, Vector3(0.05, 2.9, 0.05), Vector3(x, 2.5, 0.05))
 			for i in 8:
 				_bar(wood, turn, Vector3(0.95, 0.05, 0.05), Vector3(0.36, 1.08 + i * 0.4, 0.03))
-			_bar(cloth, turn, Vector3(0.7, 2.75, 0.02), Vector3(0.44, 2.5, 0.09))
+			Small.sail(cloth, turn)
 		_bar(wood, Basis(), Vector3(0.42, 0.42, 0.3), Vector3.ZERO)
 		_sail_mesh = ArrayMesh.new()
 		wood.generate_normals()
 		cloth.generate_normals()
 		wood.commit(_sail_mesh)
 		cloth.commit(_sail_mesh)
-		for e in [[0, Color(0.3, 0.2, 0.12)], [1, Color(0.78, 0.72, 0.6)]]:
+		for e in [[0, Color(0.3, 0.2, 0.12)], [1, Color(0.5, 0.43, 0.32)]]:
 			var m := StandardMaterial3D.new()
 			m.albedo_color = e[1]
 			m.roughness = 0.95
+			m.albedo_texture = preload("res://assets/textures/wood_grain.jpg") if e[0] == 0 else preload("res://assets/textures/plaster_grain.jpg")
+			m.albedo_color = e[1] * 1.28
+			if e[0] == 0:
+				m.uv1_triplanar = true
+			else:
+				m.cull_mode = BaseMaterial3D.CULL_DISABLED
+				m.backlight_enabled = true
+				m.backlight = Color(0.3, 0.27, 0.2)
 			_sail_mesh.surface_set_material(e[0], m)
 	var root := MeshInstance3D.new()
 	root.name = "Sails"
