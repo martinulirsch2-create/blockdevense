@@ -38,3 +38,14 @@ for d,g in ((1.0,1.0),(8.3,.75),(14.9,.9)):
     u=(t-d)%21; e=np.where(u<7,np.minimum(1,u/2.0)**2*np.exp(-np.maximum(u-2.0,0)*.75),0)
     s+=g*(e*band(n,110,2600,-.45)+.55*np.where(u<8,np.clip((u-2.2)/1.2,0,1)*np.exp(-np.maximum(u-3.4,0)*.8),0)*band(n,1500,8000,-.2))
 save('surf_loop.wav',s,.6)
+def cry(notes,name):   # Möwe: gezogene, raue Rufe
+    n=int(R*(sum(l+g for l,g,_ in notes)+.25)); x=np.zeros(n); at=0
+    for l,g,p in notes:
+        m=int(R*l); u=np.arange(m)/m; f=p*(1+.42*np.sin(np.pi*np.minimum(u*1.6,1))-.33*np.maximum(u-.55,0)/.45)*(1+.012*np.sin(2*np.pi*31*u*l))
+        ph=2*np.pi*np.cumsum(f)/R; v=sum(np.sin(k*ph)*a for k,a in ((1,.55),(2,1),(3,.75),(4,.35),(5,.2)))
+        x[at:at+m]+=v*np.minimum(1,u*14)*np.minimum(1,(1-u)*3.5)*(1+.35*band(m,40,140)*.4); at+=int(R*(l+g))
+    for d in (.09,.16): k=int(R*d); x[k:]+=.18*x[:-k]
+    save(name,x,.6)
+cry([(.42,.12,760),(.3,.07,820),(.26,.06,810),(.24,.06,780),(.26,.1,720)],'gull_0.wav')
+cry([(.55,.2,700),(.6,.1,740)],'gull_1.wav')
+cry([(.2,.09,900),(.2,.09,930),(.42,.1,840)],'gull_2.wav')

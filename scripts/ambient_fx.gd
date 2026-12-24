@@ -902,6 +902,7 @@ func _make_dust() -> void:
 	qm.size = Vector2(0.035, 0.035)
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(1.0, 0.92, 0.75, 0.7)
+	m.albedo_texture = preload("res://scripts/torch_flame.gd").soft_dot()
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	m.emission_enabled = true

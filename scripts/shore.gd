@@ -31,6 +31,9 @@ func build(w: Node3D, taken: Dictionary, built: Array) -> void:
 	_surf.stream = Sfx.get_stream("surf_loop")
 	_surf.bus = "Ambience"
 	add_child(_surf)
+	var life := preload("res://scripts/shore_life.gd").new()
+	life.world = w
+	add_child(life)
 	var mats := {"wood": Bio._mat(Color(0.5, 0.46, 0.4), "wood"), "rock": Bio._mat(Color(0.3, 0.3, 0.3)), "shell": Bio._mat(Color(0.62, 0.42, 0.34), "soft", 0.45),
 		"star": Bio._mat(Color(0.75, 0.27, 0.14), "soft"), "kelp": Bio._mat(Color(0.13, 0.14, 0.05), "soft", 0.35), "tar": Bio._mat(Color(0.17, 0.13, 0.1), "wood")}
 	mats.kelp.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -50,7 +53,7 @@ func build(w: Node3D, taken: Dictionary, built: Array) -> void:
 			if y < 0.75:   # im flachen Wasser nur Felsen
 				kind = "rock" if roll < 0.035 and y > -0.9 else ""
 			elif y < 2.3:
-				for e in [["rock", 0.05], ["wood", 0.12], ["kelp", 0.28 if y < 1.5 else 0.12], ["shell", 0.62], ["wreck", 0.624]]:
+				for e in [["rock", 0.05], ["wood", 0.12], ["kelp", 0.28 if y < 1.5 else 0.12], ["shell" if y < 1.7 else "", 0.62], ["wreck", 0.624]]:
 					if roll < e[1]:
 						kind = e[0]
 						break

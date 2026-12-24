@@ -41,15 +41,8 @@ func _particles(col: Color, n: int, sz: float, box: Vector3, speed: float) -> CP
 	p.initial_velocity_min = speed * 0.7
 	p.initial_velocity_max = speed * 1.3
 	p.gravity = Vector3(0, -0.05, 0)
-	var q := QuadMesh.new()
-	q.size = Vector2(sz, sz)
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.albedo_color = col
-	q.material = m
-	p.mesh = q
+	p.mesh = Fx._soft_quad(sz)   # weiche Körner statt Vierecke
+	p.color = col
 	p.emitting = false
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(p)
