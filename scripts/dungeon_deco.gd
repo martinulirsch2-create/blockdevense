@@ -279,6 +279,15 @@ static func _statue(room: Node3D, model: String, at: Vector3, turn: float, k: fl
 			m.normal_enabled = true
 			m.normal_texture = o.normal_texture
 			m.normal_scale = 1.8
+		elif o and o.albedo_texture:
+			var p := ShaderMaterial.new()
+			p.shader = preload("res://shaders/stone_figure.gdshader")
+			p.set_shader_parameter("paint", o.albedo_texture)
+			p.set_shader_parameter("grain", m.albedo_texture)
+			p.set_shader_parameter("tint", c)
+			mi.material_override = p
+			mi.visibility_range_end = 60.0
+			continue
 		mi.material_override = m
 		mi.visibility_range_end = 60.0
 
