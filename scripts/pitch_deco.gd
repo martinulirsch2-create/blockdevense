@@ -4,7 +4,88 @@ extends RefCounted
 ## (umgekipptes Fass mit Pechlache, Eimer mit Schöpfkelle, Holzgestell).
 ## Eigener Zufall, damit der Rest der Welt gleich bleibt.
 
+const Parts := preload("res://scripts/parts.gd")
 static var _mats := {}
+
+
+## Gebogenes Rohr durch die Punkte pts, Halbmesser von r0 bis r1 (Äste, Rippen, Hörner, Wurzeln).
+static func _tube(parent: Node3D, pts: Array, r0: float, r1: float, mat: Material, seg := 6) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings := []
+	for i in pts.size():
+		var dir: Vector3 = ((pts[mini(i + 1, pts.size() - 1)] as Vector3) - pts[maxi(i - 1, 0)]).normalized()
+		var x := dir.cross(Vector3(0.31, 0.12, 0.94)).normalized()
+		var z := x.cross(dir)
+		var rr := lerpf(r0, r1, i / float(pts.size() - 1))
+		var ring := []
+		for k in seg:
+			var n := x * cos(k * TAU / seg) + z * sin(k * TAU / seg)
+			ring.append([pts[i] + n * rr, n])
+		rings.append(ring)
+	for i in pts.size() - 1:
+		for k in seg:
+			var q := [rings[i][k], rings[i][(k + 1) % seg], rings[i + 1][(k + 1) % seg], rings[i + 1][k]]
+			for j in [0, 2, 1, 0, 3, 2]:
+				st.set_normal(q[j][1])
+				st.add_vertex(q[j][0])
+	var e: int = pts.size() - 1
+	for k in seg:   # Ende schließen
+		for v in [rings[e][k][0], pts[e], rings[e][(k + 1) % seg][0]]:
+			st.set_normal((pts[e] - pts[e - 1]).normalized())
+			st.add_vertex(v)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	parent.add_child(mi)
+	return mi
+
+
+static func _ball(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot := Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radial_segments = 12
+	sm.rings = 7
+	mi.mesh = sm
+	mi.material_override = mat
+	mi.position = pos
+	mi.basis = Basis.from_euler(rot).scaled_local(size)
+	parent.add_child(mi)
+	return mi
+
+
+## Alle Teile mit demselben Material zu einem Netz (vorher Hunderte Zeichenaufrufe).
+static func _merge(root: Node3D) -> void:
+	var by := {}
+	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		if mi.get_child_count() > 0:
+			continue
+		var t := mi.transform
+		var n := mi.get_parent()
+		while n != root:
+			t = (n as Node3D).transform * t
+			n = n.get_parent()
+		if not by.has(mi.material_override):
+			by[mi.material_override] = SurfaceTool.new()
+			by[mi.material_override].begin(Mesh.PRIMITIVE_TRIANGLES)
+		var src: Mesh = mi.mesh
+		var a := src.surface_get_arrays(0)   # nur Ecken und Normalen, damit alle Netze zusammenpassen
+		var b := []
+		b.resize(Mesh.ARRAY_MAX)
+		b[Mesh.ARRAY_VERTEX] = a[Mesh.ARRAY_VERTEX]
+		b[Mesh.ARRAY_NORMAL] = a[Mesh.ARRAY_NORMAL]
+		b[Mesh.ARRAY_INDEX] = a[Mesh.ARRAY_INDEX] if a[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(a[Mesh.ARRAY_VERTEX].size()))   # gemischt mit und ohne Index verliert Flächen
+		var plain := ArrayMesh.new()
+		plain.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, b)
+		by[mi.material_override].append_from(plain, 0, t)
+		mi.get_parent().remove_child(mi)
+		mi.free()
+	for m in by:
+		var mi := MeshInstance3D.new()
+		mi.mesh = by[m].commit()
+		mi.material_override = m
+		mi.visibility_range_end = 90.0
+		root.add_child(mi)
 
 
 static func _mat(key: String, col: Color, rough := 0.9, spec := 0.3) -> StandardMaterial3D:
@@ -14,6 +95,12 @@ static func _mat(key: String, col: Color, rough := 0.9, spec := 0.3) -> Standard
 	m.albedo_color = col
 	m.roughness = rough
 	m.metallic_specular = spec
+	if key != "tar":   # Maserung nach Weltlage, ohne UV
+		var tex := "stone" if key in ["rock", "coal", "bone", "iron"] else "wood"
+		m.albedo_texture = load("res://assets/textures/bark_oak.png") if key in ["bark", "dead"] else Parts.GRAIN[tex]
+		m.albedo_color = Color(col.r * 2.8, col.g * 2.8, col.b * 2.8) if key in ["bark", "dead"] else Color(col.r * 1.25, col.g * 1.25, col.b * 1.25)
+		m.uv1_triplanar = true
+		m.uv1_scale = Vector3.ONE * (0.8 if key in ["bark", "dead"] else 1.6)
 	_mats[key] = m
 	return m
 
@@ -95,9 +182,14 @@ static func decorate(world: Node3D, ps: Dictionary, with_camp: bool) -> void:
 			var twig := Node3D.new()
 			twig.rotation = tilt
 			bush.add_child(twig)
-			_box(twig, Vector3(0.05, ln, 0.05), Vector3(0, ln * 0.5, 0), dead)
-			if r.randf() < 0.6:   # Seitenzweig
-				_box(twig, Vector3(0.035, ln * 0.5, 0.035), Vector3(0.08, ln * 0.75, 0), dead, Vector3(0, 0, -0.7))
+			var w1 := r.randf_range(-0.12, 0.12)
+			var w2 := r.randf_range(-0.12, 0.12)
+			_tube(twig, [Vector3.ZERO, Vector3(w1, ln * 0.4, w2), Vector3(w1 * 0.3, ln * 0.75, w2 * 1.6), Vector3(w1 * 1.8, ln * 1.1, w2)], 0.026, 0.005, dead, 5)
+			for q in r.randi_range(1, 3):   # Seitenzweige
+				var h0 := r.randf_range(0.35, 0.7)
+				var sd := Vector3(r.randf_range(-1, 1), 0.7, r.randf_range(-1, 1)).normalized() * ln * 0.45
+				var o := Vector3(w1, ln * 0.4, w2).lerp(Vector3(w1 * 0.3, ln * 0.75, w2 * 1.6), h0)
+				_tube(twig, [o, o + sd * 0.5 + Vector3(0, -0.02, 0), o + sd], 0.013, 0.003, dead, 4)
 
 	# Verkohlte Baumstümpfe
 	for i in r.randi_range(2, 4):
@@ -105,11 +197,17 @@ static func decorate(world: Node3D, ps: Dictionary, with_camp: bool) -> void:
 		if p == Vector3.INF:
 			continue
 		var h := r.randf_range(0.35, 0.9)
-		_box(root, Vector3(0.6, h, 0.6), p + Vector3(0, h * 0.5, 0), bark, Vector3(0, r.randf() * TAU, 0))
-		_box(root, Vector3(0.62, 0.12, 0.62), p + Vector3(0, h - 0.04, 0), coal, Vector3(0, r.randf() * TAU, 0))
-		for k in 3:   # Wurzeln
+		var lean := Vector3(r.randf_range(-0.12, 0.12), 0, r.randf_range(-0.12, 0.12))
+		_tube(root, [p + Vector3(0, -0.1, 0), p + Vector3(0, 0.12, 0) + lean * 0.2, p + Vector3(0, h * 0.6, 0) + lean * 0.7, p + Vector3(0, h, 0) + lean], 0.4, 0.24, bark, 11)
+		_ball(root, Vector3(0.47, 0.14, 0.47), p + Vector3(0, h - 0.02, 0) + lean, coal)
+		for k in r.randi_range(4, 6):   # abgesplitterter, verkohlter Rand
 			var a := r.randf() * TAU
-			_box(root, Vector3(0.14, 0.12, 0.5), p + Vector3(cos(a) * 0.4, 0.05, sin(a) * 0.4), bark, Vector3(0, -a + PI / 2, 0))
+			var e := p + lean + Vector3(cos(a) * 0.2, h - 0.08, sin(a) * 0.2)
+			_tube(root, [e, e + Vector3(cos(a) * 0.02, r.randf_range(0.15, 0.38), sin(a) * 0.02)], 0.055, 0.008, coal, 5)
+		for k in 5:   # Wurzeln
+			var a := k * TAU / 5.0 + r.randf_range(-0.4, 0.4)
+			var d := Vector3(cos(a), 0, sin(a))
+			_tube(root, [p + d * 0.22 + Vector3(0, 0.2, 0), p + d * 0.45 + Vector3(0, 0.07, 0), p + d * r.randf_range(0.7, 1.0) + Vector3(0, -0.06, 0)], 0.11, 0.03, bark, 6)
 
 	# Tierknochen: Brustkorb und Schädel (hier ist schon mancher steckengeblieben)
 	for i in r.randi_range(2, 3):
@@ -120,36 +218,51 @@ static func decorate(world: Node3D, ps: Dictionary, with_camp: bool) -> void:
 		skel.position = p
 		skel.rotation.y = r.randf() * TAU
 		root.add_child(skel)
-		_box(skel, Vector3(0.08, 0.08, 1.0), Vector3(0, 0.05, 0), bone)   # Wirbelsäule
-		for k in 5:   # Rippen, nach oben gebogen
-			var z := -0.35 + k * 0.17
-			for side in [-1, 1]:
-				_box(skel, Vector3(0.32, 0.04, 0.04), Vector3(side * 0.15, 0.12, z), bone, Vector3(0, 0, side * 0.7))
-				_box(skel, Vector3(0.04, 0.22, 0.04), Vector3(side * 0.3, 0.3, z), bone, Vector3(0, 0, side * 0.25))
-		# Schädel mit Augenhöhlen und Hörnern
+		_tube(skel, [Vector3(0, 0.2, -0.62), Vector3(0, 0.32, -0.3), Vector3(0, 0.36, 0.05), Vector3(0, 0.28, 0.4), Vector3(0, 0.16, 0.6)], 0.022, 0.03, bone)
+		for k in 11:   # Wirbel mit Dornfortsatz
+			var t := k / 10.0
+			var y := 0.2 + sin(t * PI) * 0.16
+			_ball(skel, Vector3(0.075, 0.07, 0.06), Vector3(0, y, -0.6 + t * 1.15), bone)
+			_tube(skel, [Vector3(0, y, -0.6 + t * 1.15), Vector3(0, y + 0.09, -0.63 + t * 1.15)], 0.014, 0.005, bone, 4)
+		for k in 7:   # Rippen: vom Rücken im Bogen nach unten, manche abgebrochen
+			var z := -0.36 + k * 0.125
+			var w := 0.26 * sin((k + 1.2) / 8.4 * PI)
+			for side in [-1.0, 1.0]:
+				var arc := [Vector3(0, 0.33, z), Vector3(side * w * 0.8, 0.31, z + 0.01), Vector3(side * w * 1.15, 0.18, z + 0.02), Vector3(side * w * 0.95, 0.03, z + 0.04), Vector3(side * w * 0.5, -0.04, z + 0.05)]
+				_tube(skel, arc.slice(0, 3 if r.randf() < 0.2 else 5), 0.016, 0.009, bone, 5)
+		# Schädel mit Augenhöhlen, Schnauze und Hörnern
 		var skull := Node3D.new()
-		skull.position = Vector3(0, 0.14, 0.7)
+		skull.position = Vector3(0, 0.13, 0.78)
 		skull.rotation = Vector3(0.2, r.randf_range(-0.6, 0.6), r.randf_range(-0.3, 0.3))
 		skel.add_child(skull)
-		_box(skull, Vector3(0.26, 0.22, 0.3), Vector3.ZERO, bone)
-		_box(skull, Vector3(0.18, 0.14, 0.22), Vector3(0, -0.03, 0.22), bone)
-		for side in [-1, 1]:
-			_box(skull, Vector3(0.07, 0.06, 0.02), Vector3(side * 0.07, 0.04, 0.15), coal)
-			_box(skull, Vector3(0.05, 0.05, 0.28), Vector3(side * 0.16, 0.1, -0.12), bone, Vector3(0.6, side * 0.5, 0))
+		_ball(skull, Vector3(0.22, 0.2, 0.26), Vector3(0, 0.02, 0), bone)
+		_tube(skull, [Vector3(0, 0.0, 0.03), Vector3(0, -0.01, 0.2), Vector3(0, -0.045, 0.36)], 0.09, 0.045, bone, 9)
+		_ball(skull, Vector3(0.05, 0.035, 0.03), Vector3(0, -0.03, 0.365), coal)
+		for side in [-1.0, 1.0]:
+			_ball(skull, Vector3(0.03, 0.065, 0.075), Vector3(side * 0.095, 0.03, 0.07), coal, Vector3(0, side * 0.25, 0))
+			_tube(skull, [Vector3(side * 0.07, 0.08, -0.04), Vector3(side * 0.2, 0.12, -0.07), Vector3(side * 0.28, 0.22, -0.04), Vector3(side * 0.25, 0.33, 0.03)], 0.03, 0.005, bone, 7)
 
 	# Einzelne Knochen und Pechflecken verstreut
 	for i in r.randi_range(4, 7):
 		var p: Vector3 = spot.call(R + 1.0, R + 9.0)
 		if p != Vector3.INF:
-			_box(root, Vector3(0.07, 0.07, r.randf_range(0.3, 0.6)), p + Vector3(0, 0.04, 0), bone, Vector3(0, r.randf() * TAU, 0))
+			var d := Basis(Vector3.UP, r.randf() * TAU) * Vector3(0, 0, r.randf_range(0.16, 0.28))
+			p.y += 0.035
+			_tube(root, [p - d, p, p + d], 0.022, 0.02, bone)
+			for e in [-1.0, 1.0]:   # Gelenkköpfe
+				for q in [-0.022, 0.022]:
+					_ball(root, Vector3.ONE * 0.065, p + d * e + d.normalized().cross(Vector3.UP) * q, bone)
 	for i in r.randi_range(8, 13):
 		var p: Vector3 = spot.call(R + 0.6, R + 8.0)
 		if p == Vector3.INF:
 			continue
 		var s := r.randf_range(0.35, 0.9)
-		_cyl(root, s, s, 0.02, p + Vector3(r.randf_range(-0.2, 0.2), 0.012, r.randf_range(-0.2, 0.2)), tar, Vector3.ZERO, 12)
-		if r.randf() < 0.5:   # kleiner Nebenfleck
-			_cyl(root, s * 0.4, s * 0.4, 0.02, p + Vector3(s * 0.9, 0.012, s * 0.3), tar, Vector3.ZERO, 8)
+		for q in r.randi_range(2, 4):   # zähe Tropfen, halb im Boden (flache Scheiben schwebten am Hang)
+			var a := r.randf() * TAU
+			var k := s * r.randf_range(0.25, 0.6)
+			var at := p + Vector3(cos(a) * s * 0.5, 0, sin(a) * s * 0.5) * float(q > 0)
+			at.y = world.ground_y(at.x, at.z)
+			_ball(root, Vector3(k, 0.09, k * r.randf_range(0.7, 1.2)), at, tar, Vector3(0, a, 0))
 
 	# Dunkle, pechverschmierte Steine am Ufer
 	for i in r.randi_range(6, 10):
@@ -158,8 +271,11 @@ static func decorate(world: Node3D, ps: Dictionary, with_camp: bool) -> void:
 		var c := Vector2i(floori(mid.x + cos(a) * d), floori(mid.y + sin(a) * d))
 		var p := Vector3(mid.x + cos(a) * d, world.h_at(c.x, c.y), mid.y + sin(a) * d)
 		var s := r.randf_range(0.25, 0.55)
-		_box(root, Vector3(s, s * 0.7, s * r.randf_range(0.8, 1.3)), p + Vector3(0, s * 0.3, 0), rock, Vector3(r.randf_range(-0.3, 0.3), r.randf() * TAU, r.randf_range(-0.3, 0.3)))
-		_box(root, Vector3(s * 1.02, s * 0.15, s * 0.6), p + Vector3(0, s * 0.62, 0), tar, Vector3(0, r.randf() * TAU, 0))
+		var turn := Vector3(r.randf_range(-0.3, 0.3), r.randf() * TAU, r.randf_range(-0.3, 0.3))
+		for q in [[1.0, 0.0, rock], [0.97, 0.05, tar]]:   # Pech läuft oben über den Stein
+			var st := _ball(root, Vector3.ONE, p + Vector3(0, s * (0.25 + q[1]), 0), q[2])
+			st.mesh = world.high.rock_mesh()
+			st.basis = Basis.from_euler(turn).scaled_local(Vector3(s * 1.3, s, s * 1.6) * q[0])
 
 	# Verlassener Pechsammler-Platz (nur an einer Quelle)
 	if with_camp:
@@ -185,13 +301,13 @@ static func decorate(world: Node3D, ps: Dictionary, with_camp: bool) -> void:
 		# Holzgestell (Dreibein) mit Kessel, darunter alte Asche
 		for k in 3:
 			var a := k * TAU / 3.0
-			_box(camp, Vector3(0.07, 1.5, 0.07), Vector3(cos(a) * 0.3, 0.7, sin(a) * 0.3 - 1.0), wood, Vector3(sin(a) * 0.35, 0, -cos(a) * 0.35))
+			_cyl(camp, 0.03, 0.045, 1.5, Vector3(cos(a) * 0.3, 0.7, sin(a) * 0.3 - 1.0), wood, Vector3(-sin(a) * 0.3, 0, cos(a) * 0.3), 8)
 		_cyl(camp, 0.26, 0.18, 0.3, Vector3(0, 0.55, -1.0), iron)
 		_cyl(camp, 0.24, 0.24, 0.02, Vector3(0, 0.71, -1.0), tar)
 		_box(camp, Vector3(0.015, 0.5, 0.015), Vector3(0, 0.95, -1.0), iron)
 		_cyl(camp, 0.4, 0.45, 0.06, Vector3(0, 0.03, -1.0), coal)
 		for k in 4:
-			_box(camp, Vector3(0.5, 0.08, 0.08), Vector3(0, 0.08, -1.0), coal, Vector3(0, k * PI / 4.0, 0))
+			_cyl(camp, 0.035, 0.045, 0.55, Vector3(0, 0.08, -1.0), coal, Vector3(0, k * PI / 4.0, PI / 2), 7)
 		# zerbrochenes Brett mit eingeritzter Warnung
 		var board := _box(camp, Vector3(0.6, 0.35, 0.05), Vector3(1.2, 0.75, -0.9), wood, Vector3(0, -0.3, 0.12))
 		_box(camp, Vector3(0.07, 0.9, 0.07), Vector3(1.2, 0.45, -0.95), wood, Vector3(0, -0.3, 0.12))
@@ -203,3 +319,4 @@ static func decorate(world: Node3D, ps: Dictionary, with_camp: bool) -> void:
 		lbl.outline_size = 0
 		lbl.position = Vector3(0, 0, 0.03)
 		board.add_child(lbl)
+	_merge(root)

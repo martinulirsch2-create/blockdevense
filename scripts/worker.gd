@@ -1817,39 +1817,95 @@ func _item_tool(item: String, grip: Vector3, tilt: float, size: float) -> Node3D
 
 func _tool(parts: Array) -> Node3D:
 	var n := Node3D.new()
+	var w := get_parent()
 	for p in parts:
-		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = p[0]
-		var m := StandardMaterial3D.new()
-		m.albedo_color = p[1]
-		bm.material = m
-		mi.mesh = bm
-		mi.position = p[2]
-		n.add_child(mi)
+		var sz: Vector3 = p[0]
+		if sz.x < 0.01 and sz.z < 0.01 or not w.has_method("_part_box"):   # Angelschnur
+			n.add_child(_part(sz, p[1], p[2]))
+		else:   # runder Stiel oder Kasten mit gebrochenen Kanten, Holz und Eisen mit Oberfläche
+			n.add_child(w._part_cyl(sz.x * 0.5, sz.x * 0.62, sz.y, p[1], p[2]) if is_equal_approx(sz.x, sz.z) and sz.y > sz.x * 3.0 else w._part_box(sz, p[1], p[2]))
+	if parts.size() > 1 and w.has_method("merge_parts"):
+		w.merge_parts(n)
 	tool_holder.add_child(n)
 	return n
 
 
-## Bündel auf dem Rücken zeigt, was er trägt (Holzscheite oder Steine).
+var _bundle_look := ""
+
+
+## Last auf dem Rücken: Holz und Bretter als Bündel mit Riemen, alles andere im Weidenkorb.
 func _refresh_bundle() -> void:
+	var n := _carried()
+	var kind := ""
+	for k in carry:
+		if carry[k] > 0 and (kind == "" or carry[k] > carry[kind]):
+			kind = k
+	bundle.visible = kind != ""
+	var look := "%s%d" % [kind, clampi(ceili(n / 3.0), 1, 3)]
+	if kind == "" or look == _bundle_look:
+		return
+	_bundle_look = look
 	for c in bundle.get_children():
 		c.queue_free()
-	var n := mini(_carried(), 8)   # Bündel auf dem Rücken: höchstens 8 Teile sichtbar
-	var stone := not carry.has("wood") and not carry.has("plank")   # Stein und Erz als Brocken, Holz als Scheite
-	var planks := carry.has("plank")
-	var tarry := carry.has("pitch")
-	for i in n:
-		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.12, 0.12, 0.12) if stone else (Vector3(0.5, 0.04, 0.12) if planks else Vector3(0.36, 0.08, 0.08))
-		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(0.04, 0.035, 0.03) if tarry else (Color(0.5, 0.5, 0.52) if stone else (Color(0.72, 0.55, 0.33) if planks else Color(0.45, 0.3, 0.15)))
-		bm.material = m
-		mi.mesh = bm
-		mi.position = Vector3((i % 2) * 0.13 - 0.06, (i / 2) * 0.1, 0) if stone else Vector3(0, i * 0.085 - 0.2, 0)
-		bundle.add_child(mi)
-	bundle.visible = n > 0
+	var w := get_parent()
+	var big := 0.62 + 0.13 * clampi(ceili(n / 3.0), 1, 3)
+	if kind in ["wood", "plank", "stick"]:
+		for q in w._pile(kind, Vector3.ZERO, big):
+			q.transform = Transform3D(Basis(Vector3.UP, PI / 2 if kind != "plank" else 0.0) * q.transform.basis, Vector3(0, -0.12, -0.12))
+			bundle.add_child(q)
+		for x in [-0.12, 0.12]:
+			bundle.add_child(w._part_box(Vector3(0.035, 0.34, 0.025), Color(0.28, 0.17, 0.09), Vector3(x, 0.05, 0.03)))
+		return
+	if _basket == null:
+		_basket = _make_basket()
+	var b := MeshInstance3D.new()
+	b.mesh = _basket
+	b.position = Vector3(0, -0.2, -0.1)
+	bundle.add_child(b)
+	for q in w._pile(kind, Vector3(0, 0.02 + 0.03 * big, -0.1), big * 0.85):
+		bundle.add_child(q)
+
+
+static var _basket: Mesh
+
+
+## Weidenkorb: geflochtene Bänder um stehende Ruten, oben ein dicker Rand.
+static func _make_basket() -> Mesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var seg := 28
+	var rows := 9
+	for y in rows:
+		for i in seg:
+			var q := []
+			for c in [[i, y], [i + 1, y], [i + 1, y + 1], [i, y + 1]]:
+				var a: float = c[0] * TAU / seg
+				var h: float = c[1] / float(rows)
+				q.append([a, h])
+			var out := 0.012 if (i / 2 + y) % 2 == 0 else -0.004   # Geflecht: abwechselnd vor und hinter der Rute
+			var col := Color(0.6, 0.43, 0.24).darkened(0.32 if out < 0.0 else 0.08 * (y % 2)) if y < rows - 1 else Color(0.42, 0.28, 0.15)
+			if y == rows - 1:
+				out = 0.02
+			for j in [0, 1, 2, 0, 2, 3]:
+				var a: float = q[j][0]
+				var h: float = q[j][1]
+				var rr := lerpf(0.13, 0.185, h) + out
+				var n := Vector3(cos(a), 0.0, sin(a))
+				st.set_color(col)
+				st.set_normal((n + Vector3(0, 0.5 if j in [2, 3, 5] else -0.5, 0)).normalized())
+				st.add_vertex(n * rr + Vector3(0, h * 0.3, 0))
+	for i in seg:   # Boden
+		for v in [Vector3.ZERO, Vector3(cos((i + 1) * TAU / seg), 0, sin((i + 1) * TAU / seg)) * 0.14, Vector3(cos(i * TAU / seg), 0, sin(i * TAU / seg)) * 0.14]:
+			st.set_color(Color(0.4, 0.28, 0.16))
+			st.set_normal(Vector3.DOWN)
+			st.add_vertex(v)
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.roughness = 0.95
+	st.set_material(m)
+	return st.commit()
 
 
 ## Hat er das Werkzeug, das sein Beruf braucht? (Berufe ohne Werkzeug: immer ja)

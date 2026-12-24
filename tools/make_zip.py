@@ -14,7 +14,7 @@ import re
 def referenced():
     """Alle res://-Pfade, die Skripte, Shader und Szenen laden: die kommen immer in die Zip."""
     refs=set()
-    for t in ['scripts','shaders','main.tscn','menu.tscn','project.godot','assets']:
+    for t in ['scripts','shaders','main.tscn','menu.tscn','override.cfg','project.godot','assets']:
         paths=[t] if os.path.isfile(t) else [os.path.join(r,f) for r,_,fs in os.walk(t) for f in fs]
         for q in paths:
             if q.endswith(('.gd','.gdshader','.tscn','.tres','.godot')) and not q.endswith('warm_list.gd'):   # Vorladeliste zählt nicht: sonst blieben ihre Bilder groß
@@ -35,7 +35,7 @@ def is_source(p):
         if f==s+'.glb' or f==s+'.glb.import' or f.startswith(s+'_'):
             return True
     return False
-top=['.editorconfig','.gitattributes','.gitignore','NEUERUNGEN.md','addons','assets','export_presets.cfg','icon.svg','icon.svg.import','main.tscn','menu.tscn','project.godot','scripts','shaders','tests','tools']
+top=['.editorconfig','.gitattributes','.gitignore','NEUERUNGEN.md','addons','assets','export_presets.cfg','icon.svg','icon.svg.import','main.tscn','menu.tscn','override.cfg','project.godot','scripts','shaders','tests','tools']
 files=[]; skipped=0
 for t in top:
     if os.path.isfile(t): files.append(t)
