@@ -142,6 +142,10 @@ const ACTS := {
 	"place": {"feet": [0.14, -0.12], "wide": 0.05, "keys": [
 		[0.0, {"hip": Vector3(0, -0.16, 0.05), "hips": [10, 0, 0], "chest": [20, 0, 0], "head": [-8, 0, 0], "rh": Vector3(-0.16, -0.48, 0.78), "lh": Vector3(0.16, -0.48, 0.78), "tool": [0, 0, 0]}],
 		[0.5, {"hip": Vector3(0, -0.03, 0), "hips": [0, 0, 0], "chest": [2, 0, 0], "head": [4, 0, 0], "rh": Vector3(-0.18, -0.42, 0.42), "lh": Vector3(0.18, -0.42, 0.42), "tool": [0, 40, 0]}]]},
+	# etwas vor der Brust tragen
+	"hold": {"feet": [0.12, -0.1], "wide": 0.05, "keys": [
+		[0.0, {"hip": Vector3(0, -0.02, 0), "hips": [0, 0, 0], "chest": [-4, 0, 0], "head": [6, 0, 0], "rh": Vector3(-0.3, -0.62, 0.62), "lh": Vector3(0.3, -0.62, 0.62), "tool": [0, 0, 0]}],
+		[0.5, {"hip": Vector3(0, -0.02, 0), "hips": [0, 0, 0], "chest": [-4, 0, 0], "head": [6, 0, 0], "rh": Vector3(-0.3, -0.62, 0.62), "lh": Vector3(0.3, -0.62, 0.62), "tool": [0, 0, 0]}]]},
 	# Hand zum Mund
 	"eat": {"feet": [0.14, -0.12], "wide": 0.05, "keys": [
 		[0.0, {"hip": Vector3(0, -0.02, 0), "hips": [0, 0, 0], "chest": [0, 0, 0], "head": [-8, 0, 0], "rh": Vector3(-0.05, 0.16, 0.36), "lh": Vector3(0.36, -0.72, 0.25), "tool": [60, 40, 0]}],

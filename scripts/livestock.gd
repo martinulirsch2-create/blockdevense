@@ -5,8 +5,8 @@ extends Node3D
 ## Tiere laufen bei jedem Spieler für sich.
 
 const KINDS := {
-	"chicken": {"name": "Chickens", "one": "Chicken", "room": 1.5, "price": 12, "feed": 0.04, "good": "egg", "rate": 0.07, "brood": 36.0, "meat": {"meat": 1, "feather": 3}},
-	"sheep": {"name": "Sheep", "one": "Sheep", "room": 4.0, "price": 40, "feed": 0.1, "good": "wool", "rate": 0.045, "brood": 72.0, "meat": {"meat": 3, "hide": 1}},
+	"chicken": {"name": "Chickens", "one": "Chicken", "room": 1.5, "feed": 0.04, "good": "egg", "rate": 0.07, "brood": 36.0, "meat": {"meat": 1, "feather": 3}},
+	"sheep": {"name": "Sheep", "one": "Sheep", "room": 4.0, "feed": 0.1, "good": "wool", "rate": 0.045, "brood": 72.0, "meat": {"meat": 3, "hide": 1}},
 }   # feed: Weizen je Spielstunde, rate: Eier/Wolle je Spielstunde, brood: Stunden bis zum Nachwuchs (ab zwei Tieren), room: m² Weide je Tier
 const FEED_MAX := 30.0
 const GOOD_MAX := 24         # so viel bleibt liegen, bis es jemand abholt
@@ -222,7 +222,7 @@ func _exit_tree() -> void:
 				w.pasture.erase(c)
 
 
-## Bestand ändern (kaufen +1, schlachten -1).
+## Bestand ändern (eingefangen +1, schlachten -1).
 func change(k: String, n: int) -> bool:
 	var c := count(k) + n
 	survey()

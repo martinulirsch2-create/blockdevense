@@ -76,6 +76,7 @@ const ITEM_NAMES := {
 	"fish": "Raw Fish",
 	"cooked_fish": "Fried Fish",
 	"fishing_rod": "Fishing Rod",
+	"throw_net": "Throwing Net",
 	"fine_rod": "Fine Fishing Rod",
 	"meat": "Raw Meat",
 	"cooked_meat": "Cooked Meat",
@@ -250,7 +251,7 @@ static func gear_slot(id: String) -> String:
 
 static func is_gear(id: String) -> bool:
 	return gear_slot(id) != ""
-const TOOLS := ["hand_axe", "wood_axe", "wood_pickaxe", "axe", "pickaxe", "bow", "crossbow", "sword", "iron_axe", "iron_pickaxe", "iron_sword", "silver_sword", "hoe", "shovel", "fishing_rod", "fine_rod", "bucket", "water_bucket", "pitch_bucket_full", "wand_arcane", "wand_fire", "wand_frost"]
+const TOOLS := ["hand_axe", "wood_axe", "wood_pickaxe", "axe", "pickaxe", "bow", "crossbow", "sword", "iron_axe", "iron_pickaxe", "iron_sword", "silver_sword", "hoe", "shovel", "fishing_rod", "fine_rod", "throw_net", "bucket", "water_bucket", "pitch_bucket_full", "wand_arcane", "wand_fire", "wand_frost"]
 
 ## Alle Baupläne. Sichtbar im Baumenü erst, wenn freigeschaltet.
 const BLUEPRINTS := {
@@ -349,6 +350,7 @@ const BLUEPRINTS := {
 	"food_storage": {"name": "Food Storage", "cat": "Settlement", "cost": {"wood": 20, "nail": 4}, "hp": 250.0, "color": Color(0.55, 0.4, 0.22)},
 	"oven": {"name": "Oven", "cat": "Workshops", "cost": {"stone": 20, "wood": 4}, "hp": 300.0, "color": Color(0.55, 0.5, 0.48)},
 	"fishing_rod": {"name": "Fishing Rod", "cat": "Tool", "cost": {"stick": 6, "wood": 2}, "item": "fishing_rod"},
+	"throw_net": {"name": "Throwing Net", "cat": "Tool", "cost": {"hide": 2, "pebble": 6}, "item": "throw_net", "bench": true},   # fängt Schafe und Hühner (throw_net.gd)
 	"fine_rod": {"name": "Fine Fishing Rod", "cat": "Tool", "cost": {"stick": 4, "iron": 1, "hide": 1}, "item": "fine_rod"},   # Talentbaum (Angeln)
 	"heal_potion": {"name": "Healing Potion", "cat": "Food", "cost": {"mushroom": 2, "carrot": 2, "water_bucket": 1}, "item": "heal_potion", "oven": true, "returns": {"bucket": 1}},
 	"mana_potion": {"name": "Mana Potion", "cat": "Food", "cost": {"mushroom": 3, "silver_ore": 1, "water_bucket": 1}, "item": "mana_potion", "oven": true, "returns": {"bucket": 1}},
@@ -418,7 +420,7 @@ var opened_chests: Array = []   # Truhen, die DIESER Spieler schon geplündert h
 var waves_done := 0   # abgewehrte Wellen (schaltet spätere Aufträge frei)
 var has_axe := false
 ## Haltbarkeit: so viele Einsätze hält ein Werkzeug / eine Waffe, dann zerbricht es (das nächste gleiche ist neu).
-const DURABILITY := {"hand_axe": 60, "wood_axe": 45, "wood_pickaxe": 45, "axe": 160, "pickaxe": 160, "shovel": 160, "hoe": 130, "sword": 140, "bow": 120, "crossbow": 180, "fishing_rod": 60, "fine_rod": 160,
+const DURABILITY := {"hand_axe": 60, "wood_axe": 45, "wood_pickaxe": 45, "axe": 160, "pickaxe": 160, "shovel": 160, "hoe": 130, "sword": 140, "bow": 120, "crossbow": 180, "fishing_rod": 60, "throw_net": 25, "fine_rod": 160,
 	"iron_axe": 520, "iron_pickaxe": 520, "iron_sword": 460, "silver_sword": 380,
 	"wand_arcane": 150, "wand_fire": 220, "wand_frost": 300}   # Stäbe: so viel Mana fasst der Stab, leer = am Opferaltar auffüllen
 ## Stäbe nutzen sich daneben auch ab: nach so vielen Zaubern zerbrechen sie.
@@ -1861,7 +1863,7 @@ const WEIGHT := {
 	"iron_legs": 5.0, "iron_boots": 2.5, "armor": 8.0, "fur_vest": 2.5, "fur_boots": 1.0, "fur_helmet": 0.8, "fur_legs": 1.5,
 	"axe": 2.0, "pickaxe": 2.5, "hand_axe": 1.0, "wood_axe": 1.5, "wood_pickaxe": 1.5, "shovel": 2.0, "hoe": 1.5,
 	"iron_axe": 2.5, "iron_pickaxe": 3.0, "bow": 1.0, "crossbow": 2.0, "ak47": 4.0, "sword": 2.0, "iron_sword": 2.5, "silver_sword": 2.5,
-	"fishing_rod": 0.8, "fine_rod": 0.8, "wand_arcane": 1.0, "wand_fire": 1.0, "wand_frost": 1.0, "heal_staff": 1.0, "shield": 3.0,
+	"fishing_rod": 0.8, "fine_rod": 0.8, "throw_net": 1.0, "wand_arcane": 1.0, "wand_fire": 1.0, "wand_frost": 1.0, "heal_staff": 1.0, "shield": 3.0,
 	"arrow": 0.05, "feather_arrow": 0.05, "silver_arrow": 0.06,
 	"wheat": 0.2, "potato": 0.3, "carrot": 0.2, "mushroom": 0.1, "mushroom_soup": 0.5, "heal_potion": 0.3, "mana_potion": 0.3, "bread": 0.4, "baked_potato": 0.3,
 	"fish": 0.5, "cooked_fish": 0.4, "meat": 0.5, "cooked_meat": 0.4, "egg": 0.1, "fried_egg": 0.2, "wool": 0.3, "flour": 0.2, "smoked_meat": 0.3, "smoked_fish": 0.3, "honey": 0.3, "wax": 0.1, "candle": 0.1,
@@ -2151,6 +2153,8 @@ func load_state(d: Dictionary) -> void:
 	blueprints.assign(d.get("blueprints", []))
 	if "arrows" in blueprints and "feather_arrows" not in blueprints:   # ältere Spielstände: Federpfeile gehören dazu
 		blueprints.append("feather_arrows")
+	if "farmhouse" in blueprints and "throw_net" not in blueprints:   # ältere Spielstände: Tiere fängt man jetzt
+		blueprints.append("throw_net")
 	if "workbench" in blueprints:   # ältere Spielstände: Bretter/Steinblöcke von Hand
 		for b in ["planks_hand", "stone_bricks_hand", "path", "fence", "bridge"]:
 			if b not in blueprints:
@@ -2566,7 +2570,7 @@ const BLUEPRINT_EXTRAS := {
 	"spikes": ["pit_trap", "log_trap"],
 	"pitch_nose": ["pitch_bucket"],
 	"oven": ["iron_bar", "mushroom_soup", "heal_potion", "mana_potion"],
-	"farmhouse": ["fried_egg", "felt", "beehives", "smokehouse", "windmill", "watermill"],
+	"farmhouse": ["throw_net", "fried_egg", "felt", "beehives", "smokehouse", "windmill", "watermill"],
 	"windmill": ["flour_bread"],
 	"beehives": ["candle", "honey_potion"],
 	"hut": ["straw_bed", "stump_table", "stick_shelf", "hide_rug"],

@@ -12794,6 +12794,17 @@ func _spawn_animal() -> void:
 		return
 
 
+## Getragenes Tier außerhalb der Weide abgesetzt: es läuft wieder frei herum.
+func release_animal(kind: String, at: Vector3) -> Node3D:
+	var an := CharacterBody3D.new()
+	an.set_script(AnimalScript)
+	an.setup(kind)
+	an.position = at + Vector3.UP * 0.2
+	add_child(an)
+	far_cull(an, 90.0)
+	return an
+
+
 ## Rehe, Schafe und Hühner stehen in kleinen Herden: ein neues Tier kommt meist zu Artgenossen, die noch wenige sind.
 func _to_herd(an: Node3D) -> void:
 	if not an.kind in AnimalScript.GRAZERS or randf() < 0.3:

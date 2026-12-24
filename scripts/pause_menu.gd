@@ -314,7 +314,7 @@ const CHEAT_STUFF := ["wood", "stick", "plank", "beam", "stone", "pebble", "ston
 	"wheat", "potato", "carrot", "mushroom", "egg", "meat", "fish", "seed_wheat", "seed_potato", "seed_carrot", "sapling",
 	"arrow", "feather_arrow", "silver_arrow", "stone_ball"]
 const CHEAT_MEALS := ["honey", "smoked_meat", "smoked_fish", "bread", "baked_potato", "cooked_meat", "cooked_fish", "fried_egg", "mushroom_soup", "heal_potion", "mana_potion", "water_bucket"]
-const CHEAT_GEAR := ["iron_axe", "iron_pickaxe", "iron_sword", "silver_sword", "bow", "crossbow", "shield", "shovel", "hoe", "bucket", "fine_rod",
+const CHEAT_GEAR := ["iron_axe", "iron_pickaxe", "iron_sword", "silver_sword", "bow", "crossbow", "shield", "shovel", "hoe", "bucket", "fine_rod", "throw_net",
 	"wand_arcane", "wand_fire", "wand_frost", "heal_staff", "iron_helmet", "armor", "iron_legs", "iron_boots"]
 
 

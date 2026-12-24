@@ -30,12 +30,15 @@ func _ready() -> void:
 				var b: Node3D = p._bobber()
 				main.add_child(b)
 				b.global_position = p.global_position - p.global_basis.z * 5.0
-				p.fishing = {"node": b, "t": 99.0, "from": p.global_position, "y": b.global_position.y}
+				p.fishing = {"phase": "wait", "nib": -1.0, "node": b, "t": 99.0, "from": p.global_position, "y": b.global_position.y}
 			_: p._attack()
 		await get_tree().create_timer(1.0).timeout
 		p.draw_t = -1.0
 		p.blocking = false
 		p.set_physics_process(true)
+	p.carry_animal("sheep")
+	await get_tree().create_timer(1.2).timeout
+	p.set_down_animal()
 	var e = main._spawn_enemy("dark_knight", p.global_position + Vector3(6, 0.2, 0))
 	await get_tree().create_timer(1.0).timeout
 	e._special("sp_dash", p)

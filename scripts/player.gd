@@ -71,7 +71,7 @@ var slip_t := 0.0           # ausgerutscht: so lange keine Kontrolle
 var ice_t := 0.0            # so lange schon auf dem Eis
 var build_diag := false   # Rundturm: dazwischen auch schräg (45°)
 var build_rot := 0   # Drehung des Bauplans in 90°-Schritten (R)
-var fishing := {}    # ausgeworfene Angel: {"node": Schwimmer, "t": Wartezeit, "from": Standort}
+var fishing := {}    # Angel in Gebrauch (_cast_rod)
 var starve_t := 0.0  # Hunger/Durst bei 0: kostet regelmäßig Leben
 const HUNGER_RATE := 100.0 / 2400.0   # in 40 Minuten von satt auf hungrig
 const THIRST_RATE := 100.0 / 900.0    # in 15 Minuten durstig
@@ -144,6 +144,8 @@ func _make_axe() -> void:
 	tools["shovel"] = _shovel_model()
 	tools["fishing_rod"] = _rod_model(false)
 	tools["fine_rod"] = _rod_model(true)
+	tools["throw_net"] = _tool_root()
+	preload("res://scripts/throw_net.gd").held(tools["throw_net"])
 	tools["wand_arcane"] = _wand_model(1)   # deine Modelle: 1 Holz mit Federn, 2 violetter Kristall, 3 Gold mit weißem Kristall
 	tools["wand_frost"] = _wand_model(2)
 	shield_view = Node3D.new()   # Schild am linken Arm: Vorderseite vom Spieler weg
@@ -245,6 +247,8 @@ func _add_grip(n: Node3D, side: String, at := Vector3.ZERO, b := FRONT, hand := 
 func view_grips() -> Array:
 	if busy == "drink":
 		return [null, null]
+	if carry_view:
+		return [carry_view.get_node("GripR"), carry_view.get_node("GripL")]
 	var n: Node3D = null
 	for t in tools.values() + [bow, xbow, ak]:
 		if t.visible:
@@ -393,7 +397,7 @@ func _cast(item: String, quiet := false) -> void:
 func _rod_model(fine: bool) -> Node3D:
 	var n := _tool_root()
 	n.add_child(AnimUtil.rod(fine, false))
-	n.get_node("GripR").set_meta("hand", ["wrap", 0.0235, 0.9])
+	n.get_node("GripR").set_meta("hand", ["wrap", 0.0168, 0.9])
 	n.rotation.x = -0.5
 	n.set_meta("rest", [n.position, n.rotation])
 	return n
@@ -539,11 +543,13 @@ func _show_act(what: String, secs: float) -> void:
 func stance() -> Array:
 	if manning != null and not on_bow_tower():
 		return ["man", 0.0]
+	if carried != "":
+		return ["carry", 0.0]
 	if draw_t >= 0.0:
 		return ["draw", draw_frac()]
 	if blocking:
 		return ["guard", 1.0 if shield_view.visible else 0.0]
-	if not fishing.is_empty() and is_instance_valid(fishing.node):
+	if not fishing.is_empty() and is_instance_valid(fishing.get("node")):
 		return ["fish", Vector2(fishing.node.global_position.x - global_position.x, fishing.node.global_position.z - global_position.z).length()]
 	if demolish_k > 0.0 or _rep_t >= 0.0:
 		return ["work", 0.0]
@@ -632,11 +638,14 @@ func _on_hotbar_changed() -> void:
 	for id in tools:
 		holding = holding or tools[id].visible
 	hand.visible = not holding and (manning == null or on_bow_tower())
+	if carried != "":   # beide Arme voll
+		for t in tools.values() + [bow, ak, xbow, hand]:
+			t.visible = false
 	if item != view_item:   # neues Werkzeug hebt sich von unten ins Bild
 		view_item = item
 		create_tween().tween_property(self, "view_dip", 0.0, 0.18).from(-0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	# Nur Bauwerke haben eine Bauvorschau (Gegenstände wie Bogen nicht)
-	var bp := item if Game.BLUEPRINTS.has(item) and not Game.BLUEPRINTS[item].has("item") else ""
+	var bp := item if Game.BLUEPRINTS.has(item) and not Game.BLUEPRINTS[item].has("item") and carried == "" else ""
 	if bp != ghost_id:
 		if ghost:
 			ghost.queue_free()
@@ -792,6 +801,10 @@ func _unhandled_input(e: InputEvent) -> void:
 			_start_draw()
 		else:
 			Game.notify("Take bow in hand")
+	elif e.is_action_pressed("interact") and carried != "":
+		set_down_animal()
+	elif e.is_action_pressed("attack") and carried != "":
+		Game.notify("Set the animal down first")
 	elif e.is_action_pressed("interact") and horse:
 		dismount()
 	elif e.is_action_pressed("interact"):
@@ -862,8 +875,90 @@ func _hold_mine() -> void:
 		_attack()
 
 
+## ---- Tier auf dem Arm (Wurfnetz) ----
+var carried := ""          # "sheep"/"chicken"
+var carry_view: Node3D
+
+
+func carry_animal(kind: String) -> bool:
+	if carried != "" or horse or manning or downed > 0.0:
+		return false
+	_stop_fishing()
+	_cancel_draw()
+	carried = kind
+	carry_view = preload("res://scripts/carry_animal.gd").new(kind)
+	carry_view.position = carry_view.EYE[kind]
+	view.add_child(carry_view)
+	for g in carry_view.find_children("*", "GeometryInstance3D", true, false):
+		g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	Sfx.play("baa" if kind == "sheep" else "cluck", global_position + Vector3.UP, -5.0, 0.1, 0.0)
+	_show_act("place", 0.4)
+	_on_hotbar_changed()
+	return true
+
+
+## Absetzen: auf der Weide gehört es zum Hof, sonst läuft es wieder frei herum. always: auch wenn die Weide voll ist (umgefallen).
+func set_down_animal(always := false) -> void:
+	if carried == "":
+		return
+	var kind := carried
+	var fwd := -global_transform.basis.z
+	var at := global_position + Vector3(fwd.x, 0, fwd.z).normalized() * 1.1
+	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * 0.6, at + Vector3.UP * 0.6, 1 | 8))
+	if not hit.is_empty():   # Wand davor: vor die eigenen Füße
+		at = global_position
+	var farm = world.pasture.get(Vector2i(floori(at.x), floori(at.z)))
+	if farm != null and is_instance_valid(farm):
+		var st: Node = farm.get_node("Stock")
+		if st.change(kind, 1):
+			Game.notify("The sheep now belongs to your farm" if kind == "sheep" else "The chicken now belongs to your farm")
+		elif not always:
+			Game.notify("The pasture is full – make it bigger")
+			return
+		else:
+			world.release_animal(kind, global_position)
+	else:
+		world.release_animal(kind, at)
+	carried = ""
+	carry_view.queue_free()
+	carry_view = null
+	_show_act("place", 0.4)
+	_on_hotbar_changed()
+
+
+## Wurfnetz schleudern.
+func _throw_net() -> void:
+	if attack_cd > 0.0 or stamina < SWING_COST or blocking:
+		return
+	attack_cd = 0.9
+	cooldown_max = 0.9
+	_use_stamina(SWING_COST)
+	_show_act("throw", 0.5)
+	_swing_view(tools["throw_net"], func():
+		if Game.count("throw_net") <= 0 or Game.selected_item() != "throw_net":
+			return
+		Sfx.play("swing", global_position + Vector3.UP, -5.0)
+		var f := -cam.global_transform.basis.z
+		var n := Node3D.new()
+		n.set_script(preload("res://scripts/throw_net.gd"))
+		n.world = world
+		n.vel = (f + Vector3.UP * 0.22 * maxf(0.0, 1.0 + f.y)) * 14.5
+		n.position = cam.global_position + f * 0.6
+		var before: float = Game.wear.get("throw_net", 0.0)
+		if before + 1.0 >= Game.max_wear("throw_net"):   # letzter Wurf: danach ist es zerrissen
+			Game.notify("%s broke!" % Game.item_name("throw_net"))
+			n.torn = true
+		Game.remove_items({"throw_net": 1})
+		Game.wear["throw_net"] = 0
+		n.wear = before + 1.0
+		world.add_child(n), "one", 0.5)
+
+
 func _attack() -> void:
 	var item := Game.selected_item()
+	if item == "throw_net" and Game.count(item) > 0:
+		_throw_net()
+		return
 	if item == "bow":
 		_start_draw()
 		return
@@ -2552,6 +2647,7 @@ func take_damage(amount: float, from := Vector3.INF) -> void:
 	Sfx.play("hurt", global_position, -3.0, 0.08, 0.25)
 	Game.player_hit.emit(amount)
 	if hp <= 0:
+		set_down_animal(true)
 		Game.add_stat("downed")
 		if Net.active and not Net.remotes.is_empty():   # Mitspieler können aufhelfen
 			hp = 0.0
@@ -2798,7 +2894,7 @@ func _physics_process(delta: float) -> void:
 			exhausted = true
 	_regen_stamina(delta)
 	_dash_tick(dir, delta)
-	var speed: float = ((SPRINT if sprinting else SPEED) if horse == null else (RIDE_RUN if sprinting else RIDE_WALK)) * (1.0 + Game.ring_bonus("speed") + Game.ts("move_speed")) * Game.cls("speed") * (0.55 if blocking else 1.0) * (0.25 if busy != "" else 1.0)
+	var speed: float = ((SPRINT if sprinting else SPEED) if horse == null else (RIDE_RUN if sprinting else RIDE_WALK)) * (1.0 + Game.ring_bonus("speed") + Game.ts("move_speed")) * Game.cls("speed") * (0.55 if blocking else 1.0) * (0.25 if busy != "" else 1.0) * (float(carry_view.SLOW[carried]) if carry_view else 1.0)
 	var wm := Game.weight_mult()
 	speed *= wm   # zu schwer beladen: langsamer
 	if (wm < 1.0) != _overloaded:
@@ -2838,10 +2934,14 @@ func _physics_process(delta: float) -> void:
 	if hud:
 		var t = _target()
 		var pr: String = t.get_prompt() if t else ""
+		if carried != "":
+			pr = "[E] Set the sheep down" if carried == "sheep" else "[E] Set the chicken down"
 		if pr == "" and _cold_pitch() != Vector3.INF:
 			pr = "[E] Set the pitch on fire"
 		if pr == "" and Game.thirst + Game.drink_left < 99.0 and _can_drink():
 			pr = "[E] Drink water"
+		if pr == "" and fishing.is_empty() and Game.selected_item() in ["fishing_rod", "fine_rod"] and _water_point(14.0) != Vector3.INF:
+			pr = "Hold the left mouse button: cast the line"
 		hud.set_prompt(pr if route_for == null else route_text())
 
 
@@ -3136,86 +3236,267 @@ func _drink() -> bool:
 
 
 ## Angel auswerfen (oder wieder einholen). Fische beißen nach einer Weile von selbst an.
+## Angeln: Maustaste halten = ausholen (je länger, desto weiter), loslassen = auswerfen. Taucht der Schwimmer ab: sofort klicken.
+## fishing.phase: "charge" ausholen, "fly" Schwimmer fliegt, "wait" warten, "bite" Fisch zieht
+const BITE_TIME := 1.5
+
+
 func _cast_rod() -> void:
-	if attack_cd > 0:
+	if fishing.is_empty():
+		if attack_cd <= 0.0:
+			fishing = {"phase": "charge", "k": 0.0, "from": global_position}
 		return
-	attack_cd = 0.5
-	if not fishing.is_empty():
-		_stop_fishing()
+	match fishing.phase:
+		"bite": _land_fish()
+		"wait":   # nichts dran: Schnur einholen
+			_stop_fishing()
+			_rod_jerk(0.35)
+			attack_cd = 0.4
+
+
+func _rod() -> Node3D:
+	return tools.get(Game.selected_item())
+
+
+## Rute kurz hochreißen.
+func _rod_jerk(up: float) -> void:
+	var n := _rod()
+	if n == null or not n.has_meta("rest"):
 		return
-	var p := _water_point(12.0)
-	if p == Vector3.INF:
-		Game.notify("Only on water")
-		return
-	if world.season_amount(p.x, p.z, world.BIOME_SNOW) > 0.5:
-		Game.notify("The water is frozen – nothing bites here")
-		return
+	var rest: Array = n.get_meta("rest")
+	var low := _rod_low()
+	if _view_tw:
+		_view_tw.kill()
+	_view_tw = create_tween()
+	_view_tw.tween_property(n, "rotation", rest[1] + low + Vector3(up, 0, 0), 0.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_view_tw.tween_property(n, "rotation", rest[1] + low, 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+	_view_tw.parallel().tween_property(n, "position", rest[0], 0.3)
+
+
+## Solange der Schwimmer draußen ist, liegt die Rute tiefer: so sieht man Spitze und Schnur.
+func _rod_low() -> Vector3:
+	return Vector3(-0.3, 0, 0.12) if fishing.get("phase", "") in ["fly", "wait", "bite"] else Vector3.ZERO
+
+
+func _throw_float() -> void:
+	var n := _rod()
+	var rest: Array = n.get_meta("rest")
+	var f := -global_transform.basis.z
+	var d := lerpf(3.0, 15.0, fishing.k)
+	var goal := global_position + Vector3(f.x, 0, f.z).normalized() * d
+	var wl: float = world.water_level(goal.x, goal.z)
+	var wet: bool = wl > -INF and wl < cam.global_position.y + 0.5
+	goal.y = wl if wet else world.ground_y(goal.x, goal.z)
 	var bob := _bobber()
-	world.add_child(bob)
-	bob.global_position = p
 	bob.visible = false
-	var wait := randf_range(5.0, 11.0) / (1.0 + Game.ts("fish_speed")) / (1.35 if Game.selected_item() == "fine_rod" else 1.0)
-	fishing = {"node": bob, "t": wait, "from": global_position, "y": p.y}
+	world.add_child(bob)
+	fishing = {"phase": "fly", "node": bob, "from": global_position, "goal": goal, "t": 0.0, "len": 0.3 + d * 0.045, "wet": wet, "y": goal.y}
+	attack_cd = 0.5
 	_show_act("cast", 0.5)
-	_swing_view(tools[Game.selected_item()], func():
+	Sfx.play("swing", global_position + Vector3.UP, -7.0)
+	if _view_tw:
+		_view_tw.kill()
+	_view_tw = create_tween()
+	_view_tw.tween_property(n, "rotation", rest[1] + Vector3(-0.7, 0, 0.1), 0.13).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	_view_tw.parallel().tween_property(n, "position", rest[0] + Vector3(-0.08, 0.03, -0.16), 0.13)
+	_view_tw.tween_callback(func():
 		if is_instance_valid(bob):
+			bob.global_position = (n.find_child("Tip", true, false) as Node3D).global_position
+			fishing.start = bob.global_position
 			bob.visible = true
-			Sfx.play("plop", p, -4.0), "cast", 0.5)
+			_add_line(bob, n))
+	_view_tw.tween_property(n, "rotation", rest[1] + _rod_low(), 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+	_view_tw.parallel().tween_property(n, "position", rest[0], 0.45)
 
 
+func _add_line(bob: Node3D, rod: Node3D) -> Node3D:
+	var l := MeshInstance3D.new()
+	l.set_script(preload("res://scripts/fishing_line.gd"))
+	l.from = rod.find_child("Tip", true, false)
+	l.to = bob
+	bob.add_child(l)
+	bob.set_meta("line", l)
+	return l
+
+
+## Schwimmer aus Kork mit Gänsekiel, ein roter Wollfaden macht ihn sichtbar.
 func _bobber() -> Node3D:
 	var bob := Node3D.new()
-	for q in [[0.055, 0.12, 0.0, Color(0.8, 0.1, 0.06)], [0.046, 0.09, 0.035, Color(0.92, 0.9, 0.84)], [0.009, 0.16, 0.12, Color(0.35, 0.22, 0.12)]]:   # rot-weißer Schwimmer mit Stäbchen
+	var Small := preload("res://scripts/small_look.gd")
+	for q in [[[[0.0, -0.05], [0.02, -0.042], [0.041, -0.012], [0.043, 0.01], [0.03, 0.036], [0.012, 0.046], [0.0, 0.046]], Color(0.66, 0.47, 0.29)],
+			[[[0.0, -0.09], [0.006, -0.085], [0.0065, 0.09], [0.003, 0.15], [0.0, 0.152]], Color(0.9, 0.87, 0.78)],
+			[[[0.013, 0.044], [0.017, 0.05], [0.017, 0.066], [0.009, 0.071]], Color(0.68, 0.1, 0.06)]]:
 		var mi := MeshInstance3D.new()
-		var sp := SphereMesh.new()
-		sp.radius = q[0]
-		sp.height = q[1]
-		sp.radial_segments = 14
-		sp.rings = 8
+		mi.mesh = Small.lathe(q[0], 14, 0.0, 0.05, 1.3)
 		var m := StandardMaterial3D.new()
-		m.albedo_color = q[3]
-		m.roughness = 0.35
-		sp.material = m
-		mi.mesh = sp
-		mi.position.y = q[2]
+		m.albedo_color = q[1]
+		m.roughness = 0.8
+		mi.material_override = m
 		bob.add_child(mi)
 	return bob
 
 
 func _stop_fishing() -> void:
-	if not fishing.is_empty() and is_instance_valid(fishing.node):
+	if fishing.is_empty():
+		return
+	if is_instance_valid(fishing.get("node")):
 		fishing.node.queue_free()
 	fishing = {}
+	_rod_jerk(0.0)
+
+
+func _next_bite() -> void:
+	fishing.phase = "wait"
+	fishing.t = randf_range(4.0, 9.0) / (1.0 + Game.ts("fish_speed")) / (1.35 if Game.selected_item() == "fine_rod" else 1.0)
+	fishing.nib = fishing.t * randf_range(0.25, 0.7) if randf() < 0.6 else -1.0   # vorher zupft manchmal einer nur
 
 
 func _update_fishing(delta: float) -> void:
 	if fishing.is_empty():
 		return
-	var bob: Node3D = fishing.node
-	if not is_instance_valid(bob) or Game.selected_item() not in ["fishing_rod", "fine_rod"] or global_position.distance_to(fishing.from) > 3.0:
+	if Game.selected_item() not in ["fishing_rod", "fine_rod"] or Game.count(Game.selected_item()) <= 0 or downed > 0.0 or global_position.distance_to(fishing.from) > 3.0:
 		_stop_fishing()
 		return
+	if fishing.phase == "charge":
+		if Game.ui_open:
+			_stop_fishing()
+			return
+		fishing.from = global_position   # ausholen geht auch im Gehen
+		fishing.k = minf(1.0, fishing.k + delta / 1.1)
+		var n := _rod()
+		var rest: Array = n.get_meta("rest")
+		if _view_tw:
+			_view_tw.kill()
+		var e: float = sin(fishing.k * PI / 2)
+		n.rotation = rest[1] + Vector3(0.62, 0, 0) * e
+		n.position = rest[0] + Vector3(0.02, 0.1, 0.1) * e
+		if not Input.is_action_pressed("attack"):
+			_throw_float()
+		return
+	var bob: Node3D = fishing.node
+	if not is_instance_valid(bob):
+		fishing = {}
+		return
+	var line = bob.get_meta("line") if bob.has_meta("line") else null
+	if fishing.phase == "fly":
+		if not fishing.has("start"):
+			return
+		fishing.t += delta
+		var k: float = minf(1.0, fishing.t / fishing.len)
+		var a: Vector3 = fishing.start
+		bob.global_position = a.lerp(fishing.goal, k) + Vector3.UP * a.distance_to(fishing.goal) * 0.8 * k * (1.0 - k)
+		if k < 1.0:
+			return
+		if not fishing.wet:
+			Sfx.play("land", fishing.goal, -12.0, 0.1, 0.05)
+			Game.notify("Only on water")
+			_stop_fishing()
+			return
+		if world.season_amount(fishing.goal.x, fishing.goal.z, world.BIOME_SNOW) > 0.5:
+			Game.notify("The water is frozen – nothing bites here")
+			_stop_fishing()
+			return
+		Sfx.play("plop", fishing.goal, -4.0)
+		_ring(fishing.goal, 0.5)
+		_next_bite()
+		return
 	fishing.t -= delta
-	bob.global_position.y = fishing.y + sin(Time.get_ticks_msec() * 0.004) * 0.03
-	if fishing.t <= 0.0:
-		var p := bob.global_position
-		_stop_fishing()
-		preload("res://scripts/fx.gd").burst(world, p, Color(0.7, 0.85, 1.0), 12, 2.0, 0.06)
-		Game.add_xp("fishing", 3.0)
-		Game.use_tool(Game.selected_item())   # Angel nutzt sich ab
-		if randf() < 0.75:
-			world.drop_items(global_position + Vector3.UP * 1.2, {"fish": 2 if randf() < Game.ts("fish_better") else 1})
-			if randf() < Game.ts("fish_treasure"):   # Talentbaum: manchmal hängt ein Schatz am Haken
-				var rings: Array = Game.RINGS.keys()
-				var loot: Dictionary = {rings.pick_random(): 1} if randf() < 0.35 else {}
-				world.drop_items(global_position + Vector3.UP * 1.2, loot)
-				if loot.is_empty():
-					Game.add_money(randi_range(15, 40))
-				Game.notify("A treasure was on the hook!")
-			Sfx.play("splash", bob.global_position, -2.0)
-			Game.notify("A fish is biting!")
-		else:
+	var now := Time.get_ticks_msec() * 0.001
+	var y := sin(now * 2.6) * 0.018
+	var tilt := Vector3(sin(now * 1.7) * 0.14, 0, cos(now * 2.1) * 0.14)
+	var slack := 1.0
+	if fishing.phase == "wait":
+		if fishing.nib > 0.0 and fishing.t < fishing.nib:   # zupft nur: kurzes Wippen
+			var s: float = fishing.nib - fishing.t
+			if s > 0.5:
+				fishing.nib = -1.0
+			else:
+				if s < delta * 1.5:
+					_ring(bob.global_position, 0.3)
+				y -= 0.035 * absf(sin(s * TAU * 2.0))
+		if fishing.t <= 0.0:
+			fishing.phase = "bite"
+			fishing.t = BITE_TIME * (1.35 if Game.selected_item() == "fine_rod" else 1.0)
+			fishing.full = fishing.t
+			Sfx.play("plop", bob.global_position, 0.0)
+			_ring(bob.global_position, 1.1)
+			preload("res://scripts/fx.gd").burst(world, Vector3(bob.global_position.x, fishing.y, bob.global_position.z), Color(0.85, 0.93, 1.0), 14, 2.2, 0.05)
+			_rod_jerk(-0.12)
+	else:
+		var s: float = fishing.full - fishing.t
+		y -= 0.13 * minf(1.0, s * 7.0) + 0.05 * sin(s * 19.0)   # wird unter Wasser gezogen
+		tilt = Vector3(0.5, 0, 0.3) * sin(s * 13.0)
+		slack = 0.1
+		if fposmod(s, 0.4) < delta:
+			_ring(Vector3(bob.global_position.x, fishing.y, bob.global_position.z), 0.9)
+		if fishing.t <= 0.0:
 			Game.notify("The fish got away …")
+			_next_bite()
+	bob.global_position.y = fishing.y + y
+	bob.rotation = tilt
+	bob.scale = Vector3.ONE * clampf(cam.global_position.distance_to(bob.global_position) * 0.24, 1.2, 2.6)   # weit draußen noch zu erkennen
+	if line:
+		line.slack = move_toward(line.slack, slack, delta * 6.0)
+
+
+## Ringe auf dem Wasser um den Schwimmer.
+func _ring(at: Vector3, size: float) -> void:
+	var mi := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.86
+	tm.outer_radius = 1.0
+	tm.rings = 40
+	tm.ring_segments = 4
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.9, 0.96, 1.0, 0.75)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.roughness = 0.2
+	tm.material = m
+	mi.mesh = tm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world.add_child(mi)
+	mi.global_position = at + Vector3.UP * 0.015
+	mi.scale = Vector3(0.05, 0.02, 0.05)
+	var tw := mi.create_tween()
+	tw.tween_property(mi, "scale", Vector3(size, 0.02, size), 1.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(m, "albedo_color:a", 0.0, 1.1)
+	tw.tween_callback(mi.queue_free)
+
+
+## Rechtzeitig angeschlagen: der Fisch fliegt im Bogen aus dem Wasser zum Angler.
+func _land_fish() -> void:
+	var p: Vector3 = fishing.node.global_position
+	p.y = fishing.y
+	_stop_fishing()
+	attack_cd = 0.6
+	_rod_jerk(0.75)
+	_show_act("cast", 0.5)
+	Sfx.play("splash", p, -2.0)
+	preload("res://scripts/fx.gd").burst(world, p, Color(0.7, 0.85, 1.0), 14, 2.6, 0.06)
+	Game.add_xp("fishing", 3.0)
+	Game.use_tool(Game.selected_item())   # Angel nutzt sich ab
+	Game.notify("You caught a fish!")
+	var f: Node3D = load("res://assets/models/Fisch.glb").instantiate()
+	world.add_child(f)
+	var box := AABB()
+	for mi: MeshInstance3D in f.find_children("*", "MeshInstance3D", true, false):
+		box = box.merge(mi.transform * mi.get_aabb())
+	f.scale = Vector3.ONE * 0.42 / maxf(0.01, box.size[box.get_longest_axis_index()])
+	var goal := global_position + Vector3.UP * 0.9 - global_transform.basis.z * 0.7
+	var tw := f.create_tween()
+	tw.tween_method(func(k: float):
+		f.global_position = p.lerp(goal, k) + Vector3.UP * (1.2 + p.distance_to(goal) * 0.12) * 4.0 * k * (1.0 - k)
+		f.rotation = Vector3(k * 5.0, k * 3.0, sin(k * 40.0) * 0.5), 0.0, 1.0, 0.75)
+	tw.tween_callback(func():
+		f.queue_free()
+		world.drop_items(goal, {"fish": 2 if randf() < Game.ts("fish_better") else 1})
+		if randf() < Game.ts("fish_treasure"):   # Talentbaum: manchmal hängt ein Schatz am Haken
+			var rings: Array = Game.RINGS.keys()
+			var loot: Dictionary = {rings.pick_random(): 1} if randf() < 0.35 else {}
+			world.drop_items(goal, loot)
+			if loot.is_empty():
+				Game.add_money(randi_range(15, 40))
+			Game.notify("A treasure was on the hook!"))
 
 
 ## Eisige Berührung eines Schattengeists: raubt Ausdauer, die sich erst später erholt.

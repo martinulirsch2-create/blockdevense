@@ -120,26 +120,13 @@ static func hand_model(name: String, size := 1.0, shadows := true) -> Node3D:
 	return item_model(name, Vector3.ZERO, 0.0, 0.0, size, Color.WHITE, shadows)
 
 
-static var _rods := {}
-
-
-## Angel (Meshy-Modell), Griffmitte im Ursprung, Rute nach +Y, Schnurringe nach vorn. fine: rot lackiert mit Messing.
+## Angel (tools/make_weapons.py angel): Griffmitte im Ursprung, Rute nach +Y, "Tip" = Spitze, dort hängt die Schnur.
 static func rod(fine := false, shadows := true) -> Node3D:
-	var n := item_model("fishing_rod", Vector3(-0.008, 0.16, -0.021), 0.0, PI / 2, 0.85, Color.WHITE, shadows)
-	for mi in n.find_children("*", "MeshInstance3D", true, false):
-		if not _rods.has(fine):
-			var src: BaseMaterial3D = mi.mesh.surface_get_material(0)
-			var m := ShaderMaterial.new()
-			m.shader = preload("res://shaders/rod.gdshader")
-			m.set_shader_parameter("tex", src.albedo_texture)
-			m.set_shader_parameter("nor", src.normal_texture)
-			if fine:
-				m.set_shader_parameter("wood", Color(0.42, 0.1, 0.07))
-				m.set_shader_parameter("grip", Color(0.13, 0.1, 0.09))
-				m.set_shader_parameter("metal", Color(0.86, 0.63, 0.27))
-				m.set_shader_parameter("gloss", 1.0)
-			_rods[fine] = m
-		mi.material_override = _rods[fine]
+	var n := hand_model("rod_fine" if fine else "rod_hazel", 1.0, shadows)
+	var tip := Node3D.new()
+	tip.name = "Tip"
+	tip.position.y = 1.306
+	n.add_child(tip)
 	return n
 
 

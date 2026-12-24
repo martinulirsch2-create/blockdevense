@@ -29,12 +29,13 @@ const SWINGS := {
 	"sow": ["sow", 0.65, 1.4, 0.4], "pick": ["pick", 0.72, 1.5, 0.35], "": ["", 0.0, 0.0, 0.42],
 }
 ## Dauerhaltung -> [Bewegung, Phase von, Phase bis, Sekunden je Durchgang]
-const STANCES := {"guard": ["guard", 0.0, 0.0, 1.0], "fish": ["angle", 0.12, 0.88, 4.0], "man": ["crank", 0.0, 1.0, 2.0], "work": ["hammer", 0.0, 1.0, 0.6]}
+const STANCES := {"guard": ["guard", 0.0, 0.0, 1.0], "fish": ["angle", 0.12, 0.88, 4.0], "carry": ["hold", 0.0, 0.0, 1.0], "man": ["crank", 0.0, 1.0, 2.0], "work": ["hammer", 0.0, 1.0, 0.6]}
 const BUCKETS := ["bucket", "water_bucket", "pitch_bucket_full"]
 
 var stance := ""         # was er gerade dauerhaft tut (player.gd stance())
 var _st_t := 0.0
 var _bob: Node3D         # Schwimmer seiner Angel
+var _load: Node3D        # Tier auf dem Arm
 var _bucket: Node3D      # hängt immer senkrecht in der Faust
 var _tilt := 0.0         # Eimer gekippt (schöpfen, ausgießen)
 var peer_id := 0
@@ -242,6 +243,13 @@ func _fall() -> void:
 
 
 func _show_item() -> void:
+	if is_instance_valid(_load):
+		_load.queue_free()
+	if item.begins_with("carry_"):   # gefangenes Tier auf dem Arm
+		_load = preload("res://scripts/carry_animal.gd").new(item.trim_prefix("carry_"))
+		_load.position = _load.CHEST[_load.kind]
+		_load.rotation.y = PI
+		add_child(_load)
 	for c in hand.get_children() + bow_hand.get_children():
 		c.queue_free()
 	if TOOLS.has(item):
@@ -310,6 +318,9 @@ func _set_stance(s: String, val: float) -> void:
 			_bob = w.player._bobber()
 			w.add_child(_bob)
 			_bob.global_position = at
+			var tip := hand.find_child("Tip", true, false)
+			if tip:
+				w.player._add_line(_bob, tip.get_parent())
 	if not (_tw and _tw.is_running()) and not STANCES.has(s):
 		pose.act = ""
 

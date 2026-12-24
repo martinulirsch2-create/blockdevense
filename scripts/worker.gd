@@ -1727,7 +1727,7 @@ func _make_tools() -> void:
 	tools["ballista"] = Node3D.new()
 	tool_holder.add_child(tools["ballista"])
 	# Angel: langer Stock schräg nach vorn, Schnur hängt herab
-	tools["fish"] = _tool([[Vector3(0.006, 0.9, 0.006), Color(0.9, 0.9, 0.85), Vector3(0, 0.52, 0.83)]])
+	tools["fish"] = _tool([[Vector3(0.006, 0.9, 0.006), Color(0.9, 0.9, 0.85), Vector3(0, 0.66, 0.92)]])
 	var rod := AnimUtil.rod()
 	rod.transform = Transform3D(Basis(Vector3.RIGHT, 0.55) * Basis(Vector3.UP, PI), Vector3.ZERO) * rod.transform   # Ringe nach vorn unten
 	tools["fish"].add_child(rod)

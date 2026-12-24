@@ -38,8 +38,20 @@ const VISUALS := {"pitch_nose": ["pitch_nose"], "pitch_bucket": ["pitch_bucket"]
 	"beam": ["beam"], "bracket": ["bracket"], "wall_step": ["wall_step"], "wood_block": ["wood_block"], "dirt_block": ["dirt_block"], "stone_block": ["stone_block"], "gate": ["gate"], "torch": ["torch"],
 	"ammo_depot": ["ammo_depot"], "personal_chest": ["personal_chest"], "farmhouse": ["farmhouse"], "sawmill": ["sawmill"], "stonemason": ["stonemason"], "arrow_workshop": ["arrow_workshop"], "charcoal_kiln": ["charcoal_kiln"], "foundry": ["foundry"]}
 const OWN := ["fence", "nail", "sapling", "ring_strength", "ring_guard", "ring_archer", "ring_swift", "ring_life", "ring_stamina", "ring_gold", "ring_king", "ring_frost", "ring_hearth", "ring_oasis",
-	"key_t1", "key_t2", "key_t3", "key_d1", "key_d2", "key_d3"]
+	"key_t1", "key_t2", "key_t3", "key_d1", "key_d2", "key_d3", "throw_net"]
 const ToolLook := preload("res://scripts/tool_look.gd")
+
+
+func _throw_net() -> Node3D:
+	var n := Node3D.new()
+	var s: MeshInstance3D = preload("res://scripts/throw_net.gd").sheet(0.75)
+	var mt: StandardMaterial3D = s.material_override.duplicate()   # grobe Maschen, sonst sieht man klein nur Flimmern
+	mt.uv1_scale = Vector3.ONE * 0.42
+	s.material_override = mt
+	s.get_child(0).multimesh.mesh.radius = 0.07
+	s.get_child(0).multimesh.mesh.height = 0.14
+	n.add_child(s)
+	return n
 
 
 func _ready() -> void:
@@ -116,7 +128,7 @@ func _ready() -> void:
 		wrap.add_child(rm)
 		holder.add_child(wrap)
 		vp.add_child(holder)
-		_frame(holder, wrap, cam, PI)
+		_frame(holder, wrap, cam, PI if rid == "fine_rod" else 0.0)
 		for i in 4:
 			await RenderingServer.frame_post_draw
 		vp.get_texture().get_image().save_png("res://assets/icons/%s.png" % rid)

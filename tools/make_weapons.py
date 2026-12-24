@@ -127,6 +127,26 @@ def bogen():
     def seil(A, zug):
         o = spitze(A); u = (-o[0], o[1]); z = sehne(o, u, 2 * spitze(e)[0], H) if zug else o[1]; k = np.linspace(0, 1, 15); P = [(0, o[0] + (H - o[0]) * t, -(o[1] + (z - o[1]) * t)) for t in k] + [(0, H + (u[0] - H) * t, -(z + (u[1] - z) * t)) for t in k[1:]]; return P, z
     (a_, za), (b_, zb) = seil(e, False), seil(sp, True); r = [.0032 if abs(p[1] - H) < .06 or abs(p[1]) > .48 else .0021 for p in a_]; zug_(T, a_, b_, r); print("BOGEN Sehne entspannt %.3f gespannt %.3f hinter dem Griff, Nockhöhe %.3f, Höhe %.2f" % (za, zb, H, 2 * e[1][-1])); fertig("hand_bow", T)
+def angel(name, fein):
+    """Angel ohne Rolle, wie im Mittelalter: Griffmitte im Ursprung, Rute nach +Y, die Schnur läuft an der Rute entlang zur Spitze (0, 1.3)."""
+    T = Teil(); w = .35 if fein else 1.
+    k = lambda y: ss(.12, .5, y) * (1 - ss(1.12, 1.3, y))   # krumm nur zwischen Griff und Spitze
+    m = lambda y: V([w * k(y) * (.012 * sin(y * 7.1) + .006 * sin(y * 15.3 + 1)), y, w * k(y) * (.010 * sin(y * 5.7 + 2) + .005 * sin(y * 17.1))])
+    knoten = [] if fein else [.24, .405, .53, .70, .83, .97, 1.09]
+    r = lambda y: .0142 - .0112 * ss(-.05, 1.35, y) ** .85 + sum(.0022 * math.exp(-((y - q) / .010) ** 2) for q in knoten)
+    ys = sorted(set([round(v, 4) for v in np.linspace(-.19, 1.3, 90)] + [q + d for q in knoten for d in (-.012, -.005, 0, .005, .012)]))
+    X, Z = V([1., 0, 0]), V([0, 0, 1.]); T.rohr("eiche" if fein else "hasel", [oval(m(y), X, Z, r(y), r(y), 12) for y in ys])
+    for i, q in enumerate(knoten[1:]):   # abgeschnittene Zweigansätze
+        a = i * 2.4; d = V([cos(a), .75, sin(a)]); d /= np.linalg.norm(d); u = np.cross(d, V([.1, .2, .97])); u /= np.linalg.norm(u); c = m(q)
+        T.rohr("hasel", [oval(c + d * (r(q) * .3 + s), u, np.cross(d, u), f * r(q), f * r(q), 8) for s, f in ((0, .62), (.006, .5), (.011, .44))])
+    T.rohr("leder" if fein else "leder_alt", [oval((0, y, 0), X, Z, .0166 + .0006 * cos(y * 60), .0166 + .0006 * cos(y * 60), 20) for y in np.linspace(-.1, .1, 18)])
+    band = "messing" if fein else "zwirn"; d = .0012 if fein else .0021
+    for lo, hi in ((-.112, -.098), (.098, .112), (.30, .318), (.62, .64), (.92, .938), (1.18, 1.196)):   # Wicklungen halten die Schnur
+        T.rohr(band, [oval(m(y), X, Z, r(y) + e + (.0022 if abs(y) < .12 else 0), r(y) + e + (.0022 if abs(y) < .12 else 0), 14) for y, e in ((lo, d * .4), (lo + .002, d), (hi - .002, d), (hi, d * .4))])
+    T.rohr("horn" if fein else "hasel", [oval((0, y, 0), X, Z, q, q, 16) for y, q in ((-.205, .008), (-.202, .0165), (-.192, .0178), (-.184, .0165), (-.18, .012))])
+    zug(T, "sehne", [m(y) + (r(y) + .0012) * V([cos(y * 9), 0, sin(y * 9)]) for y in np.linspace(.105, 1.292, 70)], .0011, 5)   # Schnur in weiten Windungen
+    t = np.linspace(0, 2 * pi, 13); zug(T, band if fein else "sehne", [m(1.3) + V([0, .006 + .006 * sin(x), .006 * cos(x)]) for x in t], .0012, 5)   # Schlaufe an der Spitze
+    fertig(name, T)
 def zug_(T, p, q, r): zug(T, "sehne", p, r, 8, q)
 
 def armbrust():
@@ -172,8 +192,8 @@ def wickel(n, m):   # Riemen ums Handgelenk der Ich-Ansicht: Achse Y
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 mat("eibe", (.085, .032, .011), (.34, .155, .055), .52); mat("nuss", (.040, .017, .008), (.17, .078, .032), .50); mat("eiche", (.16, .085, .036), (.42, .26, .125), .68)
-mat("leinen", (.17, .14, .10), (.44, .38, .29), .9, 0, "leder"); mat("leder", (.030, .013, .007), (.13, .058, .028), .66, 0, "leder"); mat("leder_alt", (.10, .065, .04), (.30, .21, .13), .85, 0, "leder"); mat("leder_blau", (.012, .018, .035), (.045, .07, .13), .6, 0, "leder")
+mat("hasel", (.050, .032, .020), (.235, .155, .090), .82); mat("leinen", (.17, .14, .10), (.44, .38, .29), .9, 0, "leder"); mat("leder", (.030, .013, .007), (.13, .058, .028), .66, 0, "leder"); mat("leder_alt", (.10, .065, .04), (.30, .21, .13), .85, 0, "leder"); mat("leder_blau", (.012, .018, .035), (.045, .07, .13), .6, 0, "leder")
 mat("zwirn", (.09, .055, .03), (.36, .26, .16), .85, 0, "schnur"); mat("sehne", (.30, .24, .16), (.62, .54, .40), .8, 0, "schnur"); mat("horn", (.055, .038, .026), (.42, .33, .22), .38, 0, "horn")
 mat("stahl", (.30, .30, .31), (.56, .565, .58), .36, .5, "stahl"); mat("eisen", (.075, .07, .066), (.21, .20, .19), .5, .45, "eisen"); mat("messing", (.42, .25, .07), (.72, .48, .17), .36, .6, "eisen"); mat("silber", (.58, .59, .61), (.88, .89, .91), .26, .55, "stahl")
-for n, f in (("sword_wood", lambda: schwert("sword_wood", True, "eiche", "leder_alt", "eiche")), ("sword_iron", lambda: schwert("sword_iron", False, "stahl", "leder", "eisen")), ("sword_silver", lambda: schwert("sword_silver", False, "silber", "leder_blau", "messing")), ("hand_bow", bogen), ("hand_crossbow", armbrust), ("wrist_rag", lambda: wickel("wrist_rag", "leder_alt")), ("arm_sleeve", lambda: aermel("arm_sleeve", "leinen")), ("wrist_wrap", lambda: schiene("wrist_wrap", "leder"))):
+for n, f in (("sword_wood", lambda: schwert("sword_wood", True, "eiche", "leder_alt", "eiche")), ("sword_iron", lambda: schwert("sword_iron", False, "stahl", "leder", "eisen")), ("sword_silver", lambda: schwert("sword_silver", False, "silber", "leder_blau", "messing")), ("hand_bow", bogen), ("hand_crossbow", armbrust), ("rod_hazel", lambda: angel("rod_hazel", False)), ("rod_fine", lambda: angel("rod_fine", True)), ("wrist_rag", lambda: wickel("wrist_rag", "leder_alt")), ("arm_sleeve", lambda: aermel("arm_sleeve", "leinen")), ("wrist_wrap", lambda: schiene("wrist_wrap", "leder"))):
     if not NUR or n in NUR: f()

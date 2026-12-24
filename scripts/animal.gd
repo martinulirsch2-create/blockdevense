@@ -8,6 +8,7 @@ const KINDS := {
 	"sheep": {"hp": 24.0, "walk": 1.0, "run": 4.6, "shy": 6.0, "name": "Sheep", "loot": {"meat": 2, "hide": 1}},
 	"chicken": {"hp": 5.0, "walk": 0.8, "run": 4.2, "shy": 4.0, "name": "Chicken", "loot": {"meat": 1, "feather": 3}},
 }
+const CATCH := ["sheep", "chicken"]   # diese fängt das Wurfnetz
 const GRAZERS := ["deer", "sheep", "chicken"]   # stehen beim Warten oft grasend/pickend da
 
 var kind := "deer"
@@ -29,6 +30,11 @@ var alert_t := 0.0   # hat jemanden bemerkt: Kopf hoch, hinschauen (danach wiede
 var calm_down := 0.0   # so lange nicht noch einmal aufmerken
 var _far_t := randf()   # Leistung: weit weg von allen Spielern ruht das Tier
 var _asleep := false
+var caught := false      # liegt unter dem Wurfnetz
+var _net: Node3D
+var _net_wear := 0.0
+var _net_torn := false
+var _net_t := 0.0        # Sekunden, bis es sich befreit
 
 const AnimUtil := preload("res://scripts/anim_util.gd")
 const RABBIT_SCALE := 1.6
@@ -75,6 +81,9 @@ func _physics_process(delta: float) -> void:
 			else:
 				anim.play()
 		_asleep = sleep
+	if caught:
+		_struggle(delta)
+		return
 	if _asleep:
 		return
 	if not is_on_floor():
@@ -254,6 +263,56 @@ func _animate() -> void:
 		AnimUtil.loop(anim, "graze" if grazing else "idle")
 
 
+## Das Wurfnetz (throw_net.gd) legt sich darüber: das Tier zappelt an Ort und Stelle, bis es jemand auf den Arm nimmt.
+func snare(wear: float, torn := false) -> void:
+	caught = true
+	_net_torn = torn
+	_net_wear = wear
+	_net_t = 60.0
+	_net = preload("res://scripts/throw_net.gd").sheet(1.0)
+	var s: Vector3 = BOXES[kind]
+	_net.scale = Vector3(s.z * 0.62, s.y * 1.05, s.z * 0.8)
+	_net.position.y = 0.02
+	add_child(_net)
+	Sfx.play("baa" if kind == "sheep" else "cluck", global_position + Vector3.UP * 0.5, -3.0, 0.1, 0.0)
+
+
+func _struggle(delta: float) -> void:
+	velocity = Vector3(0, velocity.y - gravity * delta if not is_on_floor() else 0.0, 0)
+	move_and_slide()
+	_net_t -= delta
+	var k := 1.0 if fposmod(_net_t, 2.6) < 1.1 else 0.15   # Zappeln in Schüben
+	body.rotation.z = sin(_net_t * 13.0) * 0.07 * k
+	_net.rotation = Vector3(sin(_net_t * 11.0) * 0.04, 0.0, cos(_net_t * 13.0) * 0.05) * k
+	AnimUtil.loop(anim, "walk" if k > 0.5 else "idle", 1.6)
+	if _net_t <= 0.0:
+		drop_net()
+		flee_t = 3.0
+		var p := _nearest_player()
+		flee_from = p.global_position if p else global_position + Vector3.BACK
+
+
+## Netz ab: es fällt daneben auf den Boden, nur beim Fänger selbst (jeder rechnet seine Tiere).
+func drop_net() -> void:
+	if not caught:
+		return
+	caught = false
+	body.rotation.z = 0.0
+	_net.queue_free()
+	if not _net_torn:
+		Net.world().drop_items(global_position + Vector3.UP * 0.5, {"throw_net": 1}, false, _net_wear)
+
+
+func get_prompt() -> String:
+	return ("[E] Pick up the sheep" if kind == "sheep" else "[E] Pick up the chicken") if caught else ""
+
+
+func interact(player: Node) -> void:
+	if caught and player.carry_animal(kind):
+		drop_net()
+		queue_free()
+
+
 var loot_left := {}   # erlegt vom Jäger: Beute bleibt am Tier liegen, bis er sie einsammelt (collect)
 
 
@@ -272,6 +331,7 @@ func take_damage(amount: float, _from := Vector3.INF, hold := false) -> void:   
 	preload("res://scripts/fx.gd").burst(get_parent(), global_position + Vector3.UP * 0.6, Color(0.55, 0.05, 0.05), 10, 2.5, 0.05)
 	if hp > 0:
 		return
+	drop_net()
 	var loot: Dictionary = KINDS[kind].loot
 	set_physics_process(false)
 	collision_layer = 0

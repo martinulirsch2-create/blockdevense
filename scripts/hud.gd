@@ -3569,7 +3569,7 @@ func herd_changed(s: Node) -> void:
 		_refresh_building()
 
 
-## Bauernhof-Fenster: Hühner und Schafe kaufen, füttern, schlachten, Eier und Wolle holen.
+## Bauernhof-Fenster: Hühner und Schafe füttern, schlachten, Eier und Wolle holen.
 func _stock_page(s: Node) -> void:
 	var st: Node = s.get_node("Stock")
 	st.survey()
@@ -3578,6 +3578,9 @@ func _stock_page(s: Node) -> void:
 	pl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if st.area == 0 or st.free_area() < 0.0:
 		pl.add_theme_color_override("font_color", Color(1, 0.75, 0.45))
+	var tip := _label("Catch wild chickens and sheep with a throwing net, pick them up with [E] and set them down on the pasture.", 15, bld_list)
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tip.modulate.a = 0.8
 	for k in st.KINDS:
 		var d: Dictionary = st.KINDS[k]
 		var kind: String = k
@@ -3585,16 +3588,6 @@ func _stock_page(s: Node) -> void:
 		h.add_theme_constant_override("separation", 10)
 		bld_list.add_child(h)
 		_label("%s  %d / %d" % [d.name, st.count(k), st.count(k) + st.room_for(k)], 17, h).custom_minimum_size.x = 150
-		var b := Button.new()
-		b.text = "Buy (%d gold)" % d.price
-		b.focus_mode = Control.FOCUS_NONE
-		b.disabled = Game.money < d.price or st.room_for(k) <= 0
-		b.pressed.connect(func():
-			if Game.money >= d.price and st.change(kind, 1):
-				Game.add_money(-d.price)
-				Sfx.play("baa" if kind == "sheep" else "cluck", s.global_position + Vector3.UP, -4.0)
-			_refresh_building())
-		h.add_child(b)
 		var m := Button.new()
 		m.text = "Slaughter (%s)" % _bld_items(d.meat)
 		m.focus_mode = Control.FOCUS_NONE
@@ -4061,7 +4054,7 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 ## Werkzeuge, Waffen und Bauwerke mit eigenem Modell: gerenderte Bilder der Modelle
 ## (tests/make_icons.tscn rendert sie nach assets/icons).
 const MODEL_ICONS := ["fence", "nail", "sapling", "pitch_nose", "pitch_bucket", "ring_strength", "ring_guard", "ring_archer", "ring_swift", "ring_life", "ring_stamina", "ring_gold", "ring_king", "ring_frost", "ring_hearth", "ring_oasis",
-	"key_t1", "key_t2", "key_t3", "key_d1", "key_d2", "key_d3", "iron_helmet", "armor", "iron_legs", "iron_boots", "chief_helmet", "egg", "fried_egg", "mushroom_soup", "cooked_fish", "wool", "dirt", "feather", "path", "fishing_rod", "fine_rod", "shield", "heal_staff", "stable", "campfire", "heal_potion", "mana_potion", "bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
+	"key_t1", "key_t2", "key_t3", "key_d1", "key_d2", "key_d3", "iron_helmet", "armor", "iron_legs", "iron_boots", "chief_helmet", "egg", "fried_egg", "mushroom_soup", "cooked_fish", "wool", "dirt", "feather", "path", "fishing_rod", "fine_rod", "throw_net", "shield", "heal_staff", "stable", "campfire", "heal_potion", "mana_potion", "bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
 	"windmill", "watermill", "pit_trap", "net_trap", "log_trap", "crystal", "crystal_lamp", "smokehouse", "beehives", "drawbridge", "flour", "smoked_meat", "smoked_fish", "honey", "wax", "candle", "straw_bed", "wood_bed", "canopy_bed", "stump_table", "dining_table", "feast_table", "stick_shelf", "clothes_chest", "wardrobe", "hide_rug", "wool_carpet", "chandelier",
 	"hut", "house", "big_house", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
 	"market_post", "worker_stall", "resource_stall", "arms_stall", "palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",

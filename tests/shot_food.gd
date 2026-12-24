@@ -203,13 +203,16 @@ func _ready() -> void:
 	Game.set_hotbar_slot(0, "fishing_rod")
 	await get_tree().process_frame
 	p.attack_cd = 0.0
-	p._cast_rod()
+	p._cast_rod()   # ohne gehaltene Taste: kurzer Wurf
+	await get_tree().create_timer(1.6).timeout
 	print("TEST cast fishing=", not p.fishing.is_empty())
 	await _shot("player_fishing", 0.6)
 	if not p.fishing.is_empty():
 		p.fishing.t = 0.05
 	var fish0: int = Game.count("fish")
 	await get_tree().create_timer(0.4).timeout
+	p._cast_rod()
+	await get_tree().create_timer(2.0).timeout
 	print("TEST catch fishing_done=", p.fishing.is_empty(), " fish ", fish0, " -> ", Game.count("fish"))
 
 	# 8) Inventar: Reiter, Mülleimer, Fähigkeiten

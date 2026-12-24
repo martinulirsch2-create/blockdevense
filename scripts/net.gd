@@ -602,6 +602,8 @@ func _send_state(delta: float) -> void:
 		return
 	var p: Node3D = w.player
 	var held := Game.selected_item() if Game.count(Game.selected_item()) > 0 else ""
+	if p.carried != "":
+		held = "carry_" + p.carried
 	player_state.rpc(p.global_position, p.rotation.y + PI, held, p.swing_n, p.hp, Game.player_class, p.act, p.act_len, p.stance(), p.cam.rotation.x)
 
 
