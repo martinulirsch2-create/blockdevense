@@ -11,6 +11,8 @@ uniform vec3 crown_radius = vec3(2.0, 2.0, 2.0);
 global uniform float winter;
 global uniform float autumn;
 #include "res://shaders/season.gdshaderinc"
+#include "res://shaders/autumn.gdshaderinc"
+varying vec3 hue;
 varying float scov;
 varying float up_n;
 varying vec3 card_n;
@@ -24,6 +26,7 @@ void vertex() {
 	vec3 sph = normalize((VERTEX - crown_center) / crown_radius);
 	NORMAL = normalize(mix(NORMAL * sign(dot(NORMAL, sph) + 0.0001), sph, 0.8));
 	up_n = sph.y;
+	hue = autumn_hue((MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xz);
 	scov = season_cover((MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xz).x;
 }
 
@@ -43,7 +46,7 @@ void fragment() {
 	// leichte Helligkeitsunterschiede je Blatt (aus der Textur), damit eine Karte nicht einfarbig wirkt
 	float lum = dot(t.rgb, vec3(0.333));
 	ALBEDO = t.rgb * tint.rgb * COLOR.rgb * ao * mix(0.85, 1.1, smoothstep(0.15, 0.6, lum));
-	ALBEDO = mix(ALBEDO, ALBEDO * vec3(1.6, 0.85, 0.35), autumn * (0.35 + 0.4 * card_r));   // Herbst: gelb, orange, rot
+	ALBEDO = mix(ALBEDO, hue * dot(ALBEDO, vec3(0.45, 0.7, 0.2)) * (1.35 + 0.5 * card_r), smoothstep(card_r * 0.5, card_r * 0.5 + 0.5, autumn) * 0.92);   // Herbst: gelb, orange, rot
 	ALBEDO = mix(ALBEDO, vec3(0.92, 0.94, 0.98) * mix(0.8, 1.05, lum), scov * smoothstep(-0.1, 0.5, up_n + (card_r - 0.5) * 0.4));   // Schnee auf der Krone
 	ALPHA = t.a;
 	ALPHA_SCISSOR_THRESHOLD = mix(0.97, 0.5, smoothstep(0.12, 0.42, facing));

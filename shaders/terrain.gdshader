@@ -268,6 +268,12 @@ void fragment() {
 				}
 				if (!first || w < 0.004) { continue; }
 				ground_tri(sp, bw, layer[int(tt[j] + 0.5)], c4, off, ro);
+				if (abs(tt[j] - t_leaf) < 0.5) {   // Laubboden: nur im Herbst frisch und rot, sonst vermoderte Blätter mit grünem Schimmer
+					float ll = dot(c4.rgb, vec3(0.3, 0.59, 0.11));
+					float green = smoothstep(0.45, 0.75, vnoise(wpos.xz * 1.3 + 40.0));
+					vec3 old = ll * mix(vec3(1.5, 1.22, 0.78), vec3(1.05, 1.35, 0.55), green * 0.7);
+					c4.rgb = mix(old * 1.15, c4.rgb, 0.15 + 0.85 * autumn);
+				}
 				w = w * w * exp2(c4.a * 5.0);
 				sum += c4 * w;
 				osum += off * w;
