@@ -8,6 +8,9 @@ uniform sampler2D moss_c : source_color, filter_linear_mipmap_anisotropic, repea
 uniform sampler2D moss_n : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform float moss = 0.5;
 uniform vec3 tint : source_color = vec3(1.0);
+uniform float blocks = 0.0;    // > 0: Mauerwerk aufmalen (für Modelle mit glatten Wänden); Wert = Modellmaß je Meter, macht aus p Meter
+uniform float sand = 0.0;      // Wüstengrab: Sand am Fuß angeweht (m hoch), Regenrinnen und Schichten
+uniform vec3 moss_tint = vec3(1.15, 1.2, 0.85);
 uniform float holes = 1000.0;   // ab dieser Höhe fehlen einzelne Bretter
 varying vec3 p;
 varying vec3 n;
@@ -34,7 +37,36 @@ void fragment() {
 		if (h2(vec2(b * 3.0 + 1.0, side + 5.0)) > 0.7 && p.y < from + 0.55 && p.y > from) discard;
 	}
 	vec3 c = texture(tex, UV).rgb * tint;
-	vec3 w = pow(abs(normalize(n)), vec3(4.0));
+	float rough_add = 0.0;
+	vec3 nn = normalize(n);
+	vec3 pm = blocks > 0.0 ? p * blocks : p;
+	if (blocks > 0.0 && abs(nn.y) < 0.7) {   // Lagen verschieden hoch, Steine verschieden lang und hell, Fugen ausgewaschen
+		float along = abs(nn.x) > abs(nn.z) ? pm.z : pm.x;
+		float wob = (noise(vec2(along, pm.y) * 1.7) - 0.5) * 0.14;
+		float yy = pm.y / 0.46 + wob;
+		float row = floor(yy);
+		float xx = along / (0.62 + 0.4 * h2(vec2(row, 3.0))) + h2(vec2(row, 7.0)) * 5.0 + wob;
+		vec2 id = vec2(floor(xx), row);
+		vec2 e = min(fract(vec2(xx, yy)), 1.0 - fract(vec2(xx, yy))) * vec2(0.8, 0.46);
+		float gap = 0.004 + 0.022 * noise(vec2(along, pm.y) * 5.0);
+		float joint = 1.0 - smoothstep(gap, gap + 0.035, min(e.x, e.y));
+		float gone = smoothstep(0.62, 0.74, noise(vec2(along, pm.y) * 0.8 + 11.0));   // stellenweise noch alter Putz
+		c *= mix(mix(1.0, 0.72 + 0.5 * h2(id), 0.8), 1.0, gone) * (0.85 + 0.3 * noise(vec2(along, pm.y) * 14.0));
+		c = mix(c, c * 0.42, joint * (1.0 - gone));
+	}
+	if (sand > 0.0) {
+		float along = abs(nn.x) > abs(nn.z) ? p.z : p.x;
+		float lay = noise(vec2(p.y * 5.0, along * 0.15)) * 0.6 + noise(vec2(p.y * 17.0, along * 0.4)) * 0.4;
+		c *= 0.78 + 0.4 * lay;
+		float run = smoothstep(0.55, 0.85, noise(vec2(along * 3.2, p.y * 0.25))) * (1.0 - abs(nn.y));
+		c *= 1.0 - 0.35 * run;
+		c = mix(c, c * vec3(1.12, 0.92, 0.72), smoothstep(0.4, 0.7, noise(vec2(along, p.y) * 0.7 + 4.0)) * 0.6);
+		float drift = sand * (0.25 + 0.9 * noise(vec2(along * 0.6, 2.0)) + 0.25 * noise(vec2(along * 3.0, 9.0)));
+		float s = max(smoothstep(drift + 0.12, drift - 0.12, p.y), smoothstep(0.75, 0.9, nn.y) * smoothstep(0.35, 0.6, noise(p.xz * 1.1)));
+		c = mix(c, vec3(0.8, 0.63, 0.4) * (0.85 + 0.25 * noise(p.xz * 19.0 + p.y * 23.0)), s);
+		rough_add = s;
+	}
+	vec3 w = pow(abs(nn), vec3(4.0));
 	w /= w.x + w.y + w.z;
 	vec2 a = p.zy * 0.9, b2 = p.xz * 0.9, c2 = p.xy * 0.9;
 	vec3 mc = texture(moss_c, a).rgb * w.x + texture(moss_c, b2).rgb * w.y + texture(moss_c, c2).rgb * w.z;
@@ -42,8 +74,8 @@ void fragment() {
 	float cl = cloud(p * 2.3) * 0.6 + cloud(p * 9.0) * 0.4;
 	float dark = 1.0 - smoothstep(0.05, 0.3, dot(c, vec3(0.33)));
 	float k = smoothstep(0.62, 0.78, cl + (moss - 0.5) * 0.5 + n.y * 0.28 + dark * 0.1);
-	ALBEDO = mix(c, mc * vec3(1.15, 1.2, 0.85), k);
+	ALBEDO = mix(c, mc * moss_tint, k);
 	NORMAL_MAP = mix(texture(nor, UV).rgb, mn, k);
-	ROUGHNESS = mix(texture(rm, UV).g, 1.0, k);
+	ROUGHNESS = max(mix(texture(rm, UV).g, 1.0, k), rough_add);
 	SPECULAR = mix(0.4, 0.2, k);
 }

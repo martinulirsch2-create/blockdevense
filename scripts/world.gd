@@ -9824,6 +9824,7 @@ const RUIN_FLAT := 10.5   # ebener Grund um die Ruine (äußere Mauer steht bei 
 
 ## Ruinen aus den Modellen des Spielers (Ruine1/Ruine2, verkleinert) statt Blöcken; Truhe und Wächter bleiben.
 const USE_RUIN_MODELS := true
+const Ivy := preload("res://scripts/ivy.gd")
 const RUIN_MODELS := ["res://assets/models/ruin_model1.glb", "res://assets/models/ruin_model2.glb", "res://assets/models/ruin_model3.glb"]
 
 
@@ -9879,6 +9880,15 @@ func _make_ruins() -> void:
 			_fit_model(rm, RUIN_MODELS[ri % RUIN_MODELS.size()], Vector3(15.0, 7.0, 15.0))
 			for m: MeshInstance3D in rm.find_children("*", "MeshInstance3D", true, false):
 				m.create_trimesh_collision()
+			var clime := biome(cx, cz)
+			mossy(rm, 0.12 if clime == BIOME_DESERT else 0.3, Color(1.15, 1.0, 0.78) if clime == BIOME_DESERT else Color(0.92, 0.93, 0.9))
+			if clime != BIOME_DESERT:
+				for m: MeshInstance3D in rm.find_children("*", "MeshInstance3D", true, false):
+					if m.material_override is ShaderMaterial:
+						m.material_override.set_shader_parameter("moss_tint", Vector3(0.72, 0.68, 0.55))
+						if ri % RUIN_MODELS.size() == 1:   # dieses Modell hat glatte Wände wie aus Beton
+							m.material_override.set_shader_parameter("blocks", rm.get_child(0).scale.x)
+					Ivy.grow(rm, m, dr.seed, 8 if clime == BIOME_SNOW else 16, 4.5)
 			far_cull(rm, 160.0)
 		else:
 			var mi := MeshInstance3D.new()
@@ -10853,6 +10863,10 @@ func _tomb_model(body: StaticBody3D, lm: Dictionary) -> void:
 	var shell: Node3D = load(TOMB_MODEL).instantiate()
 	shell.position.y = -0.07   # kein Spalt unter dem Sandrand
 	root.add_child(shell)
+	mossy(shell, -1.0)
+	for mi: MeshInstance3D in shell.find_children("*", "MeshInstance3D", true, false):
+		if mi.material_override is ShaderMaterial:
+			mi.material_override.set_shader_parameter("sand", 0.8)
 	var inside: Node3D = load("res://assets/models/tomb_inside.glb").instantiate()
 	root.add_child(inside)
 	for mi: MeshInstance3D in inside.find_children("*", "MeshInstance3D", true, false):
