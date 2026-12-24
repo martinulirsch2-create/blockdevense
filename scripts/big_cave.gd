@@ -278,6 +278,11 @@ func _build(i: int) -> void:
 	s.rock.set_shader_parameter("lake", Vector4(lk.x, lk.y, lk.z, 17.0))
 	lk = root.get_node("X_lava").global_position
 	s.rock.set_shader_parameter("fire", Vector4(lk.x, lk.y, lk.z, 21.0))
+	var zones := PackedVector4Array()   # eigener Fels je Raum (cave_rock.gdshader), Reihenfolge wie dort
+	for z in [["P_crypt", 11.0], ["P_vault", 8.0], ["P_nest", 11.0], ["P_mid", 17.0], ["X_boss", 14.0], ["P_mine", 13.0], ["P_wood", 15.0]]:
+		var zn: Node3D = root.get_node(z[0])
+		zones.append(Vector4(zn.global_position.x, zn.global_position.y, zn.global_position.z, z[1]))
+	s.rock.set_shader_parameter("rooms", zones)
 	Deco.dress(self, i, root)
 	s.net = _net(s.pts)
 	mi.material_override = s.rock

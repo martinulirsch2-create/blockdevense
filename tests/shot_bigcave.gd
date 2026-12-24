@@ -35,6 +35,10 @@ func _ready() -> void:
 	add_child(cam)
 	await secs(2.0)
 	m.hour = 11.0
+	if OS.get_environment("FELS") != "":   # nur der Fels: ohne Gegner und Anzeigen
+		m.bigcave.set_process(false)
+		for x in m.find_children("*", "CanvasLayer", true, false):
+			x.visible = false
 	var bc = m.bigcave
 	bc._settle()
 	var i := int(part[0])
