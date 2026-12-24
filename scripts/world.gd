@@ -5303,8 +5303,8 @@ func _cave_tex(x: int, y: int, z: int) -> int:
 
 ## Wand-/Bodenkachel: im Höhlenbereich (unter der Erdschicht) Höhlenstein, sonst normal.
 func _side_tex(x: int, y: int, z: int, top: int, mm: Dictionary) -> int:
-	if not mm.is_empty() and y < mm.h0 - 3:
-		return _cave_tex(x, y, z)
+	if not mm.is_empty() and (y < mm.h0 - 3 or (SMOOTH_TERRAIN and y < top - 1)):
+		return _cave_tex(x, y, z)   # glattes Gelände: Fels bis unter die Grasnarbe, Erdflecken malt der Shader
 	if dug.has(Vector2i(x, z)) and y == top - 1:
 		return Tex.DIRT   # abgegraben: kein Grasrand mehr
 	if y == top - 1 and mm.is_empty():

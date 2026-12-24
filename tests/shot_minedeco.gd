@@ -32,8 +32,9 @@ func _ready() -> void:
 			m.player.global_position = at - Vector3.UP * 1.3
 			cam.global_position = at
 			cam.look_at(m._cell_point(mi, mi.path[j + 5]) + Vector3.UP * 1.5)
-			await get_tree().create_timer(1.3).timeout
+			await get_tree().create_timer(3.0).timeout
 			await RenderingServer.frame_post_draw
+			print("TEST fps ", k, " ", Engine.get_frames_per_second())
 			get_viewport().get_texture().get_image().save_jpg(OS.get_environment("SHOT_DIR") + "/s_md_%d%d.jpg" % [i, [-6, 6, 24, 60].find(k)])
 		print("TEST Höhle ", i, " ", mi.get("ore"), " Gang ", mi.path.size(), " Schmuck ", m.find_children("MineDeco*", "", false, false).map(func(n): return n.get_children().map(func(c): return c.multimesh.instance_count if c is MultiMeshInstance3D else 0)))
 	get_tree().quit()

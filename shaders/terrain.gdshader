@@ -217,23 +217,14 @@ void fragment() {
 	vec3 px;
 	vec3 nw = n;
 	float shore = 0.0;
-	if (abs(n.y) > 0.01) {
+	bool cave = abs(mtile - t_cave) < 0.5 && layer[int(t_cave + 0.5)] >= 0.0;
+	if (abs(n.y) > 0.01 || cave) {
 		// Oberfläche: Bodenart wählen, dann triplanar
 		float tile = mtile;
 		float wetg = 0.0;   // Bodenfeuchte aus der Karte (Ufer, Wald)
 		if (abs(mtile - t_grass) < 0.5) {
 			tile = ground_tile(n, wpos.xz, wetg);
 			shore = smoothstep(0.75, 1.0, wetg);
-		} else if (abs(mtile - t_cave) < 0.5 && n.y > 0.0) {
-			// Höhlenboden: Fels mit Kies- und Erdflecken nach Rauschen, nicht je Zelle
-			vec2 cq = wpos.xz;
-			float cd = (vnoise(wpos.xz * 3.1) - 0.5) * 0.16;
-			float cm = fbm(cq * 0.35 + 71.0);
-			if (cm + cd > 0.66) {
-				tile = t_gravel;
-			} else if (cm + cd < 0.3) {
-				tile = t_dirt;
-			}
 		}
 		vec3 bw = pow(abs(n), vec3(6.0));
 		bw /= (bw.x + bw.y + bw.z);
@@ -300,6 +291,27 @@ void fragment() {
 			off = -(d1 * (height_at(ax, wpos + d1 * e, tile, rid) - height_at(ax, wpos - d1 * e, tile, rid))
 				+ d2 * (height_at(ax, wpos + d2 * e, tile, rid) - height_at(ax, wpos - d2 * e, tile, rid))) * 0.3 * bump;
 			ro = pj.g;
+		}
+		if (cave) {
+			// Höhle: Fels mit Kies- und Erdflecken, räumlich verrauscht (läuft über Boden, Wand und Decke weiter) und weich überblendet
+			vec2 cq = wpos.xz + vec2(wpos.y * 0.83, wpos.y * -0.61);
+			float cm = fbm(cq * 0.35 + 71.0) + (vnoise(cq * 3.1) - 0.5) * 0.12;
+			float kd = smoothstep(0.38, 0.28, cm);
+			float kg = smoothstep(0.6, 0.7, cm) * smoothstep(0.1, 0.6, n.y);   // Kies bleibt nur liegen
+			float k2 = max(kd, kg);
+			if (k2 > 0.01) {
+				vec4 c2;
+				vec3 of2;
+				float r2;
+				ground_tri(sp, bw, layer[int((kd > kg ? t_dirt : t_gravel) + 0.5)], c2, of2, r2);
+				c2.rgb *= kd > kg ? vec3(0.95, 1.05, 1.15) : vec3(1.0);   // Erde hier unten grauer als draußen
+				float f = smoothstep(0.35, 0.65, k2 + (c2.a - c4.a) * 0.5 * (1.0 - abs(2.0 * k2 - 1.0)));
+				c4 = mix(c4, c2, f);
+				off = mix(off, of2, f);
+				ro = mix(ro, r2, f);
+			}
+			float band = fbm(vec2(wpos.x + wpos.z * 0.7, wpos.y * 2.2) * 0.3 + 5.0);   // Gesteinsbänder
+			c4.rgb *= 0.78 + 0.44 * band;
 		}
 		// Fugen und Mulden dunkel, Kuppen hell; nah kommt feines Korn dazu
 		float nearg = 1.0 - smoothstep(6.0, 26.0, length(VERTEX));
