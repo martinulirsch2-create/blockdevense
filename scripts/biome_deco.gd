@@ -231,9 +231,13 @@ static func build(world: Node3D, taken: Dictionary, built: Array) -> void:
 			var k: float = 0.8 + 0.45 * world._hash01(cx, 317, cz)
 			var tilt := Basis()
 			if roll < 0.1:   # liegt am Hang an (sonst schwebt eine Seite)
-				var n := Vector3(world.top_y(cx - 0.5, cz + 0.5) - world.top_y(cx + 1.5, cz + 0.5), 2.0, world.top_y(cx + 0.5, cz - 0.5) - world.top_y(cx + 0.5, cz + 1.5)).normalized()
+				var west: float = world.top_y(cx - 0.5, cz + 0.5)
+				var east: float = world.top_y(cx + 1.5, cz + 0.5)
+				var north: float = world.top_y(cx + 0.5, cz - 0.5)
+				var south: float = world.top_y(cx + 0.5, cz + 1.5)
+				var n := Vector3(west - east, 2.0, north - south).normalized()
 				tilt = Basis(Quaternion(Vector3.UP, n.slerp(Vector3.UP, 0.7 if kind == "column" else 0.0)))
-				y -= 0.35 * (1.0 - n.y) + 0.03
+				y -= 0.35 * (1.0 - n.y) + 0.03 + maxf(0.0, y - minf(west + east, north + south) * 0.5)   # auf einer Kuppe um die Wölbung tiefer
 			var xf := Transform3D(tilt * Basis(Vector3.UP, turn).scaled(Vector3.ONE * k), Vector3(cx + 0.5, y - 0.04, cz + 0.5))
 			var key := [kind, v, floori(cx / CHUNK), floori(cz / CHUNK)]
 			if not fields.has(key):

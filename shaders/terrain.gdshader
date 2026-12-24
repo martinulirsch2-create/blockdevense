@@ -216,6 +216,25 @@ vec3 smooth_col(int ax, vec3 p, vec2 rid, float tile0, bool grassy, vec3 n, vec3
 }
 
 
+// Steigung eines weichen Rauschens (Gradientenrauschen, fünften Grades): zeigt keine Zellkanten.
+vec2 slope_noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+	vec2 g[4];
+	float v[4];
+	for (int k = 0; k < 4; k++) {
+		vec2 o = vec2(float(k % 2), float(k / 2));
+		float a = hash2(i + o) * 6.2832;
+		g[k] = vec2(cos(a), sin(a));
+		v[k] = dot(g[k], f - o);
+	}
+	return g[0] + u.x * (g[1] - g[0]) + u.y * (g[2] - g[0]) + u.x * u.y * (g[0] - g[1] - g[2] + g[3])
+		+ du * (u.yx * (v[0] - v[1] - v[2] + v[3]) + vec2(v[1], v[2]) - v[0]);
+}
+
+
 void fragment() {
 	float mtile = floor(UV.x * tiles);
 	vec3 n = normalize(wnrm);
@@ -332,10 +351,9 @@ void fragment() {
 		float grit = vnoise(sp.xz * 38.0) * 0.6 + vnoise(sp.xz * 90.0 + 4.0) * 0.4 - 0.5;
 		c4.rgb *= mix(0.62, 1.16, smoothstep(0.18, 0.75, c4.a)) * (1.0 + grit * 0.26 * nearg);
 		// kleine Buckel und Trittmulden (20-90 cm), damit die Fläche nicht wie ein Brett im Licht liegt
-		const float BE = 0.06;
-		float bh = vnoise(wpos.xz * 2.3 + 3.0) + 0.45 * vnoise(wpos.xz * 5.7 + 8.0);
-		vec2 bs = vec2(vnoise((wpos.xz + vec2(BE, 0.0)) * 2.3 + 3.0) + 0.45 * vnoise((wpos.xz + vec2(BE, 0.0)) * 5.7 + 8.0),
-			vnoise((wpos.xz + vec2(0.0, BE)) * 2.3 + 3.0) + 0.45 * vnoise((wpos.xz + vec2(0.0, BE)) * 5.7 + 8.0)) - bh;
+		const mat2 R1 = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8));   // gedreht und mit weichen Hängen: sonst zeichnet flaches Licht die Rauschzellen als Vierecke
+		const mat2 R2 = mat2(vec2(0.28, 0.96), vec2(-0.96, 0.28));
+		vec2 bs = (slope_noise(R1 * wpos.xz * 2.0 + 3.0) * R1 * 0.12 + slope_noise(R2 * wpos.xz * 5.1 + 8.0) * R2 * 0.13) * 1.3;
 		off -= vec3(bs.x, 0.0, bs.y) * 0.75 * smoothstep(0.5, 0.9, n.y) * nearg;
 		ro = clamp(ro + 0.12 + grit * 0.15, 0.0, 1.0);
 		col = c4.rgb;

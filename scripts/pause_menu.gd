@@ -291,6 +291,8 @@ func _unlock_all() -> void:
 	var world := get_parent()
 	if world.has_method("net_send"):
 		world.net_send("cheat", [])   # Mitspieler bekommen die Sachen auch (Pläne und Gold teilen sich ohnehin)
+	if world.get("diplo"):
+		world.diplo.unlock()
 	if world.has_method("_spawn_merchant") and world.get_node_or_null("Haendler") == null:
 		world._spawn_merchant()
 	Game.announce("Everything unlocked\nLevel 100, introduction complete, 10000 gold")

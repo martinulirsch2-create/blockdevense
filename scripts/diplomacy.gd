@@ -374,6 +374,26 @@ func slew(i: int) -> void:
 
 
 # ------------------------------------------------------------ Tageslauf (nur Host)
+## Host: die Könige lernen das Dorf kennen, ab jetzt kann man ihnen schreiben.
+func meet() -> void:
+	if d.met or w.rivals.camps.is_empty():
+		return
+	d.met = true
+	d.day = w.day_count
+	for i in CROWN:
+		d.wish_day[i] = w.day_count + i
+	Game.letter_all("We are not alone", "I talked to a pedlar on the road. Four rulers have their camps out there, two in the meadows, one in the desert and one in the snow.\n\nThe %s drinks from King Osric's own cup. The %s would hang if Osric ever caught him.\n\nMaybe we can talk to them before they talk to us with arrows. I can carry messages. (Diplomacy: J)" % [who(loved()), who(hated())],
+		"The Boy, on lookout", Color(0.5, 0.36, 0.16))
+	_share()
+
+
+## Testhilfe "Alles freischalten": jeder Herrscher ist sofort zu sprechen, auch Osric.
+func unlock() -> void:
+	if not Net.is_client():
+		meet()
+		w.tax.begin()
+
+
 func _process(delta: float) -> void:
 	_t -= delta
 	if w == null or w.player == null or _t > 0.0:
@@ -383,13 +403,7 @@ func _process(delta: float) -> void:
 		return
 	if not d.met:
 		if w.day_count >= MEET_DAY and w.hour >= 9.0 and w.hour < 19.0:
-			d.met = true
-			d.day = w.day_count
-			for i in CROWN:
-				d.wish_day[i] = w.day_count + i
-			Game.letter_all("We are not alone", "I talked to a pedlar on the road. Four rulers have their camps out there, two in the meadows, one in the desert and one in the snow.\n\nThe %s drinks from King Osric's own cup. The %s would hang if Osric ever caught him.\n\nMaybe we can talk to them before they talk to us with arrows. I can carry messages. (Diplomacy: J)" % [who(loved()), who(hated())],
-				"The Boy, on lookout", Color(0.5, 0.36, 0.16))
-			_share()
+			meet()
 		return
 	var news := false
 	if w.day_count != d.day and w.hour >= 8.0:

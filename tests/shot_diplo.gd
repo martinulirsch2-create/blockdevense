@@ -27,6 +27,11 @@ func _ready() -> void:
 	p.set_physics_process(false)
 	hud.toggle_diplomacy()
 	ok(hud.diplo_panel == null, "vor dem Brief kein Menü")
+	dp.unlock()
+	ok(range(5).all(func(i): return dp.reachable(i)), "Alles freischalten: jeder Herrscher ist zu sprechen")
+	dp.d.met = false
+	m.tax.d.on = false
+	Game.letters.clear()
 	await to(3, 10.0)
 	ok(dp.d.met and Game.letters.any(func(l): return l.title == "We are not alone"), "Brief über die beiden Könige")
 	var lv: int = dp.loved()
@@ -37,13 +42,17 @@ func _ready() -> void:
 	for l in Game.letters.duplicate():
 		Game.letters.erase(l)
 	hud.toggle_diplomacy()
+	hud.diplo_panel._pick(5)
+	await _pic("you")
 	for i in 5:
 		hud.diplo_panel._pick(i)
 		await _pic("p%d" % i)
 	hud.diplo_panel.tab = 1
 	hud.diplo_panel._fill_right(true)
 	await _pic("web")
-	hud.diplo_panel.tab = 2
+	hud.diplo_panel._pick(2)
+	await _pic("gifts")
+	hud.diplo_panel.tab = 3
 	hud.diplo_panel._pick(1)
 	await _pic("chron")
 	hud.diplo_panel.tab = 0
@@ -104,7 +113,14 @@ func _ready() -> void:
 	ok(dp.d.pact[0] == 3 and m.tax.guests(1).size() == 4 and m.tax.guests(0).is_empty(), "Bündnis, vier Krieger")
 	print("TEST ", m.tax.guests(1)[0].get_prompt())
 	hud.toggle_diplomacy()
+	hud.diplo_panel._pick(5)
+	await _pic("you2")
+	hud.diplo_panel._pick(0)
 	await _pic("ally")
+	hud.diplo_panel.tab = 2
+	hud.diplo_panel._fill_right(true)
+	await _pic("trade")
+	hud.diplo_panel.tab = 0
 	hud.close_menus()
 	p.global_position = Vector3(0, m.CAMP_H + 0.2, 7)
 	await _pic("warriors")

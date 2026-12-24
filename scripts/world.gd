@@ -1432,6 +1432,7 @@ func net_apply(kind: String, a: Array) -> void:
 			Game.notify(a[0])
 		"cheat":   # ein Spieler hat "Alles bekommen" gedrückt: alle bekommen die Sachen
 			preload("res://scripts/pause_menu.gd").cheat_items()
+			diplo.unlock()
 			Game.announce("Everything unlocked (by a teammate)")
 		"alert":   # Warnung eines anderen Spielers (Bewohner/Arbeiter angegriffen)
 			Game.alert(a[0])

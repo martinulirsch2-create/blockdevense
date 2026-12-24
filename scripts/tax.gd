@@ -91,6 +91,19 @@ func rival_fell(who: String, dear := false) -> void:
 	_share()
 
 
+## Host: der König wird auf das Dorf aufmerksam (erster Brief, Eintreiber in zwei Tagen).
+func begin() -> void:
+	if d.on or d.free or Game.rule("tax") <= 0.0:
+		return
+	d.on = true
+	d.next = w.day_count + 2
+	d.told = false
+	_demand()
+	Game.letter_all("By order of the king", "To the keeper of the ninth fire,\n\nyour village has walls, wells and a market, and it stands on my land. From this day on you owe the crown its due.\n\nMy collector comes in two days, at nine in the morning. He will ask for gold and goods. Pay him, and you stand under my protection. Refuse, and you will meet my soldiers.",
+		KING, SEAL)
+	_share()
+
+
 func _process(delta: float) -> void:
 	if w == null or w.player == null:
 		return
@@ -107,13 +120,7 @@ func _process(delta: float) -> void:
 		return
 	if not d.on:
 		if Game.camp_level >= LEVEL and w.hour >= 8.0 and w.hour < 19.0 and Game.intro_done():
-			d.on = true
-			d.next = w.day_count + 2
-			d.told = false
-			_demand()
-			Game.letter_all("By order of the king", "To the keeper of the ninth fire,\n\nyour village has walls, wells and a market, and it stands on my land. From this day on you owe the crown its due.\n\nMy collector comes in two days, at nine in the morning. He will ask for gold and goods. Pay him, and you stand under my protection. Refuse, and you will meet my soldiers.",
-				KING, SEAL)
-			_share()
+			begin()
 		return
 	if w.day_count > d.next:   # Besuch verschlafen (Zeitsprung, alter Stand): neu ansetzen
 		d.next = w.day_count + 1

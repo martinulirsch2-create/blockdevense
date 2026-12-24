@@ -2,6 +2,16 @@ extends RefCounted
 ## Deutsche Texte: Original im Spiel (englisch) -> Deutsch. Platzhalter (%d, %s ...) behalten ihre Reihenfolge.
 
 const D := {
+	"Your village": "Dein Dorf",
+	"Favourite": "Liebling",
+	"Despised": "Verhasst",
+	"Friends": "Freunde",
+	"Choose a ruler to talk to him": "Wähle einen Herrscher, um mit ihm zu reden",
+	"Trade": "Handel",
+	"About him": "Über ihn",
+	"The king does not trade. He takes.": "Der König handelt nicht. Er nimmt.",
+	"With a trade treaty he sells you goods every day": "Mit einem Handelsvertrag verkauft er dir jeden Tag Waren",
+	"Nothing to discuss today": "Heute gibt es nichts zu besprechen",
 	"No treaty": "Kein Vertrag",
 	"Amber Prince": "Bernsteinfürst",
 	"White Jarl": "Weißer Jarl",
