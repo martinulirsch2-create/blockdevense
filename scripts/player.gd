@@ -47,7 +47,7 @@ var _load_key := []
 var _load_t := 0
 var ghost_loose := false   # Platz frei, aber ohne Halt: lässt sich setzen und stürzt ein
 ## Mauern ziehen: erster Linksklick setzt den Anfang, zweiter baut die ganze Reihe.
-const LINE_IDS := ["stone_wall", "rampart", "palisade"]
+const LINE_IDS := ["stone_wall", "rampart", "palisade", "path"]
 const LINE_MAX := 24
 var line_active := false
 var line_flip := false   # Palisadenreihe: Innenseite (Querlatten) auf der anderen Seite
@@ -1667,6 +1667,8 @@ func _line_cells() -> Array:
 		var n := (absi(ghost_cell.x - a.x) + absi(ghost_cell.z - a.z)) / 2
 		for i in n + 1:
 			steps.append(Vector2i(i * d.x, i * d.z))
+			if ghost_id == "path" and i < n:   # schräger Weg: lückenlose Treppe statt Feldern, die sich nur an der Ecke berühren
+				steps.append(Vector2i((i + 1) * d.x, i * d.z))
 	else:
 		var n := absi(ghost_cell.x - a.x) if d.x != 0 else absi(ghost_cell.z - a.z)
 		for i in n + 1:
@@ -1943,7 +1945,9 @@ func _update_line_ghosts() -> void:
 		g.position = Vector3(c) + Vector3(0.5, world.top_lift(c + Vector3i.DOWN), 0.5)
 		if ghost_id in world.FOLLOW and c.y == world.h_at(c.x, c.z):
 			g.position.y += world.wall_off(c)
-		var r := _line_rot()
+		elif ghost_id == "path":
+			g.position.y = world.ground_y(c.x + 0.5, c.z + 0.5)
+		var r := _line_rot() if ghost_id != "path" else 0
 		g.rotation.y = r * PI / 2 if r < 4 else (-PI / 4 if r % 2 == 0 else PI / 4)
 		g.scale.x = 1.0 if r < 4 else 1.414
 		var ok: bool = world.can_place(ghost_id, c, global_position)
@@ -2319,6 +2323,9 @@ func _update_ghost() -> void:
 			ghost.basis = sl[1] * Basis(Vector3.UP, ghost.rotation.y)
 		else:
 			ghost.position.y = world.ground_y(ghost_cell.x + 0.5, ghost_cell.z + 0.5) - 0.05
+	if ghost_id == "pit_trap":
+		ghost_cell = world.pit_spot(ray.get_collision_point())
+		ghost.position = world.structure_center(ghost_id, ghost_cell)
 	if ghost_id == "bridge":   # schnappt quer über den Bach, Länge passt sich an
 		var span: Dictionary = world.bridge_span(ghost_cell)
 		if not span.is_empty():
@@ -2957,10 +2964,11 @@ func _body_temp(delta: float) -> void:
 	# so weit kühlt man ohne Kleidung höchstens aus (37 - 0,6 x Kälte, mindestens 30); jeder Wärmepunkt hebt das um 0,45 °C
 	var plateau := clampf(37.0 - cold * 0.6 + w * 0.45, 30.0, 37.0)
 	if cold > 0.0 and Game.body_temp > plateau:
-		var rate := cold * 0.003 * (1.0 - Game.ring_bonus("cold")) / (1.0 + w * 0.06)   # Kleidung: langsamer
+		# ohne warme Kleidung gut drei Minuten bis zum ersten Schaden, in der kältesten Winternacht knapp zwei
+		var rate := (0.005 + 0.000225 * minf(cold, 40.0)) * (1.0 - Game.ring_bonus("cold")) / (1.0 + w * 0.06)   # Kleidung: langsamer
 		Game.body_temp = maxf(Game.body_temp - rate * delta, plateau)
 	elif Game.body_temp < 37.0:
-		Game.body_temp = minf(Game.body_temp + (0.3 if _near_heat() else 0.05) * delta, maxf(plateau, Game.body_temp) if cold > 0.0 else 37.0)
+		Game.body_temp = minf(Game.body_temp + (0.6 if _near_heat() else 0.25) * delta, maxf(plateau, Game.body_temp) if cold > 0.0 else 37.0)
 	var hot := air - HOT_AIR if not _near_heat() else 0.0
 	if hot > 0.0:   # Hitze: steigt bis 37 + halbe Überhitze (Kleidung macht es schlimmer)
 		var top := minf(37.0 + hot * 0.5 + w * 0.15, 42.0)
@@ -2975,7 +2983,7 @@ func _body_temp(delta: float) -> void:
 			_freeze_t = 0.0
 			if Game.rule("cold") > 0.0:
 				take_damage(2.0 * Game.rule("cold"))
-	elif Game.body_temp < FREEZE_TEMP:
+	elif Game.body_temp < FREEZE_TEMP and cold > 0.0:   # aus der Kälte heraus schadet nichts mehr
 		_freeze_t += delta
 		if _freeze_t >= 3.0:
 			_freeze_t = 0.0

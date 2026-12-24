@@ -3,7 +3,7 @@ shader_type spatial;
 render_mode unshaded, blend_mix, cull_disabled, depth_draw_never, shadows_disabled;
 uniform sampler2D noise : repeat_enable, filter_linear_mipmap;
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
-uniform float spirit = 0.0;   // 1 = grünes Geisterfeuer (Offenbarung)
+uniform float spirit = 0.0;   // 1 = frisch nachgelegt, heller und heißer
 uniform float power = 1.0;    // 0 = aus, 1 = lodert
 varying float life;
 varying float seed;
@@ -31,7 +31,7 @@ void fragment() {
 	vec3 c = mix(vec3(0.55, 0.06, 0.01), vec3(1.0, 0.33, 0.03), smoothstep(0.0, 0.35, t));
 	c = mix(c, vec3(1.0, 0.72, 0.22), smoothstep(0.3, 0.7, t));
 	c = mix(c, vec3(1.0, 0.95, 0.72), smoothstep(0.7, 1.0, t));
-	c = mix(c, vec3(c.g * 0.55, max(c.r, c.g), c.g * 0.5 + 0.05), spirit);
+	c = mix(c, vec3(max(c.r, 0.9), c.g * 0.7 + 0.38, c.b * 0.8 + 0.16), spirit * 0.7);
 	// weich an Holz und Stamm
 	vec4 p = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, texture(depth_tex, SCREEN_UV).r, 1.0);
 	a *= clamp((VERTEX.z - p.z / p.w) / 0.35, 0.0, 1.0);

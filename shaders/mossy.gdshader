@@ -14,6 +14,8 @@ uniform float runes = 0.0;     // Steinkreis: Leuchtkraft des eingemeißelten Ru
 uniform vec3 rune_at = vec3(0.0);   // Mitte des Kreises, Höhe des Bands (Welt)
 uniform vec3 moss_tint = vec3(1.15, 1.2, 0.85);
 uniform float holes = 1000.0;   // ab dieser Höhe fehlen einzelne Bretter
+uniform float ruin = 0.0;   // Totem: 1 = verfallen (Risse, abgeplatzte Stellen, Schmutz, Flechten)
+uniform float stand = 1000.0;  // Signalfeuer: so hoch steht die Mauer, darüber fehlen die Steine (beacon_look.gd _edge)
 varying vec3 p;
 varying vec3 n;
 varying vec3 wp;
@@ -51,9 +53,19 @@ void vertex() {
 	wn = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 	p = VERTEX;
 	n = NORMAL;
+	if (ruin > 0.0) {   // herausgebrochene Stücke: dort liegt der Stein tiefer
+		VERTEX -= normalize(vec3(NORMAL.x, NORMAL.y * 0.3, NORMAL.z)) * smoothstep(0.56, 0.62, cloud(p * 1.25 + 4.7)) * 0.13 * ruin;
+	}
 }
 
 void fragment() {
+	if (stand < 100.0) {   // Lage für Lage, Stein für Stein
+		float row = floor(p.y / 0.2);
+		float a = atan(p.z, p.x);
+		float col = (floor(a * 5.0 + row * 0.5) - row * 0.5 + 0.5) / 5.0;
+		float edge = stand + 0.55 * sin(col + 1.0) + 0.24 * sin(3.0 * col + 2.0) + 0.1 * sin(7.0 * col);
+		if ((row + 0.5) * 0.2 > edge) discard;
+	}
 	if (p.y > holes) {   // ganze Bretter (quer zum First 13 cm breit) mit ausgefranstem Ende
 		float b = floor(p.x / 0.13), side = step(0.0, p.z);
 		float from = holes + (h2(vec2(b, side)) - 0.62) * 1.6 + noise(vec2(p.x * 60.0, side)) * 0.05;
@@ -90,6 +102,26 @@ void fragment() {
 		c = mix(c, vec3(0.8, 0.63, 0.4) * (0.85 + 0.25 * noise(p.xz * 19.0 + p.y * 23.0)), s);
 		rough_add = s;
 	}
+	vec3 cut_n = vec3(0.0);
+	if (ruin > 0.0) {
+		vec3 wq = p + (vec3(noise(p.yz * 4.0), noise(p.zx * 4.0 + 3.0), noise(p.xy * 4.0 + 6.0)) - 0.5) * 0.3;
+		float grit = noise(p.xy * 26.0 + p.z * 19.0) * 0.6 + noise(p.zy * 60.0 + p.x * 41.0) * 0.4;
+		float hole = smoothstep(0.56, 0.6, cloud(p * 1.25 + 4.7) + (grit - 0.5) * 0.03);
+		float rim = hole * (1.0 - hole) * 4.0;
+		float cr = abs(cloud(wq * 1.05 + 1.7) - 0.5);
+		float cr2 = abs(cloud(wq * 2.6 + 8.1) - 0.5);
+		float crack = max(1.0 - smoothstep(0.004, 0.016, cr), (1.0 - smoothstep(0.003, 0.012, cr2)) * smoothstep(0.45, 0.6, cloud(p * 0.8 + 2.0)));
+		float run = smoothstep(0.45, 0.8, noise(vec2(atan(p.x, p.z) * 7.0, p.y * 0.35)));
+		float g = dot(c, vec3(0.33));
+		vec3 old = mix(c, vec3(g) * vec3(0.95, 0.92, 0.86), 0.6) * (1.0 - 0.4 * run);
+		old = mix(old, vec3(0.12, 0.105, 0.09) * (0.45 + 0.9 * grit), hole * 0.85);       // rohe Bruchfläche
+		old = mix(old, vec3(0.36, 0.38, 0.3) * (0.7 + 0.5 * grit), smoothstep(0.62, 0.68, cloud(p * 3.4 + 12.0) + (grit - 0.5) * 0.1) * 0.7 * (1.0 - hole));   // Flechten
+		old *= 1.0 - 0.45 * rim;
+		old *= 1.0 - 0.88 * crack;
+		c = mix(c, old, ruin);
+		rough_add = ruin * 0.9;
+		cut_n = vec3(grit - 0.5, noise(p.xy * 31.0 + 5.0) - 0.5, 0.0) * hole * ruin * 0.45;
+	}
 	vec3 w = pow(abs(nn), vec3(4.0));
 	w /= w.x + w.y + w.z;
 	vec2 a = p.zy * 0.9, b2 = p.xz * 0.9, c2 = p.xy * 0.9;
@@ -99,7 +131,8 @@ void fragment() {
 	float dark = 1.0 - smoothstep(0.05, 0.3, dot(c, vec3(0.33)));
 	float k = smoothstep(0.62, 0.78, cl + (moss - 0.5) * 0.5 + n.y * 0.28 + dark * 0.1);
 	ALBEDO = mix(c, mc * moss_tint, k);
-	NORMAL_MAP = mix(texture(nor, UV).rgb, mn, k);
+	if (stand < 100.0 && !FRONT_FACING) ALBEDO *= 0.3;
+	NORMAL_MAP = mix(texture(nor, UV).rgb + cut_n, mn, k);
 	ROUGHNESS = max(mix(texture(rm, UV).g, 1.0, k), rough_add);
 	SPECULAR = mix(0.4, 0.2, k);
 	vec2 to = wp.xz - rune_at.xz;

@@ -7,7 +7,7 @@ const KINDS := {
 	"blood": {"name": "Blood Moon", "warn": "The moon will bleed tonight.\nMore will come, and they carry more gold."},
 	"fog": {"name": "Night of Fog", "warn": "A grey breath creeps up from the ground.\nTonight you will not see them coming."},
 	"thunder": {"name": "Night of Thunder", "warn": "The sky is angry.\nTonight lightning strikes friend and foe."},
-	"calm": {"name": "Silent Night", "warn": "Tonight the horde stays away.\nBut I am not sure that nobody comes..."},
+	"calm": {"name": "Silent Night", "warn": "The horde stays away tonight.\nBut it is too quiet out there..."},
 }
 const FROM := 3
 const TRAITS := {

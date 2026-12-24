@@ -16,7 +16,7 @@ const KINDS := {
 		"color": Color(0.5, 0.48, 0.45), "name": "Castle Catapult"},
 	# altes Totem der Endburg: schießt nicht, ruft Gegner, solange ein Spieler in der Nähe ist
 	"totem": {"range": 48.0, "cd": 8.0, "damage": 0.0, "speed": 1.0, "gravity": 0.0, "splash": 0.0, "radius": 0.1, "hp": 900.0,
-		"color": Color(0.35, 0.22, 0.12), "name": "Old Totem"},
+		"color": Color(0.35, 0.22, 0.12), "name": "Old Tower"},
 	# nur in den fremden Lagern (rival.gd)
 	"crossbow_tower": {"range": 27.0, "cd": 1.9, "damage": 9.0, "speed": 46.0, "gravity": 0.0, "splash": 0.0, "radius": 0.07, "hp": 220.0,
 		"color": Color(0.35, 0.25, 0.15), "name": "Crossbow Tower"},

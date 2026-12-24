@@ -19,6 +19,8 @@ signal summon_scholar(npc: Node)    # Auftrag mit "scholar": der Gelehrte kommt 
 const AnimUtil := preload("res://scripts/anim_util.gd")
 
 var npc_name := "Villager"
+var shown_name := ""   # nur zur Anzeige, "" = npc_name (das ist der Schlüssel im Spielstand)
+var voice := ""        # wer spricht, "" = npc_name
 var quests: Array = []
 var done_text := "Thanks for everything."
 ## Fortschritt ist pro Spieler (Game.npc_progress): im Mehrspieler macht jeder die Aufträge selbst und bekommt die Belohnung selbst.
@@ -67,7 +69,7 @@ func set_label_height(h: float) -> void:
 
 
 func _update_label() -> void:
-	var s := npc_name
+	var s := title()
 	if hp < max_hp:
 		s += "\n♥ %d" % maxi(0, ceili(hp))
 	label.text = s
@@ -86,6 +88,10 @@ func share_intro_unlock() -> bool:
 	return w != null
 
 
+func title() -> String:
+	return shown_name if shown_name else npc_name
+
+
 func is_alive() -> bool:
 	return hp > 0
 
@@ -98,7 +104,7 @@ func interact(_player: Node) -> void:
 	if not is_alive():
 		return
 	if stage >= quests.size():
-		Game.say("%s: %s" % [npc_name, done_text])
+		Game.say("%s: %s" % [voice if voice else title(), done_text])
 		return
 	var q: Dictionary = quests[stage]
 	if q.get("requires_axe", false) and not Game.has_axe:
@@ -107,15 +113,15 @@ func interact(_player: Node) -> void:
 	var waves: int = q.get("requires_waves", 0)
 	if Game.waves_done < waves:
 		var left := waves - Game.waves_done
-		Game.say("%s: You are not ready yet. First survive %s – then we'll talk again." % [npc_name, "one more wave" if left == 1 else "%d more waves" % left])
+		Game.say("%s: You are not ready yet. First survive %s – then we'll talk again." % [voice if voice else title(), "one more wave" if left == 1 else "%d more waves" % left])
 		return
 	if not talked:
 		talked = true
-		Game.say("%s: %s" % [npc_name, q.intro])
+		Game.say("%s: %s" % [voice if voice else title(), q.intro])
 		Game.set_quest(npc_name, q.need)
 		return
 	if not Game.has_items(q.need):
-		Game.say("%s: You don't have everything yet." % npc_name)
+		Game.say("%s: You don't have everything yet." % (voice if voice else title()))
 		return
 	Game.remove_items(q.need)
 	var reward: Dictionary = q.reward
@@ -138,7 +144,7 @@ func interact(_player: Node) -> void:
 			Game.unlock_blueprint(id)
 			names.append(Game.blueprint_title(id))
 		extra += "\n[Blueprint received: %s]" % ", ".join(PackedStringArray(names))
-	Game.say("%s: %s%s" % [npc_name, q.thanks, extra])
+	Game.say("%s: %s%s" % [voice if voice else title(), q.thanks, extra])
 	Game.set_quest(npc_name, {})
 	stage += 1
 	talked = false
@@ -163,9 +169,9 @@ func take_damage(amount: float) -> void:
 	var now := Time.get_ticks_msec()
 	if hp > 0 and now - last_alert > 5000:   # höchstens alle 5 s melden
 		last_alert = now
-		Game.alert_all("⚠ %s is under attack!" % npc_name)
+		Game.alert_all("⚠ %s is under attack!" % title())
 	if hp <= 0:
-		Game.say("%s has fallen!" % npc_name)
+		Game.say("%s has fallen!" % title())
 		Game.set_quest(npc_name, {})
 		_fall()
 		collision_layer = 0

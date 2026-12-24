@@ -107,7 +107,7 @@ func _map_letter(id: int, at: Vector3) -> void:
 		return
 	var d := Vector2(at.x, at.z)
 	var dir: String = world.DIR_NAMES[posmod(roundi((d.angle() + PI / 2.0) / (PI / 4.0)), 8)]
-	Game.letter("Treasure map", "The cross lies %s of the totem, about %d steps away. Bring a shovel." % [tr(dir), roundi(d.length() / 10.0) * 10], "Unknown", Color(0.35, 0.2, 0.08))
+	Game.letter("Treasure map", "The cross lies %s of the beacon, about %d steps away. Bring a shovel." % [tr(dir), roundi(d.length() / 10.0) * 10], "Unknown", Color(0.35, 0.2, 0.08))
 	Game.letters[-1].map = id
 	Game.letters[-1].at = at
 

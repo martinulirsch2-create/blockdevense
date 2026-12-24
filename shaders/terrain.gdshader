@@ -232,7 +232,9 @@ void fragment() {
 			tile = ground_tile(n, wpos.xz, wetg);
 			shore = smoothstep(0.75, 1.0, wetg);
 		}
-		vec3 bw = pow(abs(n), vec3(6.0));
+		// geglättete Normalen zeigen an Kanten schräg zur echten Fläche: Ebenen, auf denen die Textur dort verschmieren würde, fallen weg
+		vec3 ng = abs(normalize(cross(dFdx(wpos), dFdy(wpos)) + vec3(1e-9)));
+		vec3 bw = pow(abs(n), vec3(cave ? 4.0 : 6.0)) * (smoothstep(vec3(0.2), vec3(0.6), ng) + 0.0001);
 		bw /= (bw.x + bw.y + bw.z);
 		bw = max(bw - 0.04, vec3(0.0));
 		bw /= (bw.x + bw.y + bw.z);
@@ -380,13 +382,16 @@ void fragment() {
 					col *= vec3(1.3, 1.02, 0.72);   // Karawanenstraße: ockerfarbener Kies (Hauswege sind braune Erde)
 				}
 			}
-			if (abs(mtile - t_grass) < 0.5 && texture(soil, (wpos.xz + world_half) / world_size).b <= 0.3) {
+			if (abs(mtile - t_grass) < 0.5) {
+				// Karawanenstraße: Sand und Schnee wehen vom Rand her darüber und sammeln sich zwischen den Steinen
+				float road = texture(soil, (wpos.xz + world_half) / world_size).b;
+				float drift = road <= 0.3 ? 1.0 : smoothstep(0.35, 0.75, 1.15 - smoothstep(0.38, 0.85, road) + (fbm(wpos.xz * 0.45 + 3.0) - 0.5) * 1.3 - (px.r - 0.45) * 0.9);
 				// Erd-/Kiesflecken in Wüste und Schnee: wie der Boden dort einfärben, sonst stehen braune Inseln im Sand
 				vec2 bm = max(texture(biome_map, (wpos.xz + world_half) / world_size).rg, season_cover(wpos.xz));
 				float jit = (fbm(wpos.xz * 0.21 + 17.0) - 0.5) * 0.5 + (vnoise(wpos.xz * 5.3) - 0.5) * 0.16 + (px.r - 0.5) * 0.18;
 				float lum = dot(col, vec3(0.3, 0.59, 0.11));
-				col = mix(col, vec3(0.74, 0.78, 0.85) * (0.9 + 0.8 * (lum - 0.3)), smoothstep(0.45, 0.6, bm.r + jit) * smoothstep(0.35, 0.6, n.y));
-				col = mix(col, vec3(0.66, 0.5, 0.3) * (0.9 + 0.7 * (lum - 0.3)) * (0.94 + 0.12 * fbm(wpos.xz * 0.05 + 7.0)), smoothstep(0.45, 0.6, bm.g + jit));
+				col = mix(col, vec3(0.74, 0.78, 0.85) * (0.9 + 0.8 * (lum - 0.3)), drift * smoothstep(0.45, 0.6, bm.r + jit) * smoothstep(0.35, 0.6, n.y));
+				col = mix(col, vec3(0.66, 0.5, 0.3) * (0.9 + 0.7 * (lum - 0.3)) * (0.94 + 0.12 * fbm(wpos.xz * 0.05 + 7.0)), drift * smoothstep(0.45, 0.6, bm.g + jit));
 			}
 		}
 		// Strand und Meeresgrund am Weltrand: unten nass und dunkel, oben trocken mit Rippeln

@@ -69,18 +69,23 @@ func _ready() -> void:
 		await snap("horn", g(-2, 9, 1.7), Vector3(0, tot.global_position.y + 3.4, 0), .9)
 	tot.flare_t = minf(tot.flare_t, .01)
 	if want("totem"):
-		for s in [[0, 0], [2, 1], [5, 12]]:
+		for s in [[0, 0], [2, 2], [4, 6], [5, 12]]:
 			tot.stage = s[0]
 			main.story.given = s[1]
 			await get_tree().create_timer(.6).timeout
-			var gr = tot.get_node("Growth")
-			gr.shown = gr.g
+			var look = tot.get_node("Look")
+			look.shown = look.g
 			main.hour = 11.0
-			await snap("totem_tag_%d" % s[0], g(4, 8, 2.2), g(0, 0, 2.4), .4)
-		await snap("totem_fuss", g(1.4, 2.6, 1.3), g(0.1, 0.5, 0.55), .4)
-		await snap("ranken", g(3.4, 5.6, 1.1), g(2.4, 3.6, 0.0), .4)
-		main.hour = 21.0
-		await snap("totem_nacht", g(4, 8, 2.2), g(0, 0, 2.4), .6)
+			await snap("feuer_tag_%d" % s[0], g(5, 9, 2.2), g(0, 0, 3.4), .6)
+			main.hour = 23.0
+			main.pyre.power = -1.0
+			await snap("feuer_nacht_%d" % s[0], g(5, 9, 2.2), g(0, 0, 3.4), 1.2)
+			if s[0] == 0:
+				main.hour = 11.0
+				await snap("feuer_oben_0", g(2.4, 3.2, 4.6), g(0, 0, 1.4), .4)
+			if s[0] == 5:
+				await snap("feuer_korb", g(2.4, 3.2, 10.0), g(0, 0, 8.0), .4)
+				await snap("feuer_fern", g(60, 60, 6), g(0, 0, 4), .6)
 	if want("dorf"):
 		tot.stage = 5
 		main.story.given = 6
@@ -112,6 +117,5 @@ func _ready() -> void:
 			await snap("burg_%d" % int(h), Vector3(cd.x * 24 - cd.y * 8, main.CAMP_H + 5, cd.y * 24 + cd.x * 8), main.citadel_eyes)
 		cam.fov = 25
 		await snap("burg_nah", g(cd.x * 100, cd.y * 100, 14), main.citadel_eyes)
-	print("TEST wuchs ", tot.get_node("Growth").g, " blüten ", tot.get_node("Growth").blooms.multimesh.visible_instance_count, " runen ", tot.get_node("Growth").runes.filter(func(r): return r.visible).size(), " ", tot.get_node("Growth").blooms.multimesh.get_instance_transform(5), tot.get_node("Growth").runes[0].global_transform)
 	print("TEST DONE")
 	get_tree().quit()

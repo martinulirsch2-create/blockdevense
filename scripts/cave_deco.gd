@@ -78,6 +78,9 @@ static func dress(cave: Node3D, i: int, root: Node3D) -> void:
 static func _emit(root: Node3D, lots: Dictionary, rock: Material, far := 50.0) -> void:
 	for k: String in lots:
 		var a := k.split("|")
+		if a[1] == "web":
+			_webs(root, lots[k], far)
+			continue
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
@@ -95,6 +98,86 @@ static func _emit(root: Node3D, lots: Dictionary, rock: Material, far := 50.0) -
 		if a[0] != "crys":
 			mi.visibility_range_end = far   # weiter sieht man aus keinem Raum
 		root.add_child(mi)
+
+
+const SPOKES := 12
+
+
+## Spinnennetze: jede Speiche läuft per Strahl bis zum Fels, dort hängt das Netz fest. Findet sich nirgends genug Halt, entfällt es.
+static func _webs(root: Node3D, list: Array, far: float) -> void:
+	for f in 3:   # der Fels muss erst in der Physik stehen
+		await root.get_tree().physics_frame
+		if not is_instance_valid(root) or not root.is_inside_tree():
+			return
+	var space := root.get_world_3d().direct_space_state
+	var rng := RandomNumberGenerator.new()
+	rng.seed = list.size() * 31 + 5
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := 0
+	for t: Transform3D in list:
+		var g := root.global_transform * t
+		var out := g.basis.y.normalized()
+		var size := 1.7 * g.basis.get_scale().x
+		var best := {}
+		for e in 15:
+			var c: Vector3 = g.origin + out * [0.3, 0.55, 0.85][e % 3]
+			var m := (out.cross(Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1))) + out * rng.randf_range(-0.5, 0.5)).normalized()
+			var x := m.cross(out).normalized()
+			if x.length() < 0.5 or space.intersect_ray(PhysicsRayQueryParameters3D.create(c, g.origin + out * 0.05, 1)):
+				continue   # Mitte steckt im Fels oder dahinter
+			var y := x.cross(m)
+			var ends := []
+			var hits := 0
+			for q in SPOKES:
+				var d := x * cos(TAU * q / SPOKES) + y * sin(TAU * q / SPOKES)
+				var h := space.intersect_ray(PhysicsRayQueryParameters3D.create(c, c + d * size, 1))
+				ends.append(h.position + d * 0.03 if h else null)
+				hits += 1 if h else 0
+			var gap := 0
+			var run := 0
+			for q in SPOKES * 2:
+				run = run + 1 if ends[q % SPOKES] == null else 0
+				gap = maxi(gap, run)
+			if hits > best.get("hits", 4) and gap <= 5:
+				best = {"hits": hits, "c": c, "m": m, "ends": ends}
+		if best.is_empty():
+			continue
+		n += 1
+		var pts := []
+		for q in SPOKES:
+			if best.ends[q] != null:
+				pts.append([best.ends[q], 1.0])
+				continue
+			var a: int = q
+			var b: int = q
+			while best.ends[posmod(a, SPOKES)] == null:   # freie Seite: der Rahmenfaden spannt sich gerade zwischen den nächsten Haltepunkten
+				a -= 1
+			while best.ends[b % SPOKES] == null:
+				b += 1
+			var p: Vector3 = best.ends[posmod(a, SPOKES)].lerp(best.ends[b % SPOKES], float(q - a) / (b - a))
+			pts.append([p.lerp(best.c, 0.12), 0.88])
+		var inv := root.global_transform.affine_inverse()
+		var mid: Vector3 = inv * (best.c + Vector3.DOWN * 0.05)
+		for q in SPOKES:
+			var w: int = (q + 1) % SPOKES
+			st.set_normal((inv.basis * best.m).normalized())
+			st.set_color(Color(rng.randf() if q == 0 else 0.5, float(n % 7) / 7.0, 0))
+			st.set_uv(Vector2.ZERO)
+			st.add_vertex(mid)
+			for v in [[pts[q], q], [pts[w], q + 1]]:
+				st.set_uv(Vector2.from_angle(TAU * v[1] / SPOKES) * v[0][1])
+				st.add_vertex(inv * v[0][0])
+	root.set_meta("webs", root.get_meta("webs", []) + [Vector2i(n, list.size())])
+	if n == 0:
+		return
+	var mi := MeshInstance3D.new()
+	mi.name = "Webs"
+	mi.mesh = st.commit()
+	mi.material_override = _mat.web
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = far + mi.get_aabb().size.length() * 0.5
+	root.add_child(mi)
 
 
 static var _rock: ShaderMaterial
@@ -455,9 +538,10 @@ static func _materials() -> void:
 		_mat[k] = silk
 	for k in ["ore", "chain", "coins"]:
 		_mat[k] = metal
-	_mat.ore = metal.duplicate()
-	_mat.ore.metallic = 0.4
-	_mat.ore.roughness = 0.55
+	_mat.ore = ShaderMaterial.new()
+	_mat.ore.shader = preload("res://shaders/ore_lump.gdshader")
+	for t in ["rock_c", "rock_n"]:
+		_mat.ore.set_shader_parameter(t, load("res://assets/ground/%s.webp" % t))
 	_mat.shelf = glow
 	_mat.candles = glow
 	_mat.lantern = glow
@@ -614,7 +698,7 @@ static func _shape(st: SurfaceTool, kind: String, rng: RandomNumberGenerator) ->
 			var pal := [Color(0.5, 0.25, 0.12), Color(0.3, 0.29, 0.29), Color(0.42, 0.2, 0.1), Color(0.24, 0.22, 0.21), Color(0.52, 0.53, 0.56)]
 			for n in 9:
 				var a := n * 2.4
-				_lump(st, rng, Vector3(cos(a), 0.05, sin(a)) * Vector3(0.12 * sqrt(n), 1, 0.12 * sqrt(n)), rng.randf_range(0.05, 0.11), pal[n % 5], 0.55, 8)
+				_lump(st, rng, Vector3(cos(a), 0.0, sin(a)) * Vector3(0.11 * sqrt(n), 1, 0.11 * sqrt(n)), rng.randf_range(0.07, 0.15), pal[n % 5], 0.5, 10)
 		"coins":
 			for n in 26:
 				var r := 0.34 * sqrt(rng.randf())

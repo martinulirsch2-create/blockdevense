@@ -145,6 +145,18 @@ static func _deeds(root: Node3D) -> void:
 		Camp._add(root, Small.lathe([[0.012, 0.0], [0.008, 0.008], [0.0, 0.01]], 8), Camp._iron(), at + Vector3(0, 0.155, 0.002), Vector3(PI / 2, 0, 0))
 
 
+## Werkbank: der Wetzstein im Modell ist reinweiß, er bekommt eine Hülle aus grauem Stein; davor liegt ein Bauplan auf Pergament.
+static func plan(root: Node3D) -> void:
+	preload("res://scripts/cave_deco.gd")._materials()
+	var own := Node3D.new()
+	root.add_child(own)
+	var stone := BoxMesh.new()
+	stone.size = Vector3(0.302, 0.053, 0.133)
+	Camp._add(own, stone, _paint(Color(0.33, 0.32, 0.3), 0.0, 0.8), Vector3(-0.1635, 0.934, -0.106))
+	_sheet(own, Vector3(-0.17, 0.914, 0.13), Vector3(0, 0.22, 0), Vector2(0.22, 0.28), _paint(Color(0.8, 0.72, 0.54)), _paint(Color(0.16, 0.11, 0.08)), Color(0.5, 0.06, 0.05))
+	_merge(own)
+
+
 ## Beschriebenes Blatt, liegt in der x/z-Ebene (Kopf bei -z).
 static func _sheet(root: Node3D, at: Vector3, turn: Vector3, size: Vector2, paper: Material, ink: Material, seal: Color) -> void:
 	var b := Basis.from_euler(turn)

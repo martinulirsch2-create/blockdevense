@@ -3,20 +3,20 @@ extends RefCounted
 ## Je Welt (Weltsaat) werden nur Höchstwerte gemerkt: Neuladen eines Spielstands zählt nichts doppelt.
 
 const STATS := [["nights", "Nights repelled"], ["best", "Longest camp (days)"], ["kills", "Enemies defeated"], ["castles", "Castles conquered"],
-	["trees", "Trees felled"], ["stones", "Stones mined"], ["built", "Built"], ["given", "Offerings to the totem"], ["games", "Worlds started"], ["lost", "Camps lost"]]
+	["trees", "Trees felled"], ["stones", "Stones mined"], ["built", "Built"], ["given", "Evenings the fire was stoked"], ["games", "Worlds started"], ["lost", "Camps lost"]]
 ## [Kennung, Art, nötige Echos, Name, Beschreibung]. Echos: 1 je Nacht, 4 je Burg, 3 für ein gefallenes Lager, 10 je Ende.
 const UNLOCKS := [
 	["wood", "kit", 3, "Woodcutter's Kit", "Stone axe, 20 wood and 10 sticks"],
 	["hunter", "kit", 8, "Hunter's Kit", "Bow, 25 arrows and 4 cooked meat"],
-	["stone", "totem", 15, "Granite Totem", "Half again as much health, but it heals only half as fast"],
+	["stone", "totem", 15, "Granite Tower", "Half again as much health, but it heals only half as fast"],
 	["merchant", "kit", 22, "Merchant's Kit", "150 gold"],
 	["winter", "world", 30, "Endless Winter", "The snow never melts: cold and hungry from the first day"],
 	["builder", "kit", 40, "Builder's Kit", "40 wood, 30 stone and 10 nails"],
-	["blood", "totem", 50, "Blood Totem", "Every fallen attacker heals it, but it has a fifth less health"],
+	["blood", "totem", 50, "Scrap-Iron Tower", "The iron of every fallen attacker mends it, but it has a fifth less health"],
 	["moon", "world", 65, "Eternal Blood Moon", "From the third night on, the moon bleeds every night"],
-	["gold", "totem", 80, "Golden Totem", "40 % more gold each night, but a quarter more attackers"],
+	["gold", "totem", 80, "Toll Tower", "40 % more gold each night, but a quarter more attackers"],
 ]
-const NONE := {"kit": ["No starting gear", "You start with empty hands"], "totem": ["Old Totem", "The totem you know"], "world": ["Changing Seasons", "The world you know"]}
+const NONE := {"kit": ["No starting gear", "You start with empty hands"], "totem": ["Old Tower", "The beacon you know"], "world": ["Changing Seasons", "The world you know"]}
 
 static var _d := {}
 

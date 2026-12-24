@@ -1,17 +1,21 @@
 extends Node3D
-## Brennender Holzstoß unter dem Totem: schräg angelehnte und kreuz und quer liegende Scheite, darüber Flammen (shaders/pyre_*).
+## Brennender Holzstoß im Korb des Signalfeuers (beacon_look.gd hebt ihn mit dem Turm an): schräg angelehnte und kreuz und quer liegende Scheite, darüber Flammen (shaders/pyre_*).
 
 const R := 1.45   # Halbmesser des Stoßes
 var flame_mat := ShaderMaterial.new()
 var log_mat := ShaderMaterial.new()
 var power := 0.0    # 0 = aus (nur kaltes Holz), 1 = lodert (world.gd totem_fire)
-var spirit := 0.0   # grünes Geisterfeuer der Offenbarung, lodert auch am Tag
+var spirit := 0.0   # Brennstoff eben nachgelegt: weißglühend, lodert auch am Tag
+var fire := 1.0     # Größe der Flammen
 var _fl: Array = []
+var holder := Node3D.new()   # Scheite und Flammen; der Knoten selbst bleibt am Boden (Wärme, Heilung)
 var _rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
 	_rng.seed = 5
+	add_child(holder)
+	holder.scale = Vector3.ONE * 0.56
 	var fn := FastNoiseLite.new()
 	fn.frequency = 0.018
 	fn.fractal_octaves = 4
@@ -47,12 +51,24 @@ func _ready() -> void:
 	mi.mesh = st.commit()
 	mi.material_override = log_mat
 	mi.set_meta("far_view", true)
-	add_child(mi)
+	holder.add_child(mi)
 	_fl.append(_flames(46, 1.15, R * 0.95, 0.7, 0.35, Vector2(1.05, 1.75), 1.5))
 	_fl.append(_flames(16, 1.3, 0.8, 0.5, 0.95, Vector2(1.3, 2.3), 1.9))
 	for f in _fl:
-		add_child(f)
+		holder.add_child(f)
 	_show()   # die großen Zungen am Stamm hoch
+
+
+func lift(y: float) -> void:
+	holder.position.y = y
+
+
+func _process(_delta: float) -> void:
+	for f in _fl:
+		var k := lerpf(1.0, 2.2, fire)
+		f.scale = Vector3.ONE * k
+		f.emission_ring_inner_radius = 0.0
+		f.emission_ring_radius = 1.25 / k   # die Flammen bleiben im Korb
 
 
 func level() -> float:
@@ -71,7 +87,7 @@ func _show() -> void:
 		f.visible = level() > 0.02
 
 
-## Grünes Geisterfeuer 0..1.
+## Weißglut 0..1.
 func set_spirit(k: float) -> void:
 	spirit = k
 	_show()

@@ -79,12 +79,12 @@ static func rail(l: float, thick: float, seed_: float) -> ArrayMesh:
 
 
 ## Feldstein mit gebrochenen Flächen, Halbmesser 1; Farbe: oben Moos und Flechten, unten erdig.
-static func boulder(seed_: int) -> ArrayMesh:
+static func boulder(seed_: int, near := 0.62, far := 0.88) -> ArrayMesh:   # kleiner = kantigere Bruchstücke
 	var r := RandomNumberGenerator.new()
 	r.seed = seed_
 	var cuts := []
 	for i in 9:
-		cuts.append([Vector3(r.randf_range(-1, 1), r.randf_range(-0.4, 1), r.randf_range(-1, 1)).normalized(), r.randf_range(0.62, 0.88)])
+		cuts.append([Vector3(r.randf_range(-1, 1), r.randf_range(-0.4, 1), r.randf_range(-1, 1)).normalized(), r.randf_range(near, far)])
 	var s := SphereMesh.new()
 	s.radius = 1.0
 	s.height = 2.0

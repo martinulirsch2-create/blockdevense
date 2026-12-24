@@ -2261,6 +2261,10 @@ func _load_rest_inner(d: Dictionary) -> void:
 			e.rot = posmod(e.rot, 4) + 4
 		if e.id in Game.HOUSE_BEDS and not d.get("yards", false):   # bis 23. Dez 2026 ohne Garten: bleibt klein, damit nichts im Weg steht
 			e.rot = posmod(e.rot, 4) + 4
+		if e.id == "pit_trap" and h_at(e.cell.x, e.cell.z) >= e.cell.y:   # bis 24. Dez 2026 lag sie auf dem Boden: Loch darunter ausheben
+			e.cell.y -= 1
+			for q in _cells_for("pit_trap", e.cell):
+				_dig_apply(q.x, q.z, e.cell.y - 1)
 		place_structure(e.id, e.cell, e.rot, int(e.get("rp", -1)), e.get("by", ""))   # ältere Stände: Forschung des Ladenden
 		var s = structures.get(e.cell)
 		if s == null:
@@ -2943,7 +2947,7 @@ func _road_details() -> void:
 						var sgn := -1.0 if hv < 0.14 else 1.0
 						var w2: Vector2 = q + side * sgn * (1.9 + hv)
 						var sc := 0.6 + hv * 2.0
-						stones.append(Transform3D(Basis(Vector3.UP, hv * 40.0).scaled(Vector3(sc * 1.3, sc * 0.7, sc)), Vector3(w2.x, ground_y(w2.x, w2.y) + 0.04, w2.y)))
+						stones.append(Transform3D(Basis(Vector3.UP, hv * 40.0) * Basis(Vector3.RIGHT, hv * 9.0) * Basis.from_scale(Vector3(1.25, 0.8, 1.0) * sc * 0.15), Vector3(w2.x, ground_y(w2.x, w2.y) + 0.03, w2.y)))
 		_rest_place(rt)
 	var rm := StandardMaterial3D.new()
 	rm.albedo_color = Color(0.3, 0.21, 0.12)   # deckend: halbtransparent verschwanden die Spuren im Boden
@@ -2951,15 +2955,8 @@ func _road_details() -> void:
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(1, 1)
 	pm.material = rm
-	var sm := SphereMesh.new()
-	sm.radius = 0.16
-	sm.height = 0.24
-	sm.radial_segments = 6
-	sm.rings = 3
-	var stm := StandardMaterial3D.new()
-	stm.albedo_color = Color(0.55, 0.53, 0.5)
-	stm.roughness = 1.0
-	sm.material = stm
+	var sm := Small.boulder(5)   # kantige Feldsteine statt glatter Linsen
+	sm.surface_set_material(0, preload("res://scripts/biome_deco.gd")._mat(Color(0.47, 0.41, 0.33)))
 	for pair in [[pm, ruts], [sm, stones]]:
 		var list: Array = pair[1]
 		var chunks := {}   # in 40-m-Feldern, damit Ferne ausgeblendet wird
@@ -3842,7 +3839,7 @@ func route(from: Vector3, to: Vector3) -> Vector3:
 ## bis 3 hinab, Mauern nur über Leitern. Bäume, Felsen, Geschütze usw. sind Hindernisse.
 const NAV_BLOCK := -9999
 const WALK_TOP := ["rampart", "stone_wall", "stone_block", "wood_block", "dirt_block", "beam", "bracket"]
-const NAV_PASS := ["wall_step", "railing", "hoarding", "gate", "stone_gate", "spikes", "torch", "crystal_lamp", "brazier", "pit_trap", "net_trap", "ladder", "ammo_box", "pitch_bucket"]
+const NAV_PASS := ["wall_step", "railing", "hoarding", "gate", "stone_gate", "spikes", "torch", "crystal_lamp", "brazier", "net_trap", "ladder", "ammo_box", "pitch_bucket"]   # um die Fallgrube laufen die Arbeiter herum
 var nav_cache := {}    # Vector2i -> Standhöhe (oder NAV_BLOCK)
 var nav_obst := {}     # Vector2i -> true (Bäume, Felsen, Leute)
 var nav_pitch := {}    # Vector2i -> true: Pech (Gegner laufen lieber außen herum)
@@ -4486,6 +4483,9 @@ func _enemy_col(c: Vector2i) -> Array:
 		var top := h
 		for k in range(0, 4):
 			var n = structures.get(Vector3i(c.x, h + k, c.y))
+			if n != null and is_instance_valid(n) and n.id == "pit_trap" and not n.get_meta("sprung", false):
+				top = h + k + 1   # Gegner halten die Decke der Fallgrube für festen Boden
+				continue
 			if n == null or not is_instance_valid(n) or n.id in ENEMY_PASS or n.has_meta("rival") or n.id in ["beam", "bracket"] and not structures.has(Vector3i(c.x, h + k, c.y) + high.DECK):
 				continue
 			if n.id == "drawbridge":   # unten: Brücke und Tor sind offen; oben: Graben davor, Tor zu
@@ -11766,7 +11766,7 @@ const CASTLE_STYLES := {
 		"keep": [5, 18], "turrets": 3, "inner": 0, "dark": 0.0, "tex": Tex.STONE},
 	"royal": {"name": "Royal Castle", "r": 21, "wh": 7, "thick": 3, "corner": [3, 14], "gatehouse": true, "mid": true,
 		"keep": [6, 24], "turrets": 5, "inner": 14, "dark": -0.08, "tex": Tex.STONE},
-	"citadel": {"name": "Citadel of the Old Totems", "r": 27, "wh": 8, "thick": 3, "corner": [3, 16], "gatehouse": true, "mid": true,
+	"citadel": {"name": "Citadel of the War Totems", "r": 27, "wh": 8, "thick": 3, "corner": [3, 16], "gatehouse": true, "mid": true,
 		"keep": [7, 26], "turrets": 5, "inner": 0, "dark": 0.35, "tex": Tex.CAVE_STONE},
 }
 ## Endburg (nur in neuen Welten): größer als die Königsburg. In ihr stehen alte Totems, die Gegner rufen, bis man sie
@@ -11800,14 +11800,14 @@ func _plan_citadel() -> void:
 func totem_down(pos: Vector3, ci: int) -> void:
 	var left := castle_guns.filter(func(g): return is_instance_valid(g) and g.kind == "totem" and g.hp > 0).size()
 	if left > 0:
-		Game.announce("An old totem breaks – %d left" % left)
+		Game.announce("A war totem breaks – %d left" % left)
 		return
 	if citadel_done:
 		return
 	citadel_done = true
 	_win_castle(ci, pos)
-	Game.announce("The last old totem is broken!\nThe land is free – you are the new rulers!")
-	_victory("The totem has gone quiet. It is waiting for you at the fire.")
+	Game.announce("The last war totem is broken!\nThe land is free – you are the new rulers!")
+	_victory("The last page of the keeper's log is still blank. The fire is waiting for your decision.")
 
 
 const ROYAL_YARD := ["orc", "orc", "orc", "orc", "orc", "skeleton", "skeleton", "dwarf", "dwarf", "dwarf", "spider", "spider",
@@ -12379,9 +12379,6 @@ func _cobble_tile(kind: int) -> MeshInstance3D:
 		rng.seed = 91 + kind
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var bed := BoxMesh.new()   # Sand zwischen den Fugen
-		bed.size = Vector3(1.0, 0.05, 1.0)
-		_paint(st, bed, Transform3D(Basis(), Vector3(0, 0.0, 0)), Color(0.2, 0.17, 0.13))
 		for row in 4:
 			var x := -0.5 - (0.13 if row % 2 else 0.0)
 			while x < 0.46:
@@ -13011,9 +13008,8 @@ func _make_camp() -> void:
 	camp.position = Vector3(0, CAMP_H, 0)
 	add_child(camp)
 
-	var fire: Node3D = preload("res://scripts/pyre.gd").new()   # Holzstoß unter dem Totem (früher campfire.glb)
+	var fire: Node3D = preload("res://scripts/pyre.gd").new()   # Feuer im Korb des Turms (beacon_look.gd)
 	fire.name = "Campfire"
-	fire.visible = false   # kein Feuer mehr unter dem Totem; level() regelt weiter Licht, Wärme und Heilung in der Nacht
 	fire.set_meta("far_view", true)
 	camp.add_child(fire)
 	pyre = fire
@@ -13061,6 +13057,7 @@ func _make_camp() -> void:
 	fire_light.light_color = TOTEM_GLOW
 	fire_light.light_energy = 2.5
 	fire_light.omni_range = 16
+	fire_light.omni_attenuation = 0.6   # das Feuer brennt hoch oben und soll trotzdem den Dorfplatz erreichen
 	fire_light.position.y = 1.7
 	fire_light.shadow_enabled = Game.gfx_quality() > 0
 	fire_light.shadow_blur = 2.0
@@ -13208,11 +13205,11 @@ func _royal_won() -> void:
 	royal_done = true
 	Game.unlock_achievement("royal")
 	if citadel and not citadel_done:   # das Ziel ist jetzt die Endburg
-		Game.announce("The Orc King is defeated!\nBut in the Citadel the old totems still call his dead.")
+		Game.announce("The Orc King is defeated!\nBut in the Citadel the war totems still call his warriors.")
 		Sfx.ui("victory", 0.0)
 		return
 	Game.announce("The Orc King is defeated!\nThe land is free – you are the new rulers!")
-	_victory("The totem has gone quiet. It is waiting for you at the fire.")
+	_victory("The last page of the keeper's log is still blank. The fire is waiting for your decision.")
 
 
 func _victory(note: String) -> void:
@@ -14032,7 +14029,7 @@ func footprint(id: String, cell: Vector3i) -> Array[Vector2i]:
 
 
 func flattens(id: String) -> bool:
-	return id in BIG or id in RECT or id in ["storage", "ammo_depot", "food_storage"]
+	return id in BIG and id != "pit_trap" or id in RECT or id in ["storage", "ammo_depot", "food_storage"]
 
 
 ## Bauhöhe für ein planierendes Gebäude: gerundeter Mittelwert des Fußabdrucks.
@@ -14582,6 +14579,8 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false, 
 		return beam_anchor(cell)   # die ganze Strecke prüft beam_plan
 	var pc := Vector3i(floori(player_pos.x), floori(player_pos.y + 0.1), floori(player_pos.z))
 	var flat := flattens(id)
+	if id == "pit_trap":
+		return pit_why(cell) == "" and (pc.x < cell.x or pc.x > cell.x + 1 or pc.z < cell.z or pc.z > cell.z + 1)
 	if id == "watermill" and Works.current(self, mill_at(cell, rot)).is_empty():
 		return false   # das Rad braucht fließendes Wasser
 	if flat and not footprint_ok(id, cell):
@@ -14623,6 +14622,47 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false, 
 		if wall == null or not is_instance_valid(wall) or not wall.id in ["stone_wall", "rampart"]:
 			return false
 	return true
+
+
+## Fallgrube: cell = die Lage gleich unter dem Rand. Das Loch gräbt der Spieler selbst (2 x 2 Felder, mindestens 2 tief). "" = passt.
+func pit_why(cell: Vector3i) -> String:
+	for c in _cells_for("pit_trap", cell):
+		if h_at(c.x, c.z) >= cell.y:
+			return "Dig the pit first: 2 x 2 tiles, at least 2 deep"
+		if structures.has(c) or structures.has(c + Vector3i.UP) or _no_build(c, "pit_trap") or farmland.has(Vector2i(c.x, c.z)):
+			return "Something is in the way"
+	var rim := 0
+	for dx in range(-1, 3):
+		for dz in range(-1, 3):
+			if (dx < 0 or dx > 1 or dz < 0 or dz > 1) and absi(h_at(cell.x + dx, cell.z + dz) - cell.y - 1) == 0:
+				rim += 1
+	return "" if rim >= 8 else "The pit needs an even rim"
+
+
+## Die Grube rund um diese Stelle: das 2x2-Loch, das der Blick meint, samt Randhöhe.
+func pit_spot(p: Vector3) -> Vector3i:
+	var out := Vector3i.ZERO
+	var best := -1.0
+	for ox in range(-2, 2):
+		for oz in range(-2, 2):
+			var c := Vector3i(floori(p.x) + ox, 0, floori(p.z) + oz)
+			var seen := {}
+			for dx in range(-1, 3):
+				for dz in range(-1, 3):
+					if dx < 0 or dx > 1 or dz < 0 or dz > 1:
+						var h := h_at(c.x + dx, c.z + dz)
+						seen[h] = seen.get(h, 0) + 1
+			for h in seen:
+				if seen[h] > seen.get(c.y + 1, 0) or seen[h] == seen.get(c.y + 1, 0) and h > c.y + 1:
+					c.y = h - 1
+			var deep := 0
+			for q in _cells_for("pit_trap", c):
+				deep += 1 if h_at(q.x, q.z) < c.y else 0
+			var score := deep * 10.0 - Vector2(c.x + 1 - p.x, c.z + 1 - p.z).length()
+			if out == Vector3i.ZERO or score > best:
+				best = score
+				out = c
+	return out
 
 
 # ---------------------------------------------------------------- Lager und Werkstätten
@@ -14677,7 +14717,7 @@ func structure_center(id: String, cell: Vector3i) -> Vector3:
 	if id in RECT:
 		return Vector3(cell) + Vector3(RECT[id].x / 2.0, 0, RECT[id].y / 2.0)
 	var size := side(id)
-	return Vector3(cell) + Vector3(size / 2.0, 0, size / 2.0)
+	return Vector3(cell) + Vector3(size / 2.0, 1.0 if id == "pit_trap" else 0.0, size / 2.0)   # die Decke der Fallgrube liegt am Rand auf
 
 
 static var _trimesh := {}   # Netz -> Hitbox (dasselbe Modell nicht zweimal rechnen)
@@ -15323,7 +15363,7 @@ func make_visual(id: String, ghost := false) -> Node3D:
 		"crystal_lamp":
 			bigcave.lamp(root, _part_box)
 		"log_trap":
-			_model_parts(root, "res://assets/models/log_rack.glb")
+			_model_parts(root, Traps.RACK)
 		"spikes" when ResourceLoader.exists("res://assets/models/spike_stake.glb"):   # Spieß zwischen Steinen (tools/make_farm_spike.py), bricht in Stufen: spikes.gd
 			_model_parts(root, "res://assets/models/spike_stake.glb")
 			root.find_child("Fallen", true, false).visible = false
@@ -15387,6 +15427,8 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			_stonemason_parts(hold, col)
 		"workbench":
 			_model_parts(root, "res://assets/models/workbench.glb")
+			if not ghost:
+				preload("res://scripts/stall_goods.gd").plan(root)
 		"magic_table":
 			_magic_table_parts(root, ghost)
 		"altar":
@@ -16455,7 +16497,10 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		"brazier":
 			box.size = Vector3(0.6, 1.1, 0.6)
 			s.collision_layer = 2   # steht auf schmalen Wehrgängen nicht im Weg
-		"pit_trap", "net_trap":
+		"pit_trap":
+			box.size = Vector3(2.1, 0.1, 2.1)
+			cs.position.y = -0.04
+		"net_trap":
 			box.size = Vector3(1.8, 0.14, 1.8)
 		"log_trap":
 			box.size = Vector3(2.5, 1.7, 1.1)
@@ -16567,7 +16612,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 		tr.name = "Trap"
 		tr.set_script(Traps)
 		s.add_child(tr)
-		if id != "log_trap":
+		if id == "net_trap":
 			s.collision_layer = 2   # niemand stolpert darüber, aber man kann sie anschauen
 	if id == "spikes":
 		var area := Area3D.new()
@@ -16679,7 +16724,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			wl.distance_fade_length = 15.0
 			win.add_child(wl)
 	if id == "pitch_nose":
-		s.set_meta("pitch", 2)   # die Baukosten-Ladung steckt schon drin
+		s.set_meta("pitch", 0)   # leer, der Spieler füllt sie
 	if id == "farmhouse":
 		s.add_to_group("farmhouses")   # Bauer und Jäger brauchen einen Bauernhof
 		var stock := Node3D.new()      # Hühner und Schafe
@@ -16724,7 +16769,7 @@ func place_structure(id: String, cell: Vector3i, rot := -1, perks := -1, by := "
 			s.inv.allowed = ["pitch"]
 		elif id in s.FIRES:
 			s.inv.allowed = ["wood", "coal"]
-			s.set_meta("burn", s.FIRES[id].burn * 2.0)   # brennt nach dem Bauen gleich
+			s.set_meta("burn", 0.0)   # neu gebaut: aus und leer
 		elif id in WORKS or id in preload("res://scripts/worker.gd").RECIPES:
 			s.inv.allowed = Works.fits(id)
 		elif id == "ammo_depot":
@@ -17234,7 +17279,7 @@ func _fall(fall: Array) -> void:
 
 ## Hat dieses Bauwerk noch Halt? Balken brauchen beide Auflager, alles andere mindestens die halbe Grundfläche.
 func _stands(n: Node) -> bool:
-	if n.has_meta("flat") or n.id == "bridge" or n.cells.is_empty():
+	if n.has_meta("flat") or n.id in ["bridge", "pit_trap"] or n.cells.is_empty():
 		return true
 	if n.id == "drawbridge":
 		return carried(n.cells[0])
@@ -17785,7 +17830,7 @@ func _load_path(roots: Array) -> Array:
 
 ## Höchste Auslastung, wenn dieses Bauwerk hier dazukäme (Balken: rot = Lage aus beam_plan).
 func load_at(id: String, cell: Vector3i, rot := 0) -> float:
-	if flattens(id) or id == "stairs" or id == "bridge":
+	if flattens(id) or id in ["stairs", "bridge", "pit_trap"]:
 		return 0.0
 	var at := []
 	var fields := 1
@@ -18025,7 +18070,7 @@ func _process(delta: float) -> void:
 			save_game(true)
 	if fire_light:
 		_totem_fire_tick(delta)
-		fire_light.light_energy = (3.4 + sin(t * 0.9) * 0.3) * pyre.level()   # atmet ruhig
+		fire_light.light_energy = (11.0 + sin(t * 7.1) * 0.5 + sin(t * 3.3) * 0.3) * pyre.level() * (0.4 if story.ending == "burn" else 1.0)
 	_advance_time(delta)
 	_update_weather(delta)
 	_snow_caps(delta)
@@ -18060,14 +18105,14 @@ func _make_clouds() -> void:
 	cloud_shader = ShaderMaterial.new()
 	cloud_shader.shader = preload("res://shaders/cloud.gdshader")
 	cloud_shader.render_priority = -5   # vor Sternen/Mond (-8 … -10), aber hinter Namensschildern (Label3D: 0, Umriss -1)
-	var cn := NoiseTexture2D.new()   # frisst den Umriss der Bausche an (shaders/cloud.gdshader)
+	var cn := NoiseTexture3D.new()   # frisst den Umriss der Bausche an (shaders/cloud.gdshader)
 	cn.noise = FastNoiseLite.new()
-	cn.noise.frequency = 0.018
-	cn.noise.fractal_octaves = 5
+	cn.noise.frequency = 0.07
+	cn.noise.fractal_octaves = 4
 	cn.seamless = true
-	cn.generate_mipmaps = true
-	cn.width = 256
-	cn.height = 256
+	cn.width = 64
+	cn.height = 64
+	cn.depth = 64
 	cloud_shader.set_shader_parameter("puff", cn)
 	var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 	for i in 110:
@@ -18630,7 +18675,7 @@ func _pay_wave() -> void:
 		Game.waves_done = maxi(Game.waves_done, wave)
 		if wave_title == "":   # mitten in der Nacht geladen
 			wave_title = " + ".join(wave_themes(wave).map(func(id): return TROOPS[id].name))
-		announce_all("Night %d repelled! %s\nThe totem holds %d gold for you." % [wave, wave_title, gold], "victory", -3.0)
+		announce_all("Night %d repelled! %s\nGrateful travellers left %d gold at the beacon." % [wave, wave_title, gold], "victory", -3.0)
 		story.night_paid()
 
 
@@ -18697,7 +18742,7 @@ func take_totem_gold() -> void:
 		var n := totem_gold
 		_set_totem_gold(0, true)
 		Game.add_money(n)
-		Game.notify_all("+%d gold from the totem" % n)
+		Game.notify_all("+%d gold from the beacon" % n)
 
 
 ## Fällt auch nur ein Bewohner, ist das Spiel verloren.
@@ -18706,8 +18751,8 @@ func _on_inhabitant_died(npc: Node) -> void:
 		return
 	game_over = true
 	var ws := end_stats()
-	net_send("gameover", [npc.npc_name, ws])
-	_show_end(npc.npc_name, ws)
+	net_send("gameover", [npc.title(), ws])
+	_show_end(npc.title(), ws)
 
 
 ## Werte für die Übersicht am Spielende (gemeinsam für alle Spieler).
@@ -18722,7 +18767,7 @@ func _show_end(who: String, ws: Dictionary) -> void:
 	if player and player.hud:
 		var fresh: Array = Game.Profile.bank(self, {"lost": 1})
 		player.hud.show_end("The camp is lost", ws, _end_continue, "New world")
-		player.hud.end_note("The totem broke, and what it had swallowed ran back into the hills. But an echo of you stays in the stone.", Color(1, 0.9, 0.8))
+		player.hud.end_note("The tower fell and the fire went out. But somebody wrote your name into the keeper's log.", Color(1, 0.9, 0.8))
 		player.hud.end_echoes(fresh)
 		player.hud.add_end_row(Net.my_name if Net.active else "You", Game.stats)
 		# Übersicht gleich zeigen; „Zuschauen“ blendet sie aus, Enter holt sie wieder

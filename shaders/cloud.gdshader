@@ -4,7 +4,7 @@ shader_type spatial;
 // dünne Ränder leuchten gegen die Sonne.
 render_mode unshaded, cull_disabled, depth_draw_never, fog_disabled, blend_mix;
 
-uniform sampler2D puff : filter_linear_mipmap, repeat_enable;   // nahtloses Rauschen
+uniform sampler3D puff : filter_linear, repeat_enable;   // nahtloses, räumliches Rauschen (flach projiziert zog es Schlieren)
 uniform vec4 tint : source_color = vec4(1.0);
 uniform float grow = 1.0;   // Regen/Sturm: größere, dichtere Haufen
 uniform float cover = 1.0;  // 0 = keine Wolken (Sonnenschein)
@@ -30,9 +30,8 @@ void fragment() {
 	vec2 q = UV * 2.0 - 1.0;
 	float r = length(q);
 	if (r > 1.0) { discard; }
-	vec2 drift = vec2(TIME * 0.0011, 0.0);
-	vec2 k = vec2(wp.x + wp.y * 0.6, wp.z + wp.y * 0.8);
-	float n = texture(puff, k * 0.0052 - drift).r * 0.6 + texture(puff, k * 0.019 + drift * 2.0 + seed * 0.13).r * 0.4;
+	vec3 drift = vec3(TIME * 0.0011, 0.0, 0.0);
+	float n = texture(puff, wp * 0.0052 - drift).r * 0.55 + texture(puff, wp * 0.019 + drift * 2.0 + seed * 0.13).r * 0.45;
 	n = clamp((n - 0.5) * 1.7 + 0.5, 0.0, 1.0);
 	float d = (1.0 - r * r) * 1.0 - (1.0 - n) * 0.95 - (1.0 - born) * 0.8;   // entsteht aus Fetzen, nicht als blasser Kreis
 	float a = smoothstep(0.0, 0.34, d);

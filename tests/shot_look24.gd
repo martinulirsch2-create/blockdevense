@@ -31,7 +31,7 @@ func _ready() -> void:
 		tot.stage = 5
 		main.story.given = 12
 		await get_tree().create_timer(.8).timeout
-		tot.get_node("Growth").shown = 1.0
+		tot.get_node("Look").shown = 1.0
 		await snap("linie_1", g(-3, 11, 3.4), g(0, 0, 0.6), 1.0)
 		await snap("linie_2", g(5.5, 8.4, 1.1), g(3, 6, 0.1))
 	if want("himmel"):
@@ -72,9 +72,6 @@ func _ready() -> void:
 		tot.stage = 5
 		main.story.given = 12
 		await get_tree().create_timer(1.2).timeout
-		var ab: AABB = tot.get_node("Growth").vines.mesh.get_aabb()
-		var far := maxf(maxf(-ab.position.x, ab.end.x), maxf(-ab.position.z, ab.end.z))
-		print("TEST ranken bis ", snappedf(far, .01), " von ", main.SAFE_ZONE, " OK" if far < main.SAFE_ZONE and far > 3.5 else " FEHLER")
 		main._draw_market(g(16, -12))
 		await snap("markt", g(16, -1, 2.6), g(16, -12, 0.3), 1.0)
 		var vp := get_viewport().get_viewport_rid()

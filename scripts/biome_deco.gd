@@ -174,7 +174,7 @@ static func _make(kind: String, v: int, world: Node3D, mats: Dictionary) -> Arra
 
 static func build(world: Node3D, taken: Dictionary, built: Array) -> void:
 	var mats := {"sandstone": _mat(Color(0.7, 0.58, 0.4)), "greystone": _mat(Color(0.36, 0.37, 0.39)), "dry": _mat(Color(0.38, 0.27, 0.16), "bark"),
-		"frost": _mat(Color(0.5, 0.52, 0.55), "bark"), "bone": _mat(Color(0.8, 0.75, 0.63)), "dark": _mat(Color(0.12, 0.07, 0.05)), "clay": _mat(Color(0.56, 0.27, 0.14), "soft"),
+		"frost": _mat(Color(0.5, 0.52, 0.55), "bark"), "bone": _mat(Color(0.8, 0.75, 0.63)), "dark": _mat(Color(0.12, 0.07, 0.05)), "clay": _mat(Color(0.44, 0.3, 0.2)),
 		"bark": _mat(Color(0.4, 0.31, 0.23), "bark"), "cut": _mat(Color(0.6, 0.45, 0.28), "wood")}
 	var ice := ShaderMaterial.new()
 	ice.shader = preload("res://shaders/ice_spike.gdshader")

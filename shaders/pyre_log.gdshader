@@ -16,5 +16,5 @@ void fragment() {
 	ROUGHNESS = 0.95;
 	float crack = 1.0 - smoothstep(0.0, 0.05, abs(texture(noise, UV * vec2(1.1, 0.8) - COLOR.b).r - 0.5));
 	float pulse = 0.55 + 0.45 * sin(TIME * 1.3 + n * 14.0);
-	EMISSION = mix(vec3(1.0, 0.24, 0.03), vec3(0.15, 1.0, 0.3), spirit) * crack * smoothstep(0.45, 0.95, burn) * pulse * 3.0 * power;
+	EMISSION = mix(vec3(1.0, 0.24, 0.03), vec3(1.0, 0.55, 0.16), spirit) * crack * smoothstep(0.45, 0.95, burn) * pulse * 3.0 * power;
 }

@@ -274,8 +274,8 @@ const BLUEPRINTS := {
 	"ladder": {"name": "Ladder", "cat": "Walls & Gates", "cost": {"wood": 4, "stick": 8}, "hp": 60.0, "color": Color(0.55, 0.38, 0.2)},
 	"stone_gate": {"name": "Stone Gate", "cat": "Walls & Gates", "cost": {"stone": 30, "stone_brick": 10, "plank": 10, "iron": 4, "nail": 8}, "hp": 1500.0, "color": Color(0.52, 0.52, 0.54)},   # großes Tor, 3 Felder breit
 	"gate": {"name": "Wooden Gate", "cat": "Walls & Gates", "cost": {"wood": 4, "plank": 8, "iron": 2, "nail": 4}, "hp": 260.0, "color": Color(0.5, 0.34, 0.17)},
-	"pit_trap": {"name": "Pit Trap", "cat": "Traps & Pitch", "cost": {"stick": 12, "wood": 6}, "hp": 150.0, "color": Color(0.32, 0.22, 0.12)},
-	"net_trap": {"name": "Net Trap", "cat": "Traps & Pitch", "cost": {"stick": 6, "wool": 4}, "hp": 100.0, "color": Color(0.6, 0.5, 0.35)},
+	"pit_trap": {"name": "Pit Trap", "cat": "Traps & Pitch", "cost": {"stick": 14}, "hp": 80.0, "color": Color(0.32, 0.22, 0.12)},
+	"net_trap": {"name": "Net Trap", "hidden": true, "cat": "Traps & Pitch", "cost": {"stick": 6, "wool": 4}, "hp": 100.0, "color": Color(0.6, 0.5, 0.35)},
 	"crystal_lamp": {"name": "Crystal Lamp", "cat": "Settlement", "cost": {"crystal": 2, "stone": 4}, "hp": 90.0, "color": Color(0.5, 0.5, 0.55)},
 	"log_trap": {"name": "Log Trap", "cat": "Traps & Pitch", "cost": {"wood": 24, "stick": 8, "nail": 4}, "hp": 260.0, "color": Color(0.45, 0.32, 0.18)},
 	"hut": {"name": "Hut", "cat": "Settlement", "cost": {"wood": 36, "stone": 12, "nail": 8}, "hp": 500.0, "color": Color(0.55, 0.38, 0.2)},
@@ -373,7 +373,7 @@ const BLUEPRINTS := {
 	"bucket": {"name": "Bucket", "cat": "Tool", "cost": {"wood": 8, "iron": 2}, "item": "bucket", "anvil": true},
 	"pitch_bucket": {"name": "Pitch Bucket", "cat": "Traps & Pitch", "cost": {"wood": 6, "iron": 2}, "hp": 80.0, "color": Color(0.45, 0.3, 0.16)},
 	"brazier": {"name": "Brazier", "cat": "Traps & Pitch", "cost": {"iron": 4, "nail": 4}, "hp": 120.0, "color": Color(0.2, 0.2, 0.22)},   # Feuerschale: mit Pech füllen, gespannten Bogen hineinhalten -> der Pfeil brennt
-	"pitch_nose": {"name": "Pitch Nose", "cat": "Traps & Pitch", "cost": {"wood": 12, "iron": 4, "pitch": 4}, "hp": 200.0, "color": Color(0.42, 0.29, 0.15)},
+	"pitch_nose": {"name": "Pitch Nose", "cat": "Traps & Pitch", "cost": {"wood": 12, "iron": 4}, "hp": 200.0, "color": Color(0.42, 0.29, 0.15)},
 	# Produktionsgebäude (Forschung): verarbeiten Rohstoffe; "station" = nur dort herstellbar
 	"sawmill": {"name": "Sawmill", "cat": "Workshops", "cost": {"wood": 40, "stone": 10, "nail": 10, "iron": 2}, "hp": 500.0, "color": Color(0.5, 0.35, 0.18)},
 	"arrow_workshop": {"name": "Arrow Workshop", "cat": "Workshops", "cost": {"wood": 40, "stone": 10, "stick": 20, "nail": 8}, "hp": 450.0, "color": Color(0.5, 0.36, 0.2)},
@@ -844,7 +844,7 @@ func research_cost_text(cost: Dictionary) -> String:
 const RULE_DEFS := [
 	{"key": "tempo", "tab": "game", "name": "Game Speed", "desc": "How fast days and nights pass",
 		"opts": [["Leisurely", 0.6], ["Normal", 1.0], ["Brisk", 1.4], ["Rapid", 2.0]]},
-	{"key": "intro", "tab": "game", "name": "Tutorial", "desc": "The totem's first tasks teach the basics. Off: you get their blueprints and a hand axe at once and gain experience from the start",
+	{"key": "intro", "tab": "game", "name": "Tutorial", "desc": "The first tasks at the beacon teach the basics. Off: you get their blueprints and a hand axe at once and gain experience from the start",
 		"opts": [["Off", 0.0], ["On", 1.0]]},
 	{"key": "count", "tab": "foes", "name": "Enemy Count", "desc": "How many enemies each wave brings",
 		"opts": [["Few", 0.6], ["Fewer", 0.8], ["Normal", 0.9], ["Advanced", 1.0], ["More", 1.25], ["Hordes", 1.6], ["Hosts", 2.0]]},
@@ -2072,12 +2072,12 @@ const ACHIEVEMENTS := [
 	["rich5000", "Dragon's Hoard", "Own 5000 gold at once."],
 	["castles3", "Lord of Three Castles", "Conquer three castles in one world."],
 	["royal", "Crown in the Mud", "Defeat the Orc King."],
-	["offer10", "Good Servant", "Make ten offerings to the totem."],
-	["refuse10", "Not One Crumb", "Survive ten nights without a single offering."],
+	["offer10", "Good Keeper", "Stoke the beacon for the night ten times."],
+	["refuse10", "Not One Log", "Survive ten nights without stoking the fire even once."],
 	["winter5", "Frostbitten", "Survive five nights in the Endless Winter."],
 	["moon5", "Red Sky", "Survive five nights under the Eternal Blood Moon."],
-	["end_feed", "The Devourer Wakes", "Feed the totem one last time."],
-	["end_burn", "The Dead Go Home", "Break the totem and set the dead free."],
+	["end_feed", "The Chain of Fires", "Light the great fire."],
+	["end_burn", "The Quiet Valley", "Let the beacon go out."],
 	["end_watch", "The Long Watch", "Stand guard forever."],
 ]
 var achievements: Array = []   # freigeschaltete Kennungen (pro Spieler, im Spielstand)
@@ -2563,7 +2563,7 @@ const BLUEPRINT_EXTRAS := {
 	"silver_sword": ["forge", "anvil"],
 	"copper_helmet": ["anvil"],
 	"palisade": ["gate"],
-	"spikes": ["pit_trap", "net_trap", "log_trap"],
+	"spikes": ["pit_trap", "log_trap"],
 	"pitch_nose": ["pitch_bucket"],
 	"oven": ["iron_bar", "mushroom_soup", "heal_potion", "mana_potion"],
 	"farmhouse": ["fried_egg", "felt", "beehives", "smokehouse", "windmill", "watermill"],

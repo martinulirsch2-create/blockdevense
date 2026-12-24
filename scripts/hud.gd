@@ -2658,7 +2658,7 @@ func open_choice(tot: Node) -> void:
 	v.add_theme_constant_override("separation", 10)
 	pact_panel.add_child(v)
 	var st: Node = tot.world.story
-	for r in [["The totem is waiting for your answer", 24, Color(0.6, 1.0, 0.65)], ["Offerings on %d of %d evenings" % [st.given, st.seen], 16, Color.WHITE]]:
+	for r in [["What becomes of the fire?", 24, Color(0.6, 1.0, 0.65)], ["Fire stoked on %d of %d evenings" % [st.given, st.seen], 16, Color.WHITE]]:
 		var l := _label(r[0], r[1], v)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.add_theme_color_override("font_color", r[2])
@@ -3202,7 +3202,7 @@ func open_pact(tot: Node) -> void:
 	pact_panel.add_child(v)
 	var id: String = tot.offer()
 	var need: Dictionary = tot.price(id)
-	var rows := [["The totem demands an offering", 24, Color(0.6, 1.0, 0.65)], [tot.PACTS[id].name, 20, Color(1.0, 0.5, 0.4) if id == "greed" else Color(1.0, 0.85, 0.45)],
+	var rows := [["Fuel for the night", 24, Color(0.6, 1.0, 0.65)], [tot.PACTS[id].name, 20, Color(1.0, 0.5, 0.4) if id == "greed" else Color(1.0, 0.85, 0.45)],
 		[tot.PACTS[id].text, 16, Color.WHITE], ["Lasts until morning. The price rises every night.", 14, Color(1, 1, 1, 0.65)]]
 	for r in rows:
 		var l := _label(r[0], r[1], v)
@@ -3226,7 +3226,7 @@ func open_pact(tot: Node) -> void:
 			o[1].call())
 		row.add_child(b)
 	var li := Button.new()
-	li.text = "Just listen to the totem"
+	li.text = "Just read the keeper's log"
 	li.focus_mode = Control.FOCUS_NONE
 	li.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	li.pressed.connect(func():
@@ -4685,27 +4685,28 @@ func _build_tile(id: String, bp: Dictionary, info: RichTextLabel) -> Button:
 	b.add_theme_stylebox_override("normal", _style(Color(0.2, 0.16, 0.11), Color(0.5, 0.4, 0.25) if ok else Color(0.55, 0.2, 0.15)))
 	b.add_theme_stylebox_override("hover", _style(Color(0.3, 0.24, 0.15), Color(0.95, 0.8, 0.45)))
 	b.add_theme_stylebox_override("pressed", _style(Color(0.35, 0.28, 0.18), Color(1, 0.9, 0.5)))
-	var lines := ["[b]%s[/b]" % bp.name + ("  (%s)" % bp.per_m if bp.has("per_m") else "")]
+	# Text mit BBCode übersetzt das Spiel nicht von selbst, darum hier zeilenweise tr()
+	var lines := ["[b]%s[/b]" % tr(bp.name) + ("  (%s)" % tr(bp.per_m) if bp.has("per_m") else "")]
 	var plain := [bp.name]
 	for res in bp.cost:
 		var have := Game.count(res)
 		var need: int = bp.cost[res]
-		lines.append("[color=%s]%d %s  (you have %d)[/color]" % ["#9fe08a" if have >= need else "#ff7a6a", need, Game.item_name(res), have])
+		lines.append("[color=%s]%s[/color]" % ["#9fe08a" if have >= need else "#ff7a6a", tr("%d %s (you have %d)" % [need, Game.item_name(res), have])])
 		plain.append("%d %s (you have %d)" % [need, Game.item_name(res), have])
 	if bp.get("bench", false):
-		lines.append("[color=#f2cc73]Workbench only[/color]")
+		lines.append("[color=#f2cc73]%s[/color]" % tr("Workbench only"))
 		plain.append("Workbench only")
 	if bp.get("oven", false):
-		lines.append("[color=#f2cc73]Oven only[/color]")
+		lines.append("[color=#f2cc73]%s[/color]" % tr("Oven only"))
 		plain.append("Oven only")
 	if bp.get("forge", false):
-		lines.append("[color=#f2cc73]Forge only[/color]")
+		lines.append("[color=#f2cc73]%s[/color]" % tr("Forge only"))
 		plain.append("Forge only")
 	if bp.get("anvil", false):
-		lines.append("[color=#f2cc73]Anvil only[/color]")
+		lines.append("[color=#f2cc73]%s[/color]" % tr("Anvil only"))
 		plain.append("Anvil only")
 	if bp.has("station"):
-		lines.append("[color=#f2cc73]Only in the %s[/color]" % Game.BLUEPRINTS[bp.station].name)
+		lines.append("[color=#f2cc73]%s[/color]" % tr("Only in the %s" % Game.BLUEPRINTS[bp.station].name))
 		plain.append("Only in the %s" % Game.BLUEPRINTS[bp.station].name)
 	b.tooltip_text = "
 ".join(PackedStringArray(plain))
@@ -4780,6 +4781,7 @@ func _refresh_build() -> void:
 	build_list.add_child(grid)
 	var info := RichTextLabel.new()
 	info.bbcode_enabled = true
+	info.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	info.fit_content = true
 	info.scroll_active = false
 	info.add_theme_font_size_override("normal_font_size", 15)
@@ -4840,11 +4842,11 @@ func _refresh() -> void:
 		q.append("Introduction")
 		if not Game.has_axe:
 			q.append("• Craft a hand axe (F)")
-		q.append("• Offerings to the totem %d / %d" % [Game.intro_stage(), Game.INTRO_TOTEM])
+		q.append("• Beacon repairs %d / %d" % [Game.intro_stage(), Game.INTRO_TOTEM])
 		q.append("")
 	for giver in Game.quests:
 		var need: Dictionary = Game.quests[giver]
-		q.append("Quest – " + giver)
+		q.append("Quest – " + ("Beacon" if giver == "Totem" else giver))
 		for id in need:
 			q.append("%s %d / %d" % [Game.item_name(id), mini(Game.count(id), need[id]), need[id]])
 		q.append("")
@@ -5782,7 +5784,7 @@ func _draw_totem_bar() -> void:
 	var bar := Rect2(70, 80 if _boss_shown and is_instance_valid(_boss_shown) else 22, boss_bar.size.x - 140, 12)
 	_life_bar(bar, frac, _tot_lag, Color(1.0, 0.5, 0.12))
 	var f := UiStyle.body_font()
-	var s := "Totem  %d / %d" % [ceili(tot.hp), tot.max_hp]
+	var s := "Beacon  %d / %d" % [ceili(tot.hp), tot.max_hp]
 	var at := Vector2(bar.get_center().x - f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x / 2, bar.position.y - 8)
 	boss_bar.draw_string_outline(f, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0, 0, 0, 0.85))
 	boss_bar.draw_string(f, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 0.85, 0.6))
@@ -6673,7 +6675,7 @@ func _book_class_page() -> void:
 	lines.append(["Level %d  ·  %d / %d experience (%d %%)" % [Game.level, Game.xp, Game.xp_need(Game.level), 100.0 * Game.xp / Game.xp_need(Game.level)], 13, 1.0])
 	lines.append(["Free talent points: %d" % Game.talent_points, 13, 1.0])
 	if not Game.xp_unlocked:
-		lines.append(["You only gain experience once you have completed the introduction: the totem's first %d offerings." % Game.INTRO_TOTEM, 12, 1.0])
+		lines.append(["You only gain experience once you have completed the introduction: the first %d tasks at the beacon." % Game.INTRO_TOTEM, 12, 1.0])
 	lines.append(["", 6, 1.0])
 	lines.append(["How to read the tree: crafting starts at the bottom. Above it branch resources (left), body & combat (middle) and supply & hunting (right). Every talent needs the one below it and a minimum level.", 11, 0.8])
 	lines.append(["Everything gives experience: felling trees, mining, harvesting, cooking, fighting.", 11, 0.8])

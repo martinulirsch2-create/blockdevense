@@ -1,25 +1,24 @@
 shader_type spatial;
 render_mode cull_disabled, depth_draw_never;
-// Spinnennetz (cave_deco.gd): Speichen und durchhängende Ringe, UV von der Mitte (0,0) aus.
-varying float id;
-
-void vertex() {
-	id = fract(MODEL_MATRIX[3].x * 0.37 + MODEL_MATRIX[3].z * 0.61);
-}
+// Spinnennetz (cave_deco.gd _webs): zwölf Speichen bis zum Fels, dazwischen durchhängende Fäden. UV von der Mitte (0,0) aus, 1 = am Fels.
 
 void fragment() {
+	float id = COLOR.g;
 	float r = length(UV);
-	float a = atan(UV.y, UV.x) / 6.28318 + 0.5;
-	float s = a * 11.0;
-	float f = abs(fract(s) - 0.5);          // 0.5 = auf der Speiche
-	float spoke = (0.5 - f) * r;
-	float ring = r * 9.0 + (0.5 - f) * 0.9 + 0.35 * sin(floor(s) * 7.0 + id * 9.0);
-	float rl = abs(fract(ring) - 0.5) / 9.0;
-	float px = fwidth(r) * 0.8 + 0.0025;
-	float line = max(1.0 - smoothstep(0.0, px, spoke), (1.0 - smoothstep(0.0, px, rl)) * 0.75);
-	float torn = step(0.16, fract(sin(floor(ring) * 12.7 + floor(s) * 4.1 + id * 40.0) * 91.7));
-	ALBEDO = vec3(0.75, 0.77, 0.78);
-	ALPHA = clamp(line * mix(1.0, torn, 0.8) * (1.0 - smoothstep(0.8, 1.0, r)) * 0.55 + 0.02 * (1.0 - r), 0.0, 1.0);
-	ROUGHNESS = 0.4;
+	float s = fract(atan(UV.y, UV.x) / 6.28318 + 1.0) * 12.0;
+	float f = 0.5 - abs(fract(s) - 0.5);                // 0 = auf der Speiche
+	float sec = floor(s);
+	float px = max(fwidth(UV.x), fwidth(UV.y)) * 0.7 + 0.0012;
+	float spoke = f / 12.0 * 6.28318 * r;
+	float sag = r + f * (1.0 - f) * 0.22 * r;            // Fäden hängen zur Mitte durch
+	float ring = sag * 15.0 + 0.25 * sin(sec * 7.0 + id * 40.0);
+	float rl = abs(fract(ring) - 0.5) / 15.0;
+	float torn = step(0.2, fract(sin(floor(ring) * 12.7 + sec * 4.1 + id * 40.0) * 91.7));
+	float line = 1.0 - smoothstep(px * 0.5, px * 1.5, spoke);
+	line = max(line, (1.0 - smoothstep(px * 0.4, px * 1.3, rl)) * 0.75 * torn * step(sag, 0.93) * step(0.07, r));
+	float dust = 0.03 * (1.0 - smoothstep(0.2, 0.95, r));
+	ALBEDO = vec3(0.72, 0.74, 0.75);
+	ALPHA = clamp(line * 0.6 + dust, 0.0, 1.0) * clamp(0.004 / px + 0.35, 0.0, 1.0);
+	ROUGHNESS = 0.45;
 	BACKLIGHT = vec3(0.3);
 }

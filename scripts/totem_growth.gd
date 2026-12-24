@@ -1,6 +1,8 @@
 extends Node3D
+## Seit 24. Dez 2026 ausgeblendet: das Totem ist ein Signalfeuer (beacon_look.gd). Bleibt für eine mögliche Rückkehr liegen.
 ## Das Totem wächst mit jeder Gabe: Runen im Stein beginnen zu leuchten, im Moos gehen Blüten auf,
 ## und Ranken breiten sich vom Fuß über den Boden ins Dorf aus. Kein eigener Speicherwert: Aufträge und Opferabende.
+## Anfangs ist es verfallen: schief, rissig, abgebröckelt, von dürrem Gestrüpp überwuchert. Mit den ersten Gaben richtet es sich auf.
 ## shortcut: die letzten Aufträge zählt jeder Spieler selbst, im Mehrspieler kann das Totem beim Mitspieler also etwas kleiner wirken.
 
 const RUNES := 14
@@ -17,6 +19,10 @@ var halo_mat: StandardMaterial3D
 var blooms: MultiMeshInstance3D
 var vines: MeshInstance3D
 var vine_mat: ShaderMaterial
+var scrub: ShaderMaterial          # dürre Ranken an der Säule
+var rubble: MultiMeshInstance3D    # abgebrochene Brocken am Fuß
+var _stone: Array[ShaderMaterial] = []
+var _moss: StandardMaterial3D
 var g := -1.0             # zuletzt gezeigte Größe (0 bis 1)
 var shown := 0.0
 var _tick := 0.0
@@ -29,6 +35,7 @@ func size() -> float:
 func _ready() -> void:
 	_make_runes()
 	_make_blooms()
+	_make_ruin()
 
 
 func _process(delta: float) -> void:
@@ -42,6 +49,9 @@ func _process(delta: float) -> void:
 	if vine_mat:
 		vine_mat.set_shader_parameter("grow", _length(shown))
 	blooms.multimesh.visible_instance_count = int(shown * BLOOMS)
+	var d := 1.0 - smoothstep(0.0, 0.4, shown)
+	if not is_equal_approx(d, totem.decay):
+		_decay(d)
 	var end: String = totem.world.story.ending
 	var c := Color(1.0, 0.15, 0.08) if end == "feed" else RUNE_COL
 	var a := (0.0 if end == "burn" or not totem.is_alive() else 1.0) * (0.75 + 0.25 * sin(totem.t * 1.3)) * (1.8 if totem.vision_t > 0.0 else 1.0)
@@ -97,7 +107,7 @@ func _make_runes() -> void:
 		n.position = Vector3(sin(a), 0, cos(a)) * 0.715 + Vector3.UP * y
 		n.rotation.y = a
 		n.visible = false
-		add_child(n)
+		totem.body.add_child(n)
 		for part in [[Vector2(0.32, 0.48), rune_mat, 0.0], [Vector2(0.95, 1.15), halo_mat, 0.03]]:
 			var mi := MeshInstance3D.new()
 			mi.mesh = _curved(part[0], 0.715, i % 7 if part[1] == rune_mat else -1)
@@ -193,7 +203,110 @@ func _make_blooms() -> void:
 	blooms.multimesh = mm
 	blooms.visibility_range_end = 60.0
 	blooms.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(blooms)
+	totem.body.add_child(blooms)
+
+
+## Verfall 1 bis 0: Neigung, Risse, dürres Moos, Gestrüpp und Brocken.
+func _decay(d: float) -> void:
+	totem.decay = d
+	totem.body.rotation = Vector3(-0.045, 0.0, 0.075) * d
+	totem.body.position.y = -0.16 * d
+	for m in _stone:
+		m.set_shader_parameter("ruin", d)
+		m.set_shader_parameter("moss_tint", Vector3(1.15, 1.2, 0.85).lerp(Vector3(0.95, 0.76, 0.46), d))
+	_moss.albedo_color = Color(1.25, 1.3, 0.9).lerp(Color(0.95, 0.76, 0.46), d)   # dürr statt saftig
+	scrub.set_shader_parameter("grow", 7.0 * d)
+	rubble.multimesh.visible_instance_count = ceili(rubble.multimesh.instance_count * d)
+
+
+func _make_ruin() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 12
+	# Halbmesser der Säule je Richtung und Höhe aus dem Netz, damit das Gestrüpp aufliegt
+	const DIRS := 36
+	const ROW := 0.16
+	var far := {}
+	for mi: MeshInstance3D in totem.body.find_children("*", "MeshInstance3D", true, false):
+		if mi.material_override is ShaderMaterial and mi.material_override.shader.resource_path.ends_with("mossy.gdshader"):
+			_stone.append(mi.material_override)
+		elif mi.name.begins_with("Moos"):
+			_moss = mi.material_override
+		else:
+			continue
+		var to: Transform3D = totem.body.global_transform.affine_inverse() * mi.global_transform
+		for v in mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+			var p: Vector3 = to * v
+			var k := Vector2i(posmod(roundi(atan2(p.z, p.x) / TAU * DIRS), DIRS), roundi(p.y / ROW))
+			far[k] = maxf(far.get(k, 0.0), Vector2(p.x, p.z).length())
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_custom_format(0, SurfaceTool.CUSTOM_RGBA_FLOAT)
+	for i in 13:
+		var a := TAU * i / 13.0 + rng.randf_range(-0.15, 0.15)
+		var y := 0.35
+		var top := rng.randf_range(1.6, 4.9)
+		var lean := rng.randf_range(-0.5, 0.5)
+		var way := 0.0
+		var r := 1.0
+		var prev: Array = []
+		var thick := rng.randf_range(0.018, 0.034)
+		while y < top:
+			var k := Vector2i(posmod(roundi(a / TAU * DIRS), DIRS), roundi(y / ROW))
+			var want := 0.0
+			for q in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1)]:
+				want = maxf(want, far.get(Vector2i(posmod(k.x + q.x, DIRS), k.y + q.y), 0.0))
+			if want <= 0.0:
+				break
+			r = lerpf(r, want + 0.015, 0.55)
+			var out := Vector3(cos(a), 0, sin(a))
+			var c := out * r + Vector3.UP * y
+			var side := out.cross(Vector3.UP)
+			var tr := thick * (1.0 - 0.7 * y / top)
+			var ring: Array = []
+			for q in 5:
+				ring.append(c + (side * cos(TAU * q / 5.0) + out * sin(TAU * q / 5.0)) * tr)
+			if not prev.is_empty():
+				for q in 5:
+					var w := (q + 1) % 5
+					for v in [[prev[1][q], prev[0]], [ring[q], c], [prev[1][w], prev[0]], [prev[1][w], prev[0]], [ring[q], c], [ring[w], c]]:
+						st.set_uv(Vector2(-1, -1))
+						st.set_color(Color(0.3, 0.24, 0.17, 0.0))
+						st.set_normal((v[0] - v[1]).normalized())
+						_custom(st, v[0] - v[1], way)
+						st.add_vertex(v[0])
+				if rng.randf() < 0.3:
+					_leaf(st, rng, c + out * 0.02, Vector3.DOWN, (side * (1.0 if rng.randf() < 0.5 else -1.0) + Vector3.DOWN * 0.8).normalized(), way)
+			prev = [c, ring]
+			lean = clampf(lean + rng.randf_range(-0.35, 0.35), -0.8, 0.8)
+			a += lean * 0.1
+			y += 0.1
+			way += 0.12
+	scrub = ShaderMaterial.new()
+	scrub.shader = preload("res://shaders/vines.gdshader")
+	scrub.set_shader_parameter("dead", 1.0)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = scrub
+	mi.visibility_range_end = 70.0
+	totem.body.add_child(mi)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = preload("res://scripts/small_look.gd").boulder(3, 0.34, 0.6)
+	mm.instance_count = 26
+	for i in mm.instance_count:
+		var a := rng.randf() * TAU
+		var big := i < 6
+		var r := rng.randf_range(1.35, 1.75) if big else rng.randf_range(1.3, 2.9)
+		var s := rng.randf_range(0.42, 0.62) if big else rng.randf_range(0.1, 0.28)
+		if big and sin(a) > 0.75:   # vor dem Gesicht liegt der Wellenlohn
+			a += PI
+		mm.set_instance_transform(i, Transform3D(Basis.from_euler(Vector3(rng.randf() * 3.0, rng.randf() * TAU, rng.randf() * 3.0)).scaled_local(Vector3(1.0, 0.75, 0.85) * s), Vector3(cos(a) * r, s * 0.18, sin(a) * r)))
+	rubble = MultiMeshInstance3D.new()
+	rubble.multimesh = mm
+	rubble.material_override = preload("res://scripts/biome_deco.gd")._mat(Color(0.24, 0.21, 0.18))
+	rubble.visibility_range_end = 70.0
+	add_child(rubble)
+	totem.decay = -1.0
 
 
 func _make_vines() -> void:
