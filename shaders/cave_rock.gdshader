@@ -150,7 +150,11 @@ void fragment() {
 		float y = wp.y * 1.1 + vn(wp.xz * 0.22) * 2.2 + vn(side * 1.1) * 0.35;
 		float band = vn(vec2(y * 1.3, 3.0));
 		c *= mix(vec3(1.0), mix(vec3(0.72, 0.6, 0.5), vec3(1.35, 1.1, 0.85), band), mine * (1.0 - w.y * 0.7));
-		float ore = smoothstep(0.62, 0.72, vn(vec2(y * 1.7, 40.0))) * smoothstep(0.52, 0.6, vn(side * 9.0) * 0.6 + vn(side * 2.0) * 0.4) * (1.0 - w.y) * mine;
+		// Adern: schmale, sich verzweigende Bänder in den hellen Schichten, dick und dünn im Wechsel
+		vec2 q = side * vec2(0.42, 0.7) + (vec2(vn(side * 1.3), vn(side * 1.3 + 7.0)) - 0.5) * 0.7;
+		float thick = 0.012 + 0.05 * vn(side * 0.9 + 11.0);
+		float ore = (1.0 - smoothstep(thick * 0.6, thick, edges(q, 4.0))) * smoothstep(0.45, 0.62, vn(vec2(y * 0.9, 40.0)) * 0.6 + vn(side * 0.35) * 0.4) * (1.0 - w.y) * mine;
+		ore *= 0.55 + 0.45 * smoothstep(0.3, 0.6, vn(side * 7.0));
 		c = mix(c, vec3(0.5, 0.27, 0.12), ore);
 		metal = max(metal, ore * 0.8);
 		rough = mix(rough, 0.32, ore);

@@ -34,6 +34,7 @@ static func dress(cave: Node3D, i: int, root: Node3D) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 77 + i
 	var lamps := {"candles": 0, "T": 0}
+	var tracks: Array = preload("res://scripts/cave_works.gd").lines(func(k: String) -> Vector3: return root.get_node(k).position)
 	for c in root.get_children():
 		if c is MeshInstance3D:
 			continue
@@ -43,6 +44,9 @@ static func dress(cave: Node3D, i: int, root: Node3D) -> void:
 		match p[0]:
 			"D", "C", "W":
 				var kind := _pick(MIX[room][["D", "C", "W"].find(p[0])], rng)
+				if p[0] == "D" and room == "mine" and preload("res://scripts/cave_works.gd").on_track(tracks, t.origin):
+					c.queue_free()
+					continue
 				_place(lots, room, kind, p[0], t, rng)
 				if kind == "candles":
 					lamps.candles += 1
@@ -451,6 +455,9 @@ static func _materials() -> void:
 		_mat[k] = silk
 	for k in ["ore", "chain", "coins"]:
 		_mat[k] = metal
+	_mat.ore = metal.duplicate()
+	_mat.ore.metallic = 0.4
+	_mat.ore.roughness = 0.55
 	_mat.shelf = glow
 	_mat.candles = glow
 	_mat.lantern = glow
@@ -604,10 +611,10 @@ static func _shape(st: SurfaceTool, kind: String, rng: RandomNumberGenerator) ->
 			for y in [0.12, 0.6]:
 				_lathe(st, [[0.27, y], [0.3, y + 0.005], [0.312, y + 0.06], [0.28, y + 0.065]], Color(0.2, 0.19, 0.19))
 		"ore":
-			var pal := [Color(0.82, 0.47, 0.25), Color(0.8, 0.84, 0.9), Color(0.72, 0.42, 0.24)]
+			var pal := [Color(0.5, 0.25, 0.12), Color(0.3, 0.29, 0.29), Color(0.42, 0.2, 0.1), Color(0.24, 0.22, 0.21), Color(0.52, 0.53, 0.56)]
 			for n in 9:
 				var a := n * 2.4
-				_lump(st, rng, Vector3(cos(a), 0.05, sin(a)) * Vector3(0.12 * sqrt(n), 1, 0.12 * sqrt(n)), rng.randf_range(0.05, 0.11), pal[n % 3], 0.35, 5)
+				_lump(st, rng, Vector3(cos(a), 0.05, sin(a)) * Vector3(0.12 * sqrt(n), 1, 0.12 * sqrt(n)), rng.randf_range(0.05, 0.11), pal[n % 5], 0.55, 8)
 		"coins":
 			for n in 26:
 				var r := 0.34 * sqrt(rng.randf())
@@ -637,7 +644,7 @@ static func _shape(st: SurfaceTool, kind: String, rng: RandomNumberGenerator) ->
 			_tube(st, [Vector3(0, 0.55, 0), Vector3(0, 0.2, 0)], [0.008, 0.008], 4, Color(0.1, 0.09, 0.08))
 			_box(st, Vector3(0, 0.17, 0), Vector3(0.17, 0.04, 0.17), Color(0.09, 0.08, 0.07))
 			_box(st, Vector3(0, -0.13, 0), Vector3(0.18, 0.05, 0.18), Color(0.09, 0.08, 0.07))
-			_box(st, Vector3(0, 0.02, 0), Vector3(0.11, 0.24, 0.11), Color(3.4, 2.0, 1.1))
+			_box(st, Vector3(0, 0.02, 0), Vector3(0.11, 0.24, 0.11), Color(4.2, 1.75, 0.45))
 			for x in [-0.075, 0.075]:
 				for z in [-0.075, 0.075]:
 					_box(st, Vector3(x, 0.02, z), Vector3(0.018, 0.26, 0.018), Color(0.09, 0.08, 0.07))
@@ -667,7 +674,7 @@ static func _pillar(st: SurfaceTool, rng: RandomNumberGenerator) -> void:
 		return Vector3(cos(a) * r + 0.15 * sin(y * 5.0), y, sin(a) * r + 0.12 * cos(y * 4.0))
 	for n in H:
 		for q in N:
-			for v in [[q, n], [q, n + 1], [q + 1, n], [q + 1, n], [q, n + 1], [q + 1, n + 1]]:
+			for v in [[q, n], [q + 1, n], [q, n + 1], [q + 1, n], [q + 1, n + 1], [q, n + 1]]:
 				var side: Vector3 = f.call(v[0] + 1, v[1]) - f.call(v[0] + N - 1, v[1])
 				st.set_uv(Vector2.ZERO)
 				st.set_color(Color.WHITE)
@@ -708,7 +715,7 @@ static func _lathe(st: SurfaceTool, prof: Array, c: Color) -> void:
 		var b := Vector2(prof[n + 1][0], prof[n + 1][1])
 		var o := Vector2(b.y - a.y, a.x - b.x).normalized()
 		for q in N:
-			for v in [[a, q], [b, q], [a, q + 1], [a, q + 1], [b, q], [b, q + 1]]:
+			for v in [[a, q], [a, q + 1], [b, q], [a, q + 1], [b, q + 1], [b, q]]:
 				var w: float = TAU * v[1] / N
 				st.set_uv(Vector2.ZERO)
 				st.set_color(c)
@@ -725,7 +732,7 @@ static func _lump(st: SurfaceTool, rng: RandomNumberGenerator, at: Vector3, r: f
 		return d * r * (1.0 + rough * sin(d.x * 3.1 + s) * cos(d.y * 2.7 + s * 1.7) + rough * 0.6 * sin(d.z * 5.0 + s * 2.3))
 	for i in seg:
 		for j in seg / 2:
-			for v in [[i, j], [i + 1, j], [i, j + 1], [i, j + 1], [i + 1, j], [i + 1, j + 1]]:
+			for v in [[i, j], [i, j + 1], [i + 1, j], [i, j + 1], [i + 1, j + 1], [i + 1, j]]:
 				var p: Vector3 = f.call(v[0], v[1])
 				st.set_uv(Vector2.ZERO)
 				st.set_color(c)
@@ -740,7 +747,7 @@ static func _prism(st: SurfaceTool, at: Vector3, r: float, h: float, c: Color) -
 		var p := Vector3(cos(a), 0, sin(a)) * r + at
 		var w := Vector3(cos(b), 0, sin(b)) * r + at
 		var up := Vector3.UP * h
-		for v in [[p, 0], [p + up, 0], [w, 0], [w, 0], [p + up, 0], [w + up, 0], [at + up, 1], [w + up, 1], [p + up, 1]]:
+		for v in [[p, 0], [w, 0], [p + up, 0], [w, 0], [w + up, 0], [p + up, 0], [at + up, 1], [p + up, 1], [w + up, 1]]:
 			st.set_uv(Vector2.ZERO)
 			st.set_color(c)
 			st.set_normal(Vector3.UP if v[1] else (p + w - at * 2.0).normalized())
@@ -763,7 +770,7 @@ static func _coin(st: SurfaceTool, at: Vector3, b: Basis) -> void:
 	for q in 8:
 		var a := TAU * q / 8.0
 		var w := TAU * (q + 1) / 8.0
-		for v in [Vector3.ZERO, Vector3(cos(w), 0, sin(w)) * 0.045, Vector3(cos(a), 0, sin(a)) * 0.045]:
+		for v in [Vector3.ZERO, Vector3(cos(a), 0, sin(a)) * 0.045, Vector3(cos(w), 0, sin(w)) * 0.045]:
 			st.set_uv(Vector2.ZERO)
 			st.set_color(Color(0.95, 0.7, 0.25))
 			st.set_normal(b.y)
@@ -784,12 +791,12 @@ static func _cap(st: SurfaceTool, at: Vector3, r: float) -> void:
 		for k in rings.size() - 1:
 			var i: Array = rings[k]
 			var o: Array = rings[k + 1]
-			for v in [[da, i], [db, i], [db, o], [da, i], [db, o], [da, o]]:
+			for v in [[da, i], [db, o], [db, i], [da, i], [da, o], [db, o]]:
 				st.set_uv(Vector2.ZERO)
 				st.set_color(v[1][2])
 				st.set_normal((v[0] / r * (0.25 + v[1][0] * 0.8) + Vector3.UP).normalized())
 				st.add_vertex(at + v[0] * v[1][0] + Vector3.UP * r * v[1][1])
-		for v in [[Vector3(0, r * 0.1, 0), 1.01], [da, 1.16], [db, 1.16]]:   # leuchtende Unterseite, zum Fels hin schwächer
+		for v in [[Vector3(0, r * 0.1, 0), 1.01], [db, 1.16], [da, 1.16]]:   # leuchtende Unterseite, zum Fels hin schwächer
 			st.set_uv(Vector2.ZERO)
 			st.set_color(Color(0.02, v[1], v[1] * 0.93))
 			st.set_normal(Vector3.DOWN)

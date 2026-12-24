@@ -1679,7 +1679,7 @@ func _ring(delta: float, target: Node3D) -> void:
 		return
 	var side := global_transform.basis.x.normalized() * strafe
 	var to := global_position + side * 0.8
-	if absf(get_parent().ground_y(to.x, to.z) - global_position.y) > 1.1:   # keinen Schritt über eine Kante
+	if global_position.y > -20.0 and absf(get_parent().ground_y(to.x, to.z) - global_position.y) > 1.1:   # keinen Schritt über eine Kante
 		strafe = 0.0
 		return
 	_ringing = true

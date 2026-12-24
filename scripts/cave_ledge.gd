@@ -27,12 +27,11 @@ static func _ray(space: PhysicsDirectSpaceState3D, a: Vector3, b: Vector3) -> Di
 
 
 ## Sucht ringsum eine Wand mit ebenem Boden davor, genug Luft darüber und Abstand zu allen Wegen.
-static func _place(space: PhysicsDirectSpaceState3D, pts: Dictionary, mid: Vector3) -> Dictionary:
+static func _place(space: PhysicsDirectSpaceState3D, pts: Dictionary, mid: Vector3, high := HIGH, most := 2.6, fits := Callable()) -> Dictionary:
 	var best := {}
-	var most := 2.6
 	for a in 36:
 		var d := Vector3.FORWARD.rotated(Vector3.UP, a * TAU / 36.0)
-		var up := mid + Vector3.UP * (HIGH + 0.9)
+		var up := mid + Vector3.UP * (high + 0.9)
 		var hi := _ray(space, up, up + d * 24.0)
 		var lo := _ray(space, mid + Vector3.UP * 1.2, mid + Vector3.UP * 1.2 + d * 24.0)
 		if hi.is_empty() or lo.is_empty():
@@ -40,13 +39,13 @@ static func _place(space: PhysicsDirectSpaceState3D, pts: Dictionary, mid: Vecto
 		var wall := minf(Vector2(hi.position.x - mid.x, hi.position.z - mid.z).length(), Vector2(lo.position.x - mid.x, lo.position.z - mid.z).length() + 1.2)
 		var c := mid + d * (wall - 1.0)
 		var foot := _ray(space, c - d * 1.9 + Vector3.UP * 2.0, c - d * 1.9 + Vector3.DOWN * 3.0)
-		var roof := _ray(space, Vector3(c.x, mid.y + HIGH + 0.3, c.z) - d * 0.4, Vector3(c.x, mid.y + HIGH + 9.0, c.z) - d * 0.4)
-		if wall < 5.0 or foot.is_empty() or foot.normal.y < 0.85 or absf(foot.position.y - mid.y) > 0.9 or roof.is_empty() or roof.position.y < mid.y + HIGH + 2.7:
+		var roof := _ray(space, Vector3(c.x, mid.y + high + 0.3, c.z) - d * 0.4, Vector3(c.x, mid.y + high + 9.0, c.z) - d * 0.4)
+		if wall < 5.0 or foot.is_empty() or foot.normal.y < 0.85 or absf(foot.position.y - mid.y) > 0.9 or roof.is_empty() or roof.position.y < mid.y + high + 2.7:
 			continue
 		var free := 99.0
 		for k: String in pts:
 			free = minf(free, Vector2(pts[k].x - c.x, pts[k].z - c.z).length())
-		if free > most:
+		if free > most and (not fits.is_valid() or fits.call(Vector3(c.x, foot.position.y, c.z), -d)):
 			most = free
 			best = {"at": Vector3(c.x, foot.position.y, c.z), "out": -d}
 	return best

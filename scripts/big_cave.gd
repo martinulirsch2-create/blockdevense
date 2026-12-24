@@ -310,6 +310,7 @@ func _build(i: int) -> void:
 	s.stir.shoal(s.pts.X_water)
 	Ledge.raise(self, i, root)
 	Life.rise(self, i, root)
+	preload("res://scripts/cave_works.gd").furnish(self, i, root)
 	# Truhen: Schlüssel ist der Ort, jeder Spieler öffnet sie einmal für sich
 	world._make_chest(s.pts.X_chest, {"gold": 90, "crystal": 5, "silver_ore": 6}, "crystal_lamp")
 	world._make_chest(s.pts.X_nestchest, {"gold": 70, "hide": 8, "feather_arrow": 20}, "")
