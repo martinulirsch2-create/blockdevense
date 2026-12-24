@@ -2366,6 +2366,10 @@ func take_damage(amount: float, trap := false) -> void:
 			get_parent().kill_count += 1
 		if kind == "chief" and guard:   # Burgherr besiegt: Häuptlingshelm (Baupläne nur von Alten, Jungem und Truhen)
 			get_parent().drop_items(global_position + Vector3.UP * 0.8, {"chief_helmet": 1})
+		if has_meta("bag"):   # Diebesgut des Plünderers
+			get_parent().drop_items(global_position + Vector3.UP * 0.8, get_meta("bag"))
+		if is_in_group("wave_foes") or base_kind == "rival_warrior" and not guard:
+			get_parent().note_death(global_position)
 		if has_meta("drops"):   # Schlüssel, Dungeon-Beute
 			get_parent().drop_items(global_position + Vector3.UP * 0.8, get_meta("drops"))
 			for id in get_meta("drops"):
@@ -2970,7 +2974,9 @@ func _path_goal(delta: float, target: Node3D, reach: float, at := Vector3.INF) -
 		path_found = true
 		if flat > reach + 1.0 or not open:
 			var bc := 0.0 if carried else speed * 1.2 / maxf(damage, 1.0)   # Leiterträger: Mauern sind kein Hindernis
+			w.path_wary = not w.nav_dread.is_empty() and not guard and not base_kind in w.raid.DULL
 			var r: Dictionary = w.enemy_path(global_position, dest, maxf(reach - 0.3, 0.8) if open or flat > reach + 2.0 else 0.9, bc, STATS[kind].radius > 0.5, 0.0 if carried or base_kind in NO_DIG else speed * w.BURROW_S)
+			w.path_wary = false
 			path_pts = r.pts
 			path_walls = r.walls
 			path_found = r.found

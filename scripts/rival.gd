@@ -745,14 +745,36 @@ func _revenge(i: int) -> void:
 		c.slain = 0
 		_send(i, n, 1)
 		Game.announce_all("The %s takes revenge!" % NAMES[i])
-		Game.notify_all("%d warriors are coming from the %s." % [n, _side(Vector2(c.at))])
+		Game.notify_all("%d warriors are coming from the %s." % [n, _side(Vector2.from_angle(c.sides[0]))])
+		Game.notify_all(STYLE[i].say)
+
+
+## Wie jeder König Krieg führt: want = worauf seine Leute aus sind (raid.gd), from = von wo ("home" geradewegs, "weak" schwächste Seite,
+## "both" von zwei Seiten), flee = bei diesem Anteil Gefallener dreht der Rest um (0 = nie)
+const STYLE := [
+	{"want": "homes", "from": "home", "flee": 0.0, "say": "They want to burn down your houses"},
+	{"want": "guns", "from": "weak", "flee": 0.6, "say": "They are after your towers and guns, where your walls are weakest"},
+	{"want": "stores", "from": "both", "flee": 0.5, "say": "They come from two sides to empty your storages"},
+	{"want": "food", "from": "weak", "flee": 0.7, "say": "They want your food – and they carry it home"},
+]
 
 
 ## Truppe losschicken; fehlen Leute im Heer (Rache), kommen Verbündete dazu.
 func _send(i: int, n: int, stronger := 0) -> void:
 	var c: Dictionary = camps[i]
+	var st: Dictionary = STYLE[i]
+	var home := Vector2(c.at).angle()
+	var weak: float = w.raid.weakest() if st.from == "weak" else -1.0
+	c.sent = n
+	c.sides = [home if weak < 0.0 else weak]
+	if st.from == "both" and n >= 4:
+		c.sides.append(home + PI * 0.75)
 	for k in n:
+		var a: float = c.sides[k % c.sides.size()]
 		var e := _march(i, role(i, k), k)
+		if absf(angle_difference(a, home)) > 0.2:   # im Bogen ums Dorf gezogen
+			e.global_position = w._edge_pos(a + randf_range(-0.12, 0.12))
+		w.raid.send(e, st.want, 0)   # alle Nahkämpfer; die Schützen halten ihnen den Rücken frei
 		if stronger > 0:
 			e.set_level(1 + c.waves / 3 + stronger)
 		e.killed.connect(func(_e): w.diplo.slew(i))
@@ -888,6 +910,7 @@ func _war(i: int) -> void:
 				e.queue_free()
 		_revenge(i)   # Drohbrief auch nachts
 		return
+	_withdraw(i)
 	_revenge(i)
 	if not w.diplo.hostile(i):   # Vertrag, zufrieden, oder Osric hält seinen Liebling zurück
 		return
@@ -916,7 +939,36 @@ func _war(i: int) -> void:
 		var n := mini(c.army, band())
 		_send(i, n)
 		Game.announce_all("Warriors of the %s attack!" % NAMES[i])
-		Game.notify_all("%s coming from the %s." % ["A warrior is" if n == 1 else "%d warriors are" % n, _side(Vector2(c.at))])
+		Game.notify_all("%s coming from the %s." % ["A warrior is" if n == 1 else "%d warriors are" % n, _side(Vector2.from_angle(c.sides[0]))])
+		Game.notify_all(STYLE[i].say)
+
+
+## Tagsüber: Zu viele gefallen? Dann bläst der König zum Rückzug. Wer weit genug weg ist, ist entkommen, samt Beute.
+func _withdraw(i: int) -> void:
+	var c: Dictionary = camps[i]
+	var men: Array = _party[i].filter(func(e): return is_instance_valid(e) and e.hp > 0 and e.base_kind == "rival_warrior")
+	if men.is_empty():
+		return
+	var beaten: bool = STYLE[i].flee > 0.0 and men.size() <= c.get("sent", 0) * (1.0 - STYLE[i].flee)
+	var done: bool = c.get("looted", -1) == w.day_count and men.all(func(e): return e.raid == "")   # Beute ist unterwegs: die Schützen gehen mit
+	if (beaten or done) and men.any(func(e): return not e.has_meta("back")):
+		for e in men:
+			e.set_meta("back", true)
+			e.provoked = 0.0
+		if beaten:
+			Game.announce_all("The warriors of the %s are fleeing!" % NAMES[i])
+	var stolen := 0
+	for e in men:
+		if e.has_meta("back") and Vector2(e.global_position.x, e.global_position.z).length() > 100.0:
+			for n in e.get_meta("bag", {}).values():
+				stolen += n
+				c.looted = w.day_count
+			c.army += 1
+			_party[i].erase(e)
+			e.queue_free()
+	if stolen > 0:
+		c.wood = minf(400.0, c.wood + stolen)
+		Game.notify_all("Raiders of the %s got away with %d of your goods" % [NAMES[i], stolen])
 
 
 ## Ruhetag? Überfälle am Tag fallen nie auf den Besuch oder die Strafe des Königs (tax.gd), nie auf den Tag vor einer Bossnacht oder der
@@ -1058,6 +1110,9 @@ func goal(e: Node, delta: float) -> Vector3:
 		return _scout(e, i, delta)
 	if e.has_meta("back"):   # Angriff vorbei: heim
 		var h := Vector2(camps[i].at).normalized() * 112.0
+		var me2 := Vector2(e.global_position.x, e.global_position.z)
+		if me2.length() > 20.0 and absf(me2.angle_to(h)) > 1.2:   # auf der anderen Seite: nicht mitten durchs Dorf nach Hause
+			h = me2.normalized() * 112.0
 		return Vector3(h.x, w.ground_y(h.x, h.y), h.y)
 	var root: Vector3 = _roots[i].position
 	if not e.has_meta("slot"):

@@ -308,6 +308,8 @@ var bigcave: Node3D = preload("res://scripts/big_cave.gd").new()   # große Höh
 var room: Node3D = preload("res://scripts/house_room.gd").new()   # Wohnstube, in der der Spieler gerade ist
 var film: Node3D = preload("res://scripts/pitch_film.gd").new()   # Pech auf Graben und Boden
 var wildlife: Node = preload("res://scripts/wildlife.gd").new()   # Wolfsrudel und Bären
+var hood := preload("res://scripts/hood.gd").new()   # was den Häusern in der Nachbarschaft gefällt und was sie stört
+var hood_ids := Game.HOUSE_BEDS.keys() + hood.NEAR.keys()
 var raid := preload("res://scripts/raid.gd").new()   # was die Trupps wollen, von wo sie kommen, was sie kosten
 var nights: Node = preload("res://scripts/nights.gd").new()   # besondere Nächte, Anführer mit Namen
 var story: Node = preload("res://scripts/story.gd").new()   # Geschichte und Enden
@@ -3883,6 +3885,8 @@ var nav_obst := {}     # Vector2i -> true (Bäume, Felsen, Leute)
 var nav_pitch := {}    # Vector2i -> true: Pech (Gegner laufen lieber außen herum)
 var nav_people := {}   # Vector2i -> true: nur Leute (für Gegner kein Hindernis, sie wollen ja zu ihnen)
 var nav_obst_t := -100.0
+var nav_dread := {}    # Vector2i (4×4 Felder) -> so viele Gegner fielen dort zuletzt; wer Verstand hat, geht außen herum
+var path_wary := false # gilt für die gerade laufende Wegsuche
 var nav_deck := false  # Start oder Ziel liegt auf einem Balken oder einer Hängebrücke: dann zählt die Decke, nicht der Weg darunter
 var nav_rev := 0       # zählt jede Änderung an Bauten und Gelände: Arbeiter planen dann sofort neu
 var nav_found := true  # hat die letzte Wegsuche (find_path) ihr Ziel erreicht?
@@ -4356,11 +4360,24 @@ func _nav_clear(a: Vector2, b: Vector2, h: int, enemy: bool, half_w := 0.3) -> b
 			var c := Vector2i(floori(q.x), floori(q.y))
 			if enemy:
 				var col := _enemy_col(c)
-				if col[0] != h or col[1] != null or nav_pitch.has(c) or col[2] > 0.15:
+				if col[0] != h or col[1] != null or nav_pitch.has(c) or col[2] > 0.15 or path_wary and dread_at(c) >= 3.0:
 					return false
 			elif nav_h(c) != h or nav_stairs.has(c):   # Treppen nur Feld für Feld, sonst schneidet die Linie das Geländer
 				return false
 	return true
+
+
+## Wie gefährlich das Feld den Gegnern vorkommt (0 = niemand gefallen, höchstens 6).
+func dread_at(c: Vector2i) -> float:
+	return minf(nav_dread.get(Vector2i((c.x + HALF) / 4, (c.y + HALF) / 4), 0.0), 6.0)
+
+
+## Ein Angreifer ist gefallen. Dicht am Signalfeuer zählt nicht: dorthin müssen sie ja.
+func note_death(p: Vector3) -> void:
+	if Vector2(p.x, p.z).length() < 11.0:
+		return
+	var c := Vector2i((floori(p.x) + HALF) / 4, (floori(p.z) + HALF) / 4)
+	nav_dread[c] = nav_dread.get(c, 0.0) + 1.0
 
 
 ## Fluchtweg eines Tiers: sucht rundum (bis FLEE_R Felder) das Feld, das am weitesten vom Verfolger weg und gut
@@ -4808,6 +4825,8 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wi
 				continue   # Lücke zu eng für ihn: lieber herum oder eine Mauer zerschlagen
 			if col[1] != null and digs == 0.0:   # wird die Erde darunter abgetragen, fällt es von selbst
 				step += 1.0 + col[1].hp * break_cost
+			if path_wary:
+				step += dread_at(nb) * 1.6
 			if nav_pitch.has(nb):
 				step += 40.0   # Pech: lieber (fast jeden) Umweg
 			var nk: int = (nb.x + HALF) + (nb.y + HALF) * SIZE
@@ -13092,6 +13111,8 @@ func _make_camp() -> void:
 	pyre = fire
 	nights.world = self
 	raid.w = self
+	hood.w = self
+	add_child(hood)
 	story.world = self
 	add_child(story)
 	nights.name = "Nights"

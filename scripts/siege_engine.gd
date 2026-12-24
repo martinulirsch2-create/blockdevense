@@ -283,7 +283,7 @@ func _col_free(c: Vector2i, h: float) -> bool:
 func _columns() -> Dictionary:
 	var out := {}
 	for s in get_tree().get_nodes_in_group("structures"):
-		if s.id in w.LADDER_WALLS and s.hp > 0:
+		if s.id in w.LADDER_WALLS and s.hp > 0 and not s.has_meta("rival"):
 			for c in s.cells:
 				var k := Vector2i(c.x, c.z)
 				if not out.has(k):
@@ -462,11 +462,13 @@ func _shot_spot() -> Dictionary:
 			best = {"wall": e[0]}
 	if best.is_empty():
 		for s in get_tree().get_nodes_in_group("structures"):
-			if s.hp > 0 and not s.id in ["path", "torch", "spikes"]:
+			if s.hp > 0 and not s.id in ["path", "torch", "spikes"] and not s.has_meta("rival"):
 				var d: float = here.distance_to(Vector2(s.global_position.x, s.global_position.z))
 				if d < bd:
 					bd = d
 					best = {"wall": s}
+	if best.is_empty():   # nichts gebaut: aufs Signalfeuer selbst
+		best = {"wall": w.get_node("Camp/Totem")}
 	return best
 
 

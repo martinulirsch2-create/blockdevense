@@ -3789,6 +3789,7 @@ func _stock_page(s: Node) -> void:
 func _house_page(s: Node) -> void:
 	var who := ", ".join(PackedStringArray(s.hut_residents().map(func(w): return w.worker_name)))
 	_label("Residents: " + (who if who != "" else "none"), 16, bld_list).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_label(s.get_parent().hood.words(s.global_position), 15, bld_list).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var top: int = Game.FURN_TIER[s.id]
 	var cozy: int = s.furn_mood()
 	var fl := _label("Furniture: %+d happiness (at most +%d)" % [cozy, top * Game.FURNITURE.size()], 17, bld_list)

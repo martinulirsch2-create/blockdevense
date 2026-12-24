@@ -42,6 +42,7 @@ var ghost: Node3D
 var ghost_id := ""
 var ghost_cell := Vector3i.ZERO
 var ghost_ok := false
+var place_hint := ""        # wie die Nachbarschaft zum Bauwerk in der Hand passt (hood.gd)
 var ghost_load := 0.0      # Auslastung des Tragwerks, wenn der Bau dazukommt (1 = Grenze)
 var _load_key := []
 var _load_t := 0
@@ -2946,6 +2947,8 @@ func _physics_process(delta: float) -> void:
 			pr = "[E] Drink water"
 		if pr == "" and fishing.is_empty() and Game.selected_item() in ["fishing_rod", "fine_rod"] and _water_point(14.0) != Vector3.INF:
 			pr = "Hold the left mouse button: cast the line"
+		if place_hint != "" and ghost_id != "":
+			pr = place_hint
 		hud.set_prompt(pr if route_for == null else route_text())
 
 
@@ -3786,6 +3789,7 @@ func _process(delta: float) -> void:
 	_bucket_swing(delta)
 	_view_sway(delta)
 	world.preview_market(world.structure_center(ghost_id, ghost_cell) if ghost and ghost.visible and ghost_id == world.MARKET else Vector3.INF)
+	place_hint = world.hood.preview(ghost_id, world.structure_center(ghost_id, ghost_cell) if ghost and ghost.visible and ghost_id in world.hood_ids else Vector3.INF)
 	# Kamerawackeln bei Treffern
 	if shake > 0:
 		shake = maxf(0.0, shake - delta)

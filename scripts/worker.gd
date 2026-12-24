@@ -2668,6 +2668,9 @@ func mood_extras() -> Dictionary:
 		var cozy: int = home.furn_mood()
 		if cozy != 0:
 			ex["Furniture" if cozy > 0 else "Too little furniture"] = cozy
+		var spot: int = w.hood.score(home.global_position)
+		if spot != 0:
+			ex["Neighbourhood"] = spot
 	if w and w.has_method("winter_store") and w.winter_store():
 		ex["Winter stores"] = 4
 	if w and "structures" in w:

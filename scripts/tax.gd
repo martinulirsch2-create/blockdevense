@@ -490,7 +490,7 @@ func guests(house := 0) -> Array:
 	return get_tree().get_nodes_in_group("workers").filter(func(x): return x.guest() > 0 and int(x.stats.get("house", 0)) == house)
 
 
-func _guest(i: int, until: int, house := 0) -> void:
+func _guest(i: int, until: int, house := 0) -> Node:
 	var g: Node = w.spawn_worker("Sir %s" % NAMES[i % NAMES.size()] if house == 0 else w.diplo.KNIGHTS[house - 1][i], {"guest": until, "fight": 8, "house": house}, true)
 	g.set_job("warrior", true)
 	g.gear.weapon = "iron_sword"
@@ -499,6 +499,7 @@ func _guest(i: int, until: int, house := 0) -> void:
 	if c and house == 0:
 		var a := TAU * i / 8.0
 		g.global_position = c.global_position + Vector3(cos(a), 0.3, sin(a)) * 1.8
+	return g
 
 
 func _guests() -> void:

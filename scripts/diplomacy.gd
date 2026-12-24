@@ -161,7 +161,11 @@ func deals(i: int) -> Array:
 			var g := ware(i, k)
 			out.append(_deal("buy%d" % k, "His wares today", "%d %s" % [g.n, tr(Game.item_name(g.id))], {"gold": g.gold}, "Sold out until tomorrow" if d.wares[i] >= day else ""))
 	if p == ALLY:
-		out.append(_deal("help", "Requests", "Ask for warriors", {}, "He has just sent you men" if day - d.help[i] < 5 else ""))
+		var busy: String = "He has just sent you men" if day - d.help[i] < 5 else ""
+		var foe := common_foe(i)
+		out.append(_deal("help", "Requests", "Ask for warriors", {}, busy))
+		out.append(_deal("strike", "Requests", tr("Raid the camp of the %s together") % tr(who(foe)) if foe >= 0 else "Raid an enemy camp together", {"gold": 80},
+			busy if foe >= 0 else "You have no common enemy"))
 	if p > WAR:
 		out.append(_deal("war", "Treaties", "Declare war", {}, ""))
 	return out
@@ -213,6 +217,7 @@ func gain(i: int, id: String) -> float:
 		"gift3": return 14.0 * f.goods
 		"wish": return 15.0 * f.wish
 		"buy0", "buy1": return 2.0
+		"strike": return 3.0
 		"war": return -40.0 if d.pact[i] < ALLY else -60.0
 	return 0.0
 
@@ -300,6 +305,10 @@ func act(i: int, id: String) -> void:
 			w.drop_items(Vector3(3.4, w.CAMP_H + 1.0, 2.2), {g.id: g.n})
 			Game.notify_all("A messenger left goods by your fire: %s" % Game.cost_text({g.id: g.n}))
 			say = LINES[i].trade
+		"strike":
+			d.help[i] = day
+			_strike(i, common_foe(i))
+			say = LINES[i].help
 		"help":
 			d.help[i] = day
 			_warriors(i)
@@ -360,6 +369,63 @@ func _war(i: int) -> void:
 		w.tax._share()
 
 
+## Gegen wen zöge er mit? Wer mit dir im Krieg liegt und ihm am wenigsten bedeutet; Freunde greift er nicht an.
+func common_foe(i: int) -> int:
+	var best := -1
+	for k in CROWN:
+		if k != i and alive(k) and d.pact[k] == WAR and REL[i][k] <= 0.0 and (best < 0 or REL[i][k] < REL[i][best]):
+			best = k
+	return best
+
+
+## Gemeinsamer Überfall auf ein fremdes Lager: es verliert zwei Drittel seiner Krieger und braucht Zeit, sich zu erholen.
+func _strike(i: int, foe: int) -> void:
+	var c: Dictionary = w.rivals.camps[foe]
+	var fell: int = ceili(c.army * 0.66)
+	c.army -= fell
+	c.next = maxi(c.next, w.day_count + 3)
+	d.rep[foe] = maxf(-100.0, d.rep[foe] - 15.0)
+	w.rivals._share(foe)
+	_note(i, tr("Raided the %s with you") % tr(who(foe)))
+	_note(foe, "Your ally raided his camp")
+	Game.announce_all("The %s has raided the %s!\n%d warriors will not march against you." % [who(i), who(foe), fell])
+
+
+## Heute Nacht brennt das Signalfeuer schlecht: ein Verbündeter sieht es und schickt seine Reiter, ohne dass man fragt.
+func _relief() -> void:
+	var fire: Node = w.get_node("Camp/Totem")
+	if w.wave_alive <= 0 or w.hour > 6.0 or fire.hp <= 0 or fire.hp > fire.max_hp * 0.6:
+		return
+	for i in CROWN:
+		if alive(i) and d.pact[i] == ALLY and w.day_count - d.help[i] >= 3:
+			d.help[i] = w.day_count
+			var at := Vector2(w.rivals.camps[i].at).normalized() * 30.0
+			for k in FOLK[i].men:
+				var g: Node = w.tax._guest(k, w.day_count, i + 1)
+				var p: Vector2 = at + at.orthogonal().normalized() * (k - FOLK[i].men / 2.0) * 1.6
+				g.global_position = Vector3(p.x, w.ground_y(p.x, p.y) + 0.4, p.y)
+			_note(i, "Came to your aid at night")
+			Game.announce_all("The %s has seen your beacon!\nHis warriors ride to your aid." % who(i))
+			_share()
+			return
+
+
+## Wer heute Nacht vor den Gegnern warnt, auch ohne Wachturm: ein Handelspartner oder Verbündeter. -1 = niemand.
+func scout_for_us() -> int:
+	for i in CROWN:
+		if alive(i) and d.pact[i] >= TRADE:
+			return i
+	return -1
+
+
+## Wer dich hasst, verrät den Horden deine schwache Stelle. -1 = niemand.
+func traitor() -> int:
+	for i in CROWN:
+		if d.met and alive(i) and d.pact[i] == WAR and d.rep[i] <= -45.0:
+			return i
+	return -1
+
+
 ## Verbündete Krieger: dienen ein paar Tage wie die geliehenen Soldaten des Königs.
 func _warriors(i: int) -> void:
 	for k in FOLK[i].men:
@@ -401,6 +467,7 @@ func _process(delta: float) -> void:
 	_t = 1.0
 	if Net.is_client() or w.game_over or not Game.intro_done() or w.rivals.camps.is_empty():
 		return
+	_relief()
 	if not d.met:
 		if w.day_count >= MEET_DAY and w.hour >= 9.0 and w.hour < 19.0:
 			meet()

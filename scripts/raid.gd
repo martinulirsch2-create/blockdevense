@@ -6,9 +6,10 @@ extends RefCounted
 const WANTS := {"rats": "food", "wolves": "herd", "frost": "herd", "orcs": "homes", "warband": "guns", "mountain": "walls"}
 const TEXT := {"food": "after your food", "herd": "after your animals", "homes": "after your houses", "guns": "after your towers and guns",
 	"walls": "wants to break your walls", "": "marches on the beacon"}
-const IDS := {"food": ["food_storage"], "homes": ["hut", "house", "big_house"], "guns": ["ballista", "wall_crossbow", "catapult", "cannon", "archer_tower"],
+const DULL := ["skeleton", "skeleton_small", "spider", "scorpion"]   # ohne Verstand: laufen auch dorthin, wo schon viele gefallen sind
+const IDS := {"stores": ["storage"], "food": ["food_storage"], "homes": ["hut", "house", "big_house"], "guns": ["ballista", "wall_crossbow", "catapult", "cannon", "archer_tower"],
 	"walls": ["stone_wall", "rampart", "palisade", "gate", "stone_gate", "drawbridge"]}
-const HITS := {"food": 3, "herd": 3, "homes": 6, "guns": 8, "walls": 8}   # so oft schlägt jeder dort zu, dann zieht er zum Signalfeuer weiter
+const HITS := {"stores": 4, "food": 3, "herd": 3, "homes": 6, "guns": 8, "walls": 8}   # so oft schlägt jeder dort zu, dann zieht er zum Signalfeuer weiter
 const FROM := 2           # ab dieser Nacht haben sie eigene Ziele
 const WEAK_FROM := 4      # ab dieser Nacht kennen sie die schwächste Seite
 const SPY_HOUR := 15.0    # ab hier sieht der Wachturm sie kommen
@@ -45,6 +46,8 @@ func plan(n: int) -> Array:
 		var turn: float = weak - _plan[strong].a
 		for t in _plan:
 			t.a += turn
+		if _plan.size() > 1 and w.diplo.traitor() >= 0:   # verraten: ein zweiter Trupp kommt dicht daneben, statt von gegenüber
+			_plan[0 if strong != 0 else 1].a = weak + 0.45
 	return _plan
 
 
@@ -77,11 +80,19 @@ static func _side(at: Vector2) -> int:
 
 ## Nachmittags (Host): der Ausguck sieht die Lagerfeuer der Trupps, ab jetzt steht der Plan auf der Karte.
 func spy() -> void:
-	if Net.is_client() or w.nights.tonight() == "calm" or w.story.ending == "burn" or w.get_tree().get_nodes_in_group("watchtowers").is_empty():
+	var friend: int = w.diplo.scout_for_us()
+	if Net.is_client() or w.nights.tonight() == "calm" or w.story.ending == "burn" or w.get_tree().get_nodes_in_group("watchtowers").is_empty() and friend < 0:
 		return
 	show_plan(plan(w.wave + 1))
 	w.net_send("wplan", [shown])
-	Game.notify_all("The lookout has spotted tonight's enemies – see the map (M)")
+	if w.get_tree().get_nodes_in_group("watchtowers").is_empty():
+		Game.notify_all("A rider of the %s warns you of tonight's enemies – see the map (M)" % w.diplo.who(friend))
+	else:
+		Game.notify_all("The lookout has spotted tonight's enemies – see the map (M)")
+	if w.wave + 1 >= WEAK_FROM and shown.size() > 1 and w.diplo.traitor() >= 0:
+		Game.notify_all("The %s has told them where your defence is weakest" % w.diplo.who(w.diplo.traitor()))
+	if w.nav_dread.values().any(func(v): return v >= 4.0):
+		Game.notify_all("They have learned: they will avoid the places where many of them fell")
 
 
 func show_plan(p: Array) -> void:
@@ -136,9 +147,14 @@ func _animals(stock: Node) -> int:
 ## Er hat an seinem Ziel zugeschlagen: je Biss fehlt ein Stück Nahrung, je Wolf am Ende ein Tier.
 func bite(e: Node, s: Node) -> void:
 	e.raid_left -= 1
-	if e.raid == "food" and s.inv != null and not s.inv.ids().is_empty():
-		var got: int = s.inv.take(s.inv.ids().pick_random(), 1)
-		lost["food"] = lost.get("food", 0) + got
+	if e.raid in ["food", "stores"] and s.inv != null and not s.inv.ids().is_empty():
+		var id: String = s.inv.ids().pick_random()
+		if e.has_meta("rival"):   # Männer der Könige packen ein und tragen es heim: wer sie erwischt, bekommt es zurück
+			var bag: Dictionary = e.get_meta("bag", {})
+			bag[id] = bag.get(id, 0) + s.inv.take(id, 3)
+			e.set_meta("bag", bag)
+		else:
+			lost["food"] = lost.get("food", 0) + s.inv.take(id, 1)
 	elif e.raid == "herd" and e.raid_left <= 0:
 		for p in w.get_tree().get_nodes_in_group("pens"):
 			var stock: Node = p.get_meta("stock")
@@ -146,6 +162,8 @@ func bite(e: Node, s: Node) -> void:
 				lost["animals"] = lost.get("animals", 0) + 1
 	if e.raid_left <= 0:
 		e.raid = ""
+		if e.has_meta("bag"):
+			e.set_meta("back", true)
 
 
 # ------------------------------------------------------------ Morgens
@@ -159,6 +177,10 @@ func broken(s: Node) -> void:
 func dawn() -> void:
 	shown = []
 	w.net_send("wplan", [[]])
+	for c in w.nav_dread.keys():   # die Erinnerung verblasst
+		w.nav_dread[c] *= 0.6
+		if w.nav_dread[c] < 0.5:
+			w.nav_dread.erase(c)
 	var parts := []
 	for k in lost:
 		if k in ["food", "animals"]:
