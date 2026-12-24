@@ -1,7 +1,7 @@
 extends Control
 ## Das zerrissene Buch des letzten Türmers: liegt bei Spielbeginn neben dem Feuer (book_prop.gd). Wer es gefunden hat, trägt sein
 ## Zeichen links neben dem Umschlag; L schlägt es auf, Pfeiltasten oder Mausrad blättern. Wer eine Seite mit Bauplan aufschlägt,
-## lernt ihn, links oben erscheint eine Meldung. Nach überstandenen Nächten finden sich lose Seiten mit der Geschichte (story.gd).
+## lernt ihn, sobald die Rohstoffe dafür im Inventar liegen (sie werden nicht verbraucht), links oben erscheint eine Meldung. Nach überstandenen Nächten finden sich lose Seiten mit der Geschichte (story.gd).
 ## Jede Seite wird einmal in eine Textur gezeichnet, das Umblättern biegt diese Textur wie Papier.
 
 const UiStyle := preload("res://scripts/ui_style.gd")
@@ -42,6 +42,8 @@ var _view := []                        # vier Zeichenflächen: links/rechts jetz
 var _paper: NoiseTexture2D
 var _leather: NoiseTexture2D
 var _ink := ShaderMaterial.new()
+var _ready_t := 0.0
+var _told := []                         # schon gemeldet: dafür ist alles da
 var _glow := 0.0                       # neue lose Seite: das Zeichen leuchtet
 
 
@@ -137,13 +139,41 @@ static func known() -> int:
 	return plans().filter(func(b): return b in Game.blueprints).size()
 
 
+## Liegt alles für diesen Bauplan im Inventar?
+static func can_learn(id: String) -> bool:
+	var cost: Dictionary = Game.BLUEPRINTS[id].cost
+	return cost.keys().all(func(k): return Game.count(k) >= cost[k])
+
+
+## Baupläne, die man jetzt lernen könnte.
+static func learnable() -> Array:
+	return plans().filter(func(b): return not b in Game.blueprints and can_learn(b))
+
+
+## Einmal je Sekunde: Ist alles für einen Bauplan da, leuchtet das Buch und meldet sich einmal. Liegt es offen, lernt man ihn gleich.
+func _look(delta: float) -> void:
+	_ready_t -= delta
+	if _ready_t > 0.0 or not Game.has_book:
+		return
+	_ready_t = 1.0
+	if is_open():
+		if turn < 0.0 and closing < 0.0 and t > FLY + TURN:
+			_read()
+		return
+	for id in learnable():
+		if not id in _told:
+			_told.append(id)
+			_glow = 1.0
+			Game.notify("You have the materials for a page of the torn book: %s" % Game.BLUEPRINTS[id].name)
+
+
 ## Aufgeschlagene Seiten lesen: neue Baupläne lernen und melden.
 func _read() -> void:
 	var all := pages()
 	var new := false
 	for i in [spread * 2, spread * 2 + 1]:
 		for id in all[i].get("bp", []):
-			if Game.unlock_blueprint(id):
+			if can_learn(id) and Game.unlock_blueprint(id):
 				new = true
 				_toast(id)
 	if new:
@@ -200,6 +230,11 @@ func open() -> void:
 	if is_open() or not Game.has_book:
 		return
 	spread = clampi(Game.book_at, 0, last())
+	var can := learnable()
+	if not can.is_empty() and Game.book_at < PAGES.size() / 2:   # dort aufschlagen, wo es etwas zu lernen gibt
+		for i in PAGES.size():
+			if can[0] in PAGES[i].get("bp", []):
+				spread = i / 2
 	t = 0.0
 	closing = -1.0
 	turn = -1.0
@@ -257,6 +292,7 @@ func _unhandled_input(e: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	_look(delta)
 	icon.visible = Game.has_book and not is_open()
 	if icon.visible and _glow > 0.0:
 		_glow = 0.6 + 0.4 * sin(Time.get_ticks_msec() * 0.005)
@@ -434,21 +470,27 @@ func _write(c: Control, i: int, left: bool, pg: Dictionary) -> void:
 				im.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 				im.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 				row.add_child(im)
-				_row_label(row, "%d" % Game.BLUEPRINTS[id].cost[k], 22)
+				var need: int = Game.BLUEPRINTS[id].cost[k]
+				if id in Game.blueprints:
+					_row_label(row, "%d" % need, 22)
+				else:   # noch zu lernen: was man hat und was es braucht
+					_row_label(row, "%d/%d" % [mini(Game.count(k), need), need], 22, Color(0.14, 0.36, 0.1) if Game.count(k) >= need else Color(0.62, 0.12, 0.06))
 			y += 42.0
 		y += 10.0
 	_ink_text(c, pg.text, 23, Rect2(x0, y, PAGE.x - 104, PAGE.y - y - 70), UiStyle.body_font(), HORIZONTAL_ALIGNMENT_LEFT)
 	if pg.has("bp") and pg.bp.all(func(b): return b in Game.blueprints):
 		_ink_text(c, "✓ Learned", 21, Rect2(PAGE.x / 2 - 110, PAGE.y - 66, 220, 30), UiStyle.title_font(), HORIZONTAL_ALIGNMENT_CENTER, 1.0, Color(0.5, 0.13, 0.08))
+	elif pg.has("bp"):
+		_ink_text(c, "Carry the materials to learn this", 18, Rect2(PAGE.x / 2 - 190, PAGE.y - 64, 380, 30), UiStyle.body_font(), HORIZONTAL_ALIGNMENT_CENTER, 0.75)
 	_ink_text(c, str(i + 1), 16, Rect2(26 if left else PAGE.x - 86, PAGE.y - 46, 60, 24), UiStyle.body_font(), HORIZONTAL_ALIGNMENT_LEFT if left else HORIZONTAL_ALIGNMENT_RIGHT, 0.6)
 
 
-func _row_label(row: Control, s: String, px: int) -> void:
+func _row_label(row: Control, s: String, px: int, col := INK) -> void:
 	var l := Label.new()
 	l.text = s
 	l.add_theme_font_override("font", UiStyle.body_font())
 	l.add_theme_font_size_override("font_size", px)
-	l.add_theme_color_override("font_color", INK)
+	l.add_theme_color_override("font_color", col)
 	row.add_child(l)
 
 

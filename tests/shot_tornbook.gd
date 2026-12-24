@@ -63,8 +63,17 @@ func _ready() -> void:
 	await w(0.3)
 	await _shot("3_blaettert")
 	await w(1.4)
-	ok("axe" in Game.blueprints and "pickaxe" in Game.blueprints and not "sword" in Game.blueprints, "Axt und Spitzhacke gelernt, Schwert noch nicht")
+	ok(p.hud.book.known() == 0, "ohne Rohstoffe lernt man nichts")
+	await _shot("4_leer")
+	Game.add_item("stick", 6)
+	Game.add_item("pebble", 4)
+	await w(1.3)
+	ok("axe" in Game.blueprints and not "pickaxe" in Game.blueprints and Game.count("stick") == 6, "mit Stöcken und Kieseln Axt gelernt, nichts verbraucht, Spitzhacke nicht")
 	await _shot("4_axt")
+	for id in p.hud.book.plans():
+		for k in Game.BLUEPRINTS[id].cost:
+			Game.add_item(k, 20)
+	await w(1.3)
 	for i in 4:
 		_key(KEY_RIGHT)
 		await w(1.1)

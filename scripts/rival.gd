@@ -633,7 +633,7 @@ func _revenge(i: int) -> void:
 		Game.letter_all("This will have consequences", "You have spilled the blood of my people. %s\n\nThey carried axes and baskets, not swords. For this you will pay.\n\nI am calling every man who can hold a weapon. %s they march on your camp from the %s. Count your arrows." % [
 				"A man who only did his work is dead." if c.slain == 1 else "%d of my workers are dead." % c.slain, "Today" if today else "Tomorrow", _side(Vector2(c.at))],
 			"The " + NAMES[i], CLOTH[i % 2])
-	elif c.revenge >= 0.0 and _now() >= c.revenge and w.hour >= 9.0 and w.hour <= MARCH_LAST and not w.wave_near \
+	elif c.revenge >= 0.0 and _now() >= c.revenge and w.tax.d.army != w.day_count and w.hour >= 9.0 and w.hour <= MARCH_LAST and not w.wave_near \
 			and not _party[i].any(func(e): return e.base_kind == "rival_warrior"):
 		var n := revenge_size(i)
 		c.revenge = -1.0
@@ -654,7 +654,7 @@ func _send(i: int, n: int, stronger := 0) -> void:
 	c.army = maxi(0, c.army - n)
 	c.waves += 1
 	c.last = w.day_count
-	c.next = w.day_count + maxi(1, roundi(ATTACK_EVERY / Game.rule("rv_often")))
+	c.next = w.day_count + maxi(1, roundi(ATTACK_EVERY / Game.rule("rv_often"))) + (1 if w.tax.protects() else 0)
 
 
 func ready_to_attack(i: int) -> bool:
@@ -793,11 +793,35 @@ func _war(i: int) -> void:
 		Game.notify_all("Stop him before he gets away – then the attack comes later.")
 		Game.letter_all("A spy at our camp", "Keep your voice down when you read this!\n\nI saw a scout of the %s in the %s. He circles our camp and counts our walls.\n\nCatch him before he runs home. If he gets away, an attack will follow." % [NAMES[i], _side(Vector2(camps[i].at))],
 			"The Boy, on lookout", Color(0.5, 0.36, 0.16))
-	elif ready_to_attack(i) and not _busy(i):
+	elif ready_to_attack(i) and not _busy(i) and not _calm_day():
 		var n := mini(c.army, band())
 		_send(i, n)
 		Game.announce_all("Warriors of the %s attack!" % NAMES[i])
 		Game.notify_all("%s coming from the %s." % ["A warrior is" if n == 1 else "%d warriors are" % n, _side(Vector2(c.at))])
+
+
+## Ruhetag? Überfälle am Tag fallen nie auf den Besuch oder die Strafe des Königs (tax.gd), nie auf den Tag vor einer Bossnacht oder der
+## letzten Nacht, und zwischen zwei Überfällen liegt Zeit zum Bauen und Erkunden: ein Tag (Fortgeschritten), sonst zwei; auf Schwer ist jeder dritte Tag frei.
+func _calm_day() -> bool:
+	if w.tax.busy() or w.story.finale != "" or w.boss_wave(w.wave + 1):
+		return true
+	var often := Game.rule("rv_often")
+	if often > 1.0:
+		return w.day_count % 3 == 0
+	return w.day_count - last_raid() < (2 if often == 1.0 else 3)
+
+
+## Tag des letzten Überfalls, egal von wem (auch der Straftrupp des Königs zählt).
+func last_raid() -> int:
+	var d: int = w.tax.d.raid
+	for c in camps:
+		d = maxi(d, c.get("last", -9))
+	return d
+
+
+## Sind gerade Krieger der fremden Könige unterwegs?
+func marching() -> bool:
+	return _party.any(func(p): return p.any(func(e): return is_instance_valid(e) and e.hp > 0 and e.base_kind == "rival_warrior"))
 
 
 ## Hat das andere Lager gerade Leute unterwegs oder heute schon angegriffen? Nie beide am selben Tag.
@@ -1154,6 +1178,7 @@ func fall(i: int) -> void:
 	Sfx.ui("levelup", 0.0)
 	_ruin(i)
 	_share(i)
+	w.tax.rival_fell(NAMES[i])
 
 
 ## Erloschenes Feuer, auf der Karte grau.

@@ -4915,7 +4915,7 @@ func _refresh() -> void:
 		if not Game.has_book:
 			q.append("• Pick up the torn book by the fire (E)")
 		elif book and book.known() < book.plans().size():
-			q.append("• Read the torn book (L): %d / %d blueprints" % [book.known(), book.plans().size()])
+			q.append("• Learn from the torn book (L): %d / %d blueprints" % [book.known(), book.plans().size()])
 		q.append("• Beacon repairs %d / %d" % [Game.intro_stage(), Game.INTRO_TOTEM])
 		q.append("")
 	var tx: Node = get_parent().tax if get_parent().get("tax") else null

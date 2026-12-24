@@ -16,7 +16,7 @@ const KING := "King Osric of Eldmoor"
 const SEAL := Color(0.36, 0.1, 0.4)
 const CLOTH := Color(0.3, 0.08, 0.36)   # Farbe des Königs: Purpur
 const LATE := 0.2                # Aufschlag für einen Tag Aufschub
-const ARMIES := [6, 10, 16]      # Soldaten je Strafexpedition
+const ARMIES := [0.8, 1.1, 1.4]  # Größe der Strafexpedition, gemessen am üblichen Überfall eines fremden Königs (rival.band)
 const FREE_AFTER := 3            # so viele abgewehrte Züge bis zur Freiheit
 ## Was der König außer Gold verlangt: [Ware, Grundmenge, immer möglich]. Sonst nur, was in den Lagern vorkommt.
 const GOODS := [["wood", 40, true], ["stone", 40, true], ["plank", 24, false], ["stone_brick", 20, false], ["bread", 8, true], ["wheat", 20, false],
@@ -34,7 +34,7 @@ var w: Node
 ## on = Brief ist da, next = Tag des nächsten Besuchs, owed = Forderung, state = "" | "here" | "paid" | "late" | "refused",
 ## streak = pünktliche Zahlungen in Folge, strikes = Weigerungen, beaten = abgewehrte Züge, army = Tag des Zugs (-1 = keiner)
 var d := {"on": false, "next": 0, "visits": 0, "owed": {}, "told": false, "state": "", "late": false, "favour": 0.0, "streak": 0, "strikes": 0,
-	"beaten": 0, "free": false, "army": -1, "sent": false, "debt": {}, "offer": -1, "path": PackedVector2Array(), "leave": LEAVE}
+	"beaten": 0, "raid": -9, "free": false, "army": -1, "sent": false, "debt": {}, "offer": -1, "path": PackedVector2Array(), "leave": LEAVE}
 var men := []                    # die Soldaten der laufenden Strafexpedition (nur Host)
 var _t := 0.0
 var _busy := false
@@ -57,6 +57,28 @@ func _share() -> void:
 
 func waiting() -> bool:
 	return d.state == "here" and w.day_count == d.next and w.hour >= ARRIVE and w.hour < LEAVE
+
+
+## Heute kommt der Eintreiber oder der Straftrupp: dann bleiben die fremden Könige daheim (rival.gd).
+func busy() -> bool:
+	return d.on and Game.rule("tax") > 0.0 and w.day_count == d.next or d.army == w.day_count or not men.is_empty()
+
+
+## Wer zweimal in Folge pünktlich zahlt, steht unter dem Schutz des Königs: die fremden Könige greifen seltener an.
+func protects() -> bool:
+	return d.on and d.streak >= 2
+
+
+## Host: ein fremder König ist gefallen. Er war dem König abtrünnig, das bringt Gunst und halbiert die nächste Forderung.
+func rival_fell(who: String) -> void:
+	if not d.on or Net.is_client() or Game.rule("tax") <= 0.0:
+		return
+	d.favour += 3.0
+	d.strikes = maxi(0, d.strikes - 1)
+	for k in d.owed:
+		d.owed[k] = maxi(1, d.owed[k] / 2)
+	Game.letter_all("One traitor less", "The %s swore me an oath once and broke it. I hear his fire is cold now, and that it was you.\n\nI do not forget such things. This time my collector asks only half." % who, KING, SEAL)
+	_share()
 
 
 func _process(delta: float) -> void:
@@ -113,7 +135,8 @@ func _demand() -> void:
 	var r := _rng(1)
 	var k: float = Game.rule("tax") * (1.0 + 0.12 * mini(d.visits, 12)) * (1.0 + 0.35 * maxi(0, Game.camp_level - LEVEL)) * (0.9 if d.streak >= 3 else 1.0)
 	d.owed = {"gold": _round(90.0 * k)}
-	var pool := GOODS.filter(func(g): return g[2] or stock(g[0]) > 0)
+	var cold: bool = w.season_index() >= 2   # Herbst und Winter: Holz und Kohle braucht das Dorf selbst zum Heizen
+	var pool := GOODS.filter(func(g): return (g[2] or stock(g[0]) > 0) and not (cold and g[0] in ["wood", "coal"]))
 	for i in 2 if Game.camp_level <= LEVEL else 3:
 		if pool.is_empty():
 			break
@@ -279,7 +302,7 @@ func _paid() -> void:
 			tier = i
 	d.offer = tier if not d.late else -1
 	d.leave = LEAVE if d.offer >= 0 else w.hour + 0.15
-	Game.notify_all("The taxes are paid" if d.streak < 2 else "The taxes are paid. The king hears good things about you")
+	Game.notify_all("The taxes are paid" if d.streak < 2 else ("The taxes are paid. You stand under the king's protection, his enemies come less often" if d.streak == 2 else "The taxes are paid. The king hears good things about you"))
 	_share()
 
 
@@ -330,7 +353,7 @@ func army_next() -> int:
 
 
 func army_size(more := 0) -> int:
-	return maxi(3, roundi(ARMIES[clampi(d.strikes - 1 + more, 0, ARMIES.size() - 1)] * Game.rule("rv_size")))
+	return maxi(4, roundi(ARMIES[clampi(d.strikes - 1 + more, 0, ARMIES.size() - 1)] * w.rivals.band()))
 
 
 func _refused(slept: bool) -> void:
@@ -365,7 +388,7 @@ func _army() -> void:
 	if not d.sent:
 		if w.day_count > d.army:   # verpasst (Welle, alter Stand): dann am nächsten Tag
 			d.army = w.day_count
-		if w.day_count == d.army and w.hour >= MARCH and w.hour < HOME - 3.0 and not w.wave_near:
+		if w.day_count == d.army and w.hour >= MARCH and w.hour < HOME - 3.0 and not w.wave_near and not w.rivals.marching() and w.story.finale == "":
 			_send()
 		elif w.day_count == d.army and w.hour >= HOME - 3.0:
 			d.army += 1
@@ -394,6 +417,7 @@ func _army() -> void:
 
 func _send() -> void:
 	d.sent = true
+	d.raid = w.day_count
 	var a := _gate()
 	var fwd := a.normalized()
 	var n := army_size()
@@ -401,7 +425,7 @@ func _send() -> void:
 		var kind := "royal_captain" if i == 0 and n >= 5 else ("royal_archer" if i % 4 == 3 else "royal_man")
 		var p := a + fwd * (i / 5 * 1.8) + fwd.orthogonal() * (i % 5 - 2) * 1.7
 		var e = w._spawn_enemy(kind, Vector3(p.x, w.ground_y(p.x, p.y) + 0.5, p.y))
-		e.set_level(1 + d.strikes)
+		e.set_level(d.strikes + w.day_count / 6)
 		e.set_meta("royal", true)
 		men.append(e)
 	Game.announce_all("The king's soldiers are here!\nThey come from %s to collect what you owe." % side())

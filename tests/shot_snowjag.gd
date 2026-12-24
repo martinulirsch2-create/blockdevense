@@ -13,10 +13,15 @@ func _ready() -> void:
 	m.add_child(cam)
 	cam.current = true
 	cam.fov = 62
-	for i in 3:
+	for i in 4:
 		m.hour = 17.5
-		if i == 2:
-			m.sun.shadow_enabled = false
+		m.sun.shadow_enabled = i != 2
+		m.sun.shadow_bias = 0.35 if i == 1 else 0.06
+		if i == 3:   # Boden wirft keinen Schatten auf sich selbst
+			for mi in m.find_children("*", "MeshInstance3D", true, false):
+				var mt = mi.material_override if mi.material_override else (mi.mesh.surface_get_material(0) if mi.mesh and mi.mesh.get_surface_count() > 0 else null)
+				if mt is ShaderMaterial and mt.shader and mt.shader.resource_path.ends_with("terrain.gdshader"):
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var c := Vector2(167, -171)
 		var e: Vector2 = c - c.normalized().rotated(0.35) * 15.0
 		m.player.global_position = Vector3(e.x, m.ground_y(e.x, e.y) + 1.0, e.y)
