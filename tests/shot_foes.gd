@@ -65,7 +65,7 @@ func _ready() -> void:
 		var ap: AnimationPlayer = d.anim
 		print("TEST ", k, " ", ap.get_animation_list())
 		var far := h * 2.5 if h > 1.3 else h * 3.0
-		for v in [["idle", 0.2], ["graze", 0.5], ["cast", 0.2], ["cast", 0.32], ["cast", 0.5], ["cast2", 0.27], ["attack", 0.27], ["attack", 0.42], ["attack", 0.6], ["attack2", 0.27], ["attack2", 0.45], ["attack3", 0.24], ["attack3", 0.4], ["dead", 0.3], ["dead", 0.55], ["dead", 1.0], ["dead2", 0.4], ["dead2", 0.6], ["dead2", 1.0]]:
+		for v in ([["idle", 0.2], ["strafe_l", 0.0], ["strafe_l", 0.25], ["strafe_l", 0.5], ["strafe_l", 0.75], ["strafe_r", 0.0], ["strafe_r", 0.25], ["strafe_r", 0.5], ["strafe_r", 0.75]] if OS.get_environment("STRAFE") != "" else [["idle", 0.2], ["graze", 0.5], ["cast", 0.2], ["cast", 0.32], ["cast", 0.5], ["cast2", 0.27], ["attack", 0.27], ["attack", 0.42], ["attack", 0.6], ["attack2", 0.27], ["attack2", 0.45], ["attack3", 0.24], ["attack3", 0.4], ["dead", 0.3], ["dead", 0.55], ["dead", 1.0], ["dead2", 0.4], ["dead2", 0.6], ["dead2", 1.0]]):
 			if row.size() < 9 and ap.has_animation(v[0]):
 				ap.play(v[0], 0.0)
 				ap.seek(v[1] * ap.get_animation(v[0]).length, true)

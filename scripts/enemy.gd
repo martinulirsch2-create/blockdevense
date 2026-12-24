@@ -1537,6 +1537,8 @@ func _physics_process(delta: float) -> void:
 			else:
 				attack_cd = 1.2
 				_attack(target)
+		elif target is CharacterBody3D and not ranged and not sentry and not carried and stun <= 0.0 and attack_cd < 0.7 and attack_cd > 0.1:
+			_ring(delta, target)
 	if (velocity.x != 0.0 or velocity.z != 0.0) and is_inside_tree():
 		_wade_t -= delta
 		if _wade_t <= 0.0:   # im Wasser geht es langsam voran
@@ -1627,14 +1629,18 @@ func _physics_process(delta: float) -> void:
 			_new_wander_goal()
 	if moving and blocker == null and not on_foe and is_on_wall() and is_on_floor() and _can_jump_over():
 		velocity.y = 8.0
-	var strafing := kind == "orc_archer" and Vector2(velocity.x, velocity.z).length() > 0.3 and not moving
+	var strafing := (kind == "orc_archer" or _ringing) and Vector2(velocity.x, velocity.z).length() > 0.3 and not moving
+	_ringing = false
 	if not strafing:
 		strafe = 0.0
 	if moving:
 		_loop("walk", walk_speed / 2.6)
 		_armor_step(delta)
 	elif strafing:
-		_loop("strafe_l" if strafe > 0.0 else "strafe_r")
+		if anim and anim.has_animation("strafe_l"):
+			_loop("strafe_l" if strafe > 0.0 else "strafe_r")
+		else:
+			_loop("walk", speed * 0.5 / 2.6)
 	else:
 		_loop("idle")
 	if global_position.y < -70 and guard and home != Vector3.ZERO and home.y > -60:   # Wache durch den Boden gefallen: zurück ins Lager statt verschwinden
@@ -1647,6 +1653,38 @@ func _physics_process(delta: float) -> void:
 			hp = 0.0
 			killed.emit(self)
 		queue_free()
+
+
+var _ringing := false
+
+
+## Zwischen zwei Hieben ums Ziel herum: weg vom Kameraden daneben (so umringen sie es statt zu drängeln), allein ab und zu ein Schritt zur Seite.
+func _ring(delta: float, target: Node3D) -> void:
+	strafe_t -= delta
+	if strafe_t <= 0.0:
+		strafe_t = randf_range(0.5, 1.1)
+		strafe = 0.0 if randf() < 0.6 else (1.0 if randf() < 0.5 else -1.0)
+		var near := 1.9
+		var me := Vector2i(floori(global_position.x), floori(global_position.z))
+		var crowd: Dictionary = preload("res://scripts/foes.gd").crowd(get_tree())
+		for cx in range(-2, 3):
+			for cz in range(-2, 3):
+				for q: Vector3 in crowd.get(me + Vector2i(cx, cz), []):
+					var d := q - global_position
+					var l := Vector2(d.x, d.z).length()
+					if l > 0.05 and l < near and absf(d.y) < 2.0:
+						near = l
+						strafe = -signf(d.dot(global_transform.basis.x))
+	if strafe == 0.0:
+		return
+	var side := global_transform.basis.x.normalized() * strafe
+	var to := global_position + side * 0.8
+	if absf(get_parent().ground_y(to.x, to.z) - global_position.y) > 1.1:   # keinen Schritt über eine Kante
+		strafe = 0.0
+		return
+	_ringing = true
+	velocity.x = side.x * speed * 0.5
+	velocity.z = side.z * speed * 0.5
 
 
 var _wade := 1.0

@@ -428,6 +428,9 @@ static func _humanoid(lib: AnimationLibrary, r: Dictionary, kind: String) -> voi
 	for clip: String in SPECIAL_FOR.get(r.key, []):
 		var ks: Array = SPECIALS[clip]
 		_bake(lib, r, clip, ks[-1][0], func(t: float) -> Dictionary: return _style_pose(ks, t * float(ks[-1][0])), false)
+	# Seitwärtsgehen (Blick zum Ziel): links = +X, rechts = -X
+	_bake(lib, r, "strafe_l", 0.9, gait.call(22.0, 0.0, 6.0, 0.03, 0.6, 40.0, Vector2(1, 0)), true)
+	_bake(lib, r, "strafe_r", 0.9, gait.call(22.0, 0.0, 6.0, 0.03, 0.6, 40.0, Vector2(-1, 0)), true)
 	if kind == "archer":
 		# Bogenschuss: seitlich hinstellen, Bogenarm zum Ziel, Sehne bis ans Kinn ziehen, bei 0,72 s loslassen (enemy.gd _shoot_arrow)
 		_bake(lib, r, "attack", 1.3, func(t: float) -> Dictionary:
@@ -437,9 +440,6 @@ static func _humanoid(lib: AnimationLibrary, r: Dictionary, kind: String) -> voi
 			return {"hips": [0, -30.0 * aim, 0], "hip_pos": Vector3(0, -0.02 * aim, 0), "chest": [2.0, -42.0 * aim, 0], "head": [0, 68.0 * aim, 0],
 				"leg.L": [2 + 12 * aim, 26 * aim, 6 + 4 * aim, 0], "leg.R": [-2 - 12 * aim, -20 * aim, 4 + 4 * aim, 0],
 				"arm.L": [4 + 82 * aim, 10 + 76 * aim, 14 - 10 * aim], "arm.R": [4 + 76 * aim - 74 * draw - 80 * let, 10 + 6 * aim + 66 * draw + 70 * let, 14 + 20 * aim + 106 * draw + 40 * let]}, false)
-		# Seitwärtsgehen (Blick zum Ziel): links = +X, rechts = -X
-		_bake(lib, r, "strafe_l", 0.9, gait.call(22.0, 0.0, 6.0, 0.03, 0.6, 40.0, Vector2(1, 0)), true)
-		_bake(lib, r, "strafe_r", 0.9, gait.call(22.0, 0.0, 6.0, 0.03, 0.6, 40.0, Vector2(-1, 0)), true)
 		if lib.has_animation("attack"):   # schießen und dabei seitlich weitergehen
 			var shot: Animation = lib.get_animation("attack")
 			var steps := maxf(1.0, round(shot.length / 0.9))

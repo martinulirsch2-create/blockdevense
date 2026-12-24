@@ -68,9 +68,11 @@ func _ready() -> void:
 		put(lead.global_position + Vector3(3, 0, 0))
 		var hp0: float = m.player.hp
 		await get_tree().create_timer(5.0).timeout
-		print("TEST angriff ", h.mood, " schaden ", hp0 - m.player.hp)
+		print("TEST angriff ", h.mood, " schaden ", hp0 - m.player.hp, " übrig ", h.live.size(), "/", h.n, " Feuer ", w._fire(m.player.global_position), " Spieler ", m.player.global_position)
 		m.player.hp = 100.0
 		for i in ceili(h.n * 0.5):
+			if h.live.is_empty():
+				break
 			h.live[0].provoker = m.player
 			h.live[0].take_damage(999.0)
 			await get_tree().create_timer(0.7).timeout
