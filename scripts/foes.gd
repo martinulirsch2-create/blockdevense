@@ -9,7 +9,8 @@ static var _map_key := -1
 
 
 static func awake(tree: SceneTree) -> Array:
-	var k := Engine.get_physics_frames() * 100003 + Engine.get_process_frames()   # beides: sonst stehen gelöschte Gegner noch darin
+	# Physikschritt, Bild und Abschnitt: nach jedem räumt Godot gelöschte Gegner weg, die sonst noch in der Liste stünden
+	var k := (Engine.get_physics_frames() * 100003 + Engine.get_process_frames()) * 2 + int(Engine.is_in_physics_frame())
 	if k != _key:
 		_key = k
 		_list = tree.get_nodes_in_group("enemies").filter(func(e): return e.process_mode != Node.PROCESS_MODE_DISABLED and not e.at_peace())

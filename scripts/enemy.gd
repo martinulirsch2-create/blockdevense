@@ -279,6 +279,8 @@ func setup(k: String, the_player: Node3D) -> void:
 	set_meta("max_hp", hp)
 	if kind == "wraith":
 		_prepare_cloak()
+	elif model:
+		FxLib.add_rim(model)
 	if s.get("boss", false):
 		add_to_group("bosses")
 	path_t = randf() * 2.0

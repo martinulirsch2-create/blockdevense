@@ -83,7 +83,7 @@ func guards(at: Vector3) -> void:
 		var a := TAU * i / 4.0 + 0.4
 		var p := at + Vector3(cos(a) * 4.2, 0, sin(a) * 4.2)
 		p.y = world.ground_y(p.x, p.z) + 0.3
-		world._guard_at(["orc", "orc", "orc_archer", "dwarf"][i], p)
+		world._guard_at(["orc", "orc", "orc_archer", "orc"][i], p)
 
 
 func add(e: Array) -> void:

@@ -16,7 +16,7 @@ const Deco := preload("res://scripts/cave_deco.gd")
 const Ledge := preload("res://scripts/cave_ledge.gd")
 const Life := preload("res://scripts/cave_life.gd")
 ## Wer in welchem Raum haust ("" = Kristallhalle)
-const FOES := {"": ["spider", "skeleton", "spider", "wraith", "troll"], "nest": ["spider", "spider", "rat"], "wood": ["wraith", "spider", "witch"],
+const FOES := {"": ["spider", "spider", "spider", "spider", "troll"], "nest": ["spider", "spider", "rat"], "wood": ["wraith", "wraith", "witch"],
 	"crypt": ["skeleton", "skeleton_small", "skeleton", "wraith", "skeleton_small"], "mine": ["troll", "dwarf", "dwarf"], "lava": ["cultist", "troll", "cultist"],
 	"vault": ["dark_knight"]}
 ## Wege: jede Zeile eine Kette von Punkten; zusammen ein Netz mit zwei Rundwegen (Gruft und Mine)

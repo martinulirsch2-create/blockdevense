@@ -748,6 +748,7 @@ func _update_daylight() -> void:
 	sun.rotation = Vector3(-maxf(elev * PI / 2.2, 0.11), (hour - 12.5) / 13.5 * PI * 0.9 - 0.5, 0)
 	sun.light_energy = SUN_MAX * smoothstep(-0.16, 0.2, elev)   # am Horizont sanft weg, die Dämmerung behält Licht und Schatten
 	sun.visible = sun.light_energy > 0.01
+	Fx.rim_mat().set_shader_parameter("night", (1.0 - day) * (1.0 - cave_dim))
 	var haze := Color(0.36, 0.38, 0.46).lerp(Color.WHITE, day)
 	if absf(haze.r - Fx.smoke_light.r) > 0.02 or (haze.r != Fx.smoke_light.r and day in [0.0, 1.0]):
 		Fx.smoke_light = haze
@@ -2499,11 +2500,12 @@ func _day_report() -> void:
 
 # ---------------------------------------------------------------- Gelände
 func _plan_ruins() -> void:
+	# Jede Ruine hat ihre Bewohner: ein Totenacker, ein Kult, ein Spukort (Listen nie kürzen: gleiche Anzahl hält alte Welten gleich)
 	# Ruinen: zufällige Richtungen (mit Abstand zueinander) und Entfernungen
 	ruins = [
-		{"r": rng.randf_range(_sp(75), _sp(95)), "blueprint": "", "guards": ["skeleton", "skeleton", "rat", "rat", "orc"]},
-		{"r": rng.randf_range(_sp(105), _sp(125)), "blueprint": "", "guards": ["cultist", "cultist", "orc_archer", "skeleton", "orc", "spider", "wolf"]},
-		{"r": rng.randf_range(_sp(140), _sp(165)), "blueprint": "", "guards": ["dwarf", "witch", "skeleton", "wraith", "dwarf", "wraith", "troll"]},
+		{"r": rng.randf_range(_sp(75), _sp(95)), "blueprint": "", "guards": ["skeleton", "skeleton", "rat", "rat", "skeleton"]},
+		{"r": rng.randf_range(_sp(105), _sp(125)), "blueprint": "", "guards": ["cultist", "cultist", "cultist", "skeleton", "cultist", "skeleton", "skeleton"]},
+		{"r": rng.randf_range(_sp(140), _sp(165)), "blueprint": "", "guards": ["wraith", "witch", "skeleton", "wraith", "wraith", "wraith", "skeleton"]},
 	]
 	var a0 := rng.randf() * TAU
 	var order := [0, 1, 2]
@@ -2543,13 +2545,13 @@ func _plan_ruins() -> void:
 	# Feindlager: je weiter draußen, desto mehr und stärkere Gegner
 	var camp_plan := [
 		{"ring": Vector2(60.0, 90.0), "blueprint": "",
-			"guards": ["orc", "orc", "orc", "orc_archer", "wolf", "wolf", "rat", "rat"]},
+			"guards": ["orc", "orc", "orc", "orc_archer", "wolf", "wolf", "orc", "wolf"]},
 		{"ring": Vector2(85.0, 125.0), "blueprint": "",
-			"guards": ["orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "cultist"]},
+			"guards": ["orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "orc"]},
 		{"ring": Vector2(115.0, 155.0), "blueprint": "",
-			"guards": ["orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "dwarf", "cultist", "troll"]},
+			"guards": ["orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "orc", "orc_archer", "troll"]},
 		{"ring": Vector2(140.0, 175.0), "blueprint": "",
-			"guards": ["orc", "orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "orc_archer", "wolf", "wolf", "wolf", "cultist", "troll", "troll"]},
+			"guards": ["orc", "orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "orc_archer", "wolf", "wolf", "wolf", "orc", "troll", "troll"]},
 	]
 	for c in camp_plan:
 		var spot := _free_spot(_sp(c.ring.x), _sp(c.ring.y), 34.0)
@@ -10673,7 +10675,7 @@ func _make_landmarks() -> void:
 ## Steinkreise: jede Nacht um 0 Uhr schlägt der Blitz ein. Die Wächter vom Vortag vergehen, neue erscheinen.
 ## Wer den Kreis freikämpft, darf den Altar einmal berühren (Belohnung oder Fluch, siehe landmark.gd).
 const CIRCLE_POOL := [["skeleton", "skeleton", "wraith"], ["skeleton", "skeleton", "wraith", "cultist"],
-	["skeleton", "wraith", "wraith", "cultist", "troll"], ["wraith", "wraith", "cultist", "cultist", "troll", "troll"]]
+	["skeleton", "wraith", "wraith", "cultist", "witch"], ["wraith", "wraith", "wraith", "cultist", "cultist", "witch", "skeleton", "skeleton"]]
 
 func _circle_midnight() -> void:
 	for i in landmarks.size():
@@ -11145,11 +11147,11 @@ func _pool_loot(kind: String, pos: Vector3, tier := 0) -> Dictionary:
 
 
 const DESERT_GUARDS := {
-	"pyramid": ["skeleton", "skeleton", "skeleton", "wraith", "wraith", "spider", "spider", "troll"],
-	"tomb": ["skeleton", "skeleton", "spider", "wraith"],
+	"pyramid": ["skeleton", "skeleton", "skeleton", "wraith", "wraith", "scorpion", "scorpion", "wraith"],
+	"tomb": ["skeleton", "skeleton", "scorpion", "wraith"],
 }
 
-const AMBUSH := ["skeleton", "skeleton", "skeleton", "spider", "spider", "spider"]
+const AMBUSH := ["skeleton", "skeleton", "skeleton", "scorpion", "scorpion", "scorpion"]
 
 
 ## Hinterhalt vor dem Tor (Host): Gegner laufen hinein zur Kiste. mine = der Öffner ist dieser Spieler (gleich hinter ihm her),
@@ -11744,12 +11746,18 @@ func _make_pitch_pits() -> void:
 ## Burgen (frühere Kristallhöhlen): Ringmauer mit Wehrgang und Zinnen, vier Ecktürme,
 ## Torhaus, seitliche Treppen auf den Wehrgang, großer Bergfried mit Halle und Schießscharten,
 ## Spitzpfähle davor. Schützen auf Mauern und Türmen, viele Wächter im Hof, Endgegner in der Halle.
+## Jede Burg gehört einer Sippe: Ork-Vorposten, Totenburg des Schwarzen Ritters, Kriegsfestung des Häuptlings.
 const CASTLE_YARD := [
-	["orc", "orc", "orc", "skeleton", "skeleton", "dwarf", "spider", "wolf", "wolf", "cultist"],
-	["orc", "orc", "orc", "skeleton", "dwarf", "dwarf", "spider", "spider", "wolf", "wolf", "cultist", "wraith", "troll"],
-	["orc", "orc", "orc", "orc", "skeleton", "skeleton", "dwarf", "dwarf", "spider", "wolf", "wolf", "wolf", "cultist", "wraith", "wraith", "troll", "troll"],
+	["orc", "orc", "orc", "orc", "orc", "orc", "orc", "wolf", "wolf", "wolf"],
+	["skeleton", "skeleton", "skeleton", "skeleton", "skeleton", "skeleton", "cultist", "cultist", "cultist", "wraith", "wraith", "wraith", "skeleton_small"],
+	["orc", "orc", "orc", "orc", "orc", "orc", "orc", "orc", "orc", "orc_archer", "orc_archer", "wolf", "wolf", "wolf", "troll", "troll", "troll"],
 ]
-const CASTLE_HALL := [["dwarf", "dwarf", "troll"], ["dwarf", "wraith", "troll", "dark_knight"], ["wraith", "troll", "troll", "chief"]]
+const CASTLE_HALL := [["orc", "troll", "troll"], ["skeleton", "wraith", "wraith", "dark_knight"], ["troll", "troll", "orc", "chief"]]
+
+
+## Wer auf den Mauern schießt: in der Totenburg Kultisten, sonst Ork-Bogenschützen.
+func _castle_shooter(tier: int) -> String:
+	return "cultist" if tier == 1 else "orc_archer"
 
 
 ## Block-Ansammlung als ein Mesh bauen: nur sichtbare Seiten, Kollision je Blocksäule.
@@ -11888,10 +11896,10 @@ func totem_down(pos: Vector3, ci: int) -> void:
 	_victory("The last page of the keeper's log is still blank. The fire is waiting for your decision.")
 
 
-const ROYAL_YARD := ["orc", "orc", "orc", "orc", "orc", "skeleton", "skeleton", "dwarf", "dwarf", "dwarf", "spider", "spider",
-	"wolf", "wolf", "wolf", "cultist", "cultist", "wraith", "wraith", "troll", "troll", "troll"]
-const ROYAL_INNER := ["dwarf", "dwarf", "troll", "troll", "wraith", "cultist", "chief"]
-const ROYAL_HALL := ["troll", "wraith", "chief", "troll", "king"]
+const ROYAL_YARD := ["orc", "orc", "orc", "orc", "orc", "orc", "orc", "orc", "orc", "orc", "orc", "orc_archer",
+	"wolf", "wolf", "wolf", "wolf", "orc_archer", "orc_archer", "troll", "troll", "troll", "troll"]
+const ROYAL_INNER := ["orc", "orc", "troll", "troll", "troll", "orc_archer", "chief"]
+const ROYAL_HALL := ["troll", "orc", "chief", "troll", "king"]
 
 
 ## Alle Burgen, auch die Königsburg: Burg-Modell statt Blöcken (scripts/castle_model.gd).
@@ -12084,14 +12092,14 @@ func _make_caves() -> void:
 		# Schützen auf Wehrgang, Ecktürmen und Bergfried (bleiben auf ihrem Posten)
 		var q := int(R / 3.0)
 		for p in [Vector2(-(R - 1), -q), Vector2(R - 1, -q), Vector2(-(R - 1), q), Vector2(R - 1, q), Vector2(-(R / 2), R - 1), Vector2(R / 2, R - 1), Vector2(0, -(R - 1))]:
-			_guard_at("orc_archer", wpos.call(p.x, WH + 0.3, p.y), true)
+			_guard_at(_castle_shooter(tier), wpos.call(p.x, WH + 0.3, p.y), true)
 		for sx in [-1, 1]:
 			for sz in [-1, 1]:
-				_guard_at("orc_archer" if sz > 0 else "cultist", wpos.call(sx * TC, st.corner[1] + 0.3, sz * TC), true)
+				_guard_at(_castle_shooter(tier), wpos.call(sx * TC, st.corner[1] + 0.3, sz * TC), true)
 				if INNER > 0:
-					_guard_at("cultist", wpos.call(sx * INNER, WH + 6.3, sz * INNER), true)
+					_guard_at(_castle_shooter(tier), wpos.call(sx * INNER, WH + 6.3, sz * INNER), true)
 		for p in [Vector2(-2, kcz - 2), Vector2(2, kcz + 2)]:
-			_guard_at("cultist" if tier > 0 else "orc_archer", wpos.call(p.x, KT + 0.3, p.y), true)
+			_guard_at(_castle_shooter(tier), wpos.call(p.x, KT + 0.3, p.y), true)
 		# Verteidigungsgeschütze auf Türmen und Mauern (je größer die Burg, desto mehr)
 		var guns := []   # [x, y, z, Art] lokal
 		var style_id: String = cave.get("style", "stone")
@@ -12183,7 +12191,7 @@ func _castle_from_model(ci: int, cave: Dictionary, st: Dictionary, tier: int, k:
 	if big:
 		posts += [Vector2(-1.5, 5.5), Vector2(1.5, 5.5), Vector2(10, 3.5), Vector2(10, -2.5), Vector2(0, -10), Vector2(-9, 2.5)]
 	for p in posts:
-		_guard_at("orc_archer" if p.y > -5 else "cultist", cm.call(p.x, WY + 0.3, p.y), true)
+		_guard_at(_castle_shooter(tier), cm.call(p.x, WY + 0.3, p.y), true)
 	# Geschütze auf den Wehrgängen (nicht auf den Kegeldächern der Türme)
 	var guns := [[-7.0, WY, 5.5, "ballista"], [7.0, WY, 5.5, "ballista"]]
 	if big:   # 17 wie bei der Block-Burg: die Nummern der Lagergeschütze in alten Spielständen bleiben gleich
@@ -12652,8 +12660,8 @@ func _make_mine(mine: Dictionary, index: int) -> void:
 	# _mine_portal(mine, body)   # Höhleneingang nur noch an der Zwergenmine (_dg_entrance)
 	# Dunkel (keine Lampen). In der Halle bewachen Gegner das Erz – sie kommen nur einmal.
 	var hc: Vector2i = mine.path[-1]
-	var crew: Array = {"stone": ["skeleton", "rat", "rat"], "copper": ["skeleton", "spider", "spider", "rat"],
-		"iron": ["troll", "skeleton", "skeleton", "spider"], "silver": ["troll", "wraith", "wraith", "skeleton", "skeleton"]}.get(mine.get("ore", "stone"), ["skeleton", "rat"])
+	var crew: Array = {"stone": ["skeleton", "rat", "rat"], "copper": ["spider", "spider", "spider", "rat"],
+		"iron": ["troll", "dwarf", "dwarf", "rat"], "silver": ["wraith", "wraith", "wraith", "skeleton", "skeleton"]}.get(mine.get("ore", "stone"), ["skeleton", "rat"])
 	for gi in crew.size():
 		var goff := Vector2i([-1, 1, 1, -1][gi % 4], [-1, -1, 1, 1][gi % 4])
 		var g = _guard_at(crew[gi], _cell_point(mine, hc + goff) + Vector3.UP * 0.3)
@@ -18392,7 +18400,7 @@ const WAVE_PLAN := [
 	{"orc": 7, "dwarf": 2, "skeleton": 3, "spider": 2, "orc_archer": 2, "cultist": 2, "wolf": 3, "wraith": 1, "troll": 1, "ram": 1, "ladder": 2, "chief": 1},
 ]
 ## Verstärkung, die bei Häuptlingswellen nachrückt (aus einer anderen Richtung).
-const REINFORCE := {"wolf": 3, "orc_archer": 2, "troll": 1, "cultist": 1}
+const REINFORCE := {"wolf": 3, "orc_archer": 2, "troll": 1, "orc": 1}
 const REINFORCE_DELAY := 50.0
 
 
@@ -18617,11 +18625,12 @@ func _wave_troops(n: int) -> Array:
 			troop.append(k)
 			left -= KIND_POWER[k]
 		out.append([TROOPS[id].name, troop])
-	# Anführer, Rammböcke und Leiterträger: zum Ork-Trupp, sonst zum letzten
+	# Anführer zum letzten Trupp (das ist ihr eigener); Rammböcke, Leitern und Katapulte zu den Orks,
+	# sonst zu denen, die mit Gerät umgehen – nie zu Ratten, Wölfen oder Spinnen, solange jemand anderes kommt
 	var at := out.size() - 1
-	for i in ids.size():
-		if ids[i] in ["orcs", "warband"]:
-			at = i
+	for crew in ["bones", "ghosts", "cult", "undead", "mountain", "orcs", "warband"]:
+		if crew in ids:
+			at = ids.find(crew)
 	for k in _wave_kinds(n):
 		if k in ["chief", "dark_knight"] and not boss_wave(n):
 			continue
@@ -19340,7 +19349,7 @@ func _dg_room(d: Dictionary, r: int) -> void:
 	# Wachen
 	var crews := {
 		"temple": [["cultist", "cultist", "skeleton", "skeleton"], ["skeleton", "skeleton", "skeleton", "wraith"], ["cultist", "cultist", "cultist", "wraith", "wraith"], []],
-		"dwarf": [["dwarf", "dwarf", "spider", "spider"], ["dwarf", "dwarf", "dwarf", "troll"], ["dwarf", "dwarf", "spider", "spider", "spider"], []],
+		"dwarf": [["dwarf", "dwarf", "dwarf", "rat"], ["dwarf", "dwarf", "dwarf", "troll"], ["dwarf", "dwarf", "dwarf", "dwarf", "rat"], []],
 	}
 	var crew: Array = crews[d.kind][r]
 	var home := _dg_pos(d, um + (3.5 if d.kind == "dwarf" and r == 2 else 0.0), 0, f)

@@ -174,6 +174,23 @@ static func pour(at: Node, pos: Vector3, dir: Vector3, col: Color, secs := 0.45)
 	p.finished.connect(p.queue_free)
 
 
+static var _rim: ShaderMaterial
+
+
+## Mondlichtsaum für Gegner (night_rim.gdshader), ein Material für alle; world.gd stellt die Stärke.
+static func rim_mat() -> ShaderMaterial:
+	if _rim == null:
+		_rim = ShaderMaterial.new()
+		_rim.shader = preload("res://shaders/night_rim.gdshader")
+	return _rim
+
+
+static func add_rim(model: Node) -> void:
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		mi.material_overlay = rim_mat()
+		mi.set_meta("rim", true)
+
+
 static func flash(model: Node, color := Color(1, 0.15, 0.1, 0.6), time := 0.12) -> void:
 	if model == null:
 		return
@@ -187,7 +204,7 @@ static func flash(model: Node, color := Color(1, 0.15, 0.1, 0.6), time := 0.12) 
 	model.get_tree().create_timer(time).timeout.connect(func():
 		for mi in meshes:
 			if is_instance_valid(mi) and mi.material_overlay == m:
-				mi.material_overlay = null)
+				mi.material_overlay = _rim if mi.has_meta("rim") else null)
 
 
 ## Staubwölkchen am Boden (Schritte, Landen): weiche Ballen, die flach auseinandertreiben, aufquellen und verblassen.

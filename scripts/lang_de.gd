@@ -2325,7 +2325,7 @@ const D := {
 	"Something is standing on it.": "Darauf steht etwas.",
 	"It can't go higher here – fill up next to it first.": "Höher geht es hier nicht – fülle erst daneben auf.",
 	"Something or someone is in the way.": "Etwas oder jemand ist im Weg.",
-	"Skeletons and spiders are coming from outside!": "Skelette und Spinnen kommen von draußen!",
+	"Skeletons and scorpions are coming from outside!": "Skelette und Skorpione kommen von draußen!",
 	"Fortified Castle": "Wehrburg",
 	"Stone Castle": "Steinburg",
 	"Fortress": "Festung",

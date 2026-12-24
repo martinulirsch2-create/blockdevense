@@ -41,7 +41,8 @@ var crew: Node = null   # Ork, der das Geschütz bedient: fällt er, schießt es
 var manned := true
 
 
-const CALLS := ["orc", "orc", "orc", "skeleton", "skeleton", "orc_archer", "cultist", "dwarf", "wolf", "wraith", "troll"]
+## Jedes alte Totem ruft seine eigene Sippe.
+const CALLS := [["orc", "orc", "orc_archer"], ["skeleton", "skeleton", "skeleton_small"], ["cultist", "cultist", "wraith"], ["dwarf", "dwarf", "troll"], ["wolf", "wolf", "wolf", "spider"]]
 const CALL_MAX := 4      # so viele gerufene Gegner je Totem leben höchstens zugleich
 const TOTEM_K := 4.4     # Maßstab von totem.glb
 var called := []
@@ -81,7 +82,7 @@ func _call_foe() -> void:
 		var hit := get_world_3d().direct_space_state.intersect_ray(q)
 		if hit.is_empty() or absf(hit.position.y - global_position.y) > 1.2:
 			continue
-		var e = get_parent()._guard_at(CALLS.pick_random(), hit.position + Vector3.UP * 0.2)
+		var e = get_parent()._guard_at(CALLS[idx % CALLS.size()].pick_random(), hit.position + Vector3.UP * 0.2)
 		e.alerted = true
 		called.append(e)
 		FxLib.burst(get_parent(), hit.position + Vector3.UP * 0.5, Color(1.0, 0.2, 0.1), 24, 3.0, 0.06)
@@ -135,7 +136,7 @@ func _spawn_crew() -> void:
 			break
 	if spot == Vector3.INF:
 		spot = global_position + back * 0.9
-	crew = w._guard_at("orc", spot + Vector3.UP * 0.2, true)
+	crew = w._guard_at("skeleton" if castle == 1 else "orc", spot + Vector3.UP * 0.2, true)
 	if crew:
 		crew.set_meta("gun_crew", true)
 
