@@ -32,15 +32,15 @@ func _ready() -> void:
 	main.place_structure("watchtower", tc, 0)
 	main.hour = 21.99
 	main._advance_time(1.0)
-	print("TEST bell wave_dir=", Game.wave_dir, " angle=", snappedf(main.next_wave_angle, 0.01))
+	print("TEST bell wave_dir=", Game.wave_dir, " angle=", snappedf(main.next_angle(), 0.01))
 	p.global_position = Vector3(8.5, main.h_at(8, 13) + 0.2, 13.5)
 	p.look_at(Vector3(8.5, tc.y + 2.0, 9.5))
 	await _shot("watchtower_bell", 0.5)
-	var ang: float = main.next_wave_angle
+	var ang: float = main.next_angle()
 	main.hour = 23.999
 	main._advance_time(1.0)
 	await get_tree().process_frame
-	print("TEST wave_dir_after=", Game.wave_dir, " same_angle_used=", main.next_wave_angle < 0.0, " wave=", main.wave)
+	print("TEST wave_dir_after=", Game.wave_dir, " wave=", main.wave)
 	for e in get_tree().get_nodes_in_group("enemies"):
 		e.free()
 

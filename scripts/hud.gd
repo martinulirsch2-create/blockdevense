@@ -1675,6 +1675,60 @@ func _sym_cave(v, p: Vector2, accent: Color, hover: bool) -> void:
 
 
 ## Pfeil für Spieler/Mitspieler: zwei Hälften (Licht/Schatten) mit Mittelgrat, feiner dunkler Rand.
+## Beschädigte eigene Bauwerke: kleine Risse, damit man sie zum Flicken findet.
+func _draw_damage(v: Control, at: Callable, k: float) -> void:
+	var r := clampf(k * 0.7, 2.5, 6.0)
+	for s in get_tree().get_nodes_in_group("structures"):
+		if s.hp <= 0 or s.hp > s.max_hp * 0.95 or s.has_meta("rival"):
+			continue
+		var p: Vector2 = at.call(Vector2(s.global_position.x, s.global_position.z))
+		var crack := PackedVector2Array([p + Vector2(-0.3, -1.0) * r, p + Vector2(0.35, -0.3) * r, p + Vector2(-0.35, 0.2) * r, p + Vector2(0.3, 1.0) * r])
+		v.draw_circle(p, r * 1.15, Color(0.12, 0.06, 0.03, 0.75))
+		v.draw_polyline(crack, Color(1.0, 0.35, 0.15) if s.hp < s.max_hp * 0.5 else Color(1.0, 0.72, 0.3), maxf(1.2, r * 0.35))
+
+
+## Was der Wachturm für heute Nacht gesehen hat: je Trupp ein Pfeil auf das Dorf mit Namen und Ziel; die Kerben sagen, als wievielter er kommt.
+const PLAN_COL := [Color(0.95, 0.72, 0.32), Color(0.95, 0.5, 0.2), Color(0.92, 0.22, 0.14)]   # schwach, mittel, stark
+
+func _draw_wave_plan(v: Control, world: Node, camp: Vector2) -> void:
+	for i in world.raid.shown.size():
+		var t: Dictionary = world.raid.shown[i]
+		var dir := Vector2(cos(t.a), sin(t.a))
+		var side := Vector2(-dir.y, dir.x)
+		var col: Color = PLAN_COL[t.tier - 1]
+		var far := clampf(95.0 * _map_k(), 90.0, MAP_PX * 0.34)
+		var near := far * 0.42
+		var left := PackedVector2Array()
+		var right := PackedVector2Array()
+		for j in 13:   # geschwungener Schweif, wird zum Dorf hin breiter
+			var u := j / 12.0
+			var c: Vector2 = camp + dir * lerpf(far, near, u) + side * sin(u * PI) * far * 0.09
+			left.append(c + side * lerpf(1.5, 6.5, u))
+			right.append(c - side * lerpf(1.5, 6.5, u))
+		right.reverse()
+		var body := left + right
+		var tip: Vector2 = camp + dir * (near - 17.0)
+		var head := PackedVector2Array([camp + dir * near + side * 14.0, tip, camp + dir * near - side * 14.0])
+		for o in [Vector2(2, 2.5), Vector2.ZERO]:   # erst der Schatten
+			var paint := Color(0, 0, 0, 0.4) if o != Vector2.ZERO else Color(col, 0.92)
+			v.draw_colored_polygon(Transform2D(0.0, o) * body, paint)
+			v.draw_colored_polygon(Transform2D(0.0, o) * head, paint)
+		for n in i + 1:
+			var c: Vector2 = camp + dir * (near + 9.0 + n * 6.0) + side * sin((1.0 - (9.0 + n * 6.0) / (far - near)) * PI) * far * 0.09
+			v.draw_line(c + side * 4.5, c - side * 4.5, Color(0.14, 0.05, 0.02, 0.9), 2.0)
+		var at: Vector2 = camp + dir * (far + 18.0) + Vector2(0, minf(dir.y, 0.0) * 14.0)
+		_plan_text(v, at, tr(t.name), 15, col.lightened(0.45))
+		_plan_text(v, at + Vector2(0, 15), tr(world.raid.TEXT[t.want]), 12, Color(0.96, 0.9, 0.78))
+
+
+func _plan_text(v: Control, at: Vector2, text: String, size: int, col: Color) -> void:
+	var font := UiStyle.body_font()
+	var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var p := Vector2(clampf(at.x - tw / 2.0, 6.0, MAP_PX - tw - 6.0), clampf(at.y, size + 4.0, MAP_PX - 22.0))
+	v.draw_string_outline(font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 5, Color(0.08, 0.04, 0.02, 0.9))
+	v.draw_string(font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+
+
 func _sym_arrow(v: Control, p: Vector2, f: Vector2, col: Color, sz := 1.0) -> void:
 	var r := Vector2(-f.y, f.x)
 	var tip := p + f * 9.0 * sz
@@ -1978,6 +2032,8 @@ func _draw_map() -> void:
 		v.draw_arc(wp, 5.0 if sel else 3.5, 0, TAU, 12, Color.WHITE if sel else Color.BLACK, 1.5)
 		if sel:
 			_map_label(v, wp, Vector2(7, -6), w.worker_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+	_draw_damage(v, _world_to_map, k)
+	_draw_wave_plan(v, world, camp)
 	_draw_wave_left(v, world.wave_left, _world_to_map, 1.0)
 	# Spieler als Pfeil in Blickrichtung
 	var pl = world.player

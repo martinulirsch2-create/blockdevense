@@ -21,6 +21,10 @@ func _ready() -> void:
 	await get_tree().create_timer(2.0).timeout
 	main.diplo.d.rep = [15.0, -15.0, 5.0, -5.0]
 	main.diplo._share()
+	main.wave = 5
+	main.raid.show_plan(main.raid.plan(6))
+	main.net_send("wplan", [main.raid.shown])
+	print("TEST host plan=", main.raid.shown.map(func(t): return t.name))
 	var g0: int = Game.money
 	for i in 100:
 		await get_tree().create_timer(0.3).timeout

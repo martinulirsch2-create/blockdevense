@@ -308,6 +308,7 @@ var bigcave: Node3D = preload("res://scripts/big_cave.gd").new()   # große Höh
 var room: Node3D = preload("res://scripts/house_room.gd").new()   # Wohnstube, in der der Spieler gerade ist
 var film: Node3D = preload("res://scripts/pitch_film.gd").new()   # Pech auf Graben und Boden
 var wildlife: Node = preload("res://scripts/wildlife.gd").new()   # Wolfsrudel und Bären
+var raid := preload("res://scripts/raid.gd").new()   # was die Trupps wollen, von wo sie kommen, was sie kosten
 var nights: Node = preload("res://scripts/nights.gd").new()   # besondere Nächte, Anführer mit Namen
 var story: Node = preload("res://scripts/story.gd").new()   # Geschichte und Enden
 var pact := ""            # Opfer für diese Nacht (totem.gd PACTS), gilt bis zum Morgen
@@ -442,7 +443,6 @@ var water_mat: ShaderMaterial
 var structures: Dictionary = {}   # Vector3i -> Bauwerk
 # Wellen
 var wave := 0
-var next_wave_angle := -1.0   # Richtung der nächsten Welle (der Wachturm verrät sie)
 var wave_alive := 0
 var _wave_on_remote := false   # Mitspieler: läuft beim Host gerade eine Welle (für die Kampfmusik)
 var _wave_on_sent := false
@@ -1615,6 +1615,8 @@ func net_apply(kind: String, a: Array) -> void:
 			Game.set_wave_text(a[0])
 		"wdir":   # Host: Glocke hat geläutet, Richtung der nächsten Welle (Kompass)
 			Game.wave_dir = a[0]
+		"wplan":   # Host: der Wachturm hat die Trupps der Nacht gesehen
+			raid.show_plan(a[0])
 		"xpon":   # ein Mitspieler hat die Einleitung geschafft: Erfahrung für alle frei
 			if not Game.xp_unlocked:
 				Game.xp_unlocked = true
@@ -1884,7 +1886,7 @@ func apply_snap(foes: Array, ws: Array) -> void:
 func save_data() -> Dictionary:
 	if game_over or player == null:
 		return {}
-	var d := {"version": 1, "rules": Game.rules.duplicate(), "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "wave_paid": wave_paid, "totem_gold": totem_gold, "fire_out": fire_out, "pact": pact, "nemesis": nights.nemesis, "story": story.save(), "weather": weather,
+	var d := {"version": 1, "rules": Game.rules.duplicate(), "seed": world_seed, "hour": hour, "day": day_count, "wave": wave, "wave_paid": wave_paid, "raid": raid.shown, "totem_gold": totem_gold, "fire_out": fire_out, "pact": pact, "nemesis": nights.nemesis, "story": story.save(), "weather": weather,
 		"dig_log": dig_log, "dug": dug, "washed": washed, "wear": wear, "house_paths": house_paths, "fog": fog, "game": Game.save_state(),
 		"player": {"pos": bigcave.top_pos(room.save_pos(player.global_position)), "rot": player.rotation.y, "hp": player.hp},
 		"merchant": has_node("Haendler"), "castles_won": castles_won, "trade_sold": trade_sold, "kills": kill_count, "camp_level": camp_level,
@@ -2201,6 +2203,7 @@ func _load_rest_inner(d: Dictionary) -> void:
 	Game.rules = Game.rules_from_save(d.get("rules", {}))   # Spielregeln der Welt (Mitspieler bekommen die des Hosts)
 	wave = d.get("wave", 0)
 	wave_paid = d.get("wave_paid", wave)   # ältere Stände: als bezahlt ansehen
+	raid.resume(d.get("raid", []))
 	totem_gold = int(d.get("totem_gold", 0))
 	fire_out = d.get("fire_out", false)
 	pact = d.get("pact", "")
@@ -2431,6 +2434,8 @@ func _advance_time(delta: float) -> void:
 			get_node("Camp/Totem").flare()
 		if not game_over and Game.has_axe and not Net.is_client():
 			_start_wave()   # Punkt Mitternacht: große Welle (im Mehrspieler nur beim Host)
+	if before < raid.SPY_HOUR and hour >= raid.SPY_HOUR and not game_over and Game.has_axe:
+		raid.spy()
 	if before < 18.0 and hour >= 18.0 and not game_over and Game.has_axe:
 		nights.warn()
 	if before < 22.0 and hour >= 22.0 and not game_over and Game.has_axe:
@@ -2438,6 +2443,8 @@ func _advance_time(delta: float) -> void:
 	if before < 6.0 and hour >= 6.0:
 		if not Net.is_client():
 			wave_dawn()
+			if Game.has_axe:
+				raid.dawn()
 		if nights.tonight() != "" and Game.has_axe:
 			Game.add_stat("sn_" + nights.tonight())
 		if Game.intro_done():
@@ -13084,6 +13091,7 @@ func _make_camp() -> void:
 	camp.add_child(fire)
 	pyre = fire
 	nights.world = self
+	raid.w = self
 	story.world = self
 	add_child(story)
 	nights.name = "Nights"
@@ -17249,6 +17257,7 @@ func remove_structure(s: Node) -> void:
 
 
 func _on_structure_destroyed(s: Node) -> void:
+	raid.broken(s)
 	if Net.active and not Net.is_client() and not net_quiet and not s.cells.is_empty():
 		net_send("shp", [[[s.cells[0], 0.0]]])   # von Gegnern zerstört: bei allen weg
 	for c in s.cells:
@@ -18580,8 +18589,8 @@ func _start_wave() -> void:
 		return
 	wave += 1
 	var boss := boss_wave(wave)
-	var a0 := next_angle()
-	next_wave_angle = -1.0
+	var sides := raid.plan(wave)
+	var a0: float = sides[0].a
 	Game.wave_dir = Vector3.INF
 	net_send("wdir", [Vector3.INF])
 	if nights.tonight() == "calm":   # stille Nacht: niemand, oder ein einziger starker Gegner
@@ -18595,19 +18604,15 @@ func _start_wave() -> void:
 	var names := plan.map(func(t): return t[0])
 	wave_title = " + ".join(names)
 	var stages := troops.size()
-	var angles := [a0]
-	for si in range(1, stages):   # rundum verteilt, nacheinander möglichst von gegenüber
-		var idx: int = [0, 2, 1, 3][si] if stages == 4 else si
-		angles.append(a0 + TAU * idx / stages + rng.randf_range(-0.35, 0.35))
 	announce_all(" + ".join(names) if names.size() > 1 else names[0], "horn", -2.0)   # Mitternacht: z. B. "Ork-Welle" oder "Ork-Welle + Wilde Welle"
 	if not boss:
 		nights.maybe_leader(a0, troops.reduce(func(l, t): return l + t, []))
 	var wv := wave
 	for si in stages:
 		var troop: Array = troops[si]
-		var ga: float = angles[si]
+		var ga: float = sides[si].a
 		if si == 0:
-			_spawn_troop(troop, ga)
+			_spawn_troop(troop, ga, sides[0].want)
 			continue
 		wave_alive += troop.size()   # schon mitzählen, damit die Welle nicht vorher als besiegt gilt
 		get_tree().create_timer(STAGE_DELAY * si).timeout.connect(func():
@@ -18615,7 +18620,7 @@ func _start_wave() -> void:
 			if game_over or wave != wv or wave_paid >= wv:   # Welle schon vorbei (6 Uhr): kein Nachzügler-Trupp
 				return
 			announce_all(names[si], "horn", -2.0)   # nächster Trupp: nur der Name
-			_spawn_troop(troop, ga))
+			_spawn_troop(troop, ga, sides[si].want))
 	if boss:   # Häuptlingswelle: Verstärkung fällt später von der Seite ein
 		var a1 := a0 + (PI * 0.6 if rng.randf() < 0.5 else -PI * 0.6)
 		var n := 0
@@ -18640,10 +18645,13 @@ const STAGE_DELAY := 45.0   # Sekunden zwischen den Trupps einer Welle
 
 
 ## Ein Trupp einer Welle: kommt am Rand an, sammelt sich kurz und greift dann an.
-func _spawn_troop(troop: Array, ga: float) -> void:
+func _spawn_troop(troop: Array, ga: float, want := "") -> void:
 	var until := Time.get_ticks_msec() / 1000.0 + 18.0
-	for kind in troop:
+	for i in troop.size():
+		var kind: String = troop[i]
 		var e = _wave_spawn(kind, _edge_pos(ga + rng.randf_range(-0.35, 0.35)))
+		if e:
+			raid.send(e, want, i)
 		if e and not STATS_RAM.has(kind):
 			var rp := Vector3(cos(ga) * 52.0 + rng.randf_range(-5, 5), 0, sin(ga) * 52.0 + rng.randf_range(-5, 5))
 			rp.y = ground_y(rp.x, rp.z) + 0.5
@@ -18671,11 +18679,9 @@ func _wave_spawn(kind: String, pos: Vector3) -> Node:
 	return e
 
 
-## Richtung der nächsten Welle (einmal ausgewürfelt, damit der Wachturm sie vorher kennt).
+## Richtung des ersten Trupps der nächsten Welle.
 func next_angle() -> float:
-	if next_wave_angle < 0.0:
-		next_wave_angle = rng.randf() * TAU
-	return next_wave_angle
+	return raid.plan(wave + 1)[0].a
 
 
 const DIR_NAMES := ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"]

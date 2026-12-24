@@ -29,6 +29,7 @@ func _check() -> void:
 	var heard := []
 	dp.changed.connect(func(s, _g): if s != "": heard.append(s))
 	print("TEST join getroffen=", dp.d.met, " ruf=", dp.d.rep, " liebling=", dp.loved(), " briefe=", Game.letters.map(func(l): return l.title))
+	print("TEST join plan=", w.raid.shown.map(func(t): return t.name), " spaeter")
 	dp.choose(0, "gift1")
 	await get_tree().create_timer(1.5).timeout
 	dp.choose(0, "sign")

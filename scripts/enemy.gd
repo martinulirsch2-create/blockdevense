@@ -1352,6 +1352,11 @@ func _pick_target_raw() -> Node3D:
 		_tgt = me
 		_tgt_until = Time.get_ticks_msec() / 1000.0 + 3.0
 		return me
+	if raid != "":
+		var prey: Node3D = get_parent().raid.target(self)
+		if prey:
+			return prey
+		raid = ""
 	var now := Time.get_ticks_msec() / 1000.0
 	# Am gewählten Ziel dranbleiben (sonst rennt er zwischen zwei Bewohnern hin und her)
 	if _tgt != null and is_instance_valid(_tgt) and _tgt != me and now < _tgt_until and _tgt.has_method("is_alive") 			and _tgt.is_alive() and _tgt.get("sleeping") != 1:
@@ -1373,6 +1378,9 @@ func _pick_target_raw() -> Node3D:
 	return _tgt
 
 
+var raid := ""             # was er im Dorf holen will (raid.gd), "" = das Signalfeuer
+var raid_left := 0
+var raid_at: Node3D = null
 var _asleep := false
 var SLEEP_DIST := 50.0   # Leistung: unbemerkte Wächter ruhen ab 50 m (vorher 70; sie bemerken einen erst ab höchstens 20 m)
 var sleep_hp := 0.0
@@ -2237,6 +2245,8 @@ func _attack(target: Node) -> void:
 					target.chill()
 			else:
 				target.take_damage(damage)
+				if raid != "" and target == raid_at:
+					get_parent().raid.bite(self, target)
 			if leader.get("trait") == "fire" and (target.is_in_group("structures") or target.is_in_group("player")):
 				preload("res://scripts/pitch.gd").ignite(target, 3.0, 4.0)
 			elif leader.get("trait") == "blood":

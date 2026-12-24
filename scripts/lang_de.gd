@@ -2,6 +2,18 @@ extends RefCounted
 ## Deutsche Texte: Original im Spiel (englisch) -> Deutsch. Platzhalter (%d, %s ...) behalten ihre Reihenfolge.
 
 const D := {
+	"after your food": "will an deine Vorräte",
+	"after your animals": "will an dein Vieh",
+	"after your houses": "will in deine Häuser",
+	"after your towers and guns": "will an Türme und Geschütze",
+	"wants to break your walls": "will deine Mauern brechen",
+	"marches on the beacon": "zieht zum Signalfeuer",
+	"The lookout has spotted tonight's enemies – see the map (M)": "Der Ausguck hat die Gegner der Nacht gesehen – siehe Karte (M)",
+	"Destroyed in the night: %s": "In der Nacht zerstört: %s",
+	"The rats ate %d of your food": "Die Ratten haben %d Nahrungsmittel gefressen",
+	"The wolves took %d of your animals": "Die Wölfe haben %d Tiere gerissen",
+	"Your defence gave way in the %s": "Deine Verteidigung gab nach: %s",
+	"Nothing was lost in the night": "In der Nacht ging nichts verloren",
 	"Your village": "Dein Dorf",
 	"Favourite": "Liebling",
 	"Despised": "Verhasst",
