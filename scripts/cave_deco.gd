@@ -770,23 +770,28 @@ static func _coin(st: SurfaceTool, at: Vector3, b: Basis) -> void:
 
 ## Halbe Pilzkappe an der Wand.
 static func _cap(st: SurfaceTool, at: Vector3, r: float) -> void:
-	const N := 9
+	const N := 14
+	# Hut in Ringen vom Fels zum Rand: braun und dunkel, der Rand leuchtet; [Anteil des Halbmessers, Höhe, Farbe]
+	var rings := [[0.0, 0.42, Color(0.2, 0.13, 0.08)], [0.42, 0.38, Color(0.34, 0.22, 0.12)], [0.55, 0.32, Color(0.18, 0.12, 0.08)],
+		[0.78, 0.22, Color(0.42, 0.3, 0.17)], [0.9, 0.13, Color(0.24, 0.24, 0.17)], [1.0, 0.03, Color(0.2, 1.1, 0.75)]]
 	for q in N:
 		var a := PI * q / N
 		var b := PI * (q + 1) / N
-		var p := Vector3(cos(a), 0, sin(a) * 0.85) * r
-		var w := Vector3(cos(b), 0, sin(b) * 0.85) * r
-		var top := Vector3(0, r * 0.6, 0)
-		for v in [[top, 0], [w, 1], [p, 1]]:
+		var da := Vector3(cos(a), 0, sin(a) * 0.85) * r * (1.0 + 0.06 * sin(a * 5.0 + r * 40.0))
+		var db := Vector3(cos(b), 0, sin(b) * 0.85) * r * (1.0 + 0.06 * sin(b * 5.0 + r * 40.0))
+		for k in rings.size() - 1:
+			var i: Array = rings[k]
+			var o: Array = rings[k + 1]
+			for v in [[da, i], [db, i], [db, o], [da, i], [db, o], [da, o]]:
+				st.set_uv(Vector2.ZERO)
+				st.set_color(v[1][2])
+				st.set_normal((v[0] / r * (0.25 + v[1][0] * 0.8) + Vector3.UP).normalized())
+				st.add_vertex(at + v[0] * v[1][0] + Vector3.UP * r * v[1][1])
+		for v in [[Vector3(0, r * 0.1, 0), 1.01], [da, 1.16], [db, 1.16]]:   # leuchtende Unterseite, zum Fels hin schwächer
 			st.set_uv(Vector2.ZERO)
-			st.set_color(Color(0.62, 0.5, 0.36) if v[1] == 0 else Color(0.42, 0.62, 0.5))
-			st.set_normal((v[0] + Vector3.UP * r * 0.8).normalized())
-			st.add_vertex(at + v[0])
-		for v in [Vector3(0, r * 0.06, 0), p, w]:   # leuchtende Unterseite
-			st.set_uv(Vector2.ZERO)
-			st.set_color(Color(0.25, 1.22, 1.08))
+			st.set_color(Color(0.02, v[1], v[1] * 0.93))
 			st.set_normal(Vector3.DOWN)
-			st.add_vertex(at + v)
+			st.add_vertex(at + v[0] + Vector3.UP * r * 0.02)
 
 
 ## Liane: Stängel mit Blättern, unten eine Knospe.

@@ -11,7 +11,7 @@ void vertex() {
 }
 
 void fragment() {
-	ALBEDO = pow(clamp(base, 0.0, 1.0), vec3(2.2));
+	ALBEDO = pow(clamp(base, 0.0, 1.0), vec3(2.2)) * (1.0 - 0.75 * smoothstep(0.0, 0.08, max(hot.r, max(hot.g, hot.b))));   // was leuchtet, soll im Lampenlicht nicht weiß werden
 	EMISSION = hot * 1.6;
 	ROUGHNESS = 0.6;
 }

@@ -321,6 +321,11 @@ func _build(i: int) -> void:
 		l.distance_fade_begin = 60.0
 		root.add_child(l)
 		l.global_position = s.pts[k] + Vector3.UP * (7.5 if k != "P_shore" else 5.0)
+	s.stir = preload("res://scripts/cave_stir.gd").new()
+	s.stir.cave = self
+	for mm in root.get_meta("shrooms", []):
+		s.stir.shrooms.append({"n": mm, "t": 0.0, "size": mm.scale})
+	root.add_child(s.stir)
 	Ledge.raise(self, i, root)
 	Life.rise(self, i, root)
 	# Truhen: Schlüssel ist der Ort, jeder Spieler öffnet sie einmal für sich
@@ -389,14 +394,23 @@ func _ore(i: int, k: String, n: int) -> void:
 			s.cut[k] = world.day_count + BACK)
 
 
+static var _shroom_mat: ShaderMaterial
+
+
 func _shroom(root: Node3D, at: Vector3, n: int) -> void:
 	var mm := MeshInstance3D.new()
 	mm.mesh = world._glb_mesh("res://assets/models/glow_shroom.glb")
+	if _shroom_mat == null:
+		_shroom_mat = ShaderMaterial.new()
+		_shroom_mat.shader = preload("res://shaders/cave_shroom.gdshader")
+		_shroom_mat.set_shader_parameter("albedo_tex", load("res://assets/models/glow_shroom_Image_0.jpg"))
+	mm.material_override = _shroom_mat
 	mm.scale = Vector3.ONE * (0.45 + 0.75 * fposmod(n * 0.71 + at.x, 1.0))
 	mm.rotation.y = at.z
 	mm.visibility_range_end = 48.0
 	root.add_child(mm)
 	mm.global_position = at - Vector3.UP * 0.03
+	root.set_meta("shrooms", root.get_meta("shrooms", []) + [mm])
 
 
 # ------------------------------------------------------------ Gegner (nur beim Host)

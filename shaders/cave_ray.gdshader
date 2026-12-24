@@ -19,5 +19,5 @@ void fragment() {
 	float edge = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.6);   // am Umriss weich auslaufen
 	float fade = (1.0 - smoothstep(0.55, 1.0, UV.y)) * smoothstep(0.0, 0.04, UV.y);
 	float near = smoothstep(0.4, 2.2, -VERTEX.z);
-	ALBEDO = tone * edge * fade * near * (0.25 + 0.75 * b) * 0.30 * day;
+	ALBEDO = tone * edge * fade * near * (0.25 + 0.75 * b) * 0.13 * day * (1.0 - 0.45 * UV.y);
 }

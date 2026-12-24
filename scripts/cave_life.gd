@@ -28,6 +28,8 @@ static func rise(cave: Node3D, i: int, root: Node3D) -> void:
 	for k: String in ROOSTS:
 		_roost(space, cave, root, s.pts[k], rng)
 	_day(cave, root, rays)
+	s.stir.fill(space, s.pts, s.rock, rng)
+	s.stir.brood(space, rng)
 
 
 static func _ray(space: PhysicsDirectSpaceState3D, a: Vector3, d: Vector3) -> Dictionary:
