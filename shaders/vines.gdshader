@@ -5,6 +5,7 @@ render_mode cull_disabled;
 uniform float grow = 0.0;
 uniform float dead = 0.0;
 uniform float sway = 0.0;   // Lianen und Farne (cave_deco.gd): schwingen, je weiter vom Ansatz (y = 0) weg
+uniform vec3 who = vec3(0.0, -999.0, 0.0);   // Mitte des Spielers (lianas.gd): Lianen und Farne weichen ihm aus
 varying float leaf;
 
 void vertex() {
@@ -14,6 +15,14 @@ void vertex() {
 	if (sway > 0.0) {
 		vec3 o = MODEL_MATRIX[3].xyz;
 		VERTEX.xz += vec2(sin(TIME * 0.8 + o.x * 1.7 + VERTEX.y), cos(TIME * 0.63 + o.z * 1.3 + VERTEX.y * 0.8)) * sway * abs(VERTEX.y);
+		vec3 off = (MODEL_MATRIX * vec4(VERTEX - CUSTOM0.xyz, 1.0)).xyz - who;   // Mitte der Ranke: Blätter bleiben ganz
+		float d = length(off.xz);
+		float push = (1.0 - smoothstep(0.25, 1.15, d)) * (1.0 - smoothstep(0.7, 1.7, abs(off.y))) * smoothstep(0.1, 0.8, abs(VERTEX.y));
+		if (push > 0.001) {
+			mat3 m = mat3(MODEL_MATRIX);
+			vec3 w = vec3(off.x, 0.0, off.z) / max(d, 0.05) * push * 0.75;
+			VERTEX += vec3(dot(w, m[0]) / dot(m[0], m[0]), dot(w, m[1]) / dot(m[1], m[1]), dot(w, m[2]) / dot(m[2], m[2]));
+		}
 	}
 }
 

@@ -6,10 +6,15 @@ const NEAR := 46.0
 var world: Node3D
 var _at := Vector3.INF
 var _t := 0.0
+var _who := Vector3.ZERO
 
 
 func _process(delta: float) -> void:
 	_t -= delta
+	if world.player and not Deco._mat.is_empty():   # Lianen und Farne geben nach, wo man hindurchgeht (mit etwas Schwung zurück)
+		var to: Vector3 = world.player.global_position + Vector3.UP * 1.1
+		_who = to if _who.distance_to(to) > 6.0 else _who.lerp(to, minf(1.0, delta * 7.0))
+		Deco._mat.liane.set_shader_parameter("who", _who)
 	var cam := get_viewport().get_camera_3d()
 	if _t > 0.0 or cam == null or world.veg_noise == null or cam.global_position.y < -30.0 or cam.global_position.distance_to(_at) < 9.0:
 		return

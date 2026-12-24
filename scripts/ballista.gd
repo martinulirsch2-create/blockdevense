@@ -229,7 +229,7 @@ func _nearest_enemy() -> Node3D:
 		return seen
 	scan_at = now + 250
 	var cands: Array = []
-	for e in get_tree().get_nodes_in_group("enemies") + get_tree().get_nodes_in_group("foe_guns"):
+	for e in preload("res://scripts/foes.gd").awake(get_tree()) + get_tree().get_nodes_in_group("foe_guns"):
 		if e.hp <= 0:
 			continue
 		var d := global_position.distance_to(e.global_position)

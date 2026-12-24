@@ -37,7 +37,7 @@ func _ready() -> void:
 				continue
 			var p: Vector3 = e.global_position
 			var d := Vector2(p.x, p.z).length()
-			l[2] = l[2] + 1 if p.distance_to(l[1]) < 0.7 and d > 19.0 else 0
+			l[2] = l[2] + 1 if p.distance_to(l[1]) < 0.7 and maxf(absf(p.x), absf(p.z)) > 18.0 else 0
 			l[1] = p
 			if l[2] == 4:
 				var hit := []

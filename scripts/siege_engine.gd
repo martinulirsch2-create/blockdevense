@@ -553,8 +553,6 @@ func collapse() -> void:
 		w.nav_obst_t = -100.0
 	host.remove_from_group("siege_towers")
 	Sfx.play("break", global_position + Vector3.UP, 3.0)
-	var wood := StandardMaterial3D.new()
-	wood.albedo_color = Color(0.42, 0.28, 0.14)
 	var tall := TOWER_H if kind == "siege_tower" else 1.6
 	for i in (22 if kind == "siege_tower" else 10):
 		var piece := RigidBody3D.new()
@@ -562,10 +560,7 @@ func collapse() -> void:
 		piece.collision_mask = 1
 		var size := Vector3(0.16, 0.16, randf_range(0.7, 2.0)) if i % 2 == 0 else Vector3(0.3, 0.06, randf_range(0.6, 1.4))
 		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = size
-		bm.material = wood
-		mi.mesh = bm
+		mi.mesh = preload("res://scripts/parts.gd").splinter(size)
 		piece.add_child(mi)
 		var cs := CollisionShape3D.new()
 		var sh := BoxShape3D.new()

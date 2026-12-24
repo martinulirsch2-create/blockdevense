@@ -283,11 +283,83 @@ static func _rooms(cave: Node3D, i: int, root: Node3D) -> void:
 	burn.add_child(cs)
 	burn.position = P.X_lava + Vector3.DOWN * 0.42
 	cave.world.add_child(burn)   # lava.gd fragt die Welt nach dem Spieler
+	_fall(cave, i, root)
 	_motes(root, hot + Vector3.UP * 2.5, Vector3(7, 2, 7), Color(1.0, 0.5, 0.15), 46, 0.05, Vector3(0, 0.8, 0))
 	_motes(root, P.P_wood - o + Vector3.UP * 2.6, Vector3(11, 2.4, 10), Color(0.4, 1.0, 0.75), 80, 0.045, Vector3(0, 0.12, 0))
 	_motes(root, P.P_hall - o + Vector3.UP * 2.0, Vector3(5, 1.8, 6), Color(0.8, 0.85, 0.7), 26, 0.02, Vector3(0, -0.05, 0))
 	_motes(root, P.P_crypt - o + Vector3.UP * 1.6, Vector3(8, 1.4, 7), Color(0.5, 0.75, 1.0), 34, 0.04, Vector3(0, 0.1, 0))
 	_motes(root, P.X_water - o + Vector3.UP * 5.5, Vector3(8, 0.4, 8), Color(0.7, 0.9, 1.0), 22, 0.035, Vector3(0, -5.0, 0))   # Tropfen
+
+
+## Wasserfall: stürzt aus der Wand in den See, wo sie dem Ufer gegenüber liegt.
+static func _fall(cave: Node3D, i: int, root: Node3D) -> void:
+	for f in 3:   # der Fels muss erst in der Physik stehen
+		await cave.get_tree().physics_frame
+	if not is_instance_valid(root) or not root.is_inside_tree():
+		return
+	var P: Dictionary = cave.sites[i].pts
+	var mid: Vector3 = P.X_water
+	var space := root.get_world_3d().direct_space_state
+	var away: Vector3 = mid - P.P_shore
+	away.y = 0.0
+	away = away.normalized()
+	for t in [0.0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.3, -1.3]:
+		var d := away.rotated(Vector3.UP, t)
+		for h in [6.6, 5.8, 5.0, 4.2]:
+			var from: Vector3 = mid + Vector3.UP * h
+			var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + d * 20.0, 1))
+			if hit.is_empty() or hit.position.distance_to(from) < 5.0:
+				continue
+			for k in range(3, 14):   # so weit hinaus, bis darunter Wasser ist
+				var p: Vector3 = hit.position - d * k * 0.35
+				var low := space.intersect_ray(PhysicsRayQueryParameters3D.create(p, p + Vector3.DOWN * (h + 4.0), 1))
+				if low.is_empty() or low.position.y < mid.y - 0.35:
+					_pour(cave, root, hit.position + d * 0.35, -d, k * 0.35 + 0.65, h, mid.y)
+					return
+
+
+static func _pour(cave: Node3D, root: Node3D, top: Vector3, out: Vector3, far: float, h: float, water: float) -> void:
+	var side := out.cross(Vector3.UP).normalized()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const NX := 6
+	const NY := 16
+	for layer in 2:   # zwei Schleier hintereinander: hat Tiefe
+		for a in NX:
+			for b in NY:
+				for q in [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]:
+					var u := float(a + q[0]) / NX
+					var v := float(b + q[1]) / NY
+					var wide := (2.6 + 1.3 * v) * (1.0 if layer == 0 else 0.7)
+					var bow := sin(u * PI) * 0.35 * (1.0 if layer == 0 else 1.7)   # gewölbt
+					var p := top + side * (u - 0.5) * wide + out * (far * sqrt(v) + bow * minf(v * 4.0, 1.0)) + Vector3.DOWN * v * (top.y - water)
+					st.set_uv(Vector2(u, v * h + layer * 3.7))
+					st.set_uv2(Vector2(v, 0))
+					st.set_normal((out + side * (u - 0.5)).normalized())
+					st.add_vertex(root.to_local(p))
+	var mi := MeshInstance3D.new()
+	mi.name = "Fall"
+	mi.mesh = st.commit()
+	mi.material_override = ShaderMaterial.new()
+	mi.material_override.shader = preload("res://shaders/cave_fall.gdshader")
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(mi)
+	for s in [-1.0, 1.0, 0.0]:   # Felslippe um den Austritt
+		var r := MeshInstance3D.new()
+		r.mesh = cave.world.high.rock_mesh()
+		r.material_override = cave.sites[cave.site_at(top)].rock if cave.site_at(top) >= 0 else rock()
+		root.add_child(r)
+		r.global_position = top + side * s * 1.75 + (Vector3.DOWN * 0.45 if s == 0.0 else Vector3.UP * 0.1)
+		r.scale = Vector3(2.6, 0.8, 1.4) if s == 0.0 else Vector3(1.5, 2.0, 1.4)
+		r.rotation.y = s * 1.3 + 0.4
+	var foot := root.to_local(Vector3(top.x, water, top.z) + out * (far + 0.3))
+	_motes(root, foot + Vector3.UP * 0.35, Vector3(1.9, 0.3, 1.0), Color(0.5, 0.65, 0.72, 0.3), 90, 0.8, Vector3(0, 0.5, 0))   # Gischt
+	_motes(root, foot + Vector3.UP * 0.2, Vector3(0.9, 0.1, 0.6), Color(0.9, 1.0, 1.0), 50, 0.05, Vector3(0, 0.9, 0))
+	_light(cave, root, foot + Vector3.UP * 2.4, Color(0.6, 0.9, 1.0), 9.0, 1.3)
+	var hum := Node3D.new()
+	root.add_child(hum)
+	hum.position = foot + Vector3.UP
+	Sfx.loop(hum, "waterfall_loop", -5.0, 5.0)
 
 
 static func _motes(root: Node3D, at: Vector3, ext: Vector3, c: Color, n: int, size: float, drift: Vector3) -> void:
@@ -622,7 +694,8 @@ static func _tube(st: SurfaceTool, pts: Array, rad: Array, seg: int, c: Color, r
 				st.set_uv(Vector2(-1, -1))
 				st.set_color(Color(c, 0.0) if c.a < 0.5 else c)
 				st.set_normal((p - pts[v[0]]).normalized())
-				st.set_custom(0, Color(0, 0, 0, 0))
+				var o: Vector3 = p - pts[v[0]]
+				st.set_custom(0, Color(o.x, o.y, o.z, 0))
 				st.add_vertex(p)
 
 
@@ -765,5 +838,6 @@ static func _leaf(st: SurfaceTool, rng: RandomNumberGenerator, at: Vector3, d: V
 			st.set_uv(Vector2(u.x + 0.5, u.y))
 			st.set_color(Color(c, 1.0))
 			st.set_normal((up - w * sx * 0.35).normalized())
-			st.set_custom(0, Color(0, 0, 0, 0))
-			st.add_vertex(at + (w * u.x + d * u.y + up * absf(u.x) * 0.3) * s)
+			var o := (w * u.x + d * u.y + up * absf(u.x) * 0.3) * s
+			st.set_custom(0, Color(o.x, o.y, o.z, 0))
+			st.add_vertex(at + o)

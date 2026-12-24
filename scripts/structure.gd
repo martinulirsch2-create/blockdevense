@@ -705,7 +705,7 @@ func _update_pitch_nose(delta: float) -> void:
 	pour_cd = 0.3
 	var best: Node3D = null
 	var bd := NOSE_REACH
-	for e in get_tree().get_nodes_in_group("enemies"):
+	for e in preload("res://scripts/foes.gd").awake(get_tree()):
 		if e.hp <= 0:
 			continue
 		var d: Vector3 = e.global_position - global_position
@@ -751,7 +751,7 @@ func _pour(e: Node3D) -> void:
 	var Pitch := preload("res://scripts/pitch.gd")
 	Pitch.puddle(get_parent(), to)
 	Sfx.play("ignite", to, 0.0)
-	for n in get_tree().get_nodes_in_group("enemies"):
+	for n in preload("res://scripts/foes.gd").awake(get_tree()):
 		if n.hp > 0 and n.global_position.distance_to(to) < 2.0:
 			n.take_damage(22.0)
 			Pitch.ignite(n, 6.0, 5.0)
@@ -792,7 +792,7 @@ func window_shots(delta: float) -> void:
 	_shot_t = 3.2 / n * randf_range(0.8, 1.2)
 	var foe: Node3D = null
 	var bd := WINDOW_RANGE
-	for e in get_tree().get_nodes_in_group("enemies"):
+	for e in preload("res://scripts/foes.gd").awake(get_tree()):
 		if e.hp > 0 and e.global_position.distance_to(global_position) < bd:
 			bd = e.global_position.distance_to(global_position)
 			foe = e

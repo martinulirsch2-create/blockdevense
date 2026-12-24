@@ -406,20 +406,30 @@ var _flee_turn := 0.0
 var _flee_turn_t := 0.0
 
 
+var _foe_seen: Node3D = null
+var _foe_t := 0.0
+var _flee_to := Vector3.INF
+var _flee_to_t := 0.0
+var _flee_shut := false   # zum Fluchtpunkt führt kein Weg
+
+
 ## Gegner in der Nähe: mit Waffe stellt er sich zum Kampf, ohne Waffe rennt er weg.
 ## Gibt true zurück, solange er damit beschäftigt ist.
 func _defend(delta: float) -> bool:
 	threat_t -= delta
-	var r := 11.0 if threat_t > 0.0 else 6.0
-	var foe: Node3D = null
-	var fd := r
-	for e in get_tree().get_nodes_in_group("enemies"):
-		if e.hp <= 0 or absf(e.global_position.y - global_position.y) > 4.0:
-			continue
-		var d := global_position.distance_to(e.global_position)
-		if d < fd:
-			fd = d
-			foe = e
+	_foe_t -= delta
+	if _foe_t <= 0.0 or _foe_seen != null and (not is_instance_valid(_foe_seen) or _foe_seen.hp <= 0):   # nicht in jedem Schritt alle Gegner durchgehen
+		_foe_t = randf_range(0.12, 0.2)
+		_foe_seen = null
+		var fd := 11.0 if threat_t > 0.0 else 6.0
+		for e in preload("res://scripts/foes.gd").awake(get_tree()):
+			if e.hp <= 0 or absf(e.global_position.y - global_position.y) > 4.0:
+				continue
+			var d := global_position.distance_to(e.global_position)
+			if d < fd:
+				fd = d
+				_foe_seen = e
+	var foe := _foe_seen
 	if foe == null:
 		fleeing = false
 		fighting = false
@@ -439,19 +449,27 @@ func _defend(delta: float) -> bool:
 			Game.notify_all("%s is under attack and flees!" % worker_name)
 	var world := get_parent()
 	var camp := Vector3(0, world.CAMP_H, 0)
+	_flee_to_t -= delta
+	if _flee_to_t > 0.0 and _flee_to != Vector3.INF and not _flee_shut and _flat(_flee_to) > 2.0:   # Fluchtpunkt kurz behalten: ein neuer in jedem Schritt hieß jedes Mal neue Wegsuche
+		_go(_flee_to, 5.0 if _flee_to == camp else 1.0, delta, 3.0)
+		_flee_shut = no_way
+		return true
+	_flee_to_t = 0.4
 	var away: Vector3 = global_position - foe.global_position
 	away.y = 0.0
 	var goal: Vector3
 	if camp.distance_to(foe.global_position) > camp.distance_to(global_position) + 2.0 and _flat(camp) > 5.5:
 		goal = camp   # Gegner steht nicht zwischen ihm und dem Lager: heim
 	else:
-		if no_way and clock > _flee_turn_t:   # kein Weg in diese Richtung: seitlich ausbrechen statt stehen bleiben
+		if _flee_shut and clock > _flee_turn_t:   # kein Weg in diese Richtung: seitlich ausbrechen statt stehen bleiben
 			_flee_turn_t = clock + 1.5
 			_flee_turn = randf_range(0.8, 1.7) * (1.0 if randf() < 0.5 else -1.0)
 		elif clock > _flee_turn_t + 1.5:
 			_flee_turn = 0.0
 		goal = global_position + away.normalized().rotated(Vector3.UP, _flee_turn) * 9.0
+	_flee_to = goal
 	_go(goal, 5.0 if goal == camp else 1.0, delta, 3.0)   # in der Mitte steht das Totem: bis davor
+	_flee_shut = no_way
 	return true
 
 
@@ -1459,7 +1477,7 @@ func _patrol(delta: float) -> bool:
 ## Nächster Gegner, den er von hier aus sieht.
 func _patrol_foe(any := false) -> Node3D:
 	var cands := []
-	for e in get_tree().get_nodes_in_group("enemies"):
+	for e in preload("res://scripts/foes.gd").awake(get_tree()):
 		if e.hp > 0 and (any or not (e.guard and not e.alerted)):
 			var d: float = e.global_position.distance_to(global_position)
 			if d < PATROL_RANGE:
@@ -2201,7 +2219,7 @@ func _squad_foe(reach: float) -> Node3D:
 	var foe: Node3D = null
 	var fd := INF
 	var r := 45.0 if attack_t > 0.0 else reach
-	for e in get_tree().get_nodes_in_group("enemies"):
+	for e in preload("res://scripts/foes.gd").awake(get_tree()):
 		if e.hp <= 0 or absf(e.global_position.y - global_position.y) > (9.0 if job != "warrior" else 4.0):
 			continue
 		var d := global_position.distance_to(e.global_position)
@@ -2461,7 +2479,7 @@ func _fight(delta: float) -> void:
 	if job in ["healer", "archer"] or (gear.weapon == "" and job != "warrior") or fight_cd > 0.0:
 		return
 	var fight: int = stats.get("fight", 5)
-	for e in get_tree().get_nodes_in_group("enemies"):
+	for e in preload("res://scripts/foes.gd").awake(get_tree()):
 		if e.hp > 0 and e.global_position.distance_to(global_position) < 2.0:
 			fight_cd = 1.0 - fight * 0.04
 			_strike_t = STRIKE_TIME   # Hieb ausholen und zuschlagen (Arm/Werkzeug-Schwung)
@@ -2476,6 +2494,7 @@ func _fight(delta: float) -> void:
 			Sfx.play("hit", e.global_position + Vector3.UP, -6.0)
 			FxLib.burst(e, e.global_position + Vector3.UP * 1.0, Color(0.9, 0.9, 0.85), 5, 1.5, 0.04)
 			return
+	fight_cd = 0.1   # niemand da: gleich noch einmal schauen, nicht in jedem Schritt
 
 
 ## Sichtbare Ausrüstung: Helm, Brustpanzer, Beinschienen, Stiefel (an den Knochen) und Schwert.
@@ -3000,14 +3019,14 @@ var _shelter_t := randf() * 0.7
 ## Gegner beim Stadthaus oder gleich bei ihm selbst (bleibt noch etwas weiter wachsam, solange er drin ist).
 func _danger() -> bool:
 	var r := 34.0 if sleeping == 3 else 26.0
-	for e in get_tree().get_nodes_in_group("enemies"):
+	for e in preload("res://scripts/foes.gd").awake(get_tree()):
 		if e.hp > 0 and (e.global_position.distance_squared_to(home.global_position) < r * r or sleeping == 0 and e.global_position.distance_squared_to(global_position) < 144.0):
 			return true
 	return false
 
 
 func _foe_near(r: float) -> bool:
-	for e in get_tree().get_nodes_in_group("enemies"):
+	for e in preload("res://scripts/foes.gd").awake(get_tree()):
 		if e.hp > 0 and e.global_position.distance_squared_to(global_position) < r * r:
 			threat_t = 5.0
 			return true

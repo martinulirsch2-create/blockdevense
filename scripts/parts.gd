@@ -38,6 +38,46 @@ static func _finish(m: StandardMaterial3D, k: String) -> void:
 	m.metallic = {"iron": 0.45, "gold": 0.7}.get(k, 0.0)
 
 
+## Abgebrochenes Holzstück längs z: Stamm (round) oder Brett, beide Enden gezackt, Bruchflächen hell.
+static func splinter(size: Vector3, round_ := false) -> ArrayMesh:
+	var ring := []
+	if round_:
+		for i in 10:
+			ring.append(Vector2(cos(i * TAU / 10.0), sin(i * TAU / 10.0)) * Vector2(size.x, size.y) * 0.5)
+	else:
+		for c in [Vector2(-1, -1), Vector2(-0.4, -1), Vector2(0.3, -1), Vector2(1, -1), Vector2(1, 1), Vector2(0.35, 1), Vector2(-0.3, 1), Vector2(-1, 1)]:
+			ring.append(c * Vector2(size.x, size.y) * 0.5)
+	var n := ring.size()
+	var jag := minf(size.z * 0.22, maxf(size.x, size.y) * 0.9)
+	var ends := [[], []]
+	for e in 2:
+		for i in n:
+			ends[e].append(Vector3(ring[i].x, ring[i].y, (size.z * 0.5 - randf() * jag) * (1.0 if e == 1 else -1.0)))
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	for i in n:
+		var j := (i + 1) % n
+		st.set_color(Color.WHITE)
+		for p in [ends[0][i], ends[1][j], ends[1][i], ends[0][i], ends[0][j], ends[1][j]]:
+			st.add_vertex(p)
+		st.set_color(Color(1.9, 1.75, 1.5))   # frisches Holz
+		for e in 2:
+			var mid := Vector3(0, 0, (size.z * 0.5 - jag * 0.75) * (1.0 if e == 1 else -1.0))
+			for p in ([mid, ends[1][i], ends[1][j]] if e == 1 else [mid, ends[0][j], ends[0][i]]):
+				st.add_vertex(p)
+	st.generate_normals()
+	var m := StandardMaterial3D.new()
+	_finish(m, "wood")
+	m.albedo_texture = GRAIN.wood
+	m.albedo_color = Color(0.42, 0.28, 0.14) * LIFT
+	m.vertex_color_use_as_albedo = true
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3.ONE * 1.3
+	st.set_material(m)
+	return st.commit()
+
+
 ## Material eines Einzelteils. Liefert die Grundfarbe, von der Schäden abdunkeln.
 static func dress(mi: MeshInstance3D, col: Color, k := "?") -> Color:
 	var m := StandardMaterial3D.new()

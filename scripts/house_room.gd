@@ -6,6 +6,7 @@ extends Node3D
 const DEEP := -52.0
 const Pieces := "res://assets/models/furniture.glb"   # tools/make_rooms.py
 const Rooms := "res://assets/models/rooms.glb"
+const AnimUtil := preload("res://scripts/anim_util.gd")
 const FB := preload("res://scripts/fireball.gd")
 ## Breite, Tiefe, Höhe; Kamin [Ort, Drehung]; Türmitte x (vorn = +z); Fenster [Ort, Drehung]; Plätze der Möbel
 const PLAN := {
@@ -22,6 +23,12 @@ const PLAN := {
 const SOLID := {"straw_bed": Vector3(1.2, 0.6, 2.0), "wood_bed": Vector3(1.35, 0.8, 2.2), "canopy_bed": Vector3(1.55, 2.2, 2.2),
 	"stump_table": Vector3(1.3, 0.8, 1.3), "dining_table": Vector3(1.75, 0.9, 1.0), "feast_table": Vector3(2.3, 0.95, 1.0),
 	"stick_shelf": Vector3(1.25, 1.5, 0.45), "clothes_chest": Vector3(1.45, 1.05, 0.8), "wardrobe": Vector3(1.45, 2.2, 0.7)}
+
+## Schlafplätze am Boden für alle, die nicht mehr ins Bett passen; Liegehöhe der Betten
+const MATS := {"hut": [Vector3(-1.95, 0, 1.15), Vector3(1.9, 0, -0.55)], "house": [Vector3(0.55, 0, -1.55), Vector3(1.5, 0, -1.55), Vector3(-2.6, 0, 1.6)],
+	"big_house": [Vector3(3.3, 0, -2.1), Vector3(-3.4, 0, 1.9), Vector3(-2.45, 0, 1.9), Vector3(3.5, 0, 2.1), Vector3(2.55, 0, 2.3), Vector3(0.3, 0, 2.2)]}
+const BED_Y := {"straw_bed": 0.44, "wood_bed": 0.5, "canopy_bed": 0.6}
+const CLOTH := [Color(0.42, 0.16, 0.12), Color(0.18, 0.26, 0.36), Color(0.27, 0.32, 0.16), Color(0.44, 0.33, 0.17), Color(0.33, 0.2, 0.32)]
 
 var world: Node
 var house: Node3D        # das Haus, dessen Stube steht
@@ -208,7 +215,9 @@ func _build() -> void:
 				wi.add_child(sp)
 				_glass.append([gm, sp])
 	_shown = {}
+	_folk_key = ""
 	_furnish()
+	_folk()
 	_daylight()
 
 
@@ -272,6 +281,138 @@ func _furnish() -> void:
 		_spot(kind, at + Vector3(0, box.y / 2.0, 0), box * 1.06)
 
 
+## Bewohner, die gerade zu Hause sind: Schlafende im Bett (zwei nebeneinander) oder auf Matten, bei Angriff stehen sie an den Fenstern.
+var _folk_key := ""
+
+
+func _folk() -> void:
+	var home: Array = house.hut_residents().filter(func(w): return w.sleeping in [1, 3])
+	var bed: String = house.furn().get("Bed", "")
+	var key := bed + str(home.map(func(w): return [w.get_instance_id(), w.sleeping, w.model_key]))
+	if key == _folk_key:
+		return
+	_folk_key = key
+	var old := get_node_or_null("Folk")
+	if old:
+		old.name = "weg"
+		old.queue_free()
+	var all := Node3D.new()
+	all.name = "Folk"
+	add_child(all)
+	var pl: Dictionary = PLAN[house.id]
+	var spots := []
+	if bed != "":
+		for x in [-0.31, 0.31]:
+			spots.append(pl.Bed + Vector3(x if bed != "straw_bed" else x * 0.9, BED_Y[bed], 0.05))
+	spots.append_array(MATS[house.id])
+	var n := 0
+	var win := 0
+	for w: Node3D in home:
+		var up: bool = w.sleeping == 3
+		if not up and n >= spots.size():
+			break
+		var who := Node3D.new()
+		all.add_child(who)
+		var fig: Node3D = load("res://assets/models/%s.glb" % w.model_key).instantiate()
+		who.add_child(fig)
+		var an: AnimationPlayer = AnimUtil.setup(fig, "worker")
+		if up:   # hält am Fenster Ausschau
+			var q: Array = pl.windows[win % pl.windows.size()]
+			who.transform = Transform3D(Basis(Vector3.UP, q[1] + PI), Vector3(q[0].x, 0, q[0].z) + Basis(Vector3.UP, q[1]) * Vector3(0.45 * (win / pl.windows.size()), 0, 0.75))
+			win += 1
+			AnimUtil.loop(an, "idle")
+			continue
+		var at: Vector3 = spots[n]
+		who.position = at
+		if at.y == 0.0:   # Strohmatte
+			var mat_ := MeshInstance3D.new()
+			mat_.mesh = _sheet(0.78, 1.95, 0.09, 1.0)
+			mat_.material_override = _cloth(Color(0.5, 0.4, 0.2))
+			mat_.position.z = -0.97
+			who.add_child(mat_)
+			var pillow := MeshInstance3D.new()
+			var sp := SphereMesh.new()
+			sp.radius = 0.2
+			sp.height = 0.14
+			pillow.mesh = sp
+			pillow.scale = Vector3(1.25, 1, 0.8)
+			pillow.material_override = _cloth(Color(0.6, 0.55, 0.45))
+			pillow.position = Vector3(0, 0.13, -0.78)
+			who.add_child(pillow)
+			at.y = 0.1
+		fig.rotation = Vector3(-PI / 2 + 0.09, 0, 0)   # Kopf etwas höher: liegt auf dem Kissen
+		fig.position = Vector3(0, at.y - who.position.y + 0.1, 0.9)
+		if an:
+			AnimUtil.loop(an, "idle")
+			an.advance(0.0)
+			an.pause()
+		_rest(fig)
+		var cover := MeshInstance3D.new()   # Decke bis zur Brust, hebt und senkt sich mit dem Atem
+		cover.mesh = _sheet(0.74, 1.44, 0.46 if w.model_key == "worker_chef" else 0.36, 0.45)
+		cover.material_override = _cloth(CLOTH[hash(w.worker_name) % CLOTH.size()])
+		cover.position = Vector3(0, at.y - who.position.y, -0.44)
+		who.add_child(cover)
+		var tw := cover.create_tween().set_loops()
+		tw.tween_property(cover, "scale:y", 1.07, 1.7 + 0.13 * n).set_trans(Tween.TRANS_SINE)
+		tw.tween_property(cover, "scale:y", 1.0, 1.9 + 0.13 * n).set_trans(Tween.TRANS_SINE)
+		n += 1
+
+
+## Arme an den Körper, Füße gestreckt: nichts schaut durch die Decke.
+static func _rest(fig: Node3D) -> void:
+	var sk: Skeleton3D = fig.find_children("*", "Skeleton3D", true, false)[0]
+	for side in [["L", 1.0], ["R", -1.0]]:
+		for b in [["upperarm01.", "wrist.", Vector3(side[1] * 0.02, -1, 0.12)], ["lowerarm01.", "wrist.", Vector3(-side[1] * 0.12, -1, 0.25)], ["foot.", "", Vector3.ZERO]]:
+			var i := sk.find_bone(b[0] + side[0])
+			if i < 0:
+				continue
+			var g := sk.get_bone_global_pose(i)
+			var turn := Quaternion(Vector3.RIGHT, 0.8)
+			if b[1] != "":
+				var e := sk.find_bone(b[1] + side[0])
+				if e < 0:
+					continue
+				turn = Quaternion((sk.get_bone_global_pose(e).origin - g.origin).normalized(), (b[2] as Vector3).normalized())
+			var par := sk.get_bone_parent(i)
+			var up := sk.get_bone_global_pose(par).basis.get_rotation_quaternion() if par >= 0 else Quaternion.IDENTITY
+			sk.set_bone_pose_rotation(i, (up.inverse() * turn * g.basis.get_rotation_quaternion()).normalized())
+
+
+static func _cloth(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = preload("res://assets/textures/plaster_grain.jpg")
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3.ONE * 3.0
+	m.albedo_color = c * 1.3
+	m.roughness = 1.0
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return m
+
+
+## Gewölbtes Tuch von z = 0 bis lang, in der Mitte hoch, mit Falten; flat = wie kantig die Wölbung ist (1 = Matte).
+static func _sheet(wide: float, long: float, high: float, flat_: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const NX := 14
+	const NZ := 18
+	var p := func(i: int, k: int) -> Vector3:
+		var x := float(i) / NX * 2.0 - 1.0
+		var z := float(k) / NZ
+		var arch := pow(maxf(0.0, 1.0 - pow(absf(x), lerpf(2.6, 9.0, flat_))), 0.6)
+		var fold := (sin(z * 23.0 + x * 4.0) * 0.4 + sin(x * 11.0 + z * 7.0) * 0.6) * 0.012
+		var body := 1.0 if flat_ >= 1.0 else lerpf(1.0, 0.78, smoothstep(0.25, 0.75, z)) + 0.12 * smoothstep(0.86, 0.95, z)
+		var end := 1.0 - 0.85 * smoothstep(0.95, 1.0, z) if flat_ < 1.0 else 1.0
+		return Vector3(x * wide * 0.5 * (1.0 + 0.05 * sin(z * 9.0)), arch * (high * body * end + fold), z * long)
+	for i in NX:
+		for k in NZ:
+			for q in [[0, 0], [1, 1], [1, 0], [0, 0], [0, 1], [1, 1]]:
+				st.set_smooth_group(0)
+				st.add_vertex(p.call(i + q[0], k + q[1]))
+	st.index()
+	st.generate_normals()
+	return st.commit()
+
+
 ## Tageslicht durch die Scheiben.
 func _daylight() -> void:
 	var day: float = clampf(world.sun.light_energy / world.SUN_MAX, 0.0, 1.0) if world.sun.visible else 0.0
@@ -297,4 +438,5 @@ func _process(delta: float) -> void:
 	if _t <= 0.0:
 		_t = 0.4
 		_furnish()
+		_folk()
 		_daylight()

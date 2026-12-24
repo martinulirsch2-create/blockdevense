@@ -8494,6 +8494,8 @@ func _swim_fish(delta: float) -> void:
 	for f in fishes:
 		var l: Dictionary = f.lake
 		var n: Node3D = f.node
+		if pp != Vector3.INF and Vector2(l.center.x - pp.x, l.center.y - pp.z).length() > l.r + 70.0:
+			continue   # so weit weg sieht sie keiner
 		# Spieler kommt zu nah: Fisch flitzt davon (schneller, vom Spieler weg, etwas tiefer)
 		var scare: float = f.get("scare", 0.0)
 		if pp != Vector3.INF and Vector2(n.position.x - pp.x, n.position.z - pp.z).length() < 4.5 and absf(pp.y - n.position.y) < 3.0:

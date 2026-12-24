@@ -3157,8 +3157,20 @@ func _cast_rod() -> void:
 
 func _bobber() -> Node3D:
 	var bob := Node3D.new()
-	bob.add_child(_box(Vector3(0.12, 0.08, 0.12), Color(0.9, 0.15, 0.1), Vector3(0, 0.02, 0)))
-	bob.add_child(_box(Vector3(0.08, 0.06, 0.08), Color(0.95, 0.95, 0.95), Vector3(0, 0.08, 0)))
+	for q in [[0.055, 0.12, 0.0, Color(0.8, 0.1, 0.06)], [0.046, 0.09, 0.035, Color(0.92, 0.9, 0.84)], [0.009, 0.16, 0.12, Color(0.35, 0.22, 0.12)]]:   # rot-weißer Schwimmer mit Stäbchen
+		var mi := MeshInstance3D.new()
+		var sp := SphereMesh.new()
+		sp.radius = q[0]
+		sp.height = q[1]
+		sp.radial_segments = 14
+		sp.rings = 8
+		var m := StandardMaterial3D.new()
+		m.albedo_color = q[3]
+		m.roughness = 0.35
+		sp.material = m
+		mi.mesh = sp
+		mi.position.y = q[2]
+		bob.add_child(mi)
 	return bob
 
 

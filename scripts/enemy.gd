@@ -596,21 +596,25 @@ func make_leader(d: Dictionary) -> void:
 	var h: float = STATS[kind].height * 1.2
 	var b := Node3D.new()
 	b.name = "Banner"
-	b.position = Vector3(0, h * 0.45, -STATS[kind].radius - 0.1)
+	b.position = Vector3(0, h * 0.4, -STATS[kind].radius * 0.8)
 	add_child(b)
-	for q in [[Vector3(0.05, h * 0.95, 0.05), Vector3(0, h * 0.475, 0), Color(0.22, 0.14, 0.08)], [Vector3(0.6, 0.05, 0.05), Vector3(0, h * 0.93, 0), Color(0.22, 0.14, 0.08)],
-			[Vector3(0.52, 0.8, 0.02), Vector3(0, h * 0.93 - 0.42, 0), tr.color]]:
+	for q in [[0.024, 0.03, h * 1.05, h * 0.525, Color(0.3, 0.19, 0.1)], [0.0, 0.05, 0.16, h * 1.05 + 0.08, Color(0.62, 0.45, 0.16)]]:   # Stange mit Spitze
 		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = q[0]
-		mi.mesh = bm
-		mi.position = q[1]
-		var m := StandardMaterial3D.new()
-		m.albedo_color = q[2]
-		m.roughness = 0.9
-		mi.material_override = m
+		var cy := CylinderMesh.new()
+		cy.top_radius = q[0]
+		cy.bottom_radius = q[1]
+		cy.height = q[2]
+		cy.radial_segments = 8
+		cy.rings = 1
+		mi.mesh = cy
+		mi.position.y = q[3]
+		Parts.dress(mi, q[4])
 		mi.visibility_range_end = 130.0
 		b.add_child(mi)
+	var flag: MeshInstance3D = get_parent()._flag(Vector2(0.95, 0.62), tr.color, Vector3(0, h * 1.05 - 0.36, 0))   # weht nach hinten
+	flag.rotation.y = PI
+	flag.visibility_range_end = 130.0
+	b.add_child(flag)
 
 
 ## Er flieht: weg vom Dorf, nach kurzer Zeit im Rauch verschwunden.
@@ -1517,13 +1521,19 @@ func _physics_process(delta: float) -> void:
 	if moving:
 		# nicht ineinanderlaufen: Abstand zu anderen Gegnern halten
 		var push := Vector3.ZERO
-		for o in get_tree().get_nodes_in_group("enemies"):
-			if o != self:
-				var dv: Vector3 = global_position - o.global_position
-				dv.y = 0
-				var l := dv.length()
-				if l < 0.9 and l > 0.01:
-					push += dv / l * (0.9 - l)
+		var me_at := global_position
+		var cell := Vector2i(floori(me_at.x), floori(me_at.z))
+		var crowd: Dictionary = preload("res://scripts/foes.gd").crowd(get_tree())
+		for cx in range(-1, 2):
+			for cz in range(-1, 2):
+				for q: Vector3 in crowd.get(cell + Vector2i(cx, cz), []):
+					var dv := me_at - q
+					if absf(dv.y) > 3.0:
+						continue
+					dv.y = 0
+					var l := dv.length()
+					if l < 0.9 and l > 0.01:
+						push += dv / l * (0.9 - l)
 		velocity.x += push.x * 3.0
 		velocity.z += push.z * 3.0
 		# brennendes Pech meiden: um die Lache herum statt hindurch
@@ -2698,6 +2708,7 @@ func _make_ram(s: Dictionary) -> void:
 		ring.position.z = z
 		ram_log.add_child(ring)
 
+const Parts := preload("res://scripts/parts.gd")
 const RAM_Y := 1.19   # Höhe des Stamms (unter dem rechten Arm)
 const RAM_X := -0.58  # rechte Seite der Träger
 const RAM_Z := [0.8, -0.8]   # vorderer und hinterer Träger
@@ -2734,8 +2745,6 @@ func _ram_hit(target: Node) -> void:
 func _break_ram(tip: Vector3) -> void:
 	ram_broken = true
 	Sfx.play("break", tip, 2.0)
-	var wood := StandardMaterial3D.new()
-	wood.albedo_color = Color(0.42, 0.28, 0.14)
 	var world := get_parent()
 	for i in 9:   # Splitter und Stammstücke
 		var piece := RigidBody3D.new()
@@ -2744,10 +2753,7 @@ func _break_ram(tip: Vector3) -> void:
 		var big := i < 3
 		var size := Vector3(0.36, 0.36, randf_range(0.6, 0.9)) if big else Vector3(0.08, 0.08, randf_range(0.25, 0.5))
 		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = size
-		bm.material = wood
-		mi.mesh = bm
+		mi.mesh = Parts.splinter(size, big)
 		piece.add_child(mi)
 		var cs := CollisionShape3D.new()
 		var sh := BoxShape3D.new()
