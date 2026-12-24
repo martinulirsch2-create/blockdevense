@@ -1616,6 +1616,9 @@ func net_apply(kind: String, a: Array) -> void:
 				ww.r_idle = a[2]
 		"yday":   # Host: Tagesbilanz der Arbeiter (Produktionsübersicht)
 			yield_days.append([a[0], a[1]])
+			day_yield.clear()
+		"ytoday":   # Host: was heute schon ins Lager kam
+			day_yield = a[0]
 		"wtext":   # Host: Wellen-Ansage oben
 			Game.set_wave_text(a[0])
 		"wdir":   # Host: Glocke hat geläutet, Richtung der nächsten Welle (Kompass)
@@ -2472,6 +2475,7 @@ var yield_days := []   # alle bisherigen Tage: [[Tag, {Ware: Menge}], ...] (Prod
 func count_yield(items: Dictionary) -> void:
 	for k in items:
 		day_yield[k] = day_yield.get(k, 0) + items[k]
+	net_send("ytoday", [day_yield])
 
 
 ## Morgens: kurzer Bericht über die Ernte des Vortags (geht auch an die Mitspieler).
@@ -15722,6 +15726,10 @@ func ghost_mats(root: Node3D) -> void:
 		if src is BaseMaterial3D and src.albedo_texture and not src.uv1_triplanar and c.mesh.get_surface_count() == 1:   # Balken, Dach und Tür bleiben erkennbar
 			m.albedo_texture = src.albedo_texture
 			m.uv1_scale = src.uv1_scale
+		elif src is ShaderMaterial and src.get_shader_parameter("stone") is Texture2D:   # Stein- und Wehrmauer (wall_mesh.gd)
+			m.albedo_texture = src.get_shader_parameter("stone")
+			m.uv1_triplanar = true
+			m.uv1_scale = Vector3.ONE * 0.5
 		m.roughness = 1.0
 		m.emission_enabled = true   # auch nachts zu sehen
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS   # nur die Außenseite, keine Wände hinter Wänden
@@ -16100,7 +16108,7 @@ func tint_ghost(ghost: Node3D, ok: bool, loose := false, strain := 0.0) -> void:
 		c = Color(1, 0.66, 0.2, 0.75)   # lässt sich setzen, hat aber keinen Halt: stürzt gleich ein
 	for m in ghost.find_children("*", "MeshInstance3D", true, false):
 		if m.name != "DoorArrow":   # Türpfeil bleibt gelb
-			m.material_override.albedo_color = c
+			m.material_override.albedo_color = Color(c, c.a * (1.8 if m.material_override.uv1_triplanar else 1.0))   # im Mauerbild steckt in der Deckkraft die Höhe
 			m.material_override.emission = Color(c.r, c.g, c.b) * (0.34 if m.material_override.albedo_texture != _ghost_white else 0.12)
 
 

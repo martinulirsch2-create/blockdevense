@@ -25,7 +25,7 @@ func _ready() -> void:
 	p.rotation.y = PI + 0.13
 	p.cam.rotation.x = -0.38
 	await get_tree().create_timer(4.0).timeout
-	for id in ["house", "stone_wall", "ballista", "sawmill", "palisade"]:
+	for id in ["house", "stone_wall", "rampart", "ballista", "sawmill", "palisade"]:
 		Game.hold_blueprint(id)
 		var lang := 0.0
 		for i in 40:
