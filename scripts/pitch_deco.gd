@@ -26,12 +26,12 @@ static func _tube(parent: Node3D, pts: Array, r0: float, r1: float, mat: Materia
 	for i in pts.size() - 1:
 		for k in seg:
 			var q := [rings[i][k], rings[i][(k + 1) % seg], rings[i + 1][(k + 1) % seg], rings[i + 1][k]]
-			for j in [0, 2, 1, 0, 3, 2]:
+			for j in [0, 1, 2, 0, 2, 3]:
 				st.set_normal(q[j][1])
 				st.add_vertex(q[j][0])
 	var e: int = pts.size() - 1
 	for k in seg:   # Ende schließen
-		for v in [rings[e][k][0], pts[e], rings[e][(k + 1) % seg][0]]:
+		for v in [rings[e][k][0], rings[e][(k + 1) % seg][0], pts[e]]:
 			st.set_normal((pts[e] - pts[e - 1]).normalized())
 			st.add_vertex(v)
 	var mi := MeshInstance3D.new()
@@ -218,29 +218,7 @@ static func decorate(world: Node3D, ps: Dictionary, with_camp: bool) -> void:
 		skel.position = p
 		skel.rotation.y = r.randf() * TAU
 		root.add_child(skel)
-		_tube(skel, [Vector3(0, 0.2, -0.62), Vector3(0, 0.32, -0.3), Vector3(0, 0.36, 0.05), Vector3(0, 0.28, 0.4), Vector3(0, 0.16, 0.6)], 0.022, 0.03, bone)
-		for k in 11:   # Wirbel mit Dornfortsatz
-			var t := k / 10.0
-			var y := 0.2 + sin(t * PI) * 0.16
-			_ball(skel, Vector3(0.075, 0.07, 0.06), Vector3(0, y, -0.6 + t * 1.15), bone)
-			_tube(skel, [Vector3(0, y, -0.6 + t * 1.15), Vector3(0, y + 0.09, -0.63 + t * 1.15)], 0.014, 0.005, bone, 4)
-		for k in 7:   # Rippen: vom Rücken im Bogen nach unten, manche abgebrochen
-			var z := -0.36 + k * 0.125
-			var w := 0.26 * sin((k + 1.2) / 8.4 * PI)
-			for side in [-1.0, 1.0]:
-				var arc := [Vector3(0, 0.33, z), Vector3(side * w * 0.8, 0.31, z + 0.01), Vector3(side * w * 1.15, 0.18, z + 0.02), Vector3(side * w * 0.95, 0.03, z + 0.04), Vector3(side * w * 0.5, -0.04, z + 0.05)]
-				_tube(skel, arc.slice(0, 3 if r.randf() < 0.2 else 5), 0.016, 0.009, bone, 5)
-		# Schädel mit Augenhöhlen, Schnauze und Hörnern
-		var skull := Node3D.new()
-		skull.position = Vector3(0, 0.13, 0.78)
-		skull.rotation = Vector3(0.2, r.randf_range(-0.6, 0.6), r.randf_range(-0.3, 0.3))
-		skel.add_child(skull)
-		_ball(skull, Vector3(0.22, 0.2, 0.26), Vector3(0, 0.02, 0), bone)
-		_tube(skull, [Vector3(0, 0.0, 0.03), Vector3(0, -0.01, 0.2), Vector3(0, -0.045, 0.36)], 0.09, 0.045, bone, 9)
-		_ball(skull, Vector3(0.05, 0.035, 0.03), Vector3(0, -0.03, 0.365), coal)
-		for side in [-1.0, 1.0]:
-			_ball(skull, Vector3(0.03, 0.065, 0.075), Vector3(side * 0.095, 0.03, 0.07), coal, Vector3(0, side * 0.25, 0))
-			_tube(skull, [Vector3(side * 0.07, 0.08, -0.04), Vector3(side * 0.2, 0.12, -0.07), Vector3(side * 0.28, 0.22, -0.04), Vector3(side * 0.25, 0.33, 0.03)], 0.03, 0.005, bone, 7)
+		skeleton(skel, r, bone, coal)
 
 	# Einzelne Knochen und Pechflecken verstreut
 	for i in r.randi_range(4, 7):
@@ -320,3 +298,30 @@ static func decorate(world: Node3D, ps: Dictionary, with_camp: bool) -> void:
 		lbl.position = Vector3(0, 0, 0.03)
 		board.add_child(lbl)
 	_merge(root)
+
+
+## Gerippe eines Tiers: Wirbelsäule, Rippenbogen, Schädel mit Hörnern (auch biome_deco.gd).
+static func skeleton(skel: Node3D, r: RandomNumberGenerator, bone: Material, coal: Material) -> void:
+	_tube(skel, [Vector3(0, 0.2, -0.62), Vector3(0, 0.32, -0.3), Vector3(0, 0.36, 0.05), Vector3(0, 0.28, 0.4), Vector3(0, 0.16, 0.6)], 0.022, 0.03, bone)
+	for k in 11:   # Wirbel mit Dornfortsatz
+		var t := k / 10.0
+		var y := 0.2 + sin(t * PI) * 0.16
+		_ball(skel, Vector3(0.075, 0.07, 0.06), Vector3(0, y, -0.6 + t * 1.15), bone)
+		_tube(skel, [Vector3(0, y, -0.6 + t * 1.15), Vector3(0, y + 0.09, -0.63 + t * 1.15)], 0.014, 0.005, bone, 4)
+	for k in 7:   # Rippen: vom Rücken im Bogen nach unten, manche abgebrochen
+		var z := -0.36 + k * 0.125
+		var w := 0.26 * sin((k + 1.2) / 8.4 * PI)
+		for side in [-1.0, 1.0]:
+			var arc := [Vector3(0, 0.33, z), Vector3(side * w * 0.8, 0.31, z + 0.01), Vector3(side * w * 1.15, 0.18, z + 0.02), Vector3(side * w * 0.95, 0.03, z + 0.04), Vector3(side * w * 0.5, -0.04, z + 0.05)]
+			_tube(skel, arc.slice(0, 3 if r.randf() < 0.2 else 5), 0.016, 0.009, bone, 5)
+	# Schädel mit Augenhöhlen, Schnauze und Hörnern
+	var skull := Node3D.new()
+	skull.position = Vector3(0, 0.13, 0.78)
+	skull.rotation = Vector3(0.2, r.randf_range(-0.6, 0.6), r.randf_range(-0.3, 0.3))
+	skel.add_child(skull)
+	_ball(skull, Vector3(0.22, 0.2, 0.26), Vector3(0, 0.02, 0), bone)
+	_tube(skull, [Vector3(0, 0.0, 0.03), Vector3(0, -0.01, 0.2), Vector3(0, -0.045, 0.36)], 0.09, 0.045, bone, 9)
+	_ball(skull, Vector3(0.05, 0.035, 0.03), Vector3(0, -0.03, 0.365), coal)
+	for side in [-1.0, 1.0]:
+		_ball(skull, Vector3(0.03, 0.065, 0.075), Vector3(side * 0.095, 0.03, 0.07), coal, Vector3(0, side * 0.25, 0))
+		_tube(skull, [Vector3(side * 0.07, 0.08, -0.04), Vector3(side * 0.2, 0.12, -0.07), Vector3(side * 0.28, 0.22, -0.04), Vector3(side * 0.25, 0.33, 0.03)], 0.03, 0.005, bone, 7)

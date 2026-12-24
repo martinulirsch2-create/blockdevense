@@ -752,7 +752,7 @@ func _update_daylight() -> void:
 	sky_mat.sky_horizon_color = horizon.lerp(Color(1.0, 0.52, 0.24), dusk * 0.85)   # Abendrot / Morgenrot
 	sky_mat.sky_curve = lerpf(0.15, 0.3, dusk)   # Abendrot steigt höher
 	sky_mat.sun_curve = lerpf(0.15, 0.04, dusk)   # tiefe Sonne: großer, weicher Schein am Himmel
-	sky_mat.ground_horizon_color = Color(0.04, 0.04, 0.05).lerp(Color(0.5, 0.5, 0.45), day)
+	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.lerp(Color(0.05, 0.08, 0.14).lerp(Color(0.3, 0.45, 0.62), day), 0.6)   # hinter der Meereskante: dunstiges Wasser statt Lehm
 	sky_mat.ground_bottom_color = Color(0.03, 0.03, 0.04).lerp(Color(0.3, 0.29, 0.2), day)   # Rückstrahlung der Wiese: warmes Licht von unten
 	if cloud_mat:
 		cloud_mat.albedo_color = Color(0.16, 0.18, 0.26).lerp(Color.WHITE, day).lerp(Color(1, 0.62, 0.45), dusk * 0.75)   # angestrahlte Wolken
@@ -8901,6 +8901,7 @@ func _make_trees_and_rocks(save := {}) -> void:
 				t.hp = mini(t.hp, hurt.get(Vector2i(floori(t.position.x), floori(t.position.z)), t.hp))
 	_make_palms(taken, save.get("structures", []))
 	_make_cacti(taken)
+	preload("res://scripts/biome_deco.gd").build(self, taken, save.get("structures", []))
 	# Felsbrocken: jeder Steinwürfel ist einzeln mit der Spitzhacke abbaubar
 	var rocks := 0
 	tries = 0
