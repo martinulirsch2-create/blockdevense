@@ -32,11 +32,13 @@ const BUILDINGS := {
 	"campfire": "campfire_player", "heal_potion": "potion", "mana_potion": "potion_blue", "shield": "shield", "stable": "stable", "crystal": "crystal_group",
 }
 ## Aus dem Spielbau (world.gd make_visual), damit Turm/Mauerstück/Blocktextur mit drauf sind.
-const VISUALS := {"windmill": ["windmill"], "watermill": ["watermill"], "pit_trap": ["pit_trap"], "net_trap": ["net_trap"], "log_trap": ["log_trap"], "crystal_lamp": ["crystal_lamp"], "smokehouse": ["smokehouse"], "beehives": ["beehives"], "drawbridge": ["drawbridge"], "hut": ["hut"], "house": ["house"], "big_house": ["big_house"], "spikes": ["spikes"], "magic_table": ["magic_table"], "altar": ["altar"], "forge": ["forge"], "anvil": ["anvil"], "research_table": ["research_table"], "crossbow_tower": ["crossbow_tower"], "archer_tower": ["archer_tower"], "wall_crossbow": ["stone_wall", "wall_crossbow"],
+const VISUALS := {"pitch_nose": ["pitch_nose"], "pitch_bucket": ["pitch_bucket"], "windmill": ["windmill"], "watermill": ["watermill"], "pit_trap": ["pit_trap"], "net_trap": ["net_trap"], "log_trap": ["log_trap"], "crystal_lamp": ["crystal_lamp"], "smokehouse": ["smokehouse"], "beehives": ["beehives"], "drawbridge": ["drawbridge"], "hut": ["hut"], "house": ["house"], "big_house": ["big_house"], "spikes": ["spikes"], "magic_table": ["magic_table"], "altar": ["altar"], "forge": ["forge"], "anvil": ["anvil"], "research_table": ["research_table"], "crossbow_tower": ["crossbow_tower"], "archer_tower": ["archer_tower"], "wall_crossbow": ["stone_wall", "wall_crossbow"],
 	"market_post": ["market_post"], "worker_stall": ["worker_stall"], "resource_stall": ["resource_stall"], "arms_stall": ["arms_stall"],
 	"path": ["path"], "stone_gate": ["stone_gate"], "brazier": ["brazier"], "railing": ["railing"], "stairs": ["stairs"], "rope_bridge": ["rope_bridge"], "platform": ["platform"], "hoarding": ["hoarding"], "stone_pile": ["stone_pile"], "round_tower": ["round_tower"],
 	"beam": ["beam"], "bracket": ["bracket"], "wall_step": ["wall_step"], "wood_block": ["wood_block"], "dirt_block": ["dirt_block"], "stone_block": ["stone_block"], "gate": ["gate"], "torch": ["torch"],
 	"ammo_depot": ["ammo_depot"], "personal_chest": ["personal_chest"], "farmhouse": ["farmhouse"], "sawmill": ["sawmill"], "stonemason": ["stonemason"], "arrow_workshop": ["arrow_workshop"], "charcoal_kiln": ["charcoal_kiln"], "foundry": ["foundry"]}
+const OWN := ["fence", "nail", "sapling", "ring_strength", "ring_guard", "ring_archer", "ring_swift", "ring_life", "ring_stamina", "ring_gold", "ring_king", "ring_frost", "ring_hearth", "ring_oasis",
+	"key_t1", "key_t2", "key_t3", "key_d1", "key_d2", "key_d3"]
 const ToolLook := preload("res://scripts/tool_look.gd")
 
 
@@ -120,10 +122,10 @@ func _ready() -> void:
 		vp.get_texture().get_image().save_png("res://assets/icons/%s.png" % rid)
 		print("ICON ", rid)
 		holder.free()
-	for fid in ["egg", "fried_egg", "mushroom_soup", "cooked_fish", "wool", "dirt", "feather"]:
+	for fid in ["egg", "fried_egg", "mushroom_soup", "cooked_fish", "wool", "dirt", "feather"] + OWN:
 		if only != "" and fid not in only.split(","):
 			continue
-		var m: Node3D = preload("res://scripts/food_look.gd").make(fid) if not fid in ["wool", "dirt", "feather"] else call("_" + fid)
+		var m: Node3D = preload("res://scripts/food_look.gd").make(fid) if not fid in ["wool", "dirt", "feather"] + OWN else (_ring(fid) if fid.begins_with("ring_") else (_key(fid) if fid.begins_with("key_") else call("_" + fid)))
 		var pale: bool = fid in ["egg", "fried_egg", "wool", "feather"]
 		env.environment.ambient_light_energy = 0.55 if pale else 1.4
 		sun.light_energy = 0.95 if pale else 2.0
@@ -136,7 +138,10 @@ func _ready() -> void:
 		var holder := Node3D.new()
 		holder.add_child(m)
 		vp.add_child(holder)
-		_frame_iso(holder, m, cam)
+		if fid.begins_with("ring_") or fid.begins_with("key_"):
+			_frame(holder, m, cam, 0.0)
+		else:
+			_frame_iso(holder, m, cam)
 		for i in 4:
 			await RenderingServer.frame_post_draw
 		vp.get_texture().get_image().save_png("res://assets/icons/%s.png" % fid)
@@ -381,3 +386,121 @@ func _frame(holder: Node3D, m: Node3D, cam: Camera3D, roll := 0.0) -> void:
 		var q := to_screen * (v - mid)
 		r = maxf(r, maxf(absf(q.x), absf(q.y)))
 	cam.size = r * 2.0 * 1.08
+
+
+func _bit(root: Node3D, mesh: Mesh, col: Color, at: Vector3, rot := Vector3.ZERO, size := Vector3.ONE, metal := 0.0) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.metallic = metal
+	m.metallic_specular = 0.9
+	m.roughness = 0.28 if metal > 0.0 else 0.9
+	mi.material_override = m
+	mi.position = at
+	mi.basis = Basis.from_euler(rot).scaled_local(size)
+	root.add_child(mi)
+	return mi
+
+
+func _cyl(top: float, bottom: float, h: float, seg := 16) -> CylinderMesh:
+	var c := CylinderMesh.new()
+	c.top_radius = top
+	c.bottom_radius = bottom
+	c.height = h
+	c.radial_segments = seg
+	return c
+
+
+func _torus(a: float, b: float) -> TorusMesh:
+	var t := TorusMesh.new()
+	t.inner_radius = a
+	t.outer_radius = b
+	t.rings = 48
+	t.ring_segments = 16
+	return t
+
+
+## Zaunstück: zwei Pfosten, zwei Latten.
+func _fence() -> Node3D:
+	var root := Node3D.new()
+	var W: Node3D = load("res://scripts/world.gd").new()
+	for x in 2:
+		for p in W._fence_parts(Vector2i(x, 0), [Vector2i(1 - 2 * x, 0)]):
+			p.position.x += x
+			root.add_child(p)
+	W.free()
+	return root
+
+
+func _nail() -> Node3D:
+	var root := Node3D.new()
+	for i in 5:
+		var one := Node3D.new()
+		var c := Color(0.33, 0.33, 0.36).lightened(0.1 * (i % 2))
+		_bit(one, _cyl(0.035, 0.03, 0.75, 6), c, Vector3.ZERO, Vector3.ZERO, Vector3.ONE, 0.3)
+		_bit(one, _cyl(0.03, 0.0, 0.16, 6), c, Vector3(0, -0.45, 0), Vector3.ZERO, Vector3.ONE, 0.3)
+		_bit(one, _cyl(0.07, 0.09, 0.05, 8), c.lightened(0.1), Vector3(0, 0.39, 0), Vector3.ZERO, Vector3.ONE, 0.3)
+		one.rotation = Vector3(PI / 2, 0.5 + i * 0.55, 0)
+		one.position = Vector3(0, 0.05 + i * 0.05, 0)
+		root.add_child(one)
+	return root
+
+
+func _sapling() -> Node3D:
+	var root := Node3D.new()
+	var ball := SphereMesh.new()
+	_bit(root, ball, Color(0.26, 0.17, 0.1), Vector3.ZERO, Vector3.ZERO, Vector3(0.42, 0.3, 0.42))
+	_bit(root, _cyl(0.018, 0.035, 0.95, 8), Color(0.4, 0.28, 0.17), Vector3(0, 0.55, 0), Vector3(0, 0, 0.04))
+	for i in 13:
+		var y := 0.42 + i * 0.05
+		var a := i * 2.4
+		var l := 0.3 * (1.0 - i * 0.035)
+		var d := Basis(Vector3.UP, a)
+		_bit(root, _cyl(0.006, 0.009, l * 0.6, 5), Color(0.36, 0.3, 0.16), Vector3(0, y, 0) + d * Vector3(0, 0.03, l * 0.3), Vector3(PI / 2 - 0.35, a, 0))
+		_bit(root, ball, Color(0.24, 0.46, 0.13).lerp(Color(0.45, 0.65, 0.2), i / 13.0), Vector3(0, y, 0) + d * Vector3(0, 0.1, l), Vector3(-0.35, a, 0), Vector3(0.15, 0.025, 0.27))
+	return root
+
+
+func _ring(id: String) -> Node3D:
+	var root := Node3D.new()
+	var band := Color(0.93, 0.68, 0.2) if id != "ring_guard" else Color(0.75, 0.77, 0.82)
+	_bit(root, _torus(0.33, 0.45), band, Vector3.ZERO, Vector3(PI / 2, 0, 0), Vector3(1, 1.5, 1), 0.35)
+	_bit(root, _cyl(0.21, 0.12, 0.14, 12), band.darkened(0.12), Vector3(0, 0.46, 0), Vector3.ZERO, Vector3.ONE, 0.35)
+	var gem: Color = load("res://scripts/hud.gd").RING_GEMS.get(id, Color.WHITE)
+	for q in [[_cyl(0.1, 0.18, 0.09, 8), 0.61, 0.08], [_cyl(0.18, 0.1, 0.09, 8), 0.53, 0.0]]:   # geschliffener Stein
+		var g := _bit(root, q[0], (gem * 0.72).lightened(q[2]), Vector3(0, q[1], 0))
+		g.material_override.roughness = 0.1
+		g.material_override.emission_enabled = true
+		g.material_override.emission = gem * 0.05
+	for i in 4:   # Krallen
+		_bit(root, _cyl(0.018, 0.026, 0.2, 6), band, Vector3(cos(i * PI / 2 + 0.78) * 0.185, 0.54, sin(i * PI / 2 + 0.78) * 0.185), Vector3.ZERO, Vector3.ONE, 0.35)
+	if id == "ring_king":
+		for i in 7:
+			_bit(root, _cyl(0.0, 0.05, 0.16, 4), band, Vector3(cos(i * TAU / 7) * 0.2, 0.72, sin(i * TAU / 7) * 0.2), Vector3.ZERO, Vector3.ONE, 0.35)
+	root.rotation = Vector3(0.45, 0.5, 0)
+	var out := Node3D.new()
+	out.add_child(root)
+	return out
+
+
+## Schlüssel: Tempel (t) mit rundem Griff und lila Stein, Verlies (d) mit Kleeblattgriff.
+func _key(id: String) -> Node3D:
+	var root := Node3D.new()
+	var col: Color = [Color(0.62, 0.36, 0.16), Color(0.72, 0.74, 0.8), Color(0.93, 0.68, 0.2)][int(id.right(1)) - 1]
+	_bit(root, _cyl(0.045, 0.045, 0.95), col, Vector3(0, -0.2, 0), Vector3.ZERO, Vector3.ONE, 0.35)
+	_bit(root, _cyl(0.085, 0.085, 0.06), col.darkened(0.15), Vector3(0, 0.22, 0), Vector3.ZERO, Vector3.ONE, 0.35)
+	if id.begins_with("key_t"):
+		_bit(root, _torus(0.14, 0.24), col, Vector3(0, 0.46, 0), Vector3(PI / 2, 0, 0), Vector3.ONE, 0.35)
+		_bit(root, SphereMesh.new(), Color(0.5, 0.15, 0.8), Vector3(0, 0.46, 0), Vector3.ZERO, Vector3(0.2, 0.2, 0.12)).material_override.roughness = 0.1
+	else:
+		for a in [0.0, 2.2, -2.2]:
+			_bit(root, _torus(0.07, 0.15), col, Vector3(sin(a) * 0.15, 0.45 + cos(a) * 0.15, 0), Vector3(PI / 2, 0, 0), Vector3.ONE, 0.35)
+	for q in [[-0.6, 0.2], [-0.46, 0.13], [-0.34, 0.2]]:
+		var b := BoxMesh.new()
+		b.size = Vector3(q[1], 0.08, 0.06)
+		_bit(root, b, col, Vector3(q[1] * 0.5 + 0.02, q[0], 0), Vector3.ZERO, Vector3.ONE, 0.35)
+	root.rotation = Vector3(0.0, 0.35, 0.7)
+	var out := Node3D.new()
+	out.add_child(root)
+	return out

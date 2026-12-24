@@ -62,7 +62,7 @@ func fill() -> float:
 	for s in slots:
 		if not s.is_empty():
 			f += float(s.n) / stack_max(s.id)
-	return f / slots.size()
+	return minf(f / slots.size(), 1.0)
 
 
 ## Legt n Stück hinein, so weit Platz ist. Gibt zurück, wie viele nicht hineinpassten.

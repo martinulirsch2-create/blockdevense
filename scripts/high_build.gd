@@ -938,7 +938,7 @@ func stones_visual(n := STONES_MAX) -> Node3D:
 	for s in [-0.42, 0.42]:
 		_bar(st, Vector3(-0.46, 0.1, s), Vector3(0.46, 0.1, s), 0.05, 0.2, WOOD * 0.85)
 		_bar(st, Vector3(s, 0.1, -0.42), Vector3(s, 0.1, 0.42), 0.05, 0.2, WOOD * 0.8)
-	w._block_part(root, st, "Frame")
+	wood_part(root, st, "Frame")   # Dielentextur: mit der Blocktextur war der Rahmen bunt gestreift
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
 	var spots := []
@@ -953,6 +953,7 @@ func stones_visual(n := STONES_MAX) -> Node3D:
 		mi.mesh = rock_mesh()
 		var g := rng.randf_range(0.36, 0.52)
 		w._part_mat(mi, Color(g, g * 0.98, g * 0.95))
+		mi.material_override.uv1_scale = Vector3.ONE * 0.4   # die Steine sind stark verkleinert
 		mi.position = spots[i] + Vector3(rng.randf_range(-0.02, 0.02), 0, rng.randf_range(-0.02, 0.02))
 		mi.rotation = Vector3(rng.randf() * TAU, rng.randf() * TAU, 0)
 		mi.scale = Vector3(1.0, rng.randf_range(0.75, 0.95), 1.0) * rng.randf_range(0.23, 0.28)

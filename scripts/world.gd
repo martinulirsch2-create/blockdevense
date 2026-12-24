@@ -12284,6 +12284,10 @@ func _cobble_tile(kind: int) -> MeshInstance3D:
 		_cobble_mat = StandardMaterial3D.new()
 		_cobble_mat.vertex_color_use_as_albedo = true
 		_cobble_mat.vertex_color_is_srgb = true
+		_cobble_mat.albedo_texture = Parts.GRAIN.stone
+		_cobble_mat.albedo_color = Color(Parts.LIFT, Parts.LIFT, Parts.LIFT)
+		_cobble_mat.uv1_triplanar = true
+		_cobble_mat.uv1_scale = Vector3.ONE * 1.3
 		_cobble_mat.roughness = 0.88
 		_cobble_mat.metallic_specular = 0.3
 	if not _cobble_meshes.has(kind):
@@ -12678,6 +12682,30 @@ func _make_chest(pos: Vector3, loot: Dictionary, blueprint: String) -> void:
 	cs.position.y = 0.33
 	chest.add_child(cs)
 	add_child(chest)
+
+
+static var _globe: StandardMaterial3D
+
+
+## Alter Globus: vergilbte See, dunkle Küsten.
+func _globe_mat() -> StandardMaterial3D:
+	if _globe == null:
+		var n := FastNoiseLite.new()
+		n.seed = 12
+		n.frequency = 0.018
+		var t := NoiseTexture2D.new()
+		t.width = 256
+		t.height = 128
+		t.seamless = true
+		t.noise = n
+		var g := Gradient.new()
+		g.offsets = PackedFloat32Array([0.0, 0.5, 0.53, 0.56, 1.0])
+		g.colors = PackedColorArray([Color(0.28, 0.42, 0.44), Color(0.36, 0.5, 0.49), Color(0.2, 0.14, 0.08), Color(0.7, 0.57, 0.34), Color(0.5, 0.42, 0.22)])
+		t.color_ramp = g
+		_globe = StandardMaterial3D.new()
+		_globe.albedo_texture = t
+		_globe.roughness = 0.6
+	return _globe
 
 
 func _mesh_box(size: Vector3, mat: Material, pos: Vector3) -> MeshInstance3D:
@@ -14722,8 +14750,11 @@ func refresh_store(s: Node) -> void:
 			var layers := 1 + int(f > 0.4) + int(f > 0.75) + (1 if s.level >= 2 and f > 0.9 else 0)
 			for i in piles:
 				var kind: String = kinds[i % kinds.size()] if not kinds.is_empty() else "wood"
-				for k in layers:
-					parts.append_array(_pile(kind, Vector3(spots[i].x, 0.15 + k * 0.32, spots[i].y)))
+				if kind in STACKED:
+					for k in layers:
+						parts.append_array(_pile(kind, Vector3(spots[i].x, 0.15 + k * STACKED[kind], spots[i].y)))
+				else:   # Loses wird kein Turm, sondern ein größerer Haufen
+					parts.append_array(_pile(kind, Vector3(spots[i].x, 0.15, spots[i].y), 1.0 + (layers - 1) * 0.22))
 		"ammo_depot":
 			# wie das Werkstofflager (Truhe Stufe 1), mit eigenem Schliff: Munitionskiste, Kugelpyramiden
 			var lm := Node3D.new()
@@ -14807,43 +14838,156 @@ func _ball(at: Vector3, r: float) -> Node3D:
 
 
 ## Ein Häufchen Ware: Holzscheite, Steine, Pfeilbündel, Kugeln, Säcke oder Kisten.
+## Was sich aufeinanderlegen lässt, und wie hoch eine Lage ist
+const STACKED := {"wood": 0.36, "plank": 0.2, "stone_brick": 0.25, "iron_bar": 0.186, "copper_bar": 0.186, "silver_bar": 0.186, "hide": 0.22}
+static var _pile_cache := {}
+
+
+## Stapel einer Ware: je Sorte einmal gebaut und verschmolzen, dann nur noch kopiert (volle Lager haben 30 davon).
 func _pile(kind: String, p: Vector3, sc := 1.0) -> Array:
+	if kind == "stone_ball":
+		return [0, 1, 2].map(func(i): return _ball(p + Vector3(-0.1 + i * 0.1, 0.1, 0) * sc, 0.1 * sc))
+	if not _pile_cache.has(kind):
+		var tmp := Node3D.new()
+		for q in _pile_parts(kind):
+			tmp.add_child(q)
+		merge_parts(tmp)
+		var list := []
+		for q in tmp.get_children():
+			list.append([q.mesh, q.material_override, q.transform])
+		tmp.free()
+		_pile_cache[kind] = list
 	var out: Array = []
+	var turn := Basis(Vector3.UP, sin(p.dot(Vector3(12.9, 7.1, 5.7)) * 9.0) * 0.35).scaled(Vector3.ONE * sc)   # kein Stapel genau wie der andere
+	for e in _pile_cache[kind]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = e[0]
+		mi.material_override = e[1].duplicate()   # Schaden am Lager dunkelt mit ab
+		mi.set_meta("base", e[1].albedo_color)
+		mi.transform = Transform3D(turn, p) * e[2]
+		mi.visibility_range_end = 60.0
+		out.append(mi)
+	return out
+
+
+func _lump(mesh: Mesh, size: Vector3, col: Color, at: Vector3, rot := Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.position = at
+	mi.set_meta("base", Parts.dress(mi, col, "?" if mesh == high.rock_mesh() else "soft"))
+	mi.basis = Basis.from_euler(rot).scaled_local(size)
+	return mi
+
+
+func _pile_parts(kind: String) -> Array:
+	var out: Array = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(kind)
+	var ball := SphereMesh.new()
+	ball.radial_segments = 14
+	ball.rings = 8
+	var heap := func(col: Color, n: int, s: float):   # Haufen aus Brocken: unten breit, oben schmal
+		for i in n:
+			var lay := 0 if i < n * 0.6 else (1 if i < n * 0.9 else 2)
+			var a := i * 2.4
+			var r: float = [0.17, 0.09, 0.0][lay] * (0.55 + 0.45 * rng.randf())
+			var c := col.darkened(rng.randf() * 0.25)
+			out.append(_lump(high.rock_mesh(), Vector3(1, rng.randf_range(0.75, 1), 1) * s * rng.randf_range(0.85, 1.15), c, Vector3(cos(a) * r, 0.06 + lay * 0.085, sin(a) * r), Vector3(rng.randf() * TAU, a, 0)))
 	match kind:
 		"wood", "stick", "sapling":
-			for i in 3:
-				var lg := _part_cyl(0.07 * sc, 0.07 * sc, 0.45 * sc, Color(0.45, 0.3, 0.15), p + Vector3(-0.15 + i * 0.15, 0.07, 0) * sc)
+			var thick := 0.07 if kind == "wood" else 0.03
+			for i in 6:
+				var row := 0 if i < 3 else (1 if i < 5 else 2)
+				var k: int = i - [0, 3, 5][row]
+				var at := Vector3(-0.15 + k * 0.15 + row * 0.075, 0.07 + row * 0.125, rng.randf_range(-0.02, 0.02)) * Vector3(thick / 0.07, thick / 0.07, 1)
+				var lg := _part_cyl(thick * 0.92, thick, 0.46, Color(0.36, 0.25, 0.14).darkened(rng.randf() * 0.2), at)
 				lg.rotation.x = PI / 2
 				out.append(lg)
-		"stone", "pebble", "iron", "iron_ore", "copper_ore", "dirt", "silver_ore", "crystal":
-			var col: Color = {"iron": Color(0.7, 0.5, 0.4), "iron_ore": Color(0.7, 0.5, 0.4), "copper_ore": Color(0.8, 0.5, 0.28), "silver_ore": Color(0.85, 0.88, 0.93), "crystal": Color(0.5, 0.8, 1.0), "dirt": Color(0.4, 0.28, 0.16)}.get(kind, Color(0.5, 0.5, 0.52))
-			out.append(_part_box(Vector3(0.3, 0.22, 0.3) * sc, col, p + Vector3(0, 0.11, 0) * sc))
-			out.append(_part_box(Vector3(0.18, 0.15, 0.18) * sc, col.lightened(0.08), p + Vector3(0.05, 0.28, 0.02) * sc))
-		"arrow":
+				if kind == "wood":   # helle Schnittflächen
+					var cut := _part_cyl(thick * 0.78, thick * 0.78, 0.468, Color(0.74, 0.55, 0.33), at)
+					cut.rotation.x = PI / 2
+					out.append(cut)
+		"stone":
+			heap.call(Color(0.6, 0.59, 0.57), 9, 0.19)
+		"pebble":
+			heap.call(Color(0.62, 0.61, 0.58), 14, 0.11)
+		"iron", "iron_ore", "copper_ore", "silver_ore":
+			heap.call(Color(0.52, 0.5, 0.48), 6, 0.2)
+			heap.call({"copper_ore": Color(0.72, 0.4, 0.2), "silver_ore": Color(0.78, 0.8, 0.84)}.get(kind, Color(0.55, 0.33, 0.24)), 9, 0.13)
+		"coal", "charcoal":
+			heap.call(Color(0.09, 0.085, 0.08), 13, 0.14)
+		"crystal":
 			for i in 5:
-				var a := _part_box(Vector3(0.025, 0.4, 0.025) * sc, Color(0.6, 0.45, 0.25), p + Vector3(-0.08 + i * 0.04, 0.2, (i % 2) * 0.04) * sc)
-				a.rotation.z = (i - 2) * 0.08
+				var cr := _lump(high.rock_mesh(), Vector3(0.09, 0.34 - i * 0.03, 0.09), Color(0.45, 0.78, 1.0), Vector3(cos(i * 2.4) * 0.09, 0.12, sin(i * 2.4) * 0.09), Vector3(sin(i * 2.0) * 0.5, i, cos(i * 2.0) * 0.5))
+				out.append(cr)
+		"dirt":
+			out.append(_lump(ball, Vector3(0.46, 0.36, 0.46), Color(0.3, 0.21, 0.13), Vector3(0, 0.0, 0)))
+			heap.call(Color(0.36, 0.26, 0.17), 9, 0.1)
+		"arrow":
+			for i in 7:
+				var at := Vector3(-0.06 + (i % 4) * 0.04, 0.22, (i / 4) * 0.045)
+				var tilt := (i % 4 - 1.5) * 0.06
+				var a := _part_cyl(0.009, 0.009, 0.44, Color(0.55, 0.4, 0.23), at)
+				a.rotation.z = tilt
 				out.append(a)
-			out.append(_part_box(Vector3(0.22, 0.06, 0.1) * sc, Color(0.35, 0.22, 0.1), p + Vector3(0, 0.12, 0.02) * sc))
-		"stone_ball":
-			for i in 3:
-				out.append(_ball(p + Vector3(-0.1 + i * 0.1, 0.1, 0) * sc, 0.1 * sc))
+				for q in [0.0, PI / 2]:   # Befiederung
+					var fl := _part_box(Vector3(0.045, 0.09, 0.004), Color(0.85, 0.83, 0.78), at + Vector3(-tilt * 0.17, 0.165, 0))
+					fl.rotation = Vector3(0, q, tilt)
+					out.append(fl)
+			out.append(_part_box(Vector3(0.2, 0.05, 0.1), Color(0.33, 0.2, 0.1), Vector3(0, 0.15, 0.02)))
 		"fish", "cooked_fish":
-			var fc := Color(0.55, 0.6, 0.68) if kind == "fish" else Color(0.72, 0.45, 0.2)
-			for i in 2:
-				out.append(_part_box(Vector3(0.36, 0.08, 0.12) * sc, fc, p + Vector3(0, 0.05 + i * 0.08, -0.06 + i * 0.1) * sc))
-				out.append(_part_box(Vector3(0.06, 0.1, 0.12) * sc, fc.darkened(0.2), p + Vector3(-0.2, 0.05 + i * 0.08, -0.06 + i * 0.1) * sc))
-		"plank":
+			var fc := Color(0.45, 0.53, 0.62) if kind == "fish" else Color(0.55, 0.3, 0.12)
 			for i in 4:
-				out.append(_part_box(Vector3(0.5, 0.05, 0.14) * sc, Color(0.72, 0.55, 0.33).darkened(0.06 * (i % 2)), p + Vector3(0, 0.03 + i * 0.055, (i % 2) * 0.03) * sc))
+				var a := (i - 1.5) * 0.35
+				var at := Vector3(0, 0.05 + (i % 2) * 0.07, (i - 1.5) * 0.09)
+				out.append(_lump(ball, Vector3(0.36, 0.1, 0.12), fc.lightened(0.08 * (i % 2)), at, Vector3(0, a, 0)))
+				out.append(_lump(ball, Vector3(0.3, 0.06, 0.1), Color(0.8, 0.8, 0.76) if kind == "fish" else fc.lightened(0.15), at + Vector3(0, -0.026, 0), Vector3(0, a, 0)))
+				var tail := PrismMesh.new()
+				tail.size = Vector3(0.13, 0.12, 0.015)
+				out.append(_lump(tail, Vector3.ONE, fc.darkened(0.25), at + Basis(Vector3.UP, a) * Vector3(-0.2, 0, 0), Vector3(-PI / 2, a - PI / 2, 0)))
+		"plank":
+			for i in 8:
+				out.append(_part_box(Vector3(0.5, 0.045, 0.13), Color(0.68, 0.5, 0.3).darkened(rng.randf() * 0.18), Vector3(rng.randf_range(-0.02, 0.02), 0.025 + (i / 2) * 0.05, -0.07 + (i % 2) * 0.14)))
 		"stone_brick":
+			for i in 5:
+				out.append(_part_box(Vector3(0.21, 0.12, 0.13), Color(0.55, 0.53, 0.5).darkened(rng.randf() * 0.15), Vector3(-0.11 + (i % 2) * 0.22 if i < 4 else 0.0, 0.06 + (i / 4) * 0.125, -0.07 + (i / 2 % 2) * 0.14)))
+		"iron_bar", "copper_bar", "silver_bar", "gold_bar":
+			var bc: Color = {"copper_bar": Color(0.62, 0.34, 0.2), "silver_bar": Color(0.72, 0.74, 0.77), "gold_bar": Color(0.85, 0.64, 0.2)}.get(kind, Color(0.34, 0.34, 0.36))
+			for i in 6:
+				var lay := 0 if i < 3 else (1 if i < 5 else 2)
+				var bar := _part_box(Vector3(0.09, 0.06, 0.24), bc, Vector3((i - [1.0, 3.5, 5.0][lay]) * 0.105, 0.03 + lay * 0.062, 0))
+				out.append(bar)
+		"wool":
+			for i in 7:
+				out.append(_lump(ball, Vector3(0.2, 0.17, 0.2), Color(0.66, 0.63, 0.57), Vector3(cos(i * 2.4) * 0.11 * float(i < 5), 0.08 + 0.12 * float(i >= 5), sin(i * 2.4) * 0.11 * float(i < 5))))
+		"hide":
+			for i in 4:
+				out.append(_lump(ball, Vector3(0.42, 0.07, 0.34), Color(0.42, 0.28, 0.17).darkened(0.12 * (i % 2)), Vector3(rng.randf_range(-0.02, 0.02), 0.035 + i * 0.055, 0), Vector3(0, i * 0.4, 0)))
+		"egg":
+			for i in 7:
+				out.append(_lump(ball, Vector3(0.08, 0.1, 0.08), Color(0.7, 0.62, 0.5), Vector3(cos(i * 2.4) * 0.085 * float(i < 6), 0.05 + 0.06 * float(i == 6), sin(i * 2.4) * 0.085 * float(i < 6))))
+		"bread":
 			for i in 3:
-				out.append(_part_box(Vector3(0.2, 0.13, 0.14) * sc, Color(0.62, 0.6, 0.57), p + Vector3(-0.11 + (i % 2) * 0.22, 0.065 + (i / 2) * 0.13, 0) * sc))
-		"wheat", "potato", "carrot", "seed_wheat", "seed_potato", "seed_carrot", "bread", "baked_potato":
-			out.append(_part_box(Vector3(0.3, 0.3, 0.26) * sc, Color(0.75, 0.65, 0.45), p + Vector3(0, 0.15, 0) * sc))
-			out.append(_part_box(Vector3(0.1, 0.06, 0.1) * sc, Color(0.55, 0.42, 0.25), p + Vector3(0, 0.33, 0) * sc))
-		_:
-			out.append(_part_box(Vector3(0.32, 0.28, 0.32) * sc, Color(0.62, 0.45, 0.24), p + Vector3(0, 0.14, 0) * sc))
+				out.append(_lump(ball, Vector3(0.34, 0.15, 0.17), Color(0.5, 0.29, 0.12), Vector3(0, 0.07 + float(i == 2) * 0.1, (-0.09 + i * 0.18) * float(i < 2)), Vector3(0, i * 0.3, 0)))
+		"potato", "carrot", "baked_potato", "wheat", "seed_wheat", "seed_potato", "seed_carrot", "flour":
+			# offener oder zugebundener Sack
+			var cloth := Color(0.6, 0.5, 0.35)
+			out.append(_lump(ball, Vector3(0.34, 0.3, 0.3), cloth, Vector3(0, 0.12, 0)))
+			out.append(_lump(ball, Vector3(0.3, 0.3, 0.27), cloth.lightened(0.04), Vector3(0, 0.19, 0)))
+			if kind in ["potato", "carrot", "baked_potato"]:
+				var veg: Color = {"carrot": Color(0.85, 0.4, 0.1)}.get(kind, Color(0.58, 0.42, 0.24))
+				for i in 8:
+					out.append(_lump(ball, Vector3(0.1, 0.085, 0.08) if kind != "carrot" else Vector3(0.055, 0.17, 0.055), veg.darkened(rng.randf() * 0.2), Vector3(cos(i * 2.4) * 0.075, 0.31 + 0.02 * (i % 3), sin(i * 2.4) * 0.07), Vector3(rng.randf_range(-0.6, 0.6), i, rng.randf_range(-0.6, 0.6))))
+			else:
+				out.append(_part_cyl(0.09, 0.045, 0.09, cloth.lightened(0.08), Vector3(0, 0.375, 0)))
+				out.append(_part_cyl(0.056, 0.056, 0.022, Color(0.3, 0.2, 0.1), Vector3(0, 0.335, 0)))
+		_:   # Kiste mit Leisten
+			out.append(_part_box(Vector3(0.3, 0.26, 0.3), Color(0.55, 0.4, 0.23), Vector3(0, 0.135, 0)))
+			for x in [-0.14, 0.14]:
+				for z in [-0.14, 0.14]:
+					out.append(_part_box(Vector3(0.045, 0.28, 0.045), Color(0.38, 0.26, 0.14), Vector3(x, 0.14, z)))
+			for y in [0.03, 0.25]:
+				out.append(_part_box(Vector3(0.31, 0.04, 0.315), Color(0.42, 0.29, 0.16), Vector3(0, y, 0)))
 	return out
 
 
@@ -14943,7 +15087,7 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			high.wood_part(root, pst, "Post")
 			for x in [-1.0, 1.0]:
 				var cloth: Color = Color(0.6, 0.12, 0.1) if x < 0.0 else Color(0.82, 0.6, 0.2)
-				root.add_child(_part_box(Vector3(0.36, 0.8, 0.02), cloth, Vector3(0.62 * x, 2.78, 0)))
+				root.add_child(_mesh_box(Vector3(0.36, 0.8, 0.02), _part_mat_plain(cloth), Vector3(0.62 * x, 2.78, 0)))
 				var tip := MeshInstance3D.new()
 				var tm := PrismMesh.new()
 				tm.size = Vector3(0.36, 0.22, 0.02)
@@ -15202,8 +15346,29 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			if not ghost:
 				var fl := _mesh_box(Vector3(0.03, 0.05, 0.03), _glow_mat(Color(1, 0.75, 0.3)), Vector3(0.3, top + 0.15, 0.15))
 				root.add_child(fl)
-			var globe := _part_cyl(0.11, 0.11, 0.2, Color(0.25, 0.45, 0.6), Vector3(0.05, top + 0.12, -0.18))
+			root.add_child(_part_cyl(0.02, 0.07, 0.07, Color(0.36, 0.22, 0.12), Vector3(0.05, top + 0.035, -0.18)))
+			var ball := SphereMesh.new()
+			ball.radius = 0.1
+			ball.height = 0.2
+			ball.radial_segments = 20
+			ball.rings = 10
+			var globe := MeshInstance3D.new()
+			globe.mesh = ball
+			globe.material_override = _globe_mat()
+			globe.position = Vector3(0.05, top + 0.18, -0.18)
+			globe.rotation.z = -0.4
 			root.add_child(globe)
+			var ring := MeshInstance3D.new()
+			var rm := TorusMesh.new()
+			rm.inner_radius = 0.108
+			rm.outer_radius = 0.12
+			rm.rings = 24
+			rm.ring_segments = 5
+			ring.mesh = rm
+			_part_mat(ring, Color(0.78, 0.58, 0.22))
+			ring.position = globe.position
+			ring.rotation = Vector3(PI / 2, 0, -0.4)
+			root.add_child(ring)
 		"ballista":
 			# Armbrust (Modell der Armbruststation) auf ihrem Fuß, steht auf dem Boden
 			_crossbow_parts(root, Vector3.ZERO)
@@ -15243,7 +15408,14 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			var spout := _part_box(Vector3(0.14, 0.08, 0.55), Color(0.22, 0.22, 0.24), Vector3(0, 0.7, 0.45))
 			spout.rotation.x = 0.35
 			root.add_child(spout)
-			root.add_child(_part_box(Vector3(0.3, 0.06, 0.3), Color(0.9, 0.35, 0.08), Vector3(0, 0.2, 0)))
+			for i in 9:   # glimmende Kohlen
+				var lump := _part_box(Vector3(0.1, 0.07, 0.09), Color(0.1, 0.05, 0.04), Vector3(sin(i * 2.4) * 0.045 * sqrt(i) * 1.1, 0.19, cos(i * 2.4) * 0.045 * sqrt(i) * 1.1))
+				lump.rotation = Vector3(i * 0.7, i * 1.3, i * 0.4)
+				var hot: StandardMaterial3D = lump.material_override
+				hot.emission_enabled = true
+				hot.emission = Color(1.0, 0.24, 0.04)
+				hot.emission_energy_multiplier = 0.35 + 0.35 * (i % 3)
+				root.add_child(lump)
 		"brazier":
 			_brazier_parts(root, ghost)
 		"torch":
@@ -15962,6 +16134,9 @@ func _stone_gate_frame() -> StaticBody3D:
 	return b
 
 
+const Parts := preload("res://scripts/parts.gd")
+
+
 func _part_box(size: Vector3, col: Color, pos: Vector3) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
@@ -15978,7 +16153,8 @@ func _part_cyl(top: float, bottom: float, height: float, col: Color, pos: Vector
 	cm.top_radius = top
 	cm.bottom_radius = bottom
 	cm.height = height
-	cm.radial_segments = 6
+	cm.radial_segments = 8 if maxf(top, bottom) < 0.05 else 12
+	cm.rings = 1
 	mi.mesh = cm
 	mi.position = pos
 	_part_mat(mi, col)
@@ -15986,11 +16162,7 @@ func _part_cyl(top: float, bottom: float, height: float, col: Color, pos: Vector
 
 
 func _part_mat(mi: MeshInstance3D, col: Color) -> void:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = col
-	m.roughness = 0.95
-	mi.material_override = m
-	mi.set_meta("base", col)
+	mi.set_meta("base", Parts.dress(mi, col))
 
 
 ## rot: Drehung in 90°-Schritten (R-Taste), -1 = automatisch quer zum Spieler.
@@ -16524,59 +16696,48 @@ func merge_parts(s: Node3D) -> void:
 	_collect_parts(s, Transform3D.IDENTITY, parts)
 	if parts.size() < 2:
 		return
-	var verts := PackedVector3Array()
-	var norms := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var cols := PackedColorArray()
-	var idx := PackedInt32Array()
+	var by := {}   # Holz, Stein, Eisen ... je ein Mesh
 	for p in parts:
-		var mi: MeshInstance3D = p[0]
-		var xf: Transform3D = p[1]
-		var arr: Array = mi.mesh.surface_get_arrays(0)
-		var start := verts.size()
-		var col: Color = mi.get_meta("base")
-		var nb := xf.basis.inverse().transposed()
-		var pv: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-		var pn: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
-		var pu = arr[Mesh.ARRAY_TEX_UV]
-		for v in pv:
-			verts.append(xf * v)
-		for n in pn:
-			norms.append((nb * n).normalized())
-		for i in pv.size():
-			uvs.append(pu[i] if pu != null and i < pu.size() else Vector2.ZERO)
-			cols.append(col)
-		var pi = arr[Mesh.ARRAY_INDEX]
-		if pi == null or pi.is_empty():
-			for i in pv.size():
-				idx.append(start + i)
-		else:
-			for i in pi:
-				idx.append(start + i)
-	var a := []
-	a.resize(Mesh.ARRAY_MAX)
-	a[Mesh.ARRAY_VERTEX] = verts
-	a[Mesh.ARRAY_NORMAL] = norms
-	a[Mesh.ARRAY_TEX_UV] = uvs
-	a[Mesh.ARRAY_COLOR] = cols
-	a[Mesh.ARRAY_INDEX] = idx
-	var am := ArrayMesh.new()
-	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
-	var m := StandardMaterial3D.new()
-	m.vertex_color_use_as_albedo = true
-	m.vertex_color_is_srgb = true
-	m.roughness = 0.95
+		var kd: String = p[0].get_meta("kind", "")
+		if not by.has(kd):
+			by[kd] = []
+		by[kd].append(p)
 	var k := clampf(s.hp / s.max_hp, 0.35, 1.0) if "hp" in s and s.max_hp > 0 else 1.0
-	m.albedo_color = Color(k, k, k)
-	var mi := MeshInstance3D.new()
-	mi.mesh = am
-	mi.material_override = m
-	mi.set_meta("base", Color.WHITE)
-	mi.set_meta("merged", true)
+	for kd: String in by:
+		var verts := PackedVector3Array()
+		var norms := PackedVector3Array()
+		var uvs := PackedVector2Array()
+		var cols := PackedColorArray()
+		for p in by[kd]:
+			var xf: Transform3D = p[1]
+			var g := Parts.geo(p[0].mesh, fposmod(xf.origin.dot(Vector3(3.1, 7.7, 5.3)), 1.0))
+			var col: Color = p[0].get_meta("base")
+			if kd != "":
+				col = Color(col.r / Parts.LIFT, col.g / Parts.LIFT, col.b / Parts.LIFT)
+			var nb := xf.basis.inverse().transposed()
+			for v in g[0]:
+				verts.append(xf * v)
+				cols.append(col)
+			for n in g[1]:
+				norms.append((nb * n).normalized())
+			uvs.append_array(g[2])
+		var a := []
+		a.resize(Mesh.ARRAY_MAX)
+		a[Mesh.ARRAY_VERTEX] = verts
+		a[Mesh.ARRAY_NORMAL] = norms
+		a[Mesh.ARRAY_TEX_UV] = uvs
+		a[Mesh.ARRAY_COLOR] = cols
+		var am := ArrayMesh.new()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		var mi := MeshInstance3D.new()
+		mi.mesh = am
+		mi.material_override = Parts.merged_mat(kd, k)
+		mi.set_meta("base", Color.WHITE if kd == "" else Color(Parts.LIFT, Parts.LIFT, Parts.LIFT))
+		mi.set_meta("merged", true)
+		s.add_child(mi)
 	for p in parts:
 		p[0].get_parent().remove_child(p[0])
 		p[0].queue_free()
-	s.add_child(mi)
 
 
 func _collect_parts(n: Node, xf: Transform3D, out: Array) -> void:
@@ -16586,7 +16747,7 @@ func _collect_parts(n: Node, xf: Transform3D, out: Array) -> void:
 		if c is MeshInstance3D:
 			var mi: MeshInstance3D = c
 			var m = mi.material_override
-			if mi.has_meta("base") and not mi.has_meta("merged") and mi.visible and mi.get_child_count() == 0 					and mi.mesh != null and mi.mesh.get_surface_count() == 1 and m is StandardMaterial3D 					and m.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and not m.emission_enabled 					and m.albedo_texture == null and not m.vertex_color_use_as_albedo 					and (xf * mi.transform).basis.determinant() > 0.0:
+			if mi.has_meta("base") and not mi.has_meta("merged") and mi.visible and mi.get_child_count() == 0 					and mi.mesh != null and mi.mesh.get_surface_count() == 1 and m is StandardMaterial3D 					and m.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and not m.emission_enabled 					and (m.albedo_texture == null or mi.has_meta("kind")) and not m.vertex_color_use_as_albedo 					and (xf * mi.transform).basis.determinant() > 0.0:
 				out.append([mi, xf * mi.transform])
 		elif c.get_class() == "Node3D":
 			_collect_parts(c, xf * c.transform, out)
