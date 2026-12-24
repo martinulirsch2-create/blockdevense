@@ -241,6 +241,11 @@ vec2 biome_at(vec2 xz) {
 	return texture(biome_map, (xz + w + world_half) / world_size).rg;
 }
 
+// Wie gut Schnee am Hang liegen bleibt: deckend oder gar nicht, mit zackiger Kante. Halb durchsichtiger Schnee zeigte die Dreiecke des Geländes.
+float snow_hold(float ny, vec3 p) {
+	return smoothstep(0.4, 0.47, ny + (vnoise(p.xz * 1.9 + p.y * 0.9) - 0.5) * 0.16 + (vnoise(p.xz * 6.7 - p.y * 2.0) - 0.5) * 0.08);
+}
+
 void fragment() {
 	float mtile = floor(UV.x * tiles);
 	vec3 n = normalize(wnrm);
@@ -382,8 +387,10 @@ void fragment() {
 			float snowr = bm.r;
 			float frost = smoothstep(0.05, 0.45, snowr);   // vor dem Schnee: blasses, reifiges Gras
 			col = mix(col, vec3(lum) * vec3(0.95, 1.0, 1.05) + 0.06, frost * 0.6);
-			float snow_k = smoothstep(0.45, 0.6, snowr + jit) * smoothstep(0.35, 0.6, n.y);
-			col = mix(col, vec3(0.74, 0.78, 0.85) * (0.9 + 0.8 * (lum - 0.3)), snow_k);   // nicht ganz weiß: sonst reißt er in der Sonne aus
+			float snow_k = smoothstep(0.45, 0.6, snowr + jit) * snow_hold(n.y, wpos);
+			float slope_k = smoothstep(0.85, 0.65, n.y);   // am Steilhang verdeckt der Schnee den Boden darunter ganz
+			nw = normalize(mix(nw, n, snow_k * slope_k));
+			col = mix(col, vec3(0.74, 0.78, 0.85) * (0.9 + 0.8 * mix(lum - 0.3, -0.1, slope_k)), snow_k);   // nicht ganz weiß: sonst reißt er in der Sonne aus
 			float dryb = smoothstep(0.05, 0.45, bm.g);   // vor der Wüste: trockenes, gelbes Gras
 			col = mix(col, col * vec3(1.25, 1.05, 0.6), dryb * 0.7);
 			float sand_k = smoothstep(0.45, 0.6, bm.g + jit);
@@ -414,7 +421,10 @@ void fragment() {
 				vec2 bm = max(biome_at(wpos.xz), season_cover(wpos.xz));
 				float jit = (fbm(wpos.xz * 0.21 + 17.0) - 0.5) * 0.5 + (vnoise(wpos.xz * 5.3) - 0.5) * 0.16 + (px.r - 0.5) * 0.18;
 				float lum = dot(col, vec3(0.3, 0.59, 0.11));
-				col = mix(col, vec3(0.74, 0.78, 0.85) * (0.9 + 0.8 * (lum - 0.3)), drift * smoothstep(0.45, 0.6, bm.r + jit) * smoothstep(0.35, 0.6, n.y));
+				float snow_k = drift * smoothstep(0.45, 0.6, bm.r + jit) * snow_hold(n.y, wpos);
+				float slope_k = smoothstep(0.85, 0.65, n.y);
+				nw = normalize(mix(nw, n, snow_k * slope_k));
+				col = mix(col, vec3(0.74, 0.78, 0.85) * (0.9 + 0.8 * mix(lum - 0.3, -0.1, slope_k)), snow_k);
 				col = mix(col, vec3(0.66, 0.5, 0.3) * (0.9 + 0.7 * (lum - 0.3)) * (0.94 + 0.12 * fbm(wpos.xz * 0.05 + 7.0)), drift * smoothstep(0.45, 0.6, bm.g + jit));
 			}
 		}
