@@ -131,14 +131,14 @@ static func _flower(st: SurfaceTool, xf: Transform3D, col: Color, custom: Callab
 		for p in [[-0.42, 0.65], [-0.2, 1.0], [0.2, 1.0], [0.42, 0.65]]:
 			pts.append(Vector3(sin(a + p[0]) * p[1], 0.12 + 0.2 * p[1], cos(a + p[0]) * p[1]))
 		for q in 3:
-			for v in [pts[0], pts[q + 1], pts[q + 2]]:
+			for v in [pts[0], pts[q + 2], pts[q + 1]]:
 				st.set_uv(Vector2(-1, -1))
 				st.set_color(Color(col.darkened(0.25 * (1.0 - v.length())), 1.0))
 				st.set_normal((xf.basis * Vector3(v.x * 0.3, 1.0, v.z * 0.3)).normalized())
 				custom.call(xf * v)
 				st.add_vertex(xf * v)
 	for i in 6:
-		for v in [Vector3(0, 0.3, 0), Vector3(sin(TAU * i / 6.0) * 0.26, 0.14, cos(TAU * i / 6.0) * 0.26), Vector3(sin(TAU * (i + 1) / 6.0) * 0.26, 0.14, cos(TAU * (i + 1) / 6.0) * 0.26)]:
+		for v in [Vector3(0, 0.3, 0), Vector3(sin(TAU * (i + 1) / 6.0) * 0.26, 0.14, cos(TAU * (i + 1) / 6.0) * 0.26), Vector3(sin(TAU * i / 6.0) * 0.26, 0.14, cos(TAU * i / 6.0) * 0.26)]:
 			st.set_uv(Vector2(-1, -1))
 			st.set_color(Color(0.95, 0.7, 0.15, 1.0))
 			st.set_normal(xf.basis.y.normalized())

@@ -397,7 +397,7 @@ static func _crown() -> Mesh:
 					var top := 0.12 + 0.1 * absf(cos(w * 4.0))
 					return Vector3(cos(w) * 0.17 * face, top if up else 0.0, sin(w) * 0.17 * face)
 				var l := [[a, false], [a, true], [a + 1, false], [a + 1, false], [a, true], [a + 1, true]]
-				if face < 1.0:
+				if face == 1.0:
 					l.reverse()
 				for v in l:
 					st.set_color(Color.WHITE)

@@ -12517,8 +12517,8 @@ func _make_mine(mine: Dictionary, index: int) -> void:
 				var f1 := float(ri + 1) / rows
 				var y := floori(lerpf(minf(b0, b1), hi_t, (f0 + f1) * 0.5))
 				var tex := Tex.GRASS_SIDE if y >= floori(hi_t) - 1 else (Tex.DIRT if y >= floori(hi_t) - 3 else Tex.CAVE_STONE)
-				_quad(st, Vector3(e0.x, lerpf(b0, u0, f0), e0.y), Vector3(e0.x, lerpf(b0, u0, f1), e0.y), Vector3(e1.x, lerpf(b1, u1, f1), e1.y),
-					Vector3(e1.x, lerpf(b1, u1, f0), e1.y), nrm[k], Color.WHITE.darkened(0.05 if y >= floori(hi_t) - 3 else 0.25), tex)
+				_quad(st, Vector3(e1.x, lerpf(b1, u1, f0), e1.y), Vector3(e1.x, lerpf(b1, u1, f1), e1.y), Vector3(e0.x, lerpf(b0, u0, f1), e0.y),
+					Vector3(e0.x, lerpf(b0, u0, f0), e0.y), nrm[k], Color.WHITE.darkened(0.05 if y >= floori(hi_t) - 3 else 0.25), tex)
 		var cy: float = (c[0] + c[1] + c[2] + c[3]) / 4.0
 		var ty: float = (t[0] + t[1] + t[2] + t[3]) / 4.0
 		var cs := CollisionShape3D.new()
