@@ -235,6 +235,12 @@ vec2 slope_noise(vec2 p) {
 }
 
 
+// Schnee/Wüste aus der Biomkarte, die Grenze in Zungen und Buchten verwirbelt (sonst zeichnen Kartenpixel und Rauschzellen Ecken)
+vec2 biome_at(vec2 xz) {
+	vec2 w = (vec2(fbm(xz * 0.33 + 2.0), fbm(xz * 0.33 + 51.0)) - 0.5) * 7.0 + (vec2(vnoise(xz * 1.7 + 8.0), vnoise(xz * 1.7 + 60.0)) - 0.5) * 1.6;
+	return texture(biome_map, (xz + w + world_half) / world_size).rg;
+}
+
 void fragment() {
 	float mtile = floor(UV.x * tiles);
 	vec3 n = normalize(wnrm);
@@ -369,8 +375,7 @@ void fragment() {
 			col *= mix(lush, dry, dryk) * (0.92 + 0.16 * mid2);
 			col *= 1.0 - 0.22 * wetg - 0.22 * smoothstep(0.65, 1.0, wetg);   // feuchter Boden am Wasser: dunkler und satter
 			// Biome aus der Biomkarte (world.gd _build_biomes), je Texel verrauscht: ausgefranste Ränder
-			vec2 buv = (wpos.xz + world_half) / world_size;
-			vec2 bm = max(texture(biome_map, buv).rg, season_cover(wpos.xz));   // Biome wandern mit der Jahreszeit
+			vec2 bm = max(biome_at(wpos.xz), season_cover(wpos.xz));   // Biome wandern mit der Jahreszeit
 			float jit = (fbm(wpos.xz * 0.21 + 17.0) - 0.5) * 0.5 + (vnoise(wpos.xz * 5.3) - 0.5) * 0.16 + (px.r - 0.5) * 0.18;
 			float lum = dot(col, vec3(0.3, 0.59, 0.11));
 			col = mix(col, col * vec3(1.22, 0.98, 0.62), autumn * 0.55 * (1.0 - smoothstep(0.2, 0.6, bm.r)));   // Herbst: welk
@@ -406,7 +411,7 @@ void fragment() {
 				float drift = road <= 0.3 ? 1.0 : smoothstep(0.35, 0.75, 1.15 - smoothstep(0.38, 0.85, road) + (fbm(wpos.xz * 0.45 + 3.0) - 0.5) * 1.3 - (px.r - 0.45) * 0.9);
 				drift *= 1.0 - smoothstep(0.62, 0.95, texture(splat, (wpos.xz + world_half) / world_size).a + (vnoise(wpos.xz * 1.7) - 0.5) * 0.25);   // Pechboden: warm und klebrig, da bleibt nichts liegen
 				// Erd-/Kiesflecken in Wüste und Schnee: wie der Boden dort einfärben, sonst stehen braune Inseln im Sand
-				vec2 bm = max(texture(biome_map, (wpos.xz + world_half) / world_size).rg, season_cover(wpos.xz));
+				vec2 bm = max(biome_at(wpos.xz), season_cover(wpos.xz));
 				float jit = (fbm(wpos.xz * 0.21 + 17.0) - 0.5) * 0.5 + (vnoise(wpos.xz * 5.3) - 0.5) * 0.16 + (px.r - 0.5) * 0.18;
 				float lum = dot(col, vec3(0.3, 0.59, 0.11));
 				col = mix(col, vec3(0.74, 0.78, 0.85) * (0.9 + 0.8 * (lum - 0.3)), drift * smoothstep(0.45, 0.6, bm.r + jit) * smoothstep(0.35, 0.6, n.y));
@@ -416,7 +421,7 @@ void fragment() {
 		// Strand und Meeresgrund am Weltrand: unten nass und dunkel, oben trocken mit Rippeln
 		float beach = smoothstep(2.2, 1.3, wpos.y) * step(world_half - 40.0, max(abs(wpos.x), abs(wpos.z)));
 		if (beach > 0.0) {
-			vec2 bw = max(texture(biome_map, (wpos.xz + world_half) / world_size).rg, season_cover(wpos.xz));   // im Schneeland liegt auch am Strand Schnee, nur der Spülsaum bleibt frei
+			vec2 bw = max(biome_at(wpos.xz), season_cover(wpos.xz));   // im Schneeland liegt auch am Strand Schnee, nur der Spülsaum bleibt frei
 			beach *= 1.0 - smoothstep(0.45, 0.6, bw.r + (fbm(wpos.xz * 0.21 + 17.0) - 0.5) * 0.5) * smoothstep(0.95, 1.25, wpos.y);
 			float grains = vnoise(wpos.xz * 23.0) * 0.6 + vnoise(wpos.xz * 9.0) * 0.4;
 			vec3 sandc = vec3(0.56, 0.45, 0.28) * (0.8 + 0.18 * grains + 0.2 * fbm(wpos.xz * 0.3 + 3.0));
@@ -480,7 +485,7 @@ void fragment() {
 	ROUGHNESS = mix(ROUGHNESS, 0.42, shore * 0.8);   // nasser Saum am Ufer
 	if (wet > 0.01 && abs(mtile - t_grass) < 0.5 && n.y > 0.3) {
 		// Regen: Boden dunkel und glänzend; in flachen Senken (unregelmäßig, nach Rauschen und Relief) steht Wasser
-		vec2 dryc = max(texture(biome_map, (wpos.xz + world_half) / world_size).rg, season_cover(wpos.xz));
+		vec2 dryc = max(biome_at(wpos.xz), season_cover(wpos.xz));
 		float w = wet * (1.0 - smoothstep(0.15, 0.5, max(dryc.x, dryc.y)));
 		ALBEDO *= 1.0 - 0.38 * w;
 		ROUGHNESS = mix(ROUGHNESS, ROUGHNESS * 0.55, w);

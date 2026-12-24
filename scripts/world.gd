@@ -3703,6 +3703,8 @@ func _gen_mine(c: Vector2i) -> Dictionary:
 		index[q] = path.size() - 1
 	var t0 := Vector2(path[mini(3, path.size() - 1)] - path[0])
 	var dir := Vector2i(signi(roundi(t0.x)), 0) if absf(t0.x) >= absf(t0.y) else Vector2i(0, signi(roundi(t0.y)))
+	for q in cells:   # der Gangrand steigt an, aber nie über die Wiese: sonst steht vor dem Eingang ein Keil hoch
+		cells[q].x = mini(cells[q].x, 0)
 	# Umgebung: Abstand jeder Zelle zur Höhle (bis 8), damit der Boden darüber eben ist
 	var zone := {}
 	var lo := Vector2i(1 << 20, 1 << 20)
@@ -12596,9 +12598,23 @@ func _make_mine(mine: Dictionary, index: int) -> void:
 	mi.material_override = preload("res://scripts/cave_deco.gd").rock()   # vorher Blockmuster: sah wie Mosaik aus
 	body.add_child(mi)
 	var tmi := MeshInstance3D.new()
-	tmi.mesh = top_st.commit()
+	# weiche Normalen wie im Gelände ringsum: sonst liegt jedes Feld als eigenes Viereck im Licht
+	var arr := top_st.commit_to_arrays()
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var hy := func(px: int, pz: int) -> float:
+		return top_c[Vector2i(px, pz)] if top_c.has(Vector2i(px, pz)) else ground_y(px, pz)
+	for i in vs.size():
+		var px := roundi(vs[i].x)
+		var pz := roundi(vs[i].z)
+		ns[i] = Vector3(hy.call(px - 1, pz) - hy.call(px + 1, pz), 2.0, hy.call(px, pz - 1) - hy.call(px, pz + 1)).normalized()
+	arr[Mesh.ARRAY_NORMAL] = ns
+	tmi.mesh = _tri_mesh(arr)
 	tmi.material_override = _terrain_material()
 	body.add_child(tmi)
+	var lip: MeshInstance3D = preload("res://scripts/cave_lip.gd").build(self, mine, preload("res://scripts/den_look.gd").rock(biome(mine.start.x, mine.start.y)))
+	if lip:
+		body.add_child(lip)
 	# _mine_rocks(mine, body)   # Felsbrocken am Eingang: ausgeblendet (gefiel nicht)
 	# _mine_portal(mine, body)   # Höhleneingang nur noch an der Zwergenmine (_dg_entrance)
 	# Dunkel (keine Lampen). In der Halle bewachen Gegner das Erz – sie kommen nur einmal.
