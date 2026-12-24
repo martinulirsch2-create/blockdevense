@@ -12,7 +12,8 @@ void vertex() {
 	float at = NODE_POSITION_WORLD.x * 0.37 + NODE_POSITION_WORLD.z * 0.53;
 	float k = UV.x;
 	float t = TIME * 2.2 + wind_time * 1.6 + at;
-	float a = k * len * (0.07 + 0.045 * wind);
+	float hang = mix(0.35, 1.0, clamp(sway, 0.0, 1.0));   // hängendes Tuch schwingt nur wenig, sonst schlägt es durch die Wand dahinter
+	float a = k * len * (0.07 + 0.045 * wind) * hang;
 	float w = sin(t - k * 5.5 + UV.y * 1.2) * a + sin(t * 1.9 - k * 10.0) * a * 0.3;
 	float turn = sin(TIME * 0.43 + at) * 0.45 + sin(TIME * 0.97 + at * 2.0) * 0.15;
 	turn *= sway;   // der Wind dreht ein wenig
@@ -21,7 +22,7 @@ void vertex() {
 	p.y -= sway * k * k * len * mix(0.3, 0.07, clamp(wind, 0.0, 1.0));   // bei wenig Wind hängt sie durch
 	p.xz = mat2(vec2(cos(turn), -sin(turn)), vec2(sin(turn), cos(turn))) * p.xz;
 	VERTEX = p;
-	float dw = cos(t - k * 5.5 + UV.y * 1.2) * -5.5 * (0.07 + 0.045 * wind) * k;
+	float dw = cos(t - k * 5.5 + UV.y * 1.2) * -5.5 * (0.07 + 0.045 * wind) * k * hang;
 	NORMAL = normalize(vec3(cos(turn), 0.0, -sin(turn)) + vec3(sin(turn), 0.0, cos(turn)) * -dw);
 }
 

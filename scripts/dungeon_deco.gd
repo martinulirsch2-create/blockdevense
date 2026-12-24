@@ -683,6 +683,22 @@ static func torch_bowl() -> MeshInstance3D:
 	return mi
 
 
+## Glimmendes Runenband (Vorderseite +Z des Knotens).
+static func _runes(parent: Node3D, size: Vector2, count: float, t: Transform3D) -> void:
+	var q := QuadMesh.new()
+	q.size = size
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://shaders/rune_band.gdshader")
+	m.set_shader_parameter("count", count)
+	var mi := MeshInstance3D.new()
+	mi.mesh = q
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 70.0
+	mi.transform = t
+	parent.add_child(mi)
+
+
 ## Tempeleingang im Freien: Säulentor mit Giebel, Tücher, Feuerschalen und Obelisken an den Ecken.
 static func portal(w: Node3D, d: Dictionary, u0: float) -> void:
 	Deco._materials()
@@ -696,9 +712,9 @@ static func portal(w: Node3D, d: Dictionary, u0: float) -> void:
 		_block(root, Vector3(1.25, 0.5, 1.25), smooth(dark.darkened(0.15)), Vector3(s * 2.1, 0.2, u0))
 		_add(root, _mesh("gatepillar", func(): return Small.lathe([[0.5, 0.0], [0.5, 0.12], [0.43, 0.18], [0.46, 0.26], [0.4, 0.34], [0.38, 1.6], [0.33, 3.0], [0.4, 3.08], [0.35, 3.15], [0.44, 3.3], [0.55, 3.42], [0.55, 3.5]], 22)), smooth(dark), Vector3(s * 2.1, 0.42, u0))
 		_solid(root, Vector3(0.9, 4.2, 0.9), Vector3(s * 2.1, 2.1, u0))
-		var cloth: MeshInstance3D = w._flag(Vector2(2.3, 0.75), Color(0.24, 0.06, 0.34), Vector3(s * 2.1, 3.6, u0 - 0.56))
+		var cloth: MeshInstance3D = w._flag(Vector2(2.3, 0.75), Color(0.24, 0.06, 0.34), Vector3(s * 2.1, 3.6, u0 - 0.7))
 		cloth.basis = Basis(Vector3.UP, PI / 2) * Basis(Vector3.RIGHT, PI / 2)
-		cloth.material_override.set_shader_parameter("sway", 0.25)
+		cloth.material_override.set_shader_parameter("sway", 0.12)
 		root.add_child(cloth)
 		_add(root, _mesh("bowl2", func(): return Small.lathe([[0.32, 0.0], [0.26, 0.08], [0.09, 0.18], [0.1, 0.7], [0.16, 0.78], [0.36, 0.92], [0.42, 1.08], [0.38, 1.08], [0.18, 0.98], [0.0, 0.96]], 18)), smooth(Color(0.14, 0.13, 0.15)), Vector3(s * 3.4, 0, u0 - 1.2))
 		w._torch_light(root.to_global(Vector3(s * 3.4, 1.08, u0 - 1.2)), Color(0.7, 0.3, 1.0), 8.0)
@@ -711,8 +727,13 @@ static func portal(w: Node3D, d: Dictionary, u0: float) -> void:
 			ob.rings = 1
 			_add(root, ob, smooth(Color(0.2, 0.18, 0.23)), Vector3(s * 5.5, 1.8, oz), Vector3(0, PI / 4, 0))
 			_block(root, Vector3(1.2, 0.4, 1.2), smooth(Color(0.24, 0.22, 0.27)), Vector3(s * 5.5, 0.1, oz))
+			for k in 4:   # auf jeder Seite Runen, die Fläche ist leicht nach innen geneigt
+				var out := Basis(Vector3.UP, k * PI / 2)
+				_runes(root, Vector2(0.34, 2.7), 7.0, Transform3D(out * Basis(Vector3.RIGHT, -0.051), Vector3(s * 5.5, 1.85, oz) + out.z * 0.336))
 			_add(root, Deco.mesh("gem"), preload("res://scripts/big_cave.gd").crystal_material(Color(0.68, 0.3, 1.0)), Vector3(s * 5.5, 3.55, oz), Vector3.ZERO, Vector3.ONE * 0.4)
 	_block(root, Vector3(5.6, 0.55, 1.15), smooth(dark.darkened(0.05)), Vector3(0, 4.18, u0))
+	for k in 9:   # Schriftzug über dem Tor
+		_runes(root, Vector2(0.3, 0.36), 1.0, Transform3D(Basis(Vector3.UP, PI), Vector3((k - 4) * 0.52, 4.18, u0 - 0.582)))
 	_block(root, Vector3(6.0, 0.18, 1.4), smooth(dark.lightened(0.06)), Vector3(0, 4.54, u0))
 	var tri := PrismMesh.new()
 	tri.size = Vector3(5.7, 1.2, 0.95)

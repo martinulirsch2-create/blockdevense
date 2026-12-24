@@ -68,7 +68,8 @@ func _ready() -> void:
 	_leaf_mesh = QuadMesh.new()
 	_leaf_mesh.size = Vector2(0.11, 0.16)
 	var tex := _leaf_tex()
-	for c in [Color(0.33, 0.55, 0.2), Color(0.45, 0.62, 0.22), Color(0.62, 0.6, 0.2), Color(0.72, 0.45, 0.16), Color(0.26, 0.45, 0.18)]:
+	for c in [Color(0.33, 0.55, 0.2), Color(0.45, 0.62, 0.22), Color(0.62, 0.6, 0.2), Color(0.72, 0.45, 0.16), Color(0.26, 0.45, 0.18),
+			Color(0.85, 0.62, 0.12), Color(0.82, 0.4, 0.08), Color(0.62, 0.17, 0.07)]:   # die letzten drei: Herbst
 		var m := StandardMaterial3D.new()
 		m.albedo_color = c.lightened(0.15)
 		m.albedo_texture = tex
@@ -129,13 +130,14 @@ func _process(delta: float) -> void:
 		_scan_t = 1.5
 		_near_trees.clear()
 		for t in get_tree().get_nodes_in_group("harvest_wood"):
-			if t.hp > 0 and t.global_position.distance_squared_to(at) < LEAF_RANGE * LEAF_RANGE:
+			if t.hp > 0 and not t.has_meta("evergreen") and t.global_position.distance_squared_to(at) < LEAF_RANGE * LEAF_RANGE \
+					and world.season_amount(t.global_position.x, t.global_position.z, world.BIOME_SNOW) < 0.6:   # Fichten und kahle Winterbäume verlieren kein Laub
 				_near_trees.append(t)
 	var wind: float = 0.4 + 1.6 * float(world.get("weather_k") if world.get("weather_k") != null else 0.0)
 	_leaf_t -= delta
 	if _leaf_t <= 0.0 and not _near_trees.is_empty():
-		_leaf_t = LEAF_EVERY / clampf(_near_trees.size() / 12.0, 0.25, 1.5)
-		if leaves.size() < LEAF_MAX:
+		_leaf_t = LEAF_EVERY / clampf(_near_trees.size() / 12.0, 0.25, 1.5) / (1.0 + 1.5 * world.autumn_k)
+		if leaves.size() < LEAF_MAX * (1.0 + world.autumn_k):
 			_spawn_leaf(_near_trees.pick_random())
 	_move_leaves(delta, wind)
 	_update_sky(cam)
@@ -251,7 +253,7 @@ func _spawn_leaf(tree) -> void:
 		tree.set_meta("crown_h", th)
 	var mi := MeshInstance3D.new()
 	mi.mesh = _leaf_mesh
-	mi.material_override = _leaf_mats.pick_random()
+	mi.material_override = _leaf_mats[5 + randi() % 3] if randf() < world.autumn_k else _leaf_mats[randi() % 5]
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 	var a := randf() * TAU

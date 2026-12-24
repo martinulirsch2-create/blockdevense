@@ -8383,6 +8383,8 @@ func spawn_tree(x: int, z: int, kind_override := -1, growth := -1.0) -> StaticBo
 		tm.set_meta("imp", true)
 		if biome(x, z) == BIOME_SNOW:
 			tm.set_meta("snow", true)
+		if kind == 2:
+			mb.set_meta("evergreen", true)
 		tm.lod_bias = 0.35   # schneller auf die vereinfachten Detailstufen (mehr FPS)
 		mb.add_child(tm)
 		if _tree_norm.has(kind) and _tree_norm[kind].has("trunk_r") and model == _new_tree_model(kind):
