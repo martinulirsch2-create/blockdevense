@@ -34,10 +34,11 @@ func _ready() -> void:
 		await _s(0.5)
 		var st: Node3D = main.stall(id)
 		await _look(st.to_global(Vector3(0.3, 1.65, 1.9)), st.to_global(Vector3(0, 1.3, 0)))
-		await _look(st.to_global(Vector3(0.75, 1.75, 0.45)), st.to_global(Vector3(-0.1, 0.8, -0.35)))
+		await _look(st.to_global(Vector3(-0.1, 1.45, 1.0)), st.to_global(Vector3(-0.2, 0.9, 0.2)))
+		await _look(st.to_global(Vector3(0.9, 1.4, 2.4)), st.to_global(Vector3(0.1, 0.7, 0.3)))
 		await _look(st.to_global(Vector3(1.0, 1.2, -0.25)), st.to_global(Vector3(0, 1.05, -0.28)))
 		k += 1
-	for i in 2:
+	for i in 0 if OS.get_environment("ONLY") == "goods" else 2:
 		var at := Vector3(4 + i * 3, main.top_y(4 + i * 3, 10) + 0.05, 10)
 		var e: Node3D = main._spawn_enemy("r%d_king" % i, at)
 		e.set_physics_process(false)
@@ -45,7 +46,7 @@ func _ready() -> void:
 		await _s(0.8)
 		await _look(e.to_global(Vector3(0.7, 1.2, 1.7)), e.to_global(Vector3(0, 0.75, 0)))
 		await _look(e.to_global(Vector3(-1.7, 0.9, 0.3)), e.to_global(Vector3(0, 0.75, 0)))
-	for ax in 2:   # beide Todesarten
+	for ax in 0 if OS.get_environment("ONLY") == "goods" else 2:   # beide Todesarten
 		var at := Vector3(4 + ax * 3, main.top_y(4 + ax * 3, 13) + 0.05, 13)
 		var e: Node3D = main._spawn_enemy("r%d_king" % ax, at)
 		e.set_physics_process(false)
@@ -54,7 +55,7 @@ func _ready() -> void:
 		e._death_fx()
 		await _s(0.5)
 		await _look(e.to_global(Vector3(-1.6, 1.3, 1.6)), e.to_global(Vector3(0, 0.4, -0.3)))
-	var out := Image.create(W * 4, H * 3, false, Image.FORMAT_RGB8)
+	var out := Image.create(W * 4, H * ceili(pics.size() / 4.0), false, Image.FORMAT_RGB8)
 	for i in pics.size():
 		out.blit_rect(pics[i], Rect2i(0, 0, W, H), Vector2i(i % 4 * W, i / 4 * H))
 	out.save_png(OS.get_environment("SHOT_DIR") + "/stalls.png")

@@ -78,6 +78,36 @@ static func rail(l: float, thick: float, seed_: float) -> ArrayMesh:
 	return st.commit()
 
 
+## Feldstein mit gebrochenen Flächen, Halbmesser 1; Farbe: oben Moos und Flechten, unten erdig.
+static func boulder(seed_: int) -> ArrayMesh:
+	var r := RandomNumberGenerator.new()
+	r.seed = seed_
+	var cuts := []
+	for i in 9:
+		cuts.append([Vector3(r.randf_range(-1, 1), r.randf_range(-0.4, 1), r.randf_range(-1, 1)).normalized(), r.randf_range(0.62, 0.88)])
+	var s := SphereMesh.new()
+	s.radius = 1.0
+	s.height = 2.0
+	s.radial_segments = 14
+	s.rings = 8
+	var a := s.get_mesh_arrays()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i: int in a[Mesh.ARRAY_INDEX]:
+		var p: Vector3 = a[Mesh.ARRAY_VERTEX][i]
+		for c in cuts:
+			p -= c[0] * maxf(0.0, p.dot(c[0]) - c[1])
+		p *= 1.0 + 0.035 * sin(p.x * 9.0 + seed_) * sin(p.z * 8.0 + p.y * 7.0)
+		var moss := clampf((p.y - 0.25) * 1.6 + 0.6 * sin(p.x * 5.0 + seed_ * 1.7) * sin(p.z * 4.0 + 1.0), 0.0, 1.0)
+		var col := Color(0.78, 0.76, 0.72).lerp(Color(0.42, 0.52, 0.2), moss * 0.75)
+		st.set_color(col.lerp(Color(0.3, 0.24, 0.17), clampf(-p.y * 1.4, 0.0, 0.9)))
+		st.set_smooth_group(0)
+		st.add_vertex(p)
+	st.index()
+	st.generate_normals()
+	return st.commit()
+
+
 static func post(h: float, r: float, seed_: float) -> ArrayMesh:   # Pfosten mit zugehauener Spitze
 	return lathe([[r * 1.12, 0.0], [r, h * 0.3], [r * 0.94, h * 0.7], [r * 0.9, h - r * 1.5], [0.004, h]], 8, 0.02, 0.05, seed_)
 

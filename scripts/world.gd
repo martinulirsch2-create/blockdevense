@@ -13080,24 +13080,26 @@ func _stone_border(c: Vector3, r: float, big: float) -> Node3D:
 		for i in n:
 			var tilt := Basis.from_euler(Vector3(rng.randf_range(-0.12, 0.12), rng.randf() * TAU, rng.randf_range(-0.12, 0.12)))
 			pegs.append(Transform3D(tilt.scaled(Vector3(big, rng.randf_range(0.8, 1.15) * (2.5 if big > 1.0 else 1.0), big)), at.call(s, -r + i * r * 2.0 / n, 0.0)))
-	var sm := _glb_mesh("res://assets/models/pebble.glb")
-	var smat := (sm.surface_get_material(0) as BaseMaterial3D).duplicate() as BaseMaterial3D
-	smat.albedo_color = Color(0.5, 0.48, 0.44)   # Feldstein statt weißer Kiesel
-	smat.roughness_texture = null   # stumpf: glänzte im Mondlicht wie nass
+	var smat := StandardMaterial3D.new()   # Feldstein, oben bemoost (Small.boulder)
+	smat.albedo_texture = preload("res://assets/ground/rock_c.webp")
+	smat.normal_enabled = true
+	smat.normal_texture = preload("res://assets/ground/rock_n.webp")
+	smat.uv1_triplanar = true
+	smat.uv1_scale = Vector3.ONE * 0.45
+	smat.vertex_color_use_as_albedo = true
+	smat.albedo_color = Color(1.25, 1.25, 1.25)
 	smat.roughness = 0.95
 	smat.metallic_specular = 0.25
-	var pm := CylinderMesh.new()
-	pm.top_radius = 0.032
-	pm.bottom_radius = 0.045
-	pm.height = 0.5
-	pm.radial_segments = 7
-	pm.rings = 1
+	var lots := [[], [], []]
+	for i in stones.size():
+		lots[i % 3].append(stones[i].scaled_local(Vector3.ONE * 0.125))
+	var pm := Small.post(0.52, 0.042, 4.0)
 	var pmat := StandardMaterial3D.new()
 	pmat.albedo_texture = load("res://assets/textures/bark_oak.png")
-	pmat.albedo_color = Color(0.9, 0.7, 0.52)
+	pmat.albedo_color = Color(1.2, 1.14, 1.05)   # verwittert grau statt rotbraun
 	pmat.uv1_triplanar = true
 	pmat.uv1_scale = Vector3.ONE * 3.0
-	for part in [[sm, smat, stones, 0.0], [pm, pmat, pegs, 0.12]]:
+	for part in [[Small.boulder(1), smat, lots[0], 0.0], [Small.boulder(2), smat, lots[1], 0.0], [Small.boulder(3), smat, lots[2], 0.0], [pm, pmat, pegs, -0.13]]:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = part[0]
@@ -15131,6 +15133,8 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			root.add_child(_part_cyl(0.0, 0.14, 0.22, Color(0.9, 0.68, 0.2), Vector3(0, 3.81, 0)))
 		"worker_stall", "resource_stall", "arms_stall":
 			_model_parts(root, "res://assets/models/market_stall.glb")
+			if not ghost:
+				preload("res://scripts/stall_goods.gd").dress(root, id)
 			if id != "worker_stall":
 				# eigenes Schild mit Warenbildern über dem Schriftzug „Arbeiter zu verkaufen“ des Modells
 				root.add_child(_part_box(Vector3(1.75, 0.46, 0.05), Color(0.3, 0.19, 0.1), Vector3(0, 2.4, 0.63)))
