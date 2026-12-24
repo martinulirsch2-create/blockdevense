@@ -353,6 +353,8 @@ static func _pour(cave: Node3D, root: Node3D, top: Vector3, out: Vector3, far: f
 		r.scale = Vector3(2.6, 0.8, 1.4) if s == 0.0 else Vector3(1.5, 2.0, 1.4)
 		r.rotation.y = s * 1.3 + 0.4
 	var foot := root.to_local(Vector3(top.x, water, top.z) + out * (far + 0.3))
+	if cave.site_at(top) >= 0 and cave.sites[cave.site_at(top)].has("pool"):   # hier gehen die Wellen aus
+		cave.sites[cave.site_at(top)].pool.material_override.set_shader_parameter("fall", root.to_global(foot))
 	_motes(root, foot + Vector3.UP * 0.35, Vector3(1.9, 0.3, 1.0), Color(0.5, 0.65, 0.72, 0.3), 90, 0.8, Vector3(0, 0.5, 0))   # Gischt
 	_motes(root, foot + Vector3.UP * 0.2, Vector3(0.9, 0.1, 0.6), Color(0.9, 1.0, 1.0), 50, 0.05, Vector3(0, 0.9, 0))
 	_light(cave, root, foot + Vector3.UP * 2.4, Color(0.6, 0.9, 1.0), 9.0, 1.3)

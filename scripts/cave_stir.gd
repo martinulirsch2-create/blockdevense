@@ -9,10 +9,12 @@ const WARN := 0.85        # so lange knirscht er, bevor er fällt
 const HURT := 16.0
 const AGAIN := 240.0      # Sekunden, bis ein neuer nachgewachsen ist (nur wenn niemand in der Nähe ist)
 var cave: Node3D
+var _fear := Vector3(1e5, 0, 0)
 var rocks := []           # {n, top, floor, state: 0 hängt / 1 knirscht / 2 fällt / 3 weg, t, v}
 var shrooms := []         # {n, t, size}
 var _lamp: OmniLight3D
 var _t := 0.0
+var _fish: MultiMeshInstance3D
 
 
 func fill(space: PhysicsDirectSpaceState3D, pts: Dictionary, rock: Material, rng: RandomNumberGenerator) -> void:
@@ -102,6 +104,50 @@ func _physics_process(delta: float) -> void:
 	if _t <= 0.0:
 		_t = 0.12
 		_touch(p.global_position)
+		if _fish:
+			_fear = _fear.lerp(_fish.to_local(p.global_position), 0.35) if _fear.length() < 40.0 else _fish.to_local(p.global_position)
+			_fish.material_override.set_shader_parameter("fear", _fear)
+
+
+## Schwarm im See: die Bahn rechnet cave_fish.gdshader.
+func shoal(at: Vector3) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ribs := [[0.17, 0.0], [0.13, 0.026], [0.05, 0.043], [-0.04, 0.036], [-0.12, 0.014], [-0.15, 0.01]]   # z, halbe Höhe
+	for k in ribs.size() - 1:
+		for q in 6:
+			var a := q * TAU / 6.0
+			var b := (q + 1) * TAU / 6.0
+			for v in [[k, a], [k + 1, a], [k + 1, b], [k, a], [k + 1, b], [k, b]]:
+				var h: float = ribs[v[0]][1]
+				st.set_uv(Vector2(1.0 if absf(sin(v[1])) < 0.1 else 0.0, 0))   # Leuchtstreifen an der Flanke
+				st.set_normal(Vector3(cos(v[1]), sin(v[1]), 0))
+				st.add_vertex(Vector3(cos(v[1]) * h * 0.55, sin(v[1]) * h, ribs[v[0]][0]))
+	for t in [[Vector3(0, 0, -0.14), Vector3(0, 0.06, -0.24), Vector3(0, 0.0, -0.2)], [Vector3(0, 0, -0.14), Vector3(0, 0.0, -0.2), Vector3(0, -0.06, -0.24)],
+			[Vector3(0, 0.04, 0.06), Vector3(0, 0.085, -0.02), Vector3(0, 0.034, -0.05)]]:   # Schwanz und Rückenflosse
+		for v in t:
+			st.set_uv(Vector2(0.6, 0))
+			st.set_normal(Vector3.RIGHT)
+			st.add_vertex(v)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 91
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = st.commit()
+	mm.instance_count = 34
+	for n in mm.instance_count:
+		mm.set_instance_transform(n, Transform3D.IDENTITY)
+		mm.set_instance_custom_data(n, Color(rng.randf(), rng.randf_range(1.6, 6.0), -rng.randf_range(0.22, 0.75), rng.randf_range(0.5, 1.1) * (1.0 if n % 4 else -1.0)))
+	_fish = MultiMeshInstance3D.new()
+	_fish.multimesh = mm
+	_fish.material_override = ShaderMaterial.new()
+	_fish.material_override.shader = preload("res://shaders/cave_fish.gdshader")
+	_fish.custom_aabb = AABB(Vector3(-11, -2, -11), Vector3(22, 3, 22))
+	_fish.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_fish.visibility_range_end = 45.0
+	add_child(_fish)
+	_fish.global_position = at
 
 
 func _flat(a: Vector3, b: Vector3) -> float:

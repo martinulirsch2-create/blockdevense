@@ -187,34 +187,13 @@ func _put(at: Vector3, rot: float) -> void:
 
 # ------------------------------------------------------------ Bau
 static var _crys: Array = []
-static var _wet: StandardMaterial3D
 
 
 static func _materials() -> void:
-	if _wet:
+	if not _crys.is_empty():
 		return
 	for c in [Color(0.55, 0.85, 1.0), Color(0.85, 0.6, 1.0), Color(0.55, 1.0, 0.85)]:
 		_crys.append(crystal_material(c))
-	_wet = StandardMaterial3D.new()
-	_wet.albedo_color = Color(0.03, 0.2, 0.24, 0.78)
-	_wet.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_wet.roughness = 0.06
-	_wet.metallic = 0.25
-	_wet.emission_enabled = true
-	_wet.emission = Color(0.01, 0.09, 0.11)
-	_wet.normal_enabled = true
-	_wet.normal_scale = 0.35
-	var n := NoiseTexture2D.new()
-	n.width = 256
-	n.height = 256
-	n.seamless = true
-	n.as_normal_map = true
-	n.bump_strength = 5.0
-	n.noise = FastNoiseLite.new()
-	n.noise.frequency = 0.02
-	_wet.normal_texture = n
-	_wet.uv1_scale = Vector3(7, 7, 7)
-	_wet.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 
 static func crystal_mesh() -> Mesh:
@@ -298,7 +277,9 @@ func _build(i: int) -> void:
 	disc.bottom_radius = 12.0
 	disc.height = 0.01
 	pool.mesh = disc
-	pool.material_override = _wet
+	pool.material_override = ShaderMaterial.new()
+	pool.material_override.shader = preload("res://shaders/cave_lake.gdshader")
+	s.pool = pool
 	root.add_child(pool)
 	pool.global_position = s.pts.X_water
 	var n := 0
@@ -326,6 +307,7 @@ func _build(i: int) -> void:
 	for mm in root.get_meta("shrooms", []):
 		s.stir.shrooms.append({"n": mm, "t": 0.0, "size": mm.scale})
 	root.add_child(s.stir)
+	s.stir.shoal(s.pts.X_water)
 	Ledge.raise(self, i, root)
 	Life.rise(self, i, root)
 	# Truhen: Schlüssel ist der Ort, jeder Spieler öffnet sie einmal für sich
