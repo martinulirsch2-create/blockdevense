@@ -708,6 +708,102 @@ static func _runes(parent: Node3D, size: Vector2, count: float, t: Transform3D) 
 	parent.add_child(mi)
 
 
+## Einfassung des Treppenschachts: behauene Platten am Tempel, Balken auf kurzen Pfosten an der Mine.
+static func kerb(w: Node3D, d: Dictionary) -> void:
+	Deco._materials()
+	var root := Node3D.new()
+	root.name = "Kerb"
+	var z := Vector3(d.fwd.x, 0, d.fwd.y)
+	root.transform = Transform3D(Basis(Vector3.UP.cross(z), Vector3.UP, z), w._dg_pos(d, 0, 0, d.h))
+	w.add_child(root)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = d.origin.x * 31 + d.origin.y
+	var mine: bool = d.kind != "temple"
+	var stones := []
+	for s in [-1.0, 1.0, 0.0]:   # links, rechts, hinten quer
+		var long := 9.4 if s != 0.0 else 3.7
+		var n := 2 if mine and s != 0.0 else (1 if mine else roundi(long / 0.95))
+		for k in n:
+			var part := long / n
+			var along := (k + 0.5) * part
+			var at := Vector3(s * 1.6, 0.03, -9.75 + along) if s != 0.0 else Vector3(-long * 0.5 + along, 0.035, -0.4)
+			var turn := 0.0 if s != 0.0 else PI / 2
+			if mine:
+				_add(root, _mesh("kerb_beam", func():
+					var st := SurfaceTool.new()
+					st.begin(Mesh.PRIMITIVE_TRIANGLES)
+					st.set_custom_format(0, SurfaceTool.CUSTOM_RGBA_FLOAT)
+					Deco._tube(st, [Vector3(0, 0, -0.52), Vector3(0.01, 0.01, 0), Vector3(0, 0, 0.52)], [0.19, 0.2, 0.18], 9, Color(0.62, 0.47, 0.33), 0.03)
+					for q in [-1.0, 1.0]:   # Schnittflächen
+						for a in 9:
+							var l := [Vector3.ZERO, Vector3(cos(TAU * a / 9.0), sin(TAU * a / 9.0), 0) * 0.17, Vector3(cos(TAU * (a + 1) / 9.0), sin(TAU * (a + 1) / 9.0), 0) * 0.17]
+							if q > 0.0:
+								l.reverse()
+							for v: Vector3 in l:
+								st.set_color(Color(0.78, 0.62, 0.44))
+								st.set_normal(Vector3(0, 0, q))
+								st.add_vertex(v + Vector3(0, 0, q * 0.518))
+					return st.commit()), Deco._mat.frame, at, Vector3(0, turn, rng.randf() * TAU), Vector3(1, 1, part))
+			else:
+				stones.append([Vector3(0.5, 0.3, part - 0.03), Transform3D(Basis.from_euler(Vector3(rng.randf_range(-0.015, 0.015), turn + rng.randf_range(-0.03, 0.03), rng.randf_range(-0.03, 0.03))), at + Vector3(0, rng.randf_range(-0.03, 0.03), 0))])
+	_stairs(w, d, root, mine, rng)
+	if mine:
+		for s in [-1.0, 1.0]:
+			for q in [-9.8, -5.05, -0.4]:   # Pfosten mit Kappe halten die Balken
+				_block(root, Vector3(0.3, 0.75, 0.3), timber(1), Vector3(s * 1.72, 0.12, q), Vector3(0, rng.randf_range(-0.1, 0.1), 0))
+	else:
+		_add(root, preload("res://scripts/cave_tomb.gd")._boxes(stones), smooth(Color(0.3, 0.27, 0.33)), Vector3.ZERO)
+
+
+## Treppe hinab. Das Gelände fällt in Absätzen von einem Meter: darüber liegt eine begehbare Schräge, sichtbar sind Stufen.
+static func _stairs(w: Node3D, d: Dictionary, root: Node3D, mine: bool, rng: RandomNumberGenerator) -> void:
+	var deep: float = w._dg_depth(d)
+	var line := [Vector2(-9.5, 0.0)]
+	for k in range(1, 10):   # Vorderkanten der Absätze; nur wer aus der Linie ragt, zählt (obere Hülle)
+		line.append(Vector2(k - 9.5, -roundf(k * deep / 10.0)))
+	line.append(Vector2(0.75, -deep))
+	var k := 1
+	while k < line.size() - 1:
+		var a: Vector2 = line[k - 1]
+		var b: Vector2 = line[k + 1]
+		if line[k].y <= lerpf(a.y, b.y, (line[k].x - a.x) / (b.x - a.x)) + 0.001:
+			line.remove_at(k)
+			k = maxi(1, k - 1)
+		else:
+			k += 1
+	for n in line.size() - 1:
+		var a: Vector2 = line[n]
+		var b: Vector2 = line[n + 1]
+		var body := StaticBody3D.new()
+		var cs := CollisionShape3D.new()
+		var bx := BoxShape3D.new()
+		bx.size = Vector3(3.0, 0.4, a.distance_to(b) + 0.02)
+		cs.shape = bx
+		body.add_child(cs)
+		var t := Basis(Vector3.RIGHT, atan2(a.y - b.y, b.x - a.x))
+		body.transform = Transform3D(t, Vector3(0, (a.y + b.y) * 0.5, (a.x + b.x) * 0.5) - t.y * 0.2)
+		root.add_child(body)
+	var at := func(u: float) -> float:
+		for n in line.size() - 1:
+			if u <= line[n + 1].x:
+				return lerpf(line[n].y, line[n + 1].y, (u - line[n].x) / (line[n + 1].x - line[n].x))
+		return -deep
+	const GO := 0.341
+	var treads := []
+	var edges := []
+	for n in 30:
+		var u := -9.5 + (n + 0.5) * GO
+		var y: float = at.call(u) + 0.03
+		var cut := 0.4 if n % 2 == 0 else -0.35
+		for h in ([[-1.47, 1.47]] if mine else [[-1.47, cut - 0.008], [cut + 0.008, 1.47]]):
+			var lift := 0.0 if mine else rng.randf_range(-0.012, 0.012)
+			treads.append([Vector3(h[1] - h[0], 1.5, GO + 0.01), Transform3D(Basis(Vector3.BACK, lift), Vector3((h[0] + h[1]) * 0.5, y - 0.75 + lift, u))])
+		edges.append([Vector3(2.92, 0.24, 0.07), Transform3D(Basis.from_euler(Vector3(0, rng.randf_range(-0.012, 0.012), rng.randf_range(-0.008, 0.008))), Vector3(0, y - 0.105, u + GO * 0.5))])
+	const Tomb := preload("res://scripts/cave_tomb.gd")
+	_add(root, Tomb._boxes(treads), Tomb._hewn() if mine else smooth(Color(0.26, 0.23, 0.29)), Vector3.ZERO)
+	_add(root, Tomb._boxes(edges), timber(0) if mine else smooth(Color(0.47, 0.43, 0.52)), Vector3.ZERO)   # Bohle oder helle Kante je Stufe
+
+
 ## Tempeleingang im Freien: Säulentor mit Giebel, Tücher, Feuerschalen und Obelisken an den Ecken.
 static func portal(w: Node3D, d: Dictionary, u0: float) -> void:
 	Deco._materials()

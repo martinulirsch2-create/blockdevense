@@ -18964,25 +18964,16 @@ func _dungeon_height(x: int, z: int, h: float) -> float:
 	return h
 
 
-## Wandkachel im Dungeon: Tempel aus Ziegeln (unten bemoost), Mine aus Fels mit Erzadern.
-func _dg_wall_tex(d: Dictionary, x: int, y: int, z: int) -> int:
-	var k := _hash01(x, y, z)
+## Wandkachel im Dungeon: Tempel aus Ziegeln, Mine aus Fels.
+func _dg_wall_tex(d: Dictionary) -> int:
 	if d.kind == "temple":
-		if y <= d.h - _dg_depth(d) or k < 0.18:
-			return Tex.MOSSY_STONE
 		return Tex.CRACKED_BRICK
-	if k < 0.07:
-		return Tex.IRON_ORE
-	if k < 0.13:
-		return Tex.COPPER_ORE
-	if k < 0.2:
-		return Tex.GRAVEL
-	return Tex.CAVE_STONE
+	return Tex.CAVE_STONE   # Erz und Moos als bunte Kacheln gibt es nicht mehr: davor steht die Schale aus dungeon_deco
 
 
 func _wall_tex(dgc: Dictionary, x: int, y: int, z: int, h: int, mm: Dictionary) -> int:
 	if not dgc.is_empty():
-		return _dg_wall_tex(dgc.d, x, y, z)
+		return _dg_wall_tex(dgc.d)
 	return _side_tex(x, y, z, h, mm)
 
 
@@ -19111,6 +19102,7 @@ func _dg_entrance(d: Dictionary) -> void:
 			_dg_part(d, Vector3(0.5, 0.4, 0.5), Color(0.4, 0.38, 0.36).lerp(Color(0.6, 0.4, 0.25), float(k % 2)), u0 - 1.0 + k * 0.4, -3.3 + (k % 2) * 0.5, top + 0.2 + (k % 3) * 0.15)
 		_torch_light(_dg_pos(d, u0, -1.7, top + 3.0), DG_INFO[d.kind].flame, 8.0)
 		_torch_light(_dg_pos(d, u0, 1.7, top + 3.0), DG_INFO[d.kind].flame, 8.0)
+	DungeonDeco.kerb(self, d)
 	# Treppe hinab: Fackeln an den Wänden
 	for sv in [-1.45, 1.45]:
 		_torch_light(_dg_pos(d, -5.0, sv, d.h - _dg_depth(d) / 2 + 1.6), DG_INFO[d.kind].flame, 8.0)
