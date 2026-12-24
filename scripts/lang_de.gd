@@ -2,6 +2,15 @@ extends RefCounted
 ## Deutsche Texte: Original im Spiel (englisch) -> Deutsch. Platzhalter (%d, %s ...) behalten ihre Reihenfolge.
 
 const D := {
+	"The king's soldiers guard this bridge. They let you pass as long as you keep the peace.": "Die Soldaten des Königs bewachen diese Brücke. Sie lassen dich durch, solange du Frieden hältst.",
+	"The bridge guard has orders to let nobody from your village cross!": "Die Brückenwache hat Befehl, niemanden aus deinem Dorf hinüberzulassen!",
+	"The bridge guard takes up arms!": "Die Brückenwache greift zu den Waffen!",
+	"A soldier of the king is dead. Osric will hear of it!": "Ein Soldat des Königs ist tot. Osric wird davon hören!",
+	"You killed his bridge guards": "Du hast seine Brückenwachen erschlagen",
+	"Blood on my bridge": "Blut auf meiner Brücke",
+	"I put my soldiers on that bridge so that everyone may cross the river in peace. You killed them to the last man.\n\nYou have lost my favour. %s": "Ich habe meine Soldaten auf diese Brücke gestellt, damit jeder in Frieden über den Fluss kommt. Du hast sie bis auf den letzten Mann erschlagen.\n\nMeine Gunst hast du verloren. %s",
+	"Tomorrow %d of my soldiers march on your village, and the new guard has orders to let none of you pass.": "Morgen ziehen %d meiner Soldaten gegen dein Dorf, und die neue Wache hat Befehl, keinen von euch durchzulassen.",
+	"The new guard has orders to let none of you pass.": "Die neue Wache hat Befehl, keinen von euch durchzulassen.",
 	"Altar mana %d / %d  (+%.1f per minute)": "Altarmana %d / %d  (+%.1f je Minute)",
 	"Drag a staff in and it slowly soaks up the altar's mana. Whatever you sacrifice turns into elements.": "Zieh einen Stab hinein, dann saugt er langsam das Mana des Altars auf. Was du opferst, wird zu Elementen.",
 	"Sacrifice": "Opfern",

@@ -34,7 +34,8 @@ var w: Node
 ## on = Brief ist da, next = Tag des nächsten Besuchs, owed = Forderung, state = "" | "here" | "paid" | "late" | "refused",
 ## streak = pünktliche Zahlungen in Folge, strikes = Weigerungen, beaten = abgewehrte Züge, army = Tag des Zugs (-1 = keiner)
 var d := {"on": false, "next": 0, "visits": 0, "owed": {}, "told": false, "state": "", "late": false, "favour": 0.0, "streak": 0, "strikes": 0,
-	"beaten": 0, "raid": -9, "free": false, "army": -1, "sent": false, "debt": {}, "offer": -1, "path": PackedVector2Array(), "leave": LEAVE}
+	"beaten": 0, "raid": -9, "free": false, "army": -1, "sent": false, "debt": {}, "offer": -1, "path": PackedVector2Array(), "leave": LEAVE,
+	"posts": {}, "wrath": -1}   # Brückenwachen (bridge_guard.gd)
 var men := []                    # die Soldaten der laufenden Strafexpedition (nur Host)
 var _t := 0.0
 var _busy := false
@@ -307,6 +308,7 @@ func act(what: String, at := Vector3.INF) -> void:
 
 func _paid() -> void:
 	d.state = "paid"
+	d.wrath = -1
 	d.strikes = maxi(0, d.strikes - 1)
 	if d.late:
 		d.streak = 0
@@ -452,7 +454,9 @@ func _send() -> void:
 
 
 ## Ziel der Soldaten ohne Gegner (enemy.gd): am Abend heim zur Straße.
-func goal(_e: Node, _delta: float) -> Vector3:
+func goal(e: Node, _delta: float) -> Vector3:
+	if e.has_meta("post"):   # Brückenwache: zurück auf den Posten
+		return e.home
 	var h := _gate()
 	return Vector3(h.x, w.ground_y(h.x, h.y), h.y)
 

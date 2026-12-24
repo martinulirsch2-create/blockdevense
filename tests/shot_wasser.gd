@@ -26,7 +26,11 @@ func _ready() -> void:
 	add_child(m)
 	await get_tree().create_timer(3.0).timeout
 	m.autosave_t = -1e9
-	m.hour = 10.5
+	var hour := float(OS.get_environment("BD_HOUR")) if OS.has_environment("BD_HOUR") else 10.5
+	m.hour = hour
+	if OS.has_environment("BD_Q"):   # Grafikstufe 0..2, nur für diesen Lauf
+		Game.settings.quality = int(OS.get_environment("BD_Q"))
+		m.water_mat.set_shader_parameter("mirror", 1.0 if Game.gfx_quality() == 2 else 0.0)
 	var p = m.player
 	p.hp = 1e6
 	cam = Camera3D.new()
@@ -100,7 +104,7 @@ func _ready() -> void:
 	m.hour = 19.4
 	await look(c + side * (l.r + 5.0) + Vector3.UP * 2.0, c)
 	await pic("abend")
-	m.hour = 10.5
+	m.hour = hour
 	m.weather = "rain"
 	await get_tree().create_timer(5.0).timeout
 	await pic("regen")

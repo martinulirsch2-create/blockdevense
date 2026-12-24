@@ -49,7 +49,7 @@ func _process(delta: float) -> void:
 	_look -= delta
 	if _look <= 0.0:
 		_look = 0.5
-		_on = absf(p.x) < world.HALF + 40.0 and absf(p.z) < world.HALF + 40.0 and world.coast_d(p.x, p.z) > world.HALF - 85.0 and world.cave_dim < 0.5
+		_on = absf(p.x) < world.HALF + 40.0 and absf(p.z) < world.HALF + 40.0 and world.sea_d(p.x, p.z) > world.HALF - 85.0 and world.cave_dim < 0.5
 		visible = _on
 	if not _on:
 		return
@@ -64,7 +64,7 @@ func _beach(p: Vector3, near: float, far: float, lo: float, hi: float) -> Vector
 		var a := randf() * TAU
 		var r := randf_range(near, far)
 		var q := Vector3(p.x + cos(a) * r, 0, p.z + sin(a) * r)
-		if absf(q.x) > world.HALF - 3.0 or absf(q.z) > world.HALF - 3.0 or world.coast_d(q.x, q.z) < world.HALF - 24.0:
+		if absf(q.x) > world.HALF - 3.0 or absf(q.z) > world.HALF - 3.0 or world.sea_d(q.x, q.z) < world.HALF - 24.0:
 			continue
 		q.y = world.ground_y(q.x, q.z)
 		if q.y > lo and q.y < hi:
@@ -135,7 +135,7 @@ func _crabs(p: Vector3, delta: float) -> void:
 		var away: Vector3 = c[0] - p
 		away.y = 0.0
 		if away.length() < 3.6:   # weg vom Störenfried, am liebsten zum Wasser
-			var sea := Vector3(world.coast_d(c[0].x + 2.0, c[0].z) - world.coast_d(c[0].x - 2.0, c[0].z), 0, world.coast_d(c[0].x, c[0].z + 2.0) - world.coast_d(c[0].x, c[0].z - 2.0))
+			var sea := Vector3(world.sea_d(c[0].x + 2.0, c[0].z) - world.sea_d(c[0].x - 2.0, c[0].z), 0, world.sea_d(c[0].x, c[0].z + 2.0) - world.sea_d(c[0].x, c[0].z - 2.0))
 			var d := (away.normalized() + sea.normalized() * 0.9).normalized()
 			c[1] = lerp_angle(c[1], atan2(-d.z, d.x), minf(delta * 9.0, 1.0))
 			c[2] = 2.4

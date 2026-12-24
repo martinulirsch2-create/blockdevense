@@ -17,7 +17,7 @@ func _process(delta: float) -> void:
 		return
 	_t = 0.1
 	var p: Vector3 = world.player.global_position
-	var out: float = world.HALF - 18.0 - world.coast_d(p.x, p.z)   # Meter bis zur Wasserlinie, im Wasser negativ
+	var out: float = world.HALF - 18.0 - world.sea_d(p.x, p.z)   # Meter bis zur Wasserlinie, im Wasser negativ
 	var k := clampf(1.0 - maxf(out, 0.0) / 45.0, 0.0, 1.0)
 	k = k * k * (1.0 - world.cave_dim) if absf(p.x) < world.HALF + 100.0 else 0.0
 	_surf.volume_db = linear_to_db(maxf(k, 0.0001)) + 1.0
@@ -44,7 +44,7 @@ func build(w: Node3D, taken: Dictionary, built: Array) -> void:
 		for x in range(-H + 2, H - 2, 3):
 			var cx: int = x + int(w._hash01(x, 411, z) * 3.0)
 			var cz: int = z + int(w._hash01(x, 412, z) * 3.0)
-			var d: float = w.coast_d(cx, cz)
+			var d: float = w.sea_d(cx, cz)
 			if d < H - 24 or d > H - 13:
 				continue
 			var y: float = w.top_y(cx + 0.5, cz + 0.5)

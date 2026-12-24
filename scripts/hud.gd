@@ -1275,8 +1275,7 @@ func _map_image(world: Node) -> Image:
 				if lv > 0 and wx + half >= 0 and wz + half >= 0 and wx + half < n and wz + half < n:
 					var base := img.get_pixel(wx + half, wz + half)
 					img.set_pixel(wx + half, wz + half, base.lerp([base, Color(0.5, 0.47, 0.25), Color(0.38, 0.33, 0.28), Color(0.1, 0.08, 0.07)][lv], 0.75))
-	for rt in world.caravan_routes:   # Karawanenstraßen: ockerfarbene Linie
-		for pl in [rt.p1, rt.p2]:
+	for pl in world.road_lines():   # Karawanenstraßen: ockerfarbene Linie
 			for k in pl.size() - 1:
 				var steps := ceili(pl[k].distance_to(pl[k + 1]))
 				for s in steps + 1:

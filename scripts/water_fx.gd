@@ -4,7 +4,6 @@ extends Node3D
 
 const Fx := preload("res://scripts/fx.gd")
 const FAR := 40.0
-const DROPS := Color(0.78, 0.89, 0.97)
 
 var world: Node3D
 var _t := 0.0
@@ -22,6 +21,8 @@ func flow(p: Vector3) -> Vector3:
 		var k: float = 0.5 / maxf(lw.d[i], 0.12)
 		return Vector3(clampf((lw.fx[i] + lw.fx[i - 1]) * k, -3.5, 3.5), 0, clampf((lw.fz[i] + lw.fz[i - lw.S]) * k, -3.5, 3.5)) * 0.6
 	var d: Vector2 = world.stream_dir.get(c, Vector2.ZERO)
+	if d == Vector2.ZERO and world.river and world.river_out(p.x, p.z) < 0.0:
+		d = world.River.flow(world, p.x, p.z)
 	return Vector3(d.x, 0, d.y) * 1.1
 
 
@@ -90,17 +91,22 @@ func _physics_process(delta: float) -> void:
 				var run := clampf(Vector2(v.x, v.z).length() / 5.0, 0.2, 1.2)
 				ring(top, (0.7 + run * 0.6) * (1.6 if big else 1.0), 0.5)
 				if run > 0.5 and wl - p.y < 1.0:   # watet zügig: Wasser spritzt auf
-					Fx.burst(world, top + Vector3(v.x, 0, v.z) * 0.06, DROPS, 7 if not big else 14, 1.6 + run, 0.045)
+					Fx.burst(world, top + Vector3(v.x, 0, v.z) * 0.06, _drops(), 7 if not big else 14, 1.6 + run, 0.045)
 				if n != world.player:   # eigene Schritte klingen schon (player.gd)
 					Sfx.play("step_water", top, -12.0 if big else -18.0, 0.08, 0.0)
 				next = lerpf(0.5, 0.28, minf(run, 1.0))
 		_seen[n] = [p, p.y < wl - 0.1, next]
 
 
+## Tropfen leuchten nicht: nachts nur so hell wie das Wasser.
+func _drops() -> Color:
+	return Color(0.78, 0.89, 0.97).lerp(Color(0.16, 0.2, 0.32), float(world.water_mat.get_shader_parameter("night")))
+
+
 ## size 1 = ein Mensch springt hinein
 func splash(at: Vector3, size: float) -> void:
-	Fx.burst(world, at, DROPS, int(46 * size), 3.0 + 2.4 * size, 0.035)
-	Fx.puff(world, at, DROPS, int(10 * size) + 2, 1.6 * size, 0.2 * size)
+	Fx.burst(world, at, _drops(), int(46 * size), 3.0 + 2.4 * size, 0.035)
+	Fx.puff(world, at, _drops(), int(10 * size) + 2, 1.6 * size, 0.2 * size)
 	for i in 3:
 		get_tree().create_timer(i * 0.16).timeout.connect(ring.bind(at, (1.3 + i * 0.5) * size, 0.7))
 	Sfx.play("splash", at, linear_to_db(clampf(size, 0.15, 1.2)) - 4.0, 0.1)

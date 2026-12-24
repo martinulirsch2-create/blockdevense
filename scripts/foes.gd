@@ -13,7 +13,7 @@ static func awake(tree: SceneTree) -> Array:
 	var k := (Engine.get_physics_frames() * 100003 + Engine.get_process_frames()) * 2 + int(Engine.is_in_physics_frame())
 	if k != _key:
 		_key = k
-		_list = tree.get_nodes_in_group("enemies").filter(func(e): return e.process_mode != Node.PROCESS_MODE_DISABLED and not e.at_peace())
+		_list = tree.get_nodes_in_group("enemies").filter(func(e): return e.process_mode != Node.PROCESS_MODE_DISABLED and not e.at_peace() and not e.minds_own())
 	return _list
 
 

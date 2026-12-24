@@ -504,6 +504,10 @@ func _ready() -> void:
 	if citadel:
 		_plan_citadel()
 	_add_silver_mine()
+	river = save.is_empty() or save.get("river", false)   # Spielstand von früher: dort steht womöglich schon ein Dorf
+	if river:
+		River.plan(self)
+		_biome_n = 0   # die Wüste beginnt jetzt an seinem Südufer
 	oasis = save.is_empty() or save.get("oasis", false)   # Spielstand von früher: keine neuen Seen
 	if oasis:
 		_add_oasis_lakes()
@@ -590,6 +594,11 @@ func _ready() -> void:
 	tax.w = self
 	tax.name = "Tax"
 	add_child(tax)
+	if river:
+		var bg := preload("res://scripts/bridge_guard.gd").new()
+		bg.name = "BridgeGuard"
+		add_child(bg)
+		bg.setup(self)
 	heating = preload("res://scripts/heating.gd").new()
 	heating.name = "Heating"
 	heating.w = self
@@ -782,6 +791,8 @@ func _update_daylight() -> void:
 	if water_mat:   # Wasser spiegelt den Himmel und wird nachts dunkel
 		water_mat.set_shader_parameter("sky_color", sky_mat.sky_horizon_color.lerp(sky_mat.sky_top_color, 0.4))
 		water_mat.set_shader_parameter("night", 1.0 - day)
+		if _spray_mat:
+			_spray_mat.albedo_color = Color(Color(0.16, 0.2, 0.32).lerp(Color(0.92, 0.96, 1.0), day), 0.3)
 		water_mat.set_shader_parameter("rain", smoothstep(0.3, 0.8, weather_k))
 	if terrain_mat:
 		terrain_mat.set_shader_parameter("wet", ground_wet)
@@ -1993,6 +2004,7 @@ func save_data() -> Dictionary:
 	d.mount_streams = mount_streams
 	d.high_lake = high_lake
 	d.oasis = oasis
+	d.river = river
 	d.bracket_decks = true
 	d.decks = true   # Balken tragen ihren Boden als eigene Bauten (siehe load)
 	var crops := []
@@ -2624,9 +2636,30 @@ var caravan_routes: Array = []   # [{"n": Vector2, "rest": Vector2, "s": Vector2
 ## auf Straße und Rastplatz steht kein Baum (road_cells, siehe _near_site). Gemalt in der Bodenkarte (soil B).
 const ROAD_GRID := 4
 var road_cells := {}   # Zelle -> true
+var link_roads: Array = []   # Wege von der Wiesenstraße über den großen Fluss zur Wüstenstraße [PackedVector2Array]
+const COAST_ROAD := 21.0     # so weit vor dem Kartenrand (Küstenlinie bei 18) endet jede Straße
+
+
+## Alle Straßenstücke der Welt.
+func road_lines() -> Array:
+	var out := []
+	for rt in caravan_routes:
+		out.append(rt.p1)
+		out.append(rt.p2)
+	return out + link_roads
+
+
+## Straße (erster Punkt = Kartenrand) am Strand enden lassen statt im Meer.
+func _trim_road(pl: PackedVector2Array) -> PackedVector2Array:
+	var i := pl.size() - 1
+	while i > 0 and coast_d(pl[i - 1].x, pl[i - 1].y) < HALF - COAST_ROAD:
+		i -= 1
+	return pl.slice(i) if i < pl.size() - 1 else pl
 
 
 func _road_blocked(p: Vector2) -> bool:
+	if river and river_out(p.x, p.y) < 5.0:
+		return true
 	for l in lakes:
 		if p.distance_to(Vector2(l.center)) < l.r + 4.0:
 			return true
@@ -2668,7 +2701,7 @@ func _plan_caravan_routes() -> void:
 			var p: Vector2 = cell_xz.call(i, j)
 			var x := floori(p.x)
 			var z := floori(p.y)
-			if p.length() < CARAVAN_CAMP_GAP or absf(p.y) > HALF - 14 or _road_blocked(p):
+			if p.length() < CARAVAN_CAMP_GAP or absf(p.y) > HALF - 14 or _road_blocked(p) or river and coast_d(p.x, p.y) > HALF - COAST_ROAD - 3.0:
 				base[i + j * n] = -1.0
 				ag.set_point_solid(Vector2i(i, j))
 				continue
@@ -2734,15 +2767,47 @@ func _plan_caravan_routes() -> void:
 				continue
 			var ww := Vector2(-HALF + 22.0, best_z)
 			var ee := Vector2(HALF - 22.0, best_z)
+			if river:   # am Strand beginnen
+				while ag.is_point_solid(Vector2i(floori((ww.x + HALF) / ROAD_GRID), floori((ww.y + HALF) / ROAD_GRID))) and ww.x < -80.0:
+					ww.x += ROAD_GRID
+				while ag.is_point_solid(Vector2i(floori((ee.x + HALF) / ROAD_GRID), floori((ee.y + HALF) / ROAD_GRID))) and ee.x > 80.0:
+					ee.x -= ROAD_GRID
 			var p1: PackedVector2Array = path.call(ww, rest)
 			var p2: PackedVector2Array = path.call(rest, ee)
 			if p1.size() < 2 or p2.size() < 2:
 				continue
+			p1 = _trim_road(p1)
+			p2.reverse()
+			p2 = _trim_road(p2)
+			p2.reverse()
 			caravan_routes.append({"n": p1[0], "rest": rest, "s": p2[-1], "p1": p1, "p2": p2, "biome": bm})
 			break
-	_plan_bridges()
-	for rt in caravan_routes:
-		for pl in [rt.p1, rt.p2]:
+	link_roads = []
+	var spans := []
+	if river:
+		for j in n:
+			for i in n:
+				if base[i + j * n] >= 0.0:
+					ag.set_point_weight_scale(Vector2i(i, j), base[i + j * n])
+		for sp in River.crossings(self):
+			var ends := []
+			for e in [[sp.a - sp.n * 6.0, BIOME_MEADOW], [sp.b + sp.n * 6.0, BIOME_DESERT]]:   # je Ufer zum nächsten Punkt seiner Handelsstraße
+				var to := Vector2.INF
+				for rt in caravan_routes:
+					if rt.biome == e[1]:
+						for q in rt.p1 + rt.p2:
+							if q.distance_to(e[0]) < to.distance_to(e[0]):
+								to = q
+				var pl: PackedVector2Array = path.call(e[0], to) if to != Vector2.INF else PackedVector2Array()
+				ends.append(pl if pl.size() > 1 else PackedVector2Array([e[0]]))
+			var line: PackedVector2Array = ends[0].duplicate()
+			line.reverse()
+			line.append_array(PackedVector2Array([sp.a, sp.b]))
+			line.append_array(ends[1])
+			link_roads.append(line)
+			spans.append(sp)
+	_plan_bridges(spans)
+	for pl in road_lines():
 			for k in pl.size() - 1:
 				var a: Vector2 = pl[k]
 				var b: Vector2 = pl[k + 1]
@@ -2754,6 +2819,7 @@ func _plan_caravan_routes() -> void:
 						for dx in range(-2, 3):
 							road_cells[Vector2i(floori(q.x) + dx, floori(q.y) + dz)] = true
 					t += 1.0
+	for rt in caravan_routes:
 		for dz in range(-6, 7):   # Rastplatz
 			for dx in range(-6, 7):
 				road_cells[Vector2i(floori(rt.rest.x) + dx, floori(rt.rest.y) + dz)] = true
@@ -2768,13 +2834,16 @@ func _water_near(p: Vector2, r: float) -> bool:
 
 
 ## Brücken: wo eine Straße einen Bach kreuzt, eine Holzbrücke von Ufer zu Ufer. [{"a", "b": Vector2, "y": Deckhöhe}]
-var road_bridges: Array = []
+var road_bridges: Array = []   # "w" nur bei den großen über den Fluss
 
 
-func _plan_bridges() -> void:
+func _plan_bridges(spans := []) -> void:
 	road_bridges = []
-	for rt in caravan_routes:
-		for pl in [rt.p1, rt.p2]:
+	for sp in spans:   # die großen über den Fluss
+		var ya := _bank_y(sp.a - sp.n * BRIDGE_OVER, sp.n, 2.0)
+		var yb := _bank_y(sp.b + sp.n * BRIDGE_OVER, sp.n, 2.0)
+		road_bridges.append({"a": sp.a, "b": sp.b, "y": maxf(ya, yb), "ya": ya, "yb": yb, "w": River.BRIDGE_SCALE})
+	for pl in road_lines():
 			var wet := false
 			var a := Vector2.ZERO
 			var top := -INF
@@ -2812,8 +2881,8 @@ func _plan_bridges() -> void:
 
 
 ## Bodenhöhe unter einem Brückenende, über die ganze Breite: die tiefste Stelle, damit nirgends Luft bleibt.
-func _bank_y(p: Vector2, dir: Vector2) -> float:
-	var s := Vector2(-dir.y, dir.x)
+func _bank_y(p: Vector2, dir: Vector2, wide := 1.0) -> float:
+	var s := Vector2(-dir.y, dir.x) * wide
 	var y := INF
 	for k in [-1.4, -0.7, 0.0, 0.7, 1.4]:
 		y = minf(y, ground_y(p.x + s.x * k, p.y + s.y * k))
@@ -2836,8 +2905,9 @@ func bridge_y(x: float, z: float) -> float:
 			var a: Vector2 = br.a - d * BRIDGE_OVER
 			var ab: Vector2 = br.b + d * BRIDGE_OVER - a
 			var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
-			if p.distance_to(a + ab * t) < 1.6:
-				return lerpf(br.ya, br.yb, t) + 0.133 * BRIDGE_W * clampf(minf(t, 1.0 - t) / 0.18, 0.0, 1.0)
+			var bw: float = br.get("w", BRIDGE_W)
+			if p.distance_to(a + ab * t) < 0.29 * bw:
+				return lerpf(br.ya, br.yb, t) + 0.133 * bw * clampf(minf(t, 1.0 - t) / 0.18, 0.0, 1.0)
 		return -INF
 	for br in road_bridges:
 		var ab: Vector2 = br.b - br.a
@@ -2864,7 +2934,8 @@ func _make_bridges() -> void:
 			var full := ln + 2.0 * BRIDGE_OVER
 			node.position.y = (br.ya + br.yb) * 0.5   # Rampenenden auf dem Ufer, geneigt, wenn die Ufer verschieden hoch sind
 			node.rotation.x = -atan2(br.yb - br.ya, full)
-			var sc := Vector3(BRIDGE_W, BRIDGE_W, Vector2(full, br.yb - br.ya).length() / 1.9)
+			var bw: float = br.get("w", BRIDGE_W)
+			var sc := Vector3(bw, bw, Vector2(full, br.yb - br.ya).length() / 1.9)
 			var inst: Node3D = load(BRIDGE_MODEL).instantiate()
 			inst.scale = sc
 			node.add_child(inst)
@@ -2877,7 +2948,9 @@ func _make_bridges() -> void:
 			var mcs := CollisionShape3D.new()
 			mcs.shape = shape
 			node.add_child(mcs)
-			far_cull(node, 200.0)
+			if br.has("w"):
+				River.trestles(self, node, br)
+			far_cull(node, 200.0 if not br.has("w") else 420.0)
 			continue
 		var planks := ceili(ln / 0.42)
 		for k in planks:   # Bohlen quer, leicht gewölbt
@@ -2924,9 +2997,7 @@ func _make_bridges() -> void:
 func _paint_roads() -> void:
 	if soil_img == null:
 		return
-	for rt in caravan_routes:
-		var pls := [rt.p1, rt.p2]
-		for pl in pls:
+	for pl in road_lines():
 			for k in pl.size() - 1:
 				var a: Vector2 = pl[k]
 				var b: Vector2 = pl[k + 1]
@@ -2947,6 +3018,7 @@ func _paint_roads() -> void:
 							px.a = maxf(px.a, v)
 							soil_img.set_pixel(c.x + HALF, c.y + HALF, px)
 					t += 0.5
+	for rt in caravan_routes:
 		for dz in range(-6, 7):   # Rastplatz: runder, festgefahrener Platz
 			for dx in range(-6, 7):
 				var d := Vector2(dx, dz).length()
@@ -2966,8 +3038,7 @@ func _paint_roads() -> void:
 func _road_details() -> void:
 	var ruts := []
 	var stones := []
-	for rt in caravan_routes:
-		for pl in [rt.p1, rt.p2]:
+	for pl in road_lines():
 			for k in pl.size() - 1:
 				var a: Vector2 = pl[k]
 				var b: Vector2 = pl[k + 1]
@@ -2981,7 +3052,7 @@ func _road_details() -> void:
 				while t < ln:
 					var q := a + dir * t
 					t += 1.0
-					if q.distance_to(rt.rest) < 5.5 or water_level(q.x, q.y) > -INF:
+					if caravan_routes.any(func(rt): return q.distance_to(rt.rest) < 5.5) or water_level(q.x, q.y) > -INF or bridge_y(q.x, q.y) > -INF:
 						continue
 					for s in [-0.82, 0.82]:   # Spurweite des Planwagens (Räder bei ±0,82 m)
 						var w: Vector2 = q + side * s
@@ -2993,6 +3064,7 @@ func _road_details() -> void:
 						var w2: Vector2 = q + side * sgn * (1.9 + hv)
 						var sc := 0.6 + hv * 2.0
 						stones.append(Transform3D(Basis(Vector3.UP, hv * 40.0) * Basis(Vector3.RIGHT, hv * 9.0) * Basis.from_scale(Vector3(1.25, 0.8, 1.0) * sc * 0.15), Vector3(w2.x, ground_y(w2.x, w2.y) + 0.03, w2.y)))
+	for rt in caravan_routes:
 		_rest_place(rt)
 	var rm := StandardMaterial3D.new()
 	rm.albedo_color = Color(0.3, 0.21, 0.12)   # deckend: halbtransparent verschwanden die Spuren im Boden
@@ -3383,7 +3455,7 @@ func _noise_h(noise: FastNoiseLite, x: float, z: float, mountains := true, castl
 			var amp := lerpf(6.0, 20.0, clampf(big, 0.0, 1.0))
 			# weiche Form: flacher Fuß, gerundete Kuppe (keine spitzen Nadeln)
 			var t := clampf((m - 0.14) / 0.5, 0.0, 1.0)
-			h += t * t * (3.0 - 2.0 * t) * amp * away
+			h += t * t * (3.0 - 2.0 * t) * amp * away * (smoothstep(20.0, 75.0, river_out(x, z)) if river else 1.0)
 	return h
 
 
@@ -3483,7 +3555,10 @@ func _height_row(noise: FastNoiseLite, z: int) -> PackedInt32Array:
 		var lakes_z := []
 		var quarries_z := []
 		var mines_z := []
+		var rz := river_z.duplicate()   # leer: kein Fluss
+		var has_river := river
 		for x in range(-HALF, HALF):
+			var by_river := has_river and absf(z - rz[x + HALF]) < 110.0
 			if (x + HALF) % SEG == 0:
 				ruins_z = _near_copies(ruins, x, z, SEG, RUIN_FLAT + 60.0)
 				caves_z = _near_copies(caves, x, z, SEG, 130.0)
@@ -3508,7 +3583,7 @@ func _height_row(noise: FastNoiseLite, z: int) -> PackedInt32Array:
 				var big := smoothstep(-0.2, 0.25, sizen.get_noise_2d(x, z))
 				big = maxf(big, maxf(bump, exp(-at.distance_squared_to(massif) / (2.0 * 24.0 * 24.0))) * 1.3)
 				var tt := clampf((mo - 0.14) / 0.5, 0.0, 1.0)
-				h += tt * tt * (3.0 - 2.0 * tt) * lerpf(6.0, 20.0, clampf(big, 0.0, 1.0)) * away
+				h += tt * tt * (3.0 - 2.0 * tt) * lerpf(6.0, 20.0, clampf(big, 0.0, 1.0)) * away * (smoothstep(20.0, 75.0, river_out(x, z)) if by_river else 1.0)
 			var d := Vector2(x + 0.5, z + 0.5).length()
 			# Ebene Flächen gehen mit höchstens ~0,9 Blöcken pro Feld ins Gelände über (statt fester Übergangsbreite):
 			# so entstehen auch bei großem Höhenunterschied keine Steilwände
@@ -3575,7 +3650,7 @@ func _height_row(noise: FastNoiseLite, z: int) -> PackedInt32Array:
 			if dungeon_row:
 				h = _dungeon_height(x, z, h)
 			var in_mine := not mines_z.is_empty() and not mine_at(x, z).is_empty()
-			var edge := coast_d(x + 0.5, z + 0.5) if maxi(absi(x), absi(z)) > HALF - 60 or absi(x) + absi(z) > HALF else 0.0   # innen unwichtig
+			var edge := coast_d(x + 0.5, z + 0.5) if by_river or maxi(absi(x), absi(z)) > HALF - 60 or absi(x) + absi(z) > HALF else 0.0   # innen unwichtig
 			var lowest := -99 if in_mine or in_quarry or dungeon_row and dungeon_cell(x, z).get("t", "") == "room" else 1   # nur Höhlen, Steinbrüche (und der Meeresgrund) dürfen tiefer liegen
 			if edge > HALF - 40 and not in_mine:   # Küste: flacher Strand, der sanft ins Meer läuft
 				var beach := maxf(SEA_FLOOR, SEA_Y + 1.2 - (edge - (HALF - 22)) * 0.3)
@@ -4621,6 +4696,13 @@ const SITE_PROBES := 450
 
 
 func _build_sites() -> void:
+	for br in road_bridges:   # die großen Brücken: Deck über tiefem Wasser
+		if br.has("w"):
+			var d: Vector2 = (br.b - br.a).normalized()
+			var ln: float = br.a.distance_to(br.b) + 2.0 * BRIDGE_OVER + 2.0
+			for u in int(ln * 2.0):
+				for v in range(-6, 7):
+					_site_cells[Vector2i((br.a + d * (u * 0.5 - BRIDGE_OVER - 1.0) + d.orthogonal() * v * 0.5).floor())] = true
 	var add := func(c: Vector2i, r: int) -> void:
 		for dz in range(-r, r + 1):
 			for dx in range(-r, r + 1):
@@ -4807,8 +4889,8 @@ func _enemy_path(from: Vector3, to: Vector3, reach: float, break_cost: float, wi
 				digs = nh - ch - 1.0   # so viele Erdblöcke müssen weg
 				nh = ch + 1.0
 			var step := 1.0 + digs * _burrow_cost
-			if col[2] > 0.15 and digs == 0.0:
-				step /= wade(col[2])
+			if col[2] > 0.15 and digs == 0.0 and nh - col[0] < 1.0:   # auf einer Brücke bleibt man trocken
+				step /= wade(col[2]) if col[2] < 1.6 else 0.15   # tiefes Wasser: lieber den Umweg über die Brücke
 			if nav_bumps.has(nb):
 				if nav_bumps[nb] > now:
 					step += 12.0
@@ -6544,6 +6626,12 @@ func _build_splat() -> void:
 		_stamp(lb, t, 3.0, 0.45)
 	for c in stream_cells:
 		_stamp(lb, c, 2.5, 0.9)
+	if river:   # schlammiges Flussbett und Ufer
+		for x in SIZE:
+			var reach := ceili((river_hw[x] + 4.0) / river_cos[x])
+			for z in range(floori(river_z[x]) - reach, floori(river_z[x]) + reach + 1):
+				var i := x + (z + HALF) * SIZE
+				lb[i] = maxf(lb[i], 0.95 * smoothstep(3.5, 0.5, river_out(x - HALF + 0.5, z + 0.5) + (_hash01(x, 31, z) - 0.5) * 1.2))
 	for l in lakes:
 		var rr := ceili(l.r * LAKE_WOB + 4.0)
 		for dz in range(-rr, rr + 1):
@@ -7226,6 +7314,9 @@ func _build_biomes() -> void:
 			var x := (i + 0.5) * BIOME_RES - HALF
 			var z := (j + 0.5) * BIOME_RES - HALF
 			var e := biome_edge(x, z) + big.get_noise_2d(x, z) * 45.0
+			if river and z > 20.0:   # Nordufer Wiese, Südufer Wüste
+				var rx := clampi(floori(x) + HALF, 0, SIZE - 1)
+				e = lerpf(e, SAND_LINE + (z - river_z[rx]) * river_cos[rx] * 2.2, smoothstep(20.0, 110.0, z))
 			var pn := patch.get_noise_2d(x, z)
 			# Übergangszone ~45 m: dort entscheiden Flecken, je näher an der Grenze desto mehr
 			var sn := clampf((SNOW_LINE - e) / 45.0 + 0.5 + pn * 0.9, 0.0, 1.0)
@@ -7864,7 +7955,26 @@ const BAY := 14.0       # so weit greift das Meer höchstens ins Land
 var bays := false       # Buchten und Landzungen statt gerader Küste
 
 
+const River := preload("res://scripts/river.gd")
+var river := false       # großer Fluss zwischen Wiese und Wüste (nur neue Welten), geplant in river.gd
+var river_z := PackedFloat32Array()     # je Spalte x: Mitte, Schrägfaktor, halbe Breite
+var river_cos := PackedFloat32Array()
+var river_hw := PackedFloat32Array()
+
+
+## Meter bis zum Wasser des großen Flusses (im Wasser negativ).
+func river_out(x: float, z: float) -> float:
+	var i := clampi(floori(x) + HALF, 0, SIZE - 1)
+	return absf(z - river_z[i]) * river_cos[i] - river_hw[i]
+
+
+## Wie nah am Meer: ab HALF - 18 liegt Wasser. Der große Fluss zählt als Meeresarm (sea_d: nur das offene Meer).
 func coast_d(x: float, z: float) -> float:
+	var d := sea_d(x, z)
+	return maxf(d, HALF - 18.0 - river_out(x, z)) if river else d
+
+
+func sea_d(x: float, z: float) -> float:
 	var d := _coast_plain(x, z)
 	if not bays or d < HALF - 80.0 or d > HALF + 4.0:
 		return d
@@ -7890,12 +8000,35 @@ func _make_sea() -> void:
 	st.set_color(Color(0.0, 1.0, 0.0, 1.0))   # kein Uferschaum, keine Strömung; Kennung "Meer" für den Shader
 	var k := HALF - ISLAND_ROUND   # runde Inselecken: dort liegt Meer auch innerhalb von inner
 	var line := [-outer, -inner, -k, k, inner, outer]
-	for i in 5:   # ein gemeinsames Gitter: ungleiche Ecken an der Naht flimmerten als Punktlinie durchs Wasser
-		for j in 5:
-			if not (i % 4 == 0 or j % 4 == 0 or i != 2 and j != 2):
+	var line_z := line.duplicate()
+	if river:   # feineres Gitter, wo er fließt: seine Zellen liegen genau an denen des Meeres an
+		for t in range(-int(k), int(k) + 1, 6):
+			line.append(float(t))
+		for t in range(int(k), int(inner) + 1, 6):
+			line.append_array([float(t), -float(t)])
+		for t in range(int(River.LO) - 30, int(River.HI) + 31, 6):
+			line_z.append(float(t))
+		for l in [line, line_z]:
+			l.sort()
+			for t in range(l.size() - 1, 0, -1):
+				if l[t] - l[t - 1] < 0.5 and not l[t] in [k, -k, inner, -inner]:
+					l.remove_at(t)
+				elif l[t] - l[t - 1] < 0.5:
+					l.remove_at(t - 1)
+	for i in line.size() - 1:   # ein gemeinsames Gitter: ungleiche Ecken an der Naht flimmerten als Punktlinie durchs Wasser
+		for j in line_z.size() - 1:
+			var mx: float = absf(line[i] + line[i + 1]) * 0.5
+			var mz: float = (line_z[j] + line_z[j + 1]) * 0.5
+			var open: bool = mx > inner or absf(mz) > inner or mx > k and absf(mz) > k
+			if not open and not (river and river_out((line[i] + line[i + 1]) * 0.5, mz) < 9.0):
 				continue
 			for v in [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]:
-				st.add_vertex(Vector3(line[i + v[0]], SEA_Y, line[j + v[1]]))
+				var at := Vector3(line[i + v[0]], SEA_Y, line_z[j + v[1]])
+				if river:   # im Fluss: Strömung statt Brandung (Farben wie _flow_col), an der Mündung geht es ineinander über
+					var rv := absf(at.x) < inner - 1.0 and sea_d(at.x, at.z) < HALF - 24.0 and river_out(at.x, at.z) < 16.0
+					var fl := River.flow(self, at.x, at.z)
+					st.set_color(Color(0.3, fl.x * 0.5 + 0.5, fl.y * 0.5 + 0.5, 0.0) if rv else Color(0.0, 1.0, 0.0, 1.0))
+				st.add_vertex(at)
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	mi.material_override = water_mat
@@ -10183,6 +10316,8 @@ func _wild_free(c: Vector2i, margin: float) -> bool:
 	var p := Vector2(c.x + 0.5, c.y + 0.5)
 	if p.length() < CAMP_FLAT + 10.0 + margin or coast_d(p.x, p.y) > HALF - 14:
 		return false
+	if river and river_out(p.x, p.y) < River.BANK + margin:
+		return false
 	if _near_ruin(p.x, p.y, 12.0 + margin) or quarry_d(p.x, p.y) < QUARRY_S + 10.0 + margin:
 		return false
 	for cv in caves:
@@ -11376,11 +11511,14 @@ func _fall_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3,
 		st.add_vertex(pts[idx] + n * 0.02)
 
 
+var _spray_mat: StandardMaterial3D   # leuchtet nicht selbst: wird nachts mit dem Wasser dunkler
+
+
 ## Gischt am Fuß eines Wasserfalls.
 func _spray(at: Vector3) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	p.position = at
-	p.amount = 14
+	p.amount = 26
 	p.lifetime = 1.1
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	p.emission_box_extents = Vector3(0.5, 0.05, 0.3)
@@ -11397,14 +11535,16 @@ func _spray(at: Vector3) -> CPUParticles3D:
 	curve.add_point(Vector2(1, 0))
 	p.scale_amount_curve = curve
 	var qm := QuadMesh.new()
-	qm.size = Vector2(0.35, 0.35)
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	m.albedo_texture = preload("res://scripts/torch_flame.gd").soft_dot()
-	m.albedo_color = Color(0.92, 0.96, 1.0, 0.55)
-	qm.material = m
+	qm.size = Vector2(0.24, 0.24)
+	if _spray_mat == null:
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		m.albedo_texture = preload("res://scripts/torch_flame.gd").soft_dot()
+		m.albedo_color = Color(0.92, 0.96, 1.0, 0.3)
+		_spray_mat = m
+	qm.material = _spray_mat
 	p.mesh = qm
 	p.visibility_range_end = 70.0
 	return p
@@ -11507,6 +11647,20 @@ func _make_water_plants() -> void:
 				if not sg.has(key):
 					sg[key] = {"at": Vector3(n.x, h_at(n.x, n.y), n.y), "s": [], "h": [], "p": [], "b": []}
 				_reed_tuft(sg[key], n.x, n.y, h_at(n.x, n.y), hv, stream_cells[c] - WATER_DROP)
+	if river:   # Schilfgürtel, in Flecken
+		for x in range(-HALF + 30, HALF - 30):
+			for s in [-1.0, 1.0]:
+				if _hash01(floori(x / 9.0), 23 + int(s), 4) < 0.35:
+					continue
+				for o in range(-1, 3):
+					var z := floori(river_z[x + HALF] + s * (river_hw[x + HALF] + o) / river_cos[x + HALF])
+					var hv := _hash01(x, 12, z)
+					if hv > 0.5 - o * 0.1 or road_cells.has(Vector2i(x, z)):
+						continue
+					var key := Vector2i(floori(x / 32.0), floori(z / 32.0))
+					if not sg.has(key):
+						sg[key] = {"at": Vector3(x, h_at(x, z), z), "s": [], "h": [], "p": [], "b": []}
+					_reed_tuft(sg[key], x, z, h_at(x, z), hv)
 	groups.append_array(sg.values())
 	_make_wild_crops()
 	for g in groups:
@@ -19037,6 +19191,8 @@ var dungeon_doors: Array = []   # Reihenfolge gleich bei allen Spielern (Mehrspi
 ## Höhle mit sicherem Abstand zum Meer (die Küste beginnt etwa 40 Felder vor dem Rand).
 const SEA_KEEP := 50
 func _mine_inland(m: Dictionary) -> bool:
+	if river and m.zone.keys().any(func(q): return river_out(q.x, q.y) < 14.0):   # nachträglich verlegte Höhlen (_lower_mines)
+		return false
 	return m.cells.keys().all(func(q): return maxi(absi(q.x), absi(q.y)) < HALF - SEA_KEEP)
 
 

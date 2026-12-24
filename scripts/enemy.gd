@@ -1324,6 +1324,11 @@ func _near_player() -> Node3D:
 
 ## Wer oben auf einem Bogenturm steht, ist nicht direkt erreichbar: erst muss der Turm fallen.
 ## Leute eines fremden Königs, mit dem ein Vertrag besteht: greifen nicht an und nehmen keinen Schaden (diplomacy.gd).
+## Friedliche Brückenwache: kein Ziel für Dorfwachen, Türme und Trupp, aber verwundbar.
+func minds_own() -> bool:
+	return has_meta("post") and not alerted and aggro_range <= 0.0
+
+
 func at_peace() -> bool:
 	return kind.begins_with("r%s_" % kind.substr(1, 1)) and get_parent().get("diplo") != null and get_parent().diplo.peace(int(kind.substr(1, 1)))
 
@@ -1649,6 +1654,8 @@ func _physics_process(delta: float) -> void:
 			_wade_t = 0.15
 			var dp: float = get_parent().water_level(global_position.x, global_position.z) - global_position.y if get_parent().has_method("wade") else 0.0
 			_wade = get_parent().wade(dp) if dp > 0.15 else 1.0
+			if dp > 1.5 and dp < 90.0:   # im tiefen Wasser schwimmt er statt über den Grund zu laufen
+				velocity.y = maxf(velocity.y, 2.2)
 		velocity.x *= _wade
 		velocity.z *= _wade
 		walk_speed *= _wade

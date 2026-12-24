@@ -97,7 +97,7 @@ void fragment() {
 		float r0 = 1.0 - abs(noise(w0 * 2.1 + noise(w0 * 0.9) * 2.0) * 2.0 - 1.0);
 		float r1 = 1.0 - abs(noise(w1 * 2.1 + noise(w1 * 0.9) * 2.0) * 2.0 - 1.0);
 		float br = noise(wpos.xz * 9.0 + t * 0.4);
-		streak = mix(smoothstep(0.9, 1.0, r0), smoothstep(0.9, 1.0, r1), m) * smoothstep(0.3, 0.7, br) * smoothstep(0.05, 0.4, length(flow));
+		streak = mix(smoothstep(0.9, 1.0, r0), smoothstep(0.9, 1.0, r1), m) * smoothstep(0.3, 0.7, br) * smoothstep(0.05, 0.4, length(flow)) * (1.0 - smoothstep(18.0, 55.0, length(VERTEX)));   // von weitem nur Körner
 	}
 	float h = wf.x;
 	float rough = mix(0.13, 0.2, max(sea, min(1.0, length(flow)))) * mix(0.55, 1.3, noise(wpos.xz * 0.06 + t * 0.03));   // Böen: hier glatt, dort gekräuselt
