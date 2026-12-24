@@ -1092,6 +1092,7 @@ func season_amount(x: float, z: float, kind: int) -> float:
 	return maxf(_biome_sand[k], smoothstep(0.35, 0.65, clampf((e - sand_front) / 45.0 + 0.5 + pn * 0.9, 0.0, 1.0)))
 
 
+const CampLook := preload("res://scripts/camp_look.gd")
 const DungeonDeco := preload("res://scripts/dungeon_deco.gd")
 const SeasonDeco := preload("res://scripts/season_deco.gd")
 var season_deco: SeasonDeco
@@ -12261,7 +12262,7 @@ func _make_camps() -> void:
 				tent.add_child(cloth_side)
 			tent.add_child(_mesh_box(Vector3(0.12, 1.75, 0.12), _part_mat_plain(Color(0.35, 0.24, 0.12)), Vector3(0, 0.87, 1.25)))
 			add_child(tent)
-		_camp_decor(variant, c, h, gate_a, R)
+		CampLook.dress(self, variant, c, h, gate_a, R, world_seed + 911 + ci)
 		# Lagerfeuer in der Mitte
 		var fire := Node3D.new()
 		fire.position = Vector3(c.x, h, c.y)
@@ -12392,59 +12393,6 @@ func _flag(size: Vector2, col: Color, at: Vector3) -> MeshInstance3D:
 	mi.position = at
 	mi.visibility_range_end = 260.0
 	return mi
-
-
-## Je nach Lagerart: Trockengestelle mit Fellen, Banner und Waffenständer oder Holzstapel, Käfig und Totempfahl.
-func _camp_decor(variant: int, c: Vector2, h: int, gate_a: float, R: int) -> void:
-	var wood := Color(0.42, 0.29, 0.15)
-	var side := Vector2(cos(gate_a + PI / 2), sin(gate_a + PI / 2))
-	var fwd := Vector2(cos(gate_a), sin(gate_a))
-	var at := func(v: Vector2, y: float) -> Vector3:
-		return Vector3(v.x, h + y, v.y)
-	match variant:
-		0:   # Jagdlager: zwei Trockengestelle mit Fellen
-			for sgn in [-1, 1]:
-				var p: Vector2 = c + side * sgn * 4.0 + fwd * 1.5
-				for e in [-0.8, 0.8]:
-					add_child(_part_cyl(0.06, 0.06, 1.6, wood, at.call(p + side * e, 0.8)))
-				var bar := _part_box(Vector3(0.08, 0.08, 1.8), wood, at.call(p, 1.55))
-				bar.rotation.y = -atan2(side.y, side.x) + PI / 2
-				add_child(bar)
-				for e in [-0.45, 0.35]:
-					var hide := _part_box(Vector3(0.05, 0.9, 0.6), Color(0.55, 0.4, 0.25), at.call(p + side * e, 1.05))
-					hide.rotation.y = bar.rotation.y + PI / 2
-					add_child(hide)
-		1:   # Kriegslager: Banner am Tor, Waffenständer
-			for sgn in [-1, 1]:
-				var p: Vector2 = c + fwd * (R - 1.5) + side * sgn * 2.4
-				add_child(_part_cyl(0.07, 0.07, 3.6, wood, at.call(p, 1.8)))
-				add_child(_flag(Vector2(1.3, 0.8), Color(0.5, 0.07, 0.05), at.call(p, 3.05)))
-			for sgn in [-1, 1]:
-				var p: Vector2 = c - side * sgn * 3.5 - fwd * 1.0
-				var rack := _part_box(Vector3(1.4, 0.1, 0.1), wood, at.call(p, 1.0))
-				rack.rotation.y = -atan2(fwd.y, fwd.x)
-				add_child(rack)
-				for e in [-0.5, 0.0, 0.5]:
-					var spear := _part_cyl(0.03, 0.03, 1.9, Color(0.5, 0.36, 0.2), at.call(p + fwd * e, 0.95))
-					spear.rotation.z = 0.15
-					add_child(spear)
-					add_child(_part_cyl(0.0, 0.06, 0.25, Color(0.6, 0.6, 0.62), at.call(p + fwd * e, 2.0)))
-		2:   # Räuberlager: Holzstapel, Käfig, Totempfahl mit Schädel
-			for i in 3:
-				var p: Vector2 = c + side * 4.2 + fwd * (i * 0.0 + 1.0)
-				var lg := _part_cyl(0.18, 0.18, 2.0, wood.darkened(0.1), at.call(p + fwd * 0.0, 0.2 + i * 0.32))
-				lg.rotation = Vector3(PI / 2, -atan2(fwd.y, fwd.x), 0)
-				lg.position += Vector3(side.x, 0, side.y) * (i % 2) * 0.18
-				add_child(lg)
-			var cage_p: Vector2 = c - side * 4.0 + fwd * 1.0
-			for e in [Vector2(-0.6, -0.6), Vector2(0.6, -0.6), Vector2(-0.6, 0.6), Vector2(0.6, 0.6), Vector2(0, -0.6), Vector2(0, 0.6), Vector2(-0.6, 0), Vector2(0.6, 0)]:
-				add_child(_part_cyl(0.04, 0.04, 1.6, wood.darkened(0.3), at.call(cage_p + e, 0.8)))
-			add_child(_part_box(Vector3(1.4, 0.1, 1.4), wood.darkened(0.2), at.call(cage_p, 1.62)))
-			var tp: Vector2 = c + fwd * (R - 2.0)
-			add_child(_part_cyl(0.16, 0.2, 3.0, Color(0.35, 0.24, 0.12), at.call(tp, 1.5)))
-			for y in [1.0, 2.0]:
-				add_child(_part_box(Vector3(0.5, 0.25, 0.5), Color(0.55, 0.15, 0.1), at.call(tp, y)))
-			add_child(_part_box(Vector3(0.35, 0.35, 0.35), Color(0.9, 0.88, 0.8), at.call(tp, 3.15)))
 
 
 func _make_mine(mine: Dictionary, index: int) -> void:
