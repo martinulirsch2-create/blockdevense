@@ -12756,9 +12756,29 @@ func _spawn_animal() -> void:
 		an.setup("deer" if roll < 0.35 else ("rabbit" if roll < 0.62 else ("sheep" if roll < 0.84 else "chicken")))
 		an.position = Vector3(x + 0.5, h_at(x, z) + 0.3, z + 0.5)
 		an.rotation.y = rng.randf() * TAU
+		_to_herd(an)
 		add_child(an)
 		far_cull(an, 90.0)
 		return
+
+
+## Rehe, Schafe und Hühner stehen in kleinen Herden: ein neues Tier kommt meist zu Artgenossen, die noch wenige sind.
+func _to_herd(an: Node3D) -> void:
+	if not an.kind in AnimalScript.GRAZERS or randf() < 0.3:
+		return
+	var same := get_tree().get_nodes_in_group("animals").filter(func(o): return o.get("kind") == an.kind and o.is_inside_tree() and not o.has_meta("owner"))
+	same.shuffle()
+	for o in same:
+		if same.filter(func(q): return q.position.distance_squared_to(o.position) < 400.0).size() >= 6:
+			continue
+		for tries in 8:
+			var p: Vector3 = o.position + Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU) * randf_range(2.0, 6.0)
+			var x := floori(p.x)
+			var z := floori(p.z)
+			if water_level(p.x, p.z) > -INF or _near_site(p.x, p.z) or absi(h_at(x, z) - floori(o.position.y)) > 2 or players().any(func(q): return q.global_position.distance_squared_to(p) < 3600.0):
+				continue
+			an.position = Vector3(p.x, h_at(x, z) + 0.3, p.z)
+			return
 
 
 func _make_pickups() -> void:

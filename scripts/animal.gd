@@ -25,6 +25,8 @@ var calm_dir := Vector3.ZERO  # Fluchtrichtung
 var body: Node3D
 var anim: AnimationPlayer
 var grazing := false
+var alert_t := 0.0   # hat jemanden bemerkt: Kopf hoch, hinschauen (danach wieder ruhig oder Flucht)
+var calm_down := 0.0   # so lange nicht noch einmal aufmerken
 var _far_t := randf()   # Leistung: weit weg von allen Spielern ruht das Tier
 var _asleep := false
 
@@ -53,6 +55,7 @@ func _ready() -> void:
 	anim = AnimUtil.setup(body, "" if kind == "rabbit" else "animal")   # neu berechnete Gangarten
 	if kind == "rabbit":
 		body.scale = Vector3.ONE * RABBIT_SCALE
+	body.scale *= randf_range(0.84, 1.06)   # junge und alte in einer Herde
 	box.size = BOXES[kind]
 	cs.shape = box
 	cs.position.y = box.size.y / 2
@@ -81,21 +84,33 @@ func _physics_process(delta: float) -> void:
 	if player and player.global_position.distance_to(global_position) < k.shy:
 		if flee_t <= 0.0:
 			flee_plan = 0.0   # frisch erschreckt: gleich einen Weg suchen
+			_warn_herd(player.global_position)
 		flee_t = 3.0
 		flee_from = player.global_position
 	elif player and flee_t > 0.0 and player.global_position.distance_to(global_position) < k.shy * 1.8:
 		flee_from = player.global_position   # verfolgt ihn noch: vor der jetzigen Stelle fliehen, nicht vor der alten
+	elif player and flee_t <= 0.0 and calm_down <= 0.0 and alert_t <= 0.0 and kind != "chicken" and player.global_position.distance_to(global_position) < k.shy * 2.0:
+		alert_t = randf_range(1.5, 3.5)
+		calm_down = alert_t + randf_range(4.0, 10.0)
 	flee_t -= delta
+	alert_t -= delta
+	calm_down -= delta
 	var dir := Vector3.ZERO
 	var spd: float = k.walk
 	if flee_t > 0.0:
 		dir = _flee_dir(delta)
 		spd = k.run
+		if kind == "rabbit":   # schlägt Haken
+			dir = dir.rotated(Vector3.UP, 0.75 * signf(sin(flee_t * 4.5 + get_instance_id() % 7)) * smoothstep(0.2, 0.7, absf(sin(flee_t * 4.5 + get_instance_id() % 7))))
 		calm_dir = Vector3(dir.x, 0, dir.z).normalized()
 		if flee_t <= delta * 1.5:   # Flucht endet: noch ein Stück weiter weg trotten, dann in Ruhe grasen
 			calm_t = 25.0
 			goal = global_position + calm_dir * randf_range(5.0, 9.0)
 			wait = 0.0
+	elif alert_t > 0.0 and player:   # steht still und schaut
+		var to := player.global_position - global_position
+		rotation.y = lerp_angle(rotation.y, atan2(to.x, to.z), 3.0 * delta)
+		grazing = false
 	else:
 		calm_t -= delta
 		wait -= delta
@@ -108,6 +123,8 @@ func _physics_process(delta: float) -> void:
 			if calm_t > 0.0 and calm_dir != Vector3.ZERO:   # nach der Flucht: nur Ziele vom Spieler weg
 				a = atan2(calm_dir.z, calm_dir.x) + randf_range(-1.1, 1.1)
 			goal = global_position + Vector3(cos(a), 0, sin(a)) * randf_range(3.0, 8.0)
+			if calm_t <= 0.0:
+				_stay_together()
 		if wait <= 0.0:
 			dir = goal - global_position
 	dir.y = 0
@@ -151,6 +168,36 @@ func _physics_process(delta: float) -> void:
 	_animate()
 	if global_position.y < -30:
 		queue_free()
+
+
+## Rehe, Schafe und Hühner bleiben beieinander: ist die Herde weiter weg, führt der nächste Gang zu ihr zurück.
+func _stay_together() -> void:
+	if not kind in GRAZERS or has_meta("owner"):   # Stallvieh lebt nach livestock.gd
+		return
+	var mid := Vector3.ZERO
+	var n := 0
+	for o in get_tree().get_nodes_in_group("animals"):
+		if o != self and not o.has_meta("owner") and o.get("kind") == kind and o.global_position.distance_squared_to(global_position) < 900.0:
+			mid += o.global_position
+			n += 1
+	if n == 0:
+		return
+	mid /= n
+	var far := Vector2(mid.x - global_position.x, mid.z - global_position.z)
+	if far.length() > 6.0:
+		var step := far.normalized() * minf(far.length() - 3.0, 9.0)
+		goal = global_position + Vector3(step.x + randf_range(-2.5, 2.5), 0, step.y + randf_range(-2.5, 2.5))
+
+
+## Eines erschrickt, die Artgenossen daneben laufen mit (jedes einen Augenblick später).
+func _warn_herd(from: Vector3) -> void:
+	for o in get_tree().get_nodes_in_group("animals"):
+		if o != self and not o.has_meta("owner") and o.get("kind") == kind and kind in GRAZERS and o.flee_t <= 0.0 and o.global_position.distance_squared_to(global_position) < 144.0:
+			get_tree().create_timer(randf_range(0.05, 0.45)).timeout.connect(func():
+				if is_instance_valid(o) and o.hp > 0 and o.flee_t <= 0.0:
+					o.flee_from = from
+					o.flee_plan = 0.0
+					o.flee_t = randf_range(2.0, 3.2))
 
 
 ## Laufrichtung der Flucht: den geplanten Weg entlang; ohne Weg geradewegs weg vom Verfolger.
@@ -221,6 +268,7 @@ func take_damage(amount: float, _from := Vector3.INF, hold := false) -> void:   
 		flee_from = _from   # flieht vor dem Schützen
 	elif player:
 		flee_from = player.global_position
+	_warn_herd(flee_from)
 	preload("res://scripts/fx.gd").burst(get_parent(), global_position + Vector3.UP * 0.6, Color(0.55, 0.05, 0.05), 10, 2.5, 0.05)
 	if hp > 0:
 		return
