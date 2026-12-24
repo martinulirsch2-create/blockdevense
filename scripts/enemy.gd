@@ -605,7 +605,8 @@ func _witch_tick(delta: float) -> void:
 		return
 	_summon_t = randf_range(8.0, 11.0)
 	_minions = _minions.filter(func(m): return is_instance_valid(m) and m.hp > 0)
-	if _minions.size() >= 6:
+	var most := 6 if guard else 3   # nachts kommen mehrere Hexen: sonst stehen bald zwanzig am Feuer
+	if _minions.size() >= most:
 		return
 	var world := get_parent()
 	if world == null or not world.has_method("_spawn_enemy"):
@@ -614,7 +615,7 @@ func _witch_tick(delta: float) -> void:
 	act_n += 1
 	act_anim = "cast" if anim and anim.has_animation("cast") else "attack"
 	Sfx.play("magic", global_position + Vector3.UP * 1.5, -2.0, 0.1, 0.5)
-	for i in mini(2, 6 - _minions.size()):
+	for i in mini(2, most - _minions.size()):
 		var a := randf() * TAU
 		var pos := global_position + Vector3(cos(a) * 2.0, 0.0, sin(a) * 2.0)
 		if world.has_method("h_at"):
@@ -1353,7 +1354,7 @@ func _pick_target_raw() -> Node3D:
 		_tgt_until = Time.get_ticks_msec() / 1000.0 + 3.0
 		return me
 	if STATS[kind].get("ranged", false):   # Schützen halten die Geschütze nieder, damit die anderen durchkommen
-		var gunner := _gunner()
+		var gunner := _gunner() if _no_shot < Time.get_ticks_msec() else null
 		if gunner:
 			return gunner
 	if raid != "":
@@ -1507,6 +1508,8 @@ func _physics_process(delta: float) -> void:
 	var ranged: bool = STATS[kind].get("ranged", false)
 	if ranged and target:
 		reach = STATS[kind].get("range", CAST_RANGE) - 2.0   # Abstand halten und zaubern/schießen
+		if _no_shot > Time.get_ticks_msec():   # Mauer dazwischen: näher heran statt davor stehen
+			reach = 2.5
 	if sentry:
 		goal = home
 		reach = 0.6
@@ -1985,7 +1988,13 @@ func _cast(target: Node3D) -> void:
 func _clear_shot(from: Vector3, to: Vector3, target: Node) -> bool:
 	var q := PhysicsRayQueryParameters3D.create(from, to, 1, [get_rid()])
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
-	return hit.is_empty() or hit.collider == target or hit.collider.is_in_group("player") or hit.collider.is_in_group("workers") or hit.collider.is_in_group("inhabitants")
+	var free: bool = hit.is_empty() or hit.collider == target or hit.collider.is_in_group("player") or hit.collider.is_in_group("workers") or hit.collider.is_in_group("inhabitants")
+	if not free:
+		_no_shot = Time.get_ticks_msec() + 6000
+	return free
+
+
+var _no_shot := 0   # bis dahin (ms) war die Schussbahn versperrt
 
 
 const KING_RANGE := 26.0
@@ -2268,7 +2277,7 @@ func _attack(target: Node) -> void:
 				elif kind == "wraith":   # eisige Berührung raubt Ausdauer – nur dem Getroffenen (Mitspieler: übers Netz)
 					target.chill()
 			else:
-				target.take_damage(damage)
+				target.take_damage(damage * (0.5 if base_kind == "wraith" and not target is CharacterBody3D else 1.0))   # Geisterhände schaden Bauten und Feuer weniger
 				if raid != "" and target == raid_at:
 					get_parent().raid.bite(self, target)
 			if leader.get("trait") == "fire" and (target.is_in_group("structures") or target.is_in_group("player")):

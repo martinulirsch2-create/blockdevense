@@ -12,8 +12,8 @@ const CLUSTER_COL := {"craft": Color(0.95, 0.72, 0.38), "farm": Color(0.6, 0.9, 
 	"armor": Color(0.75, 0.8, 0.9), "move": Color(0.4, 1.0, 0.85), "xp": Color(0.45, 0.95, 0.6), "": Color(1.0, 0.8, 0.45)}
 
 var icon_fn: Callable          # id -> Texture2D (Symbole der Werkstationen, vom HUD)
-var offset := Vector2.ZERO     # Verschiebung der Mitte
-var zoom := 0.62
+var offset := Vector2(-125, 6)   # Verschiebung der Mitte
+var zoom := 0.6
 var hover := ""
 var anim := {}                 # gerade gelernt: id -> 1..0 (Aufleuchten)
 var _press := Vector2.INF
@@ -122,6 +122,8 @@ func _ready() -> void:
 	info.add_theme_color_override("font_color", Color(1, 0.93, 0.78))
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	info.clip_text = true
+	info.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	h.add_child(info)
 	for b in [["Center", _center], ["Close (K)", close]]:
 		var btn := Button.new()
@@ -180,8 +182,8 @@ func _ready() -> void:
 
 
 func _center() -> void:
-	offset = Vector2.ZERO
-	zoom = 0.62
+	offset = Vector2(-125, 6)   # rechts steht die Liste
+	zoom = 0.6
 
 
 func _magic() -> void:
@@ -320,9 +322,9 @@ func _draw() -> void:
 			drawn[key] = true
 			var a: bool = _has(id)
 			var b: bool = _has(l)
-			var col := Color(1, 1, 1) if a and b else (Color(0.55, 0.48, 0.42) if a or b else Color(0.26, 0.23, 0.21))
+			var col := Color(1, 1, 1) if a and b else (Color(0.78, 0.68, 0.56) if a or b else Color(0.42, 0.37, 0.33))
 			if vis[id] == 1 or vis[l] == 1:
-				col = Color(0.2, 0.18, 0.16, 0.6)
+				col = Color(0.34, 0.3, 0.26, 0.75)
 			_strip(_path(id, l), w, col)
 	# nodes
 	var font := get_theme_default_font()
@@ -336,29 +338,26 @@ func _draw() -> void:
 			continue
 		if vis[id] == 1:   # two steps away: ring and symbol, faint (no description)
 			if n.kind in ["hub", "big"]:
-				draw_texture_rect(MEDAL, Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), false, Color(0.42, 0.38, 0.35, 0.6))
+				draw_texture_rect(MEDAL, Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), false, Color(0.62, 0.56, 0.5, 0.85))
 				draw_circle(c, r * 0.62, Color(0.08, 0.06, 0.05, 0.85))
 			else:
 				draw_circle(c, r, Color(0.09, 0.07, 0.055, 0.7))
 				draw_arc(c, r, 0, TAU, 24, Color(0.4, 0.32, 0.22, 0.6), maxf(1.5, 2.6 * zoom), true)
-			_symbol(TreeData.icon_of(n), c, r * (1.1 if n.kind in ["hub", "big"] else 1.35), Color(0.5, 0.46, 0.42, 0.55))
+			_symbol(TreeData.icon_of(n), c, r * (1.1 if n.kind in ["hub", "big"] else 1.35), Color(0.75, 0.69, 0.62, 0.8))
+			if n.kind == "hub":
+				_name(font, n, c, r, Color(0.72, 0.65, 0.55))
 			continue
 		var st := _state(id)
 		var cc: Color = CLUSTER_COL.get(n.cluster, CLUSTER_COL[""])
-		var sym_col := Color.WHITE if st == "done" else Color(0.62, 0.58, 0.54)
+		var sym_col := Color.WHITE if st == "done" else (Color(0.95, 0.9, 0.82) if st == "open" else Color(0.72, 0.67, 0.62))
 		if n.kind in ["start", "hub", "big"]:
-			var mod := Color.WHITE if st == "done" else (Color(0.8, 0.75, 0.7) if st == "open" else Color(0.42, 0.38, 0.35))
+			var mod := Color.WHITE if st == "done" else (Color(1.0, 0.94, 0.86) if st == "open" else Color(0.6, 0.54, 0.49))
 			draw_texture_rect(MEDAL, Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), false, mod)
 			if n.kind != "start":
 				draw_circle(c, r * 0.62, Color(0.08, 0.06, 0.05, 0.92) if st != "done" else cc.darkened(0.55))
 				_symbol(TreeData.icon_of(n), c, r * 1.1, sym_col)
-			if n.kind == "hub":
-				var t := tr(n.name)
-				var fs := int(clampf(15.0 * zoom, 9.0, 20.0))
-				var tw := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-				var lp := c - Vector2(tw * 0.5, -(r + 8.0 + fs))
-				draw_string_outline(font, lp, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.8))
-				draw_string(font, lp, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, cc.lightened(0.2) if st == "done" else Color(0.85, 0.78, 0.68))
+			if n.kind == "hub" or n.kind == "big" and research:
+				_name(font, n, c, r, cc.lightened(0.2) if st == "done" else Color(0.92, 0.85, 0.74))
 		else:
 			var ring := Color(0.62, 0.47, 0.24) if st != "locked" else Color(0.4, 0.32, 0.22)
 			draw_circle(c, r, Color(0.09, 0.07, 0.055) if st != "done" else cc.darkened(0.45))
@@ -419,6 +418,15 @@ func _strip(pts: PackedVector2Array, w: float, col: Color) -> void:
 
 
 ## Leuchten (additiv): gelernte Bahnen und Knoten, gerade Gelerntes blitzt auf.
+func _name(font: Font, n: Dictionary, c: Vector2, r: float, col: Color) -> void:
+	var t := tr(n.name)
+	var fs := int(clampf((19.0 if n.kind == "hub" else 15.0) * zoom, 10.0, 22.0))
+	var tw := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var lp := c - Vector2(tw * 0.5, -(r + 3.0 + fs))
+	draw_string_outline(font, lp, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.8))
+	draw_string(font, lp, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+
+
 func _draw_glow() -> void:
 	var nd := _nd()
 	var pulse := 0.75 + 0.25 * sin(_t * 2.2)

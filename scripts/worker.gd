@@ -668,7 +668,8 @@ func _no_store() -> bool:
 func _missing() -> String:
 	var world := get_parent()
 	if not _has_tool():
-		return "needs " + " or ".join(PackedStringArray(JOB_TOOLS[job].map(func(t): return Game.item_name(t))))
+		var first: String = Game.item_name(JOB_TOOLS[job][0])
+		return "needs " + (first if JOB_TOOLS[job].size() == 1 else "%s or better" % first)
 	if job in FARM_JOBS and get_tree().get_nodes_in_group("farmhouses").is_empty():
 		return "needs a farmhouse (research table)"
 	if job in ["farm", "hunt"] and _food_store() == null:

@@ -109,7 +109,7 @@ var inv_info: Label
 var build_panel: PanelContainer
 var build_list: VBoxContainer
 var build_cat := "Settlement"
-var cats_box: VBoxContainer
+var cats_box: HBoxContainer
 var hurt: ColorRect
 var hurt_flash := 0.0
 var time := 0.0
@@ -202,6 +202,13 @@ func _ready() -> void:
 	add_child(book)
 	book.icon.position = letters.icon_at + Vector2(86, -3)
 	_make_news(parch)
+	veil = ColorRect.new()   # offenes Menü: die Welt dahinter wird dunkler
+	veil.color = Color(0.02, 0.015, 0.01, 0.0)
+	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	veil.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(veil)
+	move_child(veil, 0)
+	_behind += [parch, gold, clock, news_icon, fps_l, quest, compass, boss_bar, letters.icon, book.icon, bad_feed]
 
 	feed = VBoxContainer.new()
 	_place(feed, Control.PRESET_BOTTOM_RIGHT, -440, -420, -16, -196)   # über der Minikarte
@@ -768,26 +775,26 @@ var build_title: Label
 var build_hint: Label
 
 
+const USE := preload("res://scripts/uses.gd").USE
+var build_info: VBoxContainer
+var build_pick := ""   # zuletzt angesehener Bauplan
+
+
 func _make_build_menu() -> void:
-	build_panel = _panel(640, 460)
+	build_panel = _panel(1010, 520)
 	var v := VBoxContainer.new()
 	build_panel.add_child(v)
 	var title := _label("Build menu", 26, v)
 	build_title = title
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cats_box = HBoxContainer.new()   # Reiter mit Bild
+	cats_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	cats_box.add_theme_constant_override("separation", 0)
+	v.add_child(cats_box)
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 14)
 	h.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(h)
-	cats_box = VBoxContainer.new()
-	cats_box.custom_minimum_size.x = 160
-	cats_box.add_theme_constant_override("separation", 3)
-	var cats_scroll := ScrollContainer.new()   # lange Listen: mit dem Mausrad scrollen
-	cats_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	cats_scroll.add_child(cats_box)
-	h.add_child(cats_scroll)
-	var sep := VSeparator.new()
-	h.add_child(sep)
 	build_list = VBoxContainer.new()
 	build_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var list_scroll := ScrollContainer.new()
@@ -795,6 +802,10 @@ func _make_build_menu() -> void:
 	list_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list_scroll.add_child(build_list)
 	h.add_child(list_scroll)
+	build_info = VBoxContainer.new()   # rechts: worum es geht, was es kostet
+	build_info.custom_minimum_size.x = 300
+	build_info.add_theme_constant_override("separation", 6)
+	h.add_child(build_info)
 	build_hint = _label("", 14, v)
 	build_hint.modulate.a = 0.6
 
@@ -872,6 +883,7 @@ func _open_build(bench: bool, station := "") -> void:
 	build_hint.text = ""
 	build_panel.show()
 	_refresh_build()
+	_over_hotbar(build_panel, 1010, 560)
 	Game.set_ui_open(true)
 
 
@@ -924,8 +936,9 @@ func close_menus() -> void:
 		altar_panel.hide()
 	if pact_panel:
 		pact_panel.hide()
-	if prod_panel:
-		prod_panel.hide()
+	if village_panel:
+		village_panel.queue_free()
+		village_panel = null
 	if diplo_panel:
 		diplo_panel.queue_free()
 		diplo_panel = null
@@ -970,7 +983,7 @@ func _toggle_keys() -> void:
 
 
 # ------------------------------------------------------------ Produktion (H): was die Arbeiter je Tag ins Lager brachten
-var prod_panel: PanelContainer
+var village_panel: PanelContainer
 
 
 var diplo_panel: PanelContainer
@@ -993,60 +1006,24 @@ func toggle_diplomacy() -> void:
 
 
 func toggle_production() -> void:
-	var show := prod_panel == null or not prod_panel.visible
-	close_menus()
-	if not show:
+	_toggle_village(1)
+
+
+## Dorfübersicht (Leute, Waren, Dorf): dieselbe Taste schließt, eine andere wechselt den Reiter.
+func _toggle_village(tab: int) -> void:
+	var here: int = village_panel.tab if village_panel else -1
+	if here >= 0 and here != tab:
+		village_panel.show_tab(tab)
 		return
-	if prod_panel == null:
-		prod_panel = _panel(900, 560)
-	for c in prod_panel.get_children():
-		c.queue_free()
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 8)
-	prod_panel.add_child(v)
-	_label("Production – what the workers brought to the storage each day (H closes)", 20, v)
-	var w := get_parent()
-	var days: Array = w.yield_days.duplicate()
-	days.append([w.day_count, w.day_yield])   # heute (bisher)
-	var items := {}
-	for d in days:
-		for k in d[1]:
-			items[k] = int(items.get(k, 0)) + int(d[1][k])
-	if items.is_empty():
-		_label("Nothing delivered yet. Workers deliver wood, stone, harvest ... to the storage.", 15, v)
-	else:
-		var sc := ScrollContainer.new()   # viele Tage/Waren: in beide Richtungen scrollen
-		sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		v.add_child(sc)
-		var g := GridContainer.new()
-		g.columns = days.size() + 2
-		g.add_theme_constant_override("h_separation", 14)
-		g.add_theme_constant_override("v_separation", 4)
-		sc.add_child(g)
-		_label("Goods", 15, g)
-		for d in days:
-			_label("Day %d%s" % [d[0], " (today)" if d == days[-1] else ""], 15, g)
-		_label("Total", 15, g).add_theme_color_override("font_color", Color(1, 0.85, 0.5))
-		var ks := items.keys()
-		ks.sort_custom(func(a, b): return items[a] > items[b])
-		for k in ks:
-			var row := HBoxContainer.new()
-			var ic := TextureRect.new()
-			ic.texture = model_icon(k)
-			ic.custom_minimum_size = Vector2(24, 24)
-			ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			row.add_child(ic)
-			_label(Game.item_name(k), 15, row)
-			g.add_child(row)
-			for d in days:
-				var n := int(d[1].get(k, 0))
-				_label(str(n) if n > 0 else "–", 15, g).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-			var tl := _label(str(items[k]), 15, g)
-			tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-			tl.add_theme_color_override("font_color", Color(1, 0.85, 0.5))
-	move_child(prod_panel, -1)
-	prod_panel.show()
+	close_menus()
+	if here == tab:
+		return
+	village_panel = Village.new()
+	village_panel.hud = self
+	village_panel.w = get_parent()
+	village_panel.tab = tab
+	add_child(village_panel)
+	_place(village_panel, Control.PRESET_CENTER, -600, -322, 600, 322)
 	Game.set_ui_open(true)
 
 
@@ -1064,7 +1041,7 @@ var map_img: Image    # dazu Bäume und lebendiges Wasser, wie es gerade ist
 var map_wet := {}     # Vector2i -> true nass, false trockenes altes Bett (nur Abweichungen von map_base)
 var map_live_t := 0.0
 var fog_tex: ImageTexture
-var map_workers: VBoxContainer
+var map_workers: GridContainer
 var map_info: Label
 var map_sel: Node = null
 var map_radius := 18.0
@@ -1083,7 +1060,7 @@ func toggle_map() -> void:
 		return
 	var world := get_parent()
 	if map_panel == null:
-		map_panel = _panel(MAP_PX + 330, MAP_PX + 70)
+		map_panel = _panel(MAP_PX + 350, MAP_PX + 70)
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", 12)
 		map_panel.add_child(h)
@@ -1104,17 +1081,19 @@ func toggle_map() -> void:
 			map_view.queue_redraw())
 		h.add_child(map_view)
 		var side := VBoxContainer.new()
-		side.custom_minimum_size.x = 290
+		side.custom_minimum_size.x = 312
 		side.add_theme_constant_override("separation", 6)
 		h.add_child(side)
 		var title := _label("Map – work areas", 22, side)
 		title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
 		_label("Choose worker:", 14, side).modulate.a = 0.7
 		var scroll := ScrollContainer.new()
-		scroll.custom_minimum_size.y = 300
+		scroll.custom_minimum_size.y = 400
 		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		side.add_child(scroll)
-		map_workers = VBoxContainer.new()
+		map_workers = GridContainer.new()
+		map_workers.columns = 3
+		map_workers.add_theme_constant_override("h_separation", -8)
 		map_workers.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		scroll.add_child(map_workers)
 		map_info = _label("", 14, side)
@@ -1368,17 +1347,11 @@ func _map_worker_buttons() -> void:
 	elif map_sel == null or not is_instance_valid(map_sel) or map_sel not in workers:
 		map_sel = workers[0]
 	for w in workers:
-		var b := Button.new()
-		b.text = "%s – %s" % [w.worker_name, w.JOB_NAMES[w.job]]
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.focus_mode = Control.FOCUS_NONE
-		b.toggle_mode = true
-		b.button_pressed = w == map_sel
-		b.add_theme_color_override("font_color", JOB_COLORS.get(w.job, Color(0.7, 0.7, 0.7)).lightened(0.3))
 		var worker = w
-		b.pressed.connect(func():
+		var b := _person(w, w.worker_name, func():
 			map_sel = worker
-			_map_worker_buttons())
+			_map_worker_buttons(), w == map_sel)
+		b.tooltip_text = tr(w.JOB_NAMES[w.job])
 		map_workers.add_child(b)
 	_map_update_info()
 	map_view.queue_redraw()
@@ -2072,23 +2045,18 @@ func _draw_map() -> void:
 ## und weist ihn auf der Karte einer Werkstatt zu, dort bekommt er seinen Beruf.
 # const JOB_BUTTONS := [..., ["saw", "Schreiner"], ["mason", "Steinmetz"], ["fletch", "Pfeilmacher"], ["coal", "Köhler"], ["smelt", "Gießer"]]
 const JOB_BUTTONS := [["", "None"], ["wood", "Wood"], ["stone", "Miner"], ["farm", "Farmer"], ["hunt", "Hunter"], ["fish", "Fisher"], ["cook", "Cook"], ["ballista", "Marksman"], ["warrior", "Warrior"], ["archer", "Archer"], ["healer", "Healer"], ["craft", "Craftsman"]]
-const STAT_SHORT := {"accuracy": "Gen", "speed": "Tem", "wood": "Hol", "stone": "Ste", "farm": "Anb", "fish": "Ang", "cook": "Koc", "fight": "Kpf", "craft": "Hwk"}
+const Village := preload("res://scripts/village_panel.gd")
+const JOB_STAT := {"wood": "wood", "stone": "stone", "farm": "farm", "hunt": "accuracy", "fish": "fish", "cook": "cook", "ballista": "accuracy", "warrior": "fight", "archer": "accuracy", "craft": "craft"}   # welche Fertigkeit der Beruf braucht
 const STAT_LONG := {"accuracy": "Accuracy", "speed": "Speed", "wood": "Wood", "stone": "Stone", "farm": "Farming", "fish": "Fishing", "cook": "Cooking", "fight": "Combat", "craft": "Crafting (carpenter, stonemason, fletcher)"}
 var workers_panel: PanelContainer
 var workers_list: VBoxContainer
-var workers_summary: Label
-var workers_title: Label
-var workers_hint: Label
-var worker_rows := {}   # Arbeiter -> {"activity": Label, "hp": Label, "job": Label}
+var worker_rows := {}   # Arbeiter -> {"activity": Label, "bars": [Control], "carry": Label}
 var workers_tick := 0.0
 var worker_sel: Node = null   # Detailansicht dieses Arbeiters (null = Übersicht)
 
 
 func toggle_workers() -> void:
-	var show := workers_panel == null or not workers_panel.visible
-	close_menus()
-	if show:
-		_open_workers(null)
+	_toggle_village(0)
 
 
 ## E am Arbeiter: gleich seine ausführliche Ansicht mit Inventar.
@@ -2103,12 +2071,6 @@ func _open_workers(w: Node) -> void:
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override("separation", 6)
 		workers_panel.add_child(v)
-		workers_title = _label("Your Workers", 24, v)
-		workers_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		workers_title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
-		workers_summary = _label("", 14, v)
-		workers_summary.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		workers_summary.modulate.a = 0.85
 		var scroll := ScrollContainer.new()
 		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -2117,13 +2079,10 @@ func _open_workers(w: Node) -> void:
 		workers_list.add_theme_constant_override("separation", 4)
 		workers_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		scroll.add_child(workers_list)
-		workers_hint = _label("", 13, v)
-		workers_hint.modulate.a = 0.6
-		workers_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	worker_sel = w
 	_build_worker_view()
 	workers_panel.show()
-	_over_hotbar(workers_panel, 900, 640)
+	_over_hotbar(workers_panel, 1050, 640)
 	Game.set_ui_open(true)
 
 
@@ -2136,88 +2095,9 @@ func _build_worker_view() -> void:
 		worker_sel = null
 	if worker_sel:
 		_build_worker_detail(worker_sel)
+		_update_worker_rows()
 	else:
-		_build_worker_rows()
-	_update_worker_rows()
-
-
-## Kompakte Übersicht: eine schmale Zeile je Arbeiter, Klick öffnet die Detailansicht.
-func _build_worker_rows() -> void:
-	workers_title.text = "Your Workers"
-	workers_hint.text = ""
-	var workers: Array = get_parent().crew()
-	if workers.is_empty():
-		_label("You have no workers yet. Set up a market square and build the worker trader's stall on it – he arrives one day later.", 17, workers_list)
-	var hz: Node = get_parent().heating   # Heizen: Zustand und Einstellung
-	var hr := HBoxContainer.new()
-	hr.add_theme_constant_override("separation", 10)
-	workers_list.add_child(hr)
-	var ht := _label("", 14, hr)
-	ht.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ht.text = hz.text()
-	ht.add_theme_color_override("font_color", Color(1.0, 0.78, 0.45) if hz.warm else Color(0.6, 0.8, 1.0))
-	var hb := Button.new()
-	hb.focus_mode = Control.FOCUS_NONE
-	hb.text = "Heating: " + hz.MODES[hz.mode]
-	hb.tooltip_text = "Click to change what your workers burn.\n1 coal heats as long as 4 wood. They take it from the Material Storage.\nIn winter they freeze and leave without heating."
-	hb.pressed.connect(func():
-		hz.set_mode((hz.mode + 1) % hz.MODES.size())
-		Sfx.ui("ui_click")
-		_build_worker_view())
-	hr.add_child(hb)
-	# nach Beruf sortiert (ohne Arbeit zuletzt), innerhalb nach Name
-	var order := ["wood", "stone", "saw", "mason", "fletch", "coal", "smelt", "farm", "bake", "smoke", "bees", "fish", "cook", "ballista", "warrior", "archer", "healer", ""]
-	workers.sort_custom(func(a, b):
-		var ia := order.find(a.job)
-		var ib := order.find(b.job)
-		return ia < ib if ia != ib else a.worker_name < b.worker_name)
-	var last_job := "-"
-	for w in workers:
-		if w.job != last_job:
-			last_job = w.job
-			var n := workers.filter(func(x): return x.job == w.job).size()
-			var hl := _label("%s (%d)" % [w.JOB_NAMES[w.job] if w.job != "" else "Idle", n], 15, workers_list)
-			hl.add_theme_color_override("font_color", JOB_COLORS.get(w.job, Color(0.75, 0.75, 0.75)))
-		var row := Button.new()
-		row.focus_mode = Control.FOCUS_NONE
-		row.custom_minimum_size = Vector2(0, 34)
-		row.add_theme_stylebox_override("normal", _style(Color(0.2, 0.14, 0.08, 0.9)))
-		row.add_theme_stylebox_override("hover", _style(Color(0.3, 0.21, 0.12, 0.95), Color(0.7, 0.55, 0.3)))
-		row.add_theme_stylebox_override("pressed", _style(Color(0.3, 0.21, 0.12, 0.95)))
-		workers_list.add_child(row)
-		var h := HBoxContainer.new()
-		h.add_theme_constant_override("separation", 10)
-		_place(h, Control.PRESET_FULL_RECT, 10, 0, -10, 0)
-		row.add_child(h)
-		var nl := _label(w.worker_name, 16, h)
-		nl.custom_minimum_size.x = 100
-		nl.add_theme_color_override("font_color", Color(1, 0.92, 0.75))
-		var jl := _label("", 14, h)
-		jl.custom_minimum_size.x = 84
-		for k in STAT_SHORT:
-			var val: int = w.stats.get(k, 1)
-			var sb := HBoxContainer.new()
-			sb.add_theme_constant_override("separation", 2)
-			sb.custom_minimum_size.x = 40
-			sb.tooltip_text = STAT_LONG[k]
-			sb.add_child(_stat_icon(k))
-			var sl := _label(str(val), 14, sb)
-			sl.add_theme_color_override("font_color", _stat_color(val))
-			h.add_child(sb)
-		var hp_l := _label("", 13, h)
-		hp_l.custom_minimum_size.x = 58
-		hp_l.add_theme_color_override("font_color", Color(1, 0.55, 0.5))
-		var act := _label("", 12, h)
-		act.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		act.clip_text = true
-		act.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		act.add_theme_color_override("font_color", Color(0.75, 0.9, 0.65))
-		_ignore_mouse(h)
-		var wk = w
-		row.pressed.connect(func():
-			worker_sel = wk
-			_build_worker_view())
-		worker_rows[w] = {"activity": act, "hp": hp_l, "job": jl}
+		_toggle_village.call_deferred(0)
 
 
 func _ignore_mouse(n: Node) -> void:
@@ -2264,6 +2144,10 @@ func _stat_icon(k: String) -> Control:
 				c.draw_colored_polygon(body, Color(0.45, 0.68, 0.9))
 				c.draw_colored_polygon(PackedVector2Array([Vector2(15, 10), Vector2(20, 5), Vector2(20, 15)]), Color(0.35, 0.55, 0.8))
 				c.draw_circle(Vector2(5, 9), 1.2, Color(0.1, 0.1, 0.15))
+			"fight":   # Schwert
+				c.draw_line(Vector2(4, 16), Vector2(16, 4), Color(0.8, 0.84, 0.9), 2.5, true)
+				c.draw_line(Vector2(4, 11), Vector2(9, 16), Color(0.75, 0.55, 0.25), 2.0, true)
+				c.draw_line(Vector2(3, 17), Vector2(6, 14), Color(0.45, 0.3, 0.16), 2.5, true)
 			"craft":   # Hammer
 				c.draw_line(Vector2(5, 18), Vector2(13, 7), Color(0.6, 0.42, 0.22), 2.5)
 				c.draw_colored_polygon(PackedVector2Array([Vector2(8, 3), Vector2(17, 9), Vector2(15, 12), Vector2(6, 6)]), Color(0.62, 0.64, 0.7))
@@ -2300,69 +2184,99 @@ func _dots(val: int, r := 4.5) -> Control:
 
 ## Ausführliche Ansicht: Werte, Beruf, Ausrüstung (6 Plätze), Tasche und dein Vorrat.
 func _build_worker_detail(w: Node) -> void:
-	workers_title.text = w.worker_name
-	workers_hint.text = ""
 	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 12)
+	top.add_theme_constant_override("separation", 16)
 	workers_list.add_child(top)
 	var back := Button.new()
-	back.text = "← All workers"
+	back.text = "←"
+	back.flat = true
+	back.tooltip_text = "All workers"
 	back.focus_mode = Control.FOCUS_NONE
-	back.pressed.connect(func():
-		worker_sel = null
-		_build_worker_view())
+	back.add_theme_font_size_override("font_size", 30)
+	back.pressed.connect(toggle_workers)
 	top.add_child(back)
-	var hp_l := _label("", 16, top)
-	hp_l.add_theme_color_override("font_color", Color(1, 0.55, 0.5))
-	var food_l := _label("", 15, top)
-	food_l.add_theme_color_override("font_color", Color(0.95, 0.7, 0.35))
-	var armor_l := _label("Armor: %d" % Game.armor_points_of(w.gear), 15, top)
-	armor_l.add_theme_color_override("font_color", Color(0.75, 0.8, 0.9))
-	var act := _label("", 15, top)
-	act.add_theme_color_override("font_color", Color(0.75, 0.9, 0.65))
-	act.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	act.clip_text = true
-	# Werte mit je 10 Punkten
-	var sg := GridContainer.new()
-	sg.columns = 4
-	sg.add_theme_constant_override("h_separation", 12)
-	workers_list.add_child(sg)
-	for k in STAT_LONG:
-		var nh := HBoxContainer.new()
-		nh.custom_minimum_size.x = 120
-		nh.add_child(_stat_icon(k))
-		_label(STAT_LONG[k], 14, nh)
-		sg.add_child(nh)
-		var row := HBoxContainer.new()
-		row.add_child(_dots(w.stats.get(k, 1), 6.0))
-		_label(" %d" % w.stats.get(k, 1), 14, row)
-		sg.add_child(row)
-	# Beruf
-	var jh := HFlowContainer.new()   # elf Berufe: bricht in eine zweite Zeile um
-	jh.add_theme_constant_override("h_separation", 6)
-	jh.add_theme_constant_override("v_separation", 4)
+	top.add_child(Village.portrait(w.job, 84))
+	var who := VBoxContainer.new()
+	who.custom_minimum_size.x = 330
+	who.alignment = BoxContainer.ALIGNMENT_CENTER
+	who.add_theme_constant_override("separation", 0)
+	top.add_child(who)
+	_label(w.worker_name, 24, who).add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
+	_label(w.JOB_NAMES[w.job], 16, who)
+	var act := _label("", 15, who)
+	act.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# Befinden als vier Balken, Tempo und Rüstung daneben
+	var bars := GridContainer.new()
+	bars.columns = 2
+	bars.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bars.add_theme_constant_override("h_separation", 22)
+	bars.add_theme_constant_override("v_separation", 6)
+	top.add_child(bars)
+	var needs_c := []
+	for q in [["Health", func(): return 100.0 * w.hp / w.MAX_HP], ["Food", func(): return w.hunger], ["Happiness", func(): return w.mood], ["Water", func(): return w.thirst]]:
+		var cell := HBoxContainer.new()
+		cell.add_theme_constant_override("separation", 8)
+		bars.add_child(cell)
+		_label(q[0], 14, cell).custom_minimum_size.x = 84
+		var bar := Control.new()
+		bar.custom_minimum_size = Vector2(130, 18)
+		bar.draw.connect(func():
+			if not is_instance_valid(w):
+				return
+			var v: float = clampf(q[1].call() / 100.0, 0.0, 1.0)
+			var col: Color = Village.tone(v).lightened(0.18)
+			bar.draw_line(Vector2(5, 11), Vector2(125, 11), Color(1, 1, 1, 0.13), 10.0)
+			if v > 0.0:
+				bar.draw_circle(Vector2(5, 11), 5.0, col)
+				bar.draw_line(Vector2(5, 11), Vector2(5 + 120 * v, 11), col, 10.0))
+		cell.add_child(bar)
+		needs_c.append(bar)
+	for q in [["Speed", str(w.stats.get("speed", 1))], ["Armor", str(Game.armor_points_of(w.gear))]]:
+		var cell := HBoxContainer.new()
+		bars.add_child(cell)
+		_label(q[0], 14, cell).custom_minimum_size.x = 92
+		if q[0] == "Speed":
+			cell.add_child(_dots(int(q[1]), 4.5))
+		else:
+			_label(q[1], 14, cell)
+	# Beruf: Bildnisse nebeneinander, darunter, wie gut er dafür taugt
+	var jh := HBoxContainer.new()
+	jh.alignment = BoxContainer.ALIGNMENT_CENTER
+	jh.add_theme_constant_override("separation", 0)
 	workers_list.add_child(jh)
-	_label("Job:", 16, jh)
 	var locked: bool = w.job_lock_h() > 0.0
 	for jb in JOB_BUTTONS:
+		var on: bool = w.job == jb[0] or (jb[0] == "craft" and w.job in w.PROD)
 		var b := Button.new()
-		b.text = jb[1]
-		b.toggle_mode = true
-		b.button_pressed = w.job == jb[0] or (jb[0] == "craft" and w.job in w.PROD)
+		b.flat = true
 		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(80, 34)
+		b.custom_minimum_size = Vector2(83, 104)
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var pic := Village.portrait(w.job if on else jb[0], 54)
+		pic.position = Vector2(14, 6)
+		b.add_child(pic)
+		var skill: String = JOB_STAT.get(jb[0], "")
+		if skill != "":
+			var dots := _dots(int(w.stats.get(skill, 1)), 2.0)
+			dots.position = Vector2(6, 90)
+			b.add_child(dots)
+			b.tooltip_text = "%s: %d / 10" % [tr(STAT_LONG[skill]), w.stats.get(skill, 1)]
+		var jl := _label(w.JOB_NAMES[w.job] if on and w.job != "" else jb[1], 13, b)
+		_place(jl, Control.PRESET_TOP_WIDE, 0, 66, 0, 86)
+		jl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.draw.connect(func():
+			if on or b.is_hovered():
+				b.draw_circle(Vector2(41, 33), 31, Color(1.0, 0.78, 0.32) if on else Color(1, 1, 1, 0.3)))
 		if jb[0] == "healer":
 			b.tooltip_text = "Follows you behind the warriors and heals you, troops and workers from a distance. Needs a staff (Healer's Staff from the workbench)."
 		if jb[0] == "archer":
-			b.tooltip_text = "Follows you with a bow and shoots from behind the warriors. Put arrows into the bag."
+			b.tooltip_text += "\nFollows you with a bow and shoots from behind the warriors. Put arrows into the bag."
 		if jb[0] == "craft":
-			b.tooltip_text = "Assign to a workshop on the map (M): there they become carpenter, stonemason, charcoal burner, baker, smoker, beekeeper ..."
-		if jb[0] in w.PROD and not get_tree().get_nodes_in_group("prod_sites").any(func(s): return s.id == w.PROD[jb[0]]) and w.job != jb[0]:
-			b.disabled = true   # Werkstattberuf erst, wenn das Gebäude steht
-			b.tooltip_text = "Build %s first" % Game.BLUEPRINTS[w.PROD[jb[0]]].name
-		elif locked and w.job != jb[0] and not (jb[0] == "craft" and w.job in w.PROD):
+			b.tooltip_text += "\nAssign to a workshop on the map (M): there they become carpenter, stonemason, charcoal burner, baker, smoker, beekeeper ..."
+		if locked and not on:
 			b.disabled = true
-			b.tooltip_text = "Job locked for %s more" % w._lock_text()
+			b.modulate = Color(1, 1, 1, 0.45)
+			b.tooltip_text += "\nJob locked for %s more" % w._lock_text()
 		var jid: String = jb[0]
 		b.pressed.connect(func():
 			if is_instance_valid(w) and w.is_alive() and not (jid == "craft" and w.job in w.PROD):   # hat schon seine Werkstatt
@@ -2421,7 +2335,7 @@ func _build_worker_detail(w: Node) -> void:
 	eh.add_child(gv)
 	_label("Equipment", 16, gv)
 	var gg := GridContainer.new()
-	gg.columns = 3
+	gg.columns = 6
 	gg.add_theme_constant_override("h_separation", 6)
 	gg.add_theme_constant_override("v_separation", 6)
 	gv.add_child(gg)
@@ -2437,7 +2351,7 @@ func _build_worker_detail(w: Node) -> void:
 	eh.add_child(bv)
 	_label("Bag (seeds, saplings, ammo …)", 16, bv)
 	var bg := GridContainer.new()
-	bg.columns = 3
+	bg.columns = 6
 	bg.add_theme_constant_override("h_separation", 6)
 	bg.add_theme_constant_override("v_separation", 6)
 	bv.add_child(bg)
@@ -2460,7 +2374,7 @@ func _build_worker_detail(w: Node) -> void:
 	# Vorrat des Spielers
 	_label("Your backpack – things from the hotbar below: drag them onto the equipment or the bag", 16, workers_list)
 	workers_list.add_child(_player_grid(give))
-	worker_rows[w] = {"activity": act, "hp": hp_l, "food": food_l, "carry": carry_l}
+	worker_rows[w] = {"activity": act, "bars": needs_c, "carry": carry_l}
 
 
 # ------------------------------------------------------------ Hotbar bei offenem Lager, Arbeiter- und Altarfenster
@@ -2486,6 +2400,7 @@ func _menus_rebuild() -> void:
 
 ## Fenster so hinsetzen (und notfalls verkleinern), dass die Hotbar darunter frei bleibt: aus ihr zieht man Sachen hinein.
 func _over_hotbar(p: Control, w: float, want: float) -> void:
+	p.move_to_front()   # auch über das Regal
 	hotbar_box.move_to_front()
 	for pass_i in 2:   # sofort und noch einmal, wenn alles angeordnet ist
 		var vh := get_viewport().get_visible_rect().size.y
@@ -2591,6 +2506,8 @@ func _slot(id: String, n: int, caption: String, on_click: Callable, drag := fals
 		t.add_child(icon)
 		if n > 1 or (n == 1 and Inv.stack_max(id) > 1):
 			var nl := _label(str(n), 15, t)
+			nl.add_theme_color_override("font_outline_color", Color(0.1, 0.07, 0.04))   # auch auf Kiesel und Mehl lesbar
+			nl.add_theme_constant_override("outline_size", 6)
 			nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 			_place(nl, Control.PRESET_BOTTOM_RIGHT, -44, -22, -4, -2)
 			nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2840,50 +2757,24 @@ func _chat_line(t: String) -> void:
 	tw.tween_callback(l.queue_free)
 
 
-## Nur Texte auffrischen (Zeilen bleiben, damit Klicks nicht verloren gehen).
+## Nur Texte und Balken auffrischen (das Fenster bleibt, damit Klicks nicht verloren gehen).
 func _update_worker_rows() -> void:
-	var counts := {}
-	for w in get_parent().crew():
-		counts[w.job] = counts.get(w.job, 0) + 1
 	for w in worker_rows:
 		var r: Dictionary = worker_rows[w]
 		if not is_instance_valid(w) or not w.is_alive():
 			r.activity.text = "fallen"
 			continue
-		r.activity.text = w.activity()
-		r.hp.text = "♥ %d/%d" % [ceili(w.hp), int(w.MAX_HP)]
-		if r.has("food"):
-			r.food.text = "Fed %d %% · Water %d %% · ☺ %d %%" % [int(w.hunger), int(w.thirst), int(w.mood)]
-			r.food.tooltip_text = w.mood_text() + "
-Below 50 % they work slower, above 80 % faster."
-			r.food.mouse_filter = Control.MOUSE_FILTER_PASS
-			r.food.add_theme_color_override("font_color", Color(0.95, 0.5, 0.4) if w.mood < 40.0 else (Color(0.6, 0.9, 0.55) if w.mood > 75.0 else Color(0.9, 0.88, 0.8)))
-		if r.has("carry"):
-			var cp := []
-			for k in w.carry:
-				if w.carry[k] > 0:
-					cp.append("%d %s" % [w.carry[k], Game.item_name(k)])
-			r.carry.text = "%d / %d%s" % [w._carried(), w.CARRY_MAX, (": " + ", ".join(PackedStringArray(cp))) if not cp.is_empty() else " – nothing"]
-		if r.has("job"):
-			r.job.text = w.JOB_NAMES[w.job]
-			r.job.add_theme_color_override("font_color", JOB_COLORS.get(w.job, Color(0.7, 0.7, 0.7)))
-	var parts := []
-	for jb in JOB_BUTTONS:
-		var nj: int = counts.get(jb[0], 0)
-		if jb[0] == "craft":   # Handwerker samt denen, die schon eine Werkstatt haben
-			for pj in WorkerScript.PROD:
-				nj += counts.get(pj, 0)
-		parts.append("%s: %d" % [jb[1] if jb[0] != "" else "idle", nj])
-	workers_summary.text = "  ".join(PackedStringArray(parts))
-	var w0 := Net.world()
-	if w0 and w0.has_method("camp_progress"):
-		var prog: Array = w0.camp_progress()
-		if not prog.is_empty():
-			var bits := []
-			for p in prog:
-				bits.append("%s %s%d/%d" % [p[0], "✓ " if p[1] >= p[2] else "", p[1], p[2]])
-			workers_summary.text += "
-Next level – %s: %s" % [w0.CAMP_LEVELS[w0.camp_level].name, " · ".join(PackedStringArray(bits))]
+		var stuck: Array = Village.trouble(w)
+		r.activity.text = stuck[0] if stuck[0] != "" else w.activity()
+		r.activity.add_theme_color_override("font_color", Color(1.0, 0.6, 0.45) if stuck[1] == Village.BAD else (Color(1.0, 0.8, 0.4) if stuck[0] != "" else Color(0.7, 0.92, 0.6)))
+		for b in r.bars:
+			b.queue_redraw()
+			b.tooltip_text = w.mood_text() + "\nBelow 50 % they work slower, above 80 % faster."
+		var cp := []
+		for k in w.carry:
+			if w.carry[k] > 0:
+				cp.append("%d %s" % [w.carry[k], Game.item_name(k)])
+		r.carry.text = "%d / %d%s" % [w._carried(), w.CARRY_MAX, (": " + ", ".join(PackedStringArray(cp))) if not cp.is_empty() else " – nothing"]
 
 
 # ------------------------------------------------------------ Lager (wie eine Truhe)
@@ -3397,7 +3288,7 @@ func open_trade(t: Node) -> void:
 	close_menus()
 	trade_npc = t
 	if trade_panel == null:
-		trade_panel = _panel(700, 600)
+		trade_panel = _panel(880, 600)
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override("separation", 8)
 		trade_panel.add_child(v)
@@ -3481,27 +3372,12 @@ func _coin(sz: float) -> Control:
 
 ## Handelskachel: Symbol (Name beim Drüberfahren), Anzahl, Preis mit Münze, Knöpfe.
 func _trade_tile(id: String, price: float, have: int, btns: Array) -> Control:
-	var tile := PanelContainer.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0, 0, 0, 0.25)
-	sb.set_corner_radius_all(5)
-	sb.set_content_margin_all(5)
-	tile.add_theme_stylebox_override("panel", sb)
-	tile.tooltip_text = Game.item_name(id)
-	tile.custom_minimum_size = Vector2(124, 0)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 3)
-	tile.add_child(v)
-	var ic := Control.new()
-	ic.custom_minimum_size = Vector2(48, 48)
-	ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	ic.mouse_filter = Control.MOUSE_FILTER_PASS
-	ic.tooltip_text = Game.item_name(id)
-	ic.draw.connect(func():
-		_draw_icon(ic, id)
-		if have > 0:
-			ic.draw_string(ThemeDB.fallback_font, Vector2(30, 50), str(have), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color.WHITE))
-	v.add_child(ic)
+	v.custom_minimum_size = Vector2(132, 0)
+	v.add_theme_constant_override("separation", 2)
+	var pic := _round(id, Game.item_name(id), "", str(have) if have > 0 else "")
+	pic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	v.add_child(pic)
 	var pr := HBoxContainer.new()
 	pr.alignment = BoxContainer.ALIGNMENT_CENTER
 	pr.add_child(_coin(16))
@@ -3519,7 +3395,7 @@ func _trade_tile(id: String, price: float, have: int, btns: Array) -> Control:
 		bt.pressed.connect(b[1])
 		bx.add_child(bt)
 	v.add_child(bx)
-	return tile
+	return v
 
 
 # ------------------------------------------------------------ Gelehrter: Forschung
@@ -3679,6 +3555,94 @@ var bld_tick := 0.0
 const WorkerScript := preload("res://scripts/worker.gd")
 
 
+## Name unter einem Bild: lange Namen kleiner und auf zwei Zeilen statt abgeschnitten.
+func _caption(text: String, y: float, b: Control) -> Label:
+	var l := _label(text, 13 if tr(text).length() < 14 else 11, b)
+	_place(l, Control.PRESET_TOP_WIDE, -2, y, 2, y + 28)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_constant_override("line_spacing", -4)
+	l.max_lines_visible = 2
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l
+
+
+## Runder Platz mit Bild, wie im Baumenü. state: "on" (gewählt), "" (da) oder "off" (fehlt).
+func _round(id: String, caption: String, state := "", count := "", on_click := Callable()) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(104, 96)
+	Village.glow(b)
+	b.draw.connect(func():
+		b.draw_circle(Vector2(52, 36), 33, Color(0.42, 0.31, 0.17) if state == "on" else (Color(0.33, 0.25, 0.16) if state == "" else Color(0.19, 0.145, 0.105)))
+		b.draw_arc(Vector2(52, 36), 33, 0, TAU, 48, Color(1.0, 0.8, 0.4) if state == "on" else (Color(0.62, 0.48, 0.28) if state == "" else Color(0.34, 0.27, 0.19)), 3.0 if state == "on" else 1.5, true))
+	if id != "":
+		var ic := Control.new()
+		ic.position = Vector2(30, 14)
+		ic.scale = Vector2(0.92, 0.92)
+		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ic.modulate.a = 0.38 if state == "off" else 1.0
+		ic.draw.connect(_draw_icon.bind(ic, id))
+		b.add_child(ic)
+	if count != "":
+		var nl := _label(count, 15, b)
+		_place(nl, Control.PRESET_TOP_LEFT, 62, 46, 100, 70)
+		nl.add_theme_color_override("font_outline_color", Color(0.1, 0.07, 0.04))
+		nl.add_theme_constant_override("outline_size", 6)
+		nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var cl := _caption(caption, 72, b)
+	cl.modulate.a = 0.55 if state == "off" else 1.0
+	cl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.disabled = not on_click.is_valid()
+	if on_click.is_valid():
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		b.pressed.connect(on_click)
+	return b
+
+
+## Waren als kleine Bilder mit Menge; have: dahinter, wie viel davon da ist (rot, wenn es nicht reicht).
+func _icons(parent: Node, d: Dictionary, have := false) -> void:
+	for k in d:
+		var ic := Control.new()
+		ic.custom_minimum_size = Vector2(32, 30)
+		ic.tooltip_text = Game.item_name(k)
+		ic.draw.connect(func():
+			ic.draw_set_transform(Vector2(2, 1), 0.0, Vector2(0.6, 0.6))
+			_draw_icon(ic, k))
+		parent.add_child(ic)
+		var n := Game.count(k)
+		var l := _label("%d / %d" % [n, d[k]] if have else str(d[k]), 16, parent)
+		if have:
+			l.add_theme_color_override("font_color", Color(0.62, 0.88, 0.54) if n >= d[k] else Color(1.0, 0.48, 0.4))
+
+
+## Person als kleines Bildnis mit Namen; leer = freier Platz.
+func _person(w: Node, caption: String, on_click := Callable(), on := false) -> Button:
+	var b := _round("", caption, "on" if on else ("" if w else "off"), "", on_click)
+	if w:
+		var pic := Village.portrait(w.job, 62)
+		pic.position = Vector2(21, 5)
+		b.add_child(pic)
+	return b
+
+
+func _bar(parent: Node, v: float, wide: float) -> void:
+	var c := Control.new()
+	c.custom_minimum_size = Vector2(wide, 18)
+	c.draw.connect(func():
+		c.draw_line(Vector2(5, 11), Vector2(wide - 5, 11), Color(1, 1, 1, 0.13), 10.0)
+		if v > 0.0:
+			c.draw_line(Vector2(5, 11), Vector2(5 + (wide - 10) * clampf(v, 0.0, 1.0), 11), Village.tone(v).lightened(0.18), 10.0))
+	parent.add_child(c)
+
+
+func _centered(text: String, size: int, col := Color(0.98, 0.92, 0.8)) -> void:
+	var l := _label(text, size, bld_list)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_color_override("font_color", col)
+
+
 func _bld_items(d: Dictionary) -> String:
 	var parts := []
 	for k in d:
@@ -3699,7 +3663,7 @@ func open_building(s: Node) -> void:
 	close_menus()
 	bld_site = s
 	if bld_panel == null:
-		bld_panel = _panel(640, 520)
+		bld_panel = _panel(1000, 640)
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override("separation", 8)
 		bld_panel.add_child(v)
@@ -3713,8 +3677,8 @@ func open_building(s: Node) -> void:
 		v.add_child(sc)
 		_label("Esc: close", 13, v).modulate.a = 0.6
 	_refresh_building()
-	bld_panel.move_to_front()
 	bld_panel.show()
+	_over_hotbar(bld_panel, 1000, 640)
 	Game.set_ui_open(true)
 
 
@@ -3728,38 +3692,55 @@ func herd_changed(s: Node) -> void:
 func _stock_page(s: Node) -> void:
 	var st: Node = s.get_node("Stock")
 	st.survey()
-	var pl := _label("Pasture: %d m², %d m² free" % [st.area, maxi(0, floori(st.free_area()))] if st.area > 0 else \
-			"No pasture yet. Build a closed ring of Animal Fence near the farmhouse; the bigger the area, the more animals fit in.", 17, bld_list)
-	pl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	if st.area == 0 or st.free_area() < 0.0:
-		pl.add_theme_color_override("font_color", Color(1, 0.75, 0.45))
-	var tip := _label("Catch wild chickens and sheep with a throwing net, pick them up with [E] and set them down on the pasture.", 15, bld_list)
-	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	tip.modulate.a = 0.8
-	for k in st.KINDS:
+	if st.area > 0:
+		_centered("Pasture: %d m², %d m² free" % [st.area, maxi(0, floori(st.free_area()))], 16, Color(1, 0.75, 0.45) if st.free_area() < 0.0 else Color(0.98, 0.92, 0.8))
+	else:
+		_centered("No pasture yet. Build a closed ring of Animal Fence near the farmhouse; the bigger the area, the more animals fit in.", 16, Color(1, 0.75, 0.45))
+	var both := HBoxContainer.new()
+	both.alignment = BoxContainer.ALIGNMENT_CENTER
+	both.add_theme_constant_override("separation", 50)
+	bld_list.add_child(both)
+	for k in st.KINDS:   # je Tierart: Bild, wie voll die Weide ist, was bereitliegt
 		var d: Dictionary = st.KINDS[k]
 		var kind: String = k
-		var h := HBoxContainer.new()
-		h.add_theme_constant_override("separation", 10)
-		bld_list.add_child(h)
-		_label("%s  %d / %d" % [d.name, st.count(k), st.count(k) + st.room_for(k)], 17, h).custom_minimum_size.x = 150
-		var m := Button.new()
-		m.text = "Slaughter (%s)" % _bld_items(d.meat)
-		m.focus_mode = Control.FOCUS_NONE
-		m.disabled = st.count(k) <= 0
-		m.pressed.connect(func():
+		var n: int = st.count(k)
+		var full: int = n + st.room_for(k)
+		var v := VBoxContainer.new()
+		v.custom_minimum_size.x = 300
+		v.add_theme_constant_override("separation", 6)
+		both.add_child(v)
+		var pic := TextureRect.new()
+		pic.texture = load("res://assets/ui/faces/%s.png" % k)
+		pic.custom_minimum_size = Vector2(300, 120)
+		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		pic.modulate = Color.WHITE if n > 0 else Color(0.35, 0.3, 0.27)
+		v.add_child(pic)
+		var nl := _label("%s  %d / %d" % [tr(d.name), n, full], 18, v)
+		nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		v.add_child(row)
+		var good := int(st.herd().get(d.good, 0))
+		row.add_child(_round(d.good, "Collect" if good > 0 else Game.item_name(d.good), "on" if good > 0 else "off", str(good) if good > 0 else "", func():
+			var got: Dictionary = st.collect()
+			for x in got:
+				Game.add_item(x, got[x])
+			_refresh_building()))
+		var m := _round("meat", "Slaughter", "" if n > 0 else "off", "", func():
 			if st.change(kind, -1):
 				for it in d.meat:
 					Game.add_item(it, d.meat[it])
 			_refresh_building())
-		h.add_child(m)
-	var fh := HBoxContainer.new()
-	fh.add_theme_constant_override("separation", 10)
+		m.tooltip_text = _bld_items(d.meat)
+		m.disabled = n <= 0
+		row.add_child(m)
+	var fh := HBoxContainer.new()   # Futter: Balken und Nachfüllen
+	fh.alignment = BoxContainer.ALIGNMENT_CENTER
+	fh.add_theme_constant_override("separation", 12)
 	bld_list.add_child(fh)
-	var fl := _label("Feed: %d / %d wheat" % [ceili(st.feed()), int(st.FEED_MAX)], 17, fh)
-	fl.custom_minimum_size.x = 190
-	if st.feed() <= 0.0 and st.count("chicken") + st.count("sheep") > 0:
-		fl.add_theme_color_override("font_color", Color(1, 0.55, 0.45))
+	_label("Feed", 17, fh)
+	_bar(fh, st.feed() / st.FEED_MAX, 240)
 	var fb := Button.new()
 	fb.text = "Add wheat (you have %d)" % Game.count("wheat")
 	fb.focus_mode = Control.FOCUS_NONE
@@ -3769,69 +3750,61 @@ func _stock_page(s: Node) -> void:
 		Game.remove_items({"wheat": n})
 		_refresh_building())
 	fh.add_child(fb)
-	_label("Ready to collect", 17, bld_list)
-	var g := HBoxContainer.new()
-	g.add_theme_constant_override("separation", 6)
-	bld_list.add_child(g)
-	for it in ["egg", "wool"]:
-		var n := int(st.herd().get(it, 0))
-		g.add_child(_slot(it if n > 0 else "", n, "", func(_b):
-			var got: Dictionary = st.collect()
-			for x in got:
-				Game.add_item(x, got[x])
-			_refresh_building()))
-	var info := _label("A chicken needs 1.5 m² of pasture, a sheep 4 m². Fed animals give eggs and wool; two or more of a kind have young. A farmer brings wheat from the food storage and collects.", 14, bld_list)
-	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info.modulate.a = 0.8
+	_centered("Catch wild chickens and sheep with a throwing net, pick them up with [E] and set them down on the pasture.", 14, Color(0.78, 0.72, 0.62))
+	_centered("A chicken needs 1.5 m² of pasture, a sheep 4 m². Fed animals give eggs and wool; two or more of a kind have young. A farmer brings wheat from the food storage and collects.", 14, Color(0.78, 0.72, 0.62))
 
 
 ## Hausfenster: Bewohner, Möbel (einfache Häuser nur einfache Stücke) und Ausbau.
 func _house_page(s: Node) -> void:
-	var who := ", ".join(PackedStringArray(s.hut_residents().map(func(w): return w.worker_name)))
-	_label("Residents: " + (who if who != "" else "none"), 16, bld_list).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_label(s.get_parent().hood.words(s.global_position), 15, bld_list).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var top: int = Game.FURN_TIER[s.id]
 	var cozy: int = s.furn_mood()
-	var fl := _label("Furniture: %+d happiness (at most +%d)" % [cozy, top * Game.FURNITURE.size()], 17, bld_list)
-	if cozy < 0:
-		fl.add_theme_color_override("font_color", Color(1, 0.6, 0.45))
-		_label("Too little furniture – the residents expect at least half of what fits in here.", 14, bld_list).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	for kind: String in Game.FURNITURE:
-		var h := HBoxContainer.new()
-		h.add_theme_constant_override("separation", 8)
-		bld_list.add_child(h)
-		var now: String = s.furn().get(kind, "")
-		_label(kind, 17, h).custom_minimum_size.x = 110
-		var cur := _slot(now, 1 if now != "" else 0, "", func(_b):
-			if now != "":
-				s.set_furn(kind, "")
-				_refresh_building())
-		h.add_child(cur)
-		var list: Array = Game.FURNITURE[kind]
-		for i in top:
-			var it: String = list[i]
-			if it == now:
-				continue
-			var b := Button.new()
-			b.focus_mode = Control.FOCUS_NONE
-			b.text = "%s (%d)" % [tr(Game.item_name(it)), Game.count(it)]
-			b.disabled = Game.count(it) <= 0
-			b.pressed.connect(func():
-				if is_instance_valid(s) and Game.count(it) > 0:
-					s.set_furn(kind, it)
-					Sfx.play("hit_wood", s.global_position + Vector3.UP, -6.0)
-				_refresh_building())
-			h.add_child(b)
-	var tip := _label("Furniture is made at the workbench. " + ("Better pieces only fit into a bigger house." if top < 3 else "Only the finest is good enough for a town house."), 14, bld_list)
-	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	tip.modulate.a = 0.8
+	_centered(s.get_parent().hood.words(s.global_position), 15)
+	var page := bld_list   # links die Leute und der Ausbau, rechts die Möbel
+	var split := HBoxContainer.new()
+	split.add_theme_constant_override("separation", 24)
+	page.add_child(split)
+	var left := VBoxContainer.new()
+	left.custom_minimum_size.x = 340
+	left.add_theme_constant_override("separation", 8)
+	split.add_child(left)
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	split.add_child(right)
+	_house_left(s, left)
+	bld_list = right
+	_house_furniture(s, top, cozy)
+	bld_list = page
+
+
+func _house_left(s: Node, left: VBoxContainer) -> void:
+	var page := bld_list
+	bld_list = left
+	var row := HBoxContainer.new()   # Bewohner: je Bett ein Platz
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	bld_list.add_child(row)
+	var folk: Array = s.hut_residents()
+	for i in maxi(folk.size(), int(Game.HOUSE_BEDS[s.id])):
+		var who: Node = folk[i] if i < folk.size() else null
+		row.add_child(_person(who, who.worker_name if who else "free bed", open_worker.bind(who) if who else Callable()))
 	var w: Node = s.get_parent()
 	var to: String = w.HOUSE_NEXT.get(s.id, "")
 	if to == "" or not to in Game.blueprints:
+		bld_list = page
 		return
+	var uh := HBoxContainer.new()   # Ausbau: Bild, Kosten, Knopf
+	uh.alignment = BoxContainer.ALIGNMENT_CENTER
+	uh.add_theme_constant_override("separation", 8)
+	bld_list.add_child(uh)
+	uh.add_child(_round(to, Game.BLUEPRINTS[to].name))
+	var cg := GridContainer.new()
+	cg.columns = 2
+	cg.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_icons(cg, w.house_upgrade_cost(s), true)
+	uh.add_child(cg)
 	var up := Button.new()
 	up.focus_mode = Control.FOCUS_NONE
-	up.text = "Upgrade to %s – %s" % [Game.BLUEPRINTS[to].name.get_slice(" (", 0), Game.cost_text(w.house_upgrade_cost(s))]
+	up.text = "Upgrade"
+	up.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var block: String = w.upgrade_blocker(s)
 	up.disabled = block != ""
 	up.pressed.connect(func():
@@ -3840,9 +3813,51 @@ func _house_page(s: Node) -> void:
 			Game.notify(err)
 		else:
 			close_menus())
-	bld_list.add_child(up)
+	uh.add_child(up)
 	if block != "":
-		_label(block, 15, bld_list).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_centered(block, 15, Color(1, 0.6, 0.45))
+	bld_list = page
+
+
+## Möbel: je Art eine Reihe von einfach bis fein.
+func _house_furniture(s: Node, top: int, cozy: int) -> void:
+	_centered("Furniture: %+d happiness (at most +%d)" % [cozy, top * Game.FURNITURE.size()], 17, Color(1, 0.6, 0.45) if cozy < 0 else Color(0.7, 0.92, 0.6))
+	if cozy < 0:
+		_centered("Too little furniture – the residents expect at least half of what fits in here.", 14, Color(0.78, 0.72, 0.62))
+	var cols := HBoxContainer.new()   # je Art eine Reihe: einfach bis fein
+	cols.alignment = BoxContainer.ALIGNMENT_CENTER
+	cols.add_theme_constant_override("separation", 26)
+	var grid := GridContainer.new()
+	grid.columns = 1 if top == 3 else 2
+	grid.add_theme_constant_override("h_separation", 34)
+	cols.add_child(grid)
+	bld_list.add_child(cols)
+	for kind: String in Game.FURNITURE:
+		var now: String = s.furn().get(kind, "")
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 0)
+		grid.add_child(v)
+		_label(kind, 15, v).add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 0)
+		v.add_child(h)
+		for i in top:
+			var it: String = Game.FURNITURE[kind][i]
+			var on: bool = it == now
+			var n := Game.count(it)
+			var b := _round(it, Game.item_name(it), "on" if on else ("" if n > 0 else "off"), "" if on or n == 0 else "×%d" % n, func():
+				if not is_instance_valid(s):
+					return
+				if on:
+					s.set_furn(kind, "")
+				elif Game.count(it) > 0:
+					s.set_furn(kind, it)
+					Sfx.play("hit_wood", s.global_position + Vector3.UP, -6.0)
+				_refresh_building())
+			b.disabled = not on and n <= 0
+			b.tooltip_text = "%s\n%s" % [tr(Game.item_name(it)), tr("Click: take it out" if on else ("Click: put it up" if n > 0 else "Make it at the workbench"))]
+			h.add_child(b)
+	_centered("Furniture is made at the workbench. " + ("Better pieces only fit into a bigger house." if top < 3 else "Only the finest is good enough for a town house."), 14, Color(0.78, 0.72, 0.62))
 
 
 func _refresh_building() -> void:
@@ -3872,35 +3887,45 @@ func _workshop_head(s: Node) -> void:
 			_label("2 raw pieces → 1 smoked, 1 wood lasts for 4" if s.id == "smokehouse" else "1 wheat → 1 flour (flour gives three times as much bread)", 14, store_box).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	else:   # Produktionsarten: anklicken stellt um
 		var cur: String = WorkerScript.recipe_of(s)[0]
+		var rr := HBoxContainer.new()
+		rr.alignment = BoxContainer.ALIGNMENT_CENTER
+		rr.add_theme_constant_override("separation", 24)
+		store_box.add_child(rr)
 		for m in WorkerScript.recipes_for(s.id):
-			var b := Button.new()
-			b.toggle_mode = true
-			b.button_pressed = m[0] == cur
-			b.focus_mode = Control.FOCUS_NONE
-			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			b.text = "%s %s:  %s  →  %s" % ["●" if m[0] == cur else "○", tr(m[1]), _bld_items(m[2]), _bld_items(m[3])]
 			var key: String = m[0]
-			b.pressed.connect(func():
+			var v := VBoxContainer.new()
+			v.add_theme_constant_override("separation", 0)
+			rr.add_child(v)
+			var pick := _round(m[3].keys()[0], m[1], "on" if key == cur else "", "×%d" % m[3].values()[0], func():
 				s.set_mode(key)
+				Sfx.ui("ui_click")
 				_build_store())
-			store_box.add_child(b)
+			pick.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			v.add_child(pick)
+			var from := HBoxContainer.new()
+			from.alignment = BoxContainer.ALIGNMENT_CENTER
+			v.add_child(from)
+			_label("from", 13, from).modulate.a = 0.6
+			_icons(from, m[2])
 	var job: String = WorkerScript.job_for(s.id)
 	var ws := _bld_workers(s)
-	var row := HFlowContainer.new()
-	row.add_theme_constant_override("h_separation", 8)
-	row.alignment = FlowContainer.ALIGNMENT_CENTER
+	var row := HBoxContainer.new()   # wer hier arbeitet, daneben freie Leute zum Einteilen
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	store_box.add_child(row)
-	_label("%s: %s" % [tr(WorkerScript.JOB_NAMES[job]), ", ".join(PackedStringArray(ws.map(func(w): return "%s (%s)" % [w.worker_name, tr(w.activity())]))) if not ws.is_empty() else tr("nobody works here yet")], 15, row)
+	for w in ws:
+		var p := _person(w, w.worker_name, open_worker.bind(w))
+		p.tooltip_text = "%s – %s" % [tr(WorkerScript.JOB_NAMES[job]), tr(w.activity())]
+		row.add_child(p)
+	if ws.is_empty():
+		row.add_child(_person(null, "nobody"))
 	for w in get_tree().get_nodes_in_group("workers").filter(func(x): return x.is_alive() and (x.job == "craft" or x.job == "" and x.job_lock_h() <= 0.0)).slice(0, 4):
-		var b := Button.new()
-		b.text = "+ " + w.worker_name
-		b.tooltip_text = "Works here from now on"
-		b.focus_mode = Control.FOCUS_NONE
-		b.pressed.connect(func():
+		var b := _person(w, "+ " + w.worker_name, func():
 			if is_instance_valid(w) and is_instance_valid(s) and w.set_job(job, true, true):
 				w.set_area({"site": [s.cells[0].x, s.cells[0].y, s.cells[0].z]})
 				Sfx.ui("ui_click")
 			_build_store())
+		b.tooltip_text = "Works here from now on"
+		b.modulate = Color(1, 1, 1, 0.6)
 		row.add_child(b)
 
 
@@ -3944,7 +3969,10 @@ func _refresh_shop() -> void:
 	for c in shop_list.get_children():
 		shop_list.remove_child(c)
 		c.queue_free()
-	_label("Your gold: %d" % Game.money, 17, shop_list)
+	var purse := HBoxContainer.new()
+	purse.add_child(_coin(22))
+	_label("%d" % Game.money, 19, purse).add_theme_color_override("font_color", Color(1.0, 0.85, 0.45))
+	shop_list.add_child(purse)
 	var grid := GridContainer.new()
 	grid.columns = 3
 	grid.add_theme_constant_override("h_separation", 10)
@@ -3954,17 +3982,22 @@ func _refresh_shop() -> void:
 		var o: Dictionary = shop_merchant.offers[i]
 		var tile := PanelContainer.new()
 		tile.custom_minimum_size = Vector2(250, 0)
-		tile.add_theme_stylebox_override("panel", _style(Color(0.2, 0.14, 0.08, 0.92), Color(0.55, 0.42, 0.24)))
+		tile.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 		grid.add_child(tile)
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override("separation", 3)
 		tile.add_child(v)
 		var top := HBoxContainer.new()
 		v.add_child(top)
+		top.add_theme_constant_override("separation", 8)
+		top.add_child(Village.portrait("", 58))
 		var nl := _label(o.name, 19, top)
 		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		nl.add_theme_color_override("font_color", Color(1, 0.92, 0.75))
-		var pl := _label("%d G" % o.price, 16, top)
+		var coin := _coin(18)
+		coin.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		top.add_child(coin)
+		var pl := _label(str(o.price), 18, top)
 		pl.add_theme_color_override("font_color", Color(1, 0.82, 0.3))
 		for k in shop_merchant.STAT_KEYS:
 			var r := HBoxContainer.new()
@@ -3974,9 +4007,11 @@ func _refresh_shop() -> void:
 			var sl := _label(String(STAT_LONG.get(k, k)).get_slice(" (", 0), 13, r)   # kurz: Kacheln passen nebeneinander
 			sl.tooltip_text = STAT_LONG.get(k, k)
 			sl.mouse_filter = Control.MOUSE_FILTER_PASS
-			sl.custom_minimum_size.x = 82
+			sl.custom_minimum_size.x = 106
 			sl.modulate.a = 0.85
-			r.add_child(_dots(o.stats[k], 5.0))
+			var dots := _dots(o.stats[k], 4.6)
+			dots.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			r.add_child(dots)
 		var buy := Button.new()
 		buy.text = "Buy"
 		buy.custom_minimum_size = Vector2(0, 32)
@@ -3998,16 +4033,19 @@ func _refresh_shop() -> void:
 		ph.add_theme_constant_override("separation", 10)
 		shop_list.add_child(ph)
 		for p in plans:
-			var pb := Button.new()
-			pb.text = "%s\n%d gold" % [Game.BLUEPRINTS[p.id].name, p.price]
-			pb.custom_minimum_size = Vector2(160, 60)
-			pb.focus_mode = Control.FOCUS_NONE
-			pb.disabled = Game.money < p.price
 			var pid: String = p.id
-			pb.pressed.connect(func():
+			var pb := _round(p.id, Game.BLUEPRINTS[p.id].name, "" if Game.money >= p.price else "off", "", func():
 				if shop_merchant.buy_plan(pid):
 					_refresh_shop())
-			ph.add_child(pb)
+			pb.disabled = Game.money < p.price
+			var pv := VBoxContainer.new()
+			pv.add_child(pb)
+			var pp := HBoxContainer.new()
+			pp.alignment = BoxContainer.ALIGNMENT_CENTER
+			pp.add_child(_coin(16))
+			_label(str(p.price), 15, pp)
+			pv.add_child(pp)
+			ph.add_child(pv)
 
 
 func _refresh_inventory() -> void:
@@ -4824,63 +4862,37 @@ func _craft(id: String) -> void:
 	_refresh_build()
 
 
-## Eine Kachel im Baumenü: nur das Symbol. Name und Kosten beim Drüberfahren.
-func _build_tile(id: String, bp: Dictionary, info: RichTextLabel) -> Button:
+## Eine Kachel im Baumenü: Bild und Name; blass mit rotem Punkt, wenn etwas fehlt. Näheres rechts daneben.
+func _build_tile(id: String, bp: Dictionary) -> Button:
 	var ok := Game.has_items(bp.cost)
 	var is_item: bool = bp.has("item")
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(84, 84)
-	b.add_theme_stylebox_override("normal", _style(Color(0.2, 0.16, 0.11), Color(0.5, 0.4, 0.25) if ok else Color(0.55, 0.2, 0.15)))
-	b.add_theme_stylebox_override("hover", _style(Color(0.3, 0.24, 0.15), Color(0.95, 0.8, 0.45)))
-	b.add_theme_stylebox_override("pressed", _style(Color(0.35, 0.28, 0.18), Color(1, 0.9, 0.5)))
-	# Text mit BBCode übersetzt das Spiel nicht von selbst, darum hier zeilenweise tr()
-	var lines := ["[b]%s[/b]" % tr(bp.name) + ("  (%s)" % tr(bp.per_m) if bp.has("per_m") else "")]
-	var plain := [bp.name]
-	for res in bp.cost:
-		var have := Game.count(res)
-		var need: int = bp.cost[res]
-		lines.append("[color=%s]%s[/color]" % ["#9fe08a" if have >= need else "#ff7a6a", tr("%d %s (you have %d)" % [need, Game.item_name(res), have])])
-		plain.append("%d %s (you have %d)" % [need, Game.item_name(res), have])
-	if bp.get("bench", false):
-		lines.append("[color=#f2cc73]%s[/color]" % tr("Workbench only"))
-		plain.append("Workbench only")
-	if bp.get("oven", false):
-		lines.append("[color=#f2cc73]%s[/color]" % tr("Oven only"))
-		plain.append("Oven only")
-	if bp.get("forge", false):
-		lines.append("[color=#f2cc73]%s[/color]" % tr("Forge only"))
-		plain.append("Forge only")
-	if bp.get("anvil", false):
-		lines.append("[color=#f2cc73]%s[/color]" % tr("Anvil only"))
-		plain.append("Anvil only")
-	if bp.has("station"):
-		lines.append("[color=#f2cc73]%s[/color]" % tr("Only in the %s" % Game.BLUEPRINTS[bp.station].name))
-		plain.append("Only in the %s" % Game.BLUEPRINTS[bp.station].name)
-	b.tooltip_text = "
-".join(PackedStringArray(plain))
-	var rich := "
-".join(PackedStringArray(lines))
-	b.mouse_entered.connect(func(): info.text = rich; info.modulate.a = 1.0)
+	b.custom_minimum_size = Vector2(106, 104)
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	Village.glow(b)
+	b.set_meta("bp", id)
+	b.mouse_entered.connect(_show_blueprint.bind(id))
+	b.draw.connect(func():
+		var o := Vector2(53, 40)
+		b.draw_circle(o, 36, Color(0.33, 0.25, 0.16) if ok else Color(0.2, 0.15, 0.11))
+		b.draw_arc(o, 36, 0, TAU, 48, Color(1.0, 0.8, 0.4) if build_pick == id else (Color(0.62, 0.48, 0.28) if ok else Color(0.36, 0.28, 0.2)), 3.0 if build_pick == id else 1.5, true)
+		if not ok:
+			b.draw_circle(o + Vector2(26, 24), 6.0, Color(0.85, 0.25, 0.18)))
 	var icon := Control.new()
-	_place(icon, Control.PRESET_CENTER, -24, -24, 24, 24)
+	_place(icon, Control.PRESET_TOP_LEFT, 29, 16, 77, 64)
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	icon.modulate = Color.WHITE if ok else Color(1, 1, 1, 0.45)
+	icon.modulate = Color.WHITE if ok else Color(1, 1, 1, 0.5)
 	icon.draw.connect(_draw_icon.bind(icon, bp.get("item", id)))
 	b.add_child(icon)
+	var nl := _caption(bp.name, 78, b)
+	nl.modulate.a = 1.0 if ok else 0.65
 	if bp.has("amount"):
 		var n := Label.new()
 		n.text = "×%d" % bp.amount
 		n.add_theme_font_size_override("font_size", 13)
-		_place(n, Control.PRESET_BOTTOM_RIGHT, -30, -22, -4, -2)
+		_place(n, Control.PRESET_TOP_LEFT, 78, 4, 104, 22)
 		b.add_child(n)
-	if bp.get("bench", false):
-		var w := Label.new()
-		w.text = "⚒"
-		w.add_theme_font_size_override("font_size", 14)
-		w.modulate = Color(0.95, 0.8, 0.45)
-		_place(w, Control.PRESET_TOP_LEFT, 5, 2, 25, 22)
-		b.add_child(w)
 	if is_item:
 		b.pressed.connect(func(): _craft(id))
 	else:
@@ -4909,46 +4921,118 @@ func _refresh_build() -> void:
 		build_cat = known[0]
 	for c in cats_box.get_children():
 		c.queue_free()
+	cats_box.visible = known.size() > 1
 	for c in known:
+		var on: bool = c == build_cat
 		var b := Button.new()
-		b.text = c
 		b.focus_mode = Control.FOCUS_NONE
-		b.toggle_mode = true
-		b.button_pressed = c == build_cat
-		b.custom_minimum_size.y = 34
-		b.add_theme_font_size_override("font_size", 15)
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.pressed.connect(func(): build_cat = c; _refresh_build())
+		b.custom_minimum_size = Vector2(112, 74)
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		Village.glow(b)
+		b.draw.connect(func():
+			b.draw_circle(Vector2(56, 26), 24, Color(0.42, 0.31, 0.17) if on else Color(0.24, 0.18, 0.12))
+			b.draw_arc(Vector2(56, 26), 24, 0, TAU, 40, Color(1.0, 0.8, 0.4) if on else Color(0.45, 0.35, 0.22), 2.5 if on else 1.2, true))
+		var ic := Control.new()
+		ic.position = Vector2(40, 10)
+		ic.scale = Vector2(0.68, 0.68)
+		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ic.draw.connect(_draw_icon.bind(ic, CAT_ICON.get(c, "wood")))
+		b.add_child(ic)
+		var cl := _label(c, 13, b)
+		_place(cl, Control.PRESET_TOP_WIDE, 0, 52, 0, 72)
+		cl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cl.modulate.a = 1.0 if on else 0.7
+		b.pressed.connect(func(): build_cat = c; build_pick = ""; _refresh_build())
 		cats_box.add_child(b)
 	for c in build_list.get_children():
 		c.queue_free()
-	var found := 0
-	var grid := GridContainer.new()
-	grid.columns = 4
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 8)
-	build_list.add_child(grid)
-	var info := RichTextLabel.new()
-	info.bbcode_enabled = true
-	info.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-	info.fit_content = true
-	info.scroll_active = false
-	info.add_theme_font_size_override("normal_font_size", 15)
-	info.add_theme_font_size_override("bold_font_size", 18)
-	info.custom_minimum_size.y = 110
-	info.text = ""
-	info.modulate.a = 0.7
+	var ids := []
 	for id in Game.blueprints:
 		var bp: Dictionary = Game.BLUEPRINTS[id]
-		if bp.cat != build_cat or not _in_menu(bp, id):
-			continue
-		found += 1
-		grid.add_child(_build_tile(id, bp, info))
-	build_list.add_child(info)
-	if found == 0:
+		if bp.cat == build_cat and _in_menu(bp, id):
+			ids.append(id)
+	if ids.is_empty():
 		var l := _label("No recipes yet." if (bench_mode or oven_mode or forge_mode or anvil_mode or station_mode != "") else "No blueprints yet.", 16, build_list)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.modulate.a = 0.75
+		_show_blueprint("")
+		return
+	var grid := HFlowContainer.new()
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("v_separation", 4)
+	build_list.add_child(grid)
+	for id in ids:
+		grid.add_child(_build_tile(id, Game.BLUEPRINTS[id]))
+	_show_blueprint(build_pick if build_pick in ids else ids[0])
+
+
+const CAT_ICON := {"Settlement": "hut", "Workshops": "workbench", "Walls & Gates": "stone_wall", "Traps & Pitch": "spikes", "Siege Weapons": "ballista", "Furniture": "wood_bed", "Material": "plank", "Tool": "axe", "Weapons": "sword", "Ammunition": "arrow", "Armor": "armor", "Food": "bread"}
+
+
+## Rechte Seite des Baumenüs: großes Bild, wozu es gut ist, was es kostet und was davon da ist.
+func _show_blueprint(id: String) -> void:
+	build_pick = id
+	for b in build_list.find_children("*", "Button", true, false):
+		b.queue_redraw()
+	for c in build_info.get_children():
+		build_info.remove_child(c)
+		c.queue_free()
+	if id == "":
+		return
+	var bp: Dictionary = Game.BLUEPRINTS[id]
+	var pic := Control.new()
+	pic.custom_minimum_size = Vector2(300, 104)
+	var big := Control.new()
+	big.position = Vector2(107, 12)
+	big.scale = Vector2(1.8, 1.8)
+	big.draw.connect(_draw_icon.bind(big, bp.get("item", id)))
+	pic.add_child(big)
+	build_info.add_child(pic)
+	var t := _label(bp.name, 21, build_info)
+	t.add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if USE.has(id):
+		var u := _label(USE[id], 15, build_info)
+		u.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		u.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if bp.cat == "Walls & Gates":   # Festigkeit im Vergleich
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 10)
+		build_info.add_child(row)
+		_label("Sturdiness", 14, row)
+		row.add_child(_dots(clampi(roundi(sqrt(bp.hp / 3200.0) * 10.0), 1, 10), 4.0))
+	var cost := VBoxContainer.new()
+	cost.add_theme_constant_override("separation", 0)
+	build_info.add_child(cost)
+	_label(tr("You need") + ("  (%s)" % tr(bp.per_m) if bp.has("per_m") else ""), 14, cost).modulate.a = 0.7
+	for res in bp.cost:
+		var have := Game.count(res)
+		var need: int = bp.cost[res]
+		var r := HBoxContainer.new()
+		cost.add_child(r)
+		var ic := Control.new()
+		ic.custom_minimum_size = Vector2(34, 32)
+		ic.draw.connect(func():
+			ic.draw_set_transform(Vector2(1, 1), 0.0, Vector2(0.62, 0.62))
+			_draw_icon(ic, res))
+		r.add_child(ic)
+		var nl := _label(Game.item_name(res), 15, r)
+		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_label("%d / %d" % [have, need], 16, r).add_theme_color_override("font_color", Color(0.62, 0.88, 0.54) if have >= need else Color(1.0, 0.48, 0.4))
+	for q in [["bench", "Workbench only"], ["oven", "Oven only"], ["forge", "Forge only"], ["anvil", "Anvil only"]]:
+		if bp.get(q[0], false) and not (bench_mode or oven_mode or forge_mode or anvil_mode):
+			_label(q[1], 14, build_info).add_theme_color_override("font_color", Color(0.95, 0.8, 0.45))
+	var ok := Game.has_items(bp.cost)
+	var hint := _label("Something is missing" if not ok else ("Click: make it" if bp.has("item") else "Click: place it right away"), 14, build_info)
+	hint.add_theme_color_override("font_color", Color(1.0, 0.6, 0.45) if not ok else Color(0.7, 0.92, 0.6))
+	if not bp.has("item"):
+		var h2 := _label("Drag it onto the bar to keep it at hand", 13, build_info)
+		h2.modulate.a = 0.6
+		h2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 # ------------------------------------------------------------ Laufende Anzeige
@@ -5093,6 +5177,7 @@ func _make_news(parch: Control) -> void:
 		news_icon.draw_rect(Rect2(20, 6, 4, 13), Color(0.85, 0.8, 0.68)))
 	add_child(news_icon)
 	var key := _label("Z", 13)   # Taste zum Auf- und Zuklappen
+	_behind.append(key)
 	key.position = news_icon.position + Vector2(-1, 20)
 	key.size = Vector2(26, 14)
 	key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -6129,7 +6214,25 @@ func _draw_weather_icon() -> void:
 var _hud_redraw_t := 0.0   # Leistung: Lebenskugel, Bedürfnisse, Effekte und Wetter nur ~25-mal je Sekunde neu zeichnen
 
 
+## Offenes Menü: Anzeigen, die sonst durchscheinen oder darüber liegen, treten zurück.
+var veil: ColorRect
+var _behind: Array = []
+var _hush := 1.0
+
+
+func _quiet(delta: float) -> void:
+	var want := 0.0 if Game.ui_open else 1.0
+	if _hush == want:
+		return
+	_hush = move_toward(_hush, want, delta * 7.0)
+	veil.color.a = 0.45 * (1.0 - _hush)
+	for n in _behind + [minimap]:
+		if n:
+			n.modulate.a = _hush
+
+
 func _process(delta: float) -> void:
+	_quiet(delta)
 	if altar_panel and altar_panel.visible:   # Ladung im Altar-Menü live nachführen
 		_altar_t -= delta
 		if _altar_t <= 0.0:
@@ -6330,7 +6433,15 @@ var altar_slot_l: Array = []
 func _drop_field(text: String, size: Vector2, ok: Callable, act: Callable) -> Panel:
 	var t := Panel.new()
 	t.custom_minimum_size = size
-	t.add_theme_stylebox_override("panel", _style(Color(0.12, 0.09, 0.14, 0.9), Color(0.55, 0.4, 0.75)))
+	t.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	t.draw.connect(func():   # runder Platz mit Zauberschein
+		var o := Vector2(size.x / 2, 42)
+		for i in 4:
+			t.draw_circle(o, 44.0 - i * 2.0, Color(0.5, 0.3, 0.8, 0.07))
+		t.draw_circle(o, 36, Color(0.14, 0.1, 0.18))
+		t.draw_arc(o, 36, 0, TAU, 48, Color(0.62, 0.46, 0.85), 2.0, true)
+		if t.has_meta("charge"):
+			t.draw_arc(o, 36, -PI / 2, -PI / 2 + TAU * clampf(t.get_meta("charge"), 0.0, 1.0), 48, Color(0.6, 0.85, 1.0), 4.0, true))
 	t.set_drag_forwarding(Callable(), func(_p, d): return d is Dictionary and d.has("id") and ok.call(d.id), func(_p, d):
 		act.call(d)
 		_refresh_altar())
@@ -6360,28 +6471,27 @@ func _refresh_altar() -> void:
 	altar_bar.show_percentage = false
 	altar_bar.modulate = Color(0.6, 0.7, 1.0)
 	altar_box.add_child(altar_bar)
-	# oben: Fächer für Stäbe (hineinziehen, Klick nimmt heraus)
-	_label("Staffs – drag them in, they slowly soak up the altar's mana (click to take out):", 15, altar_box)
+	# eine Reihe: Fächer für Stäbe (hineinziehen, Klick nimmt heraus), Opferplatz, was daraus geworden ist
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 12)
+	row.add_theme_constant_override("separation", 14)
 	altar_box.add_child(row)
 	altar_slot_l = []
 	var ws: Array = a.altar_wands()
 	for i in maxi(a.ALTAR_SLOTS, ws.size()):   # ältere Stände mit mehr Stäben: die übrigen lassen sich noch herausnehmen
-		var f := _drop_field("empty slot" if i >= ws.size() else "", Vector2(130, 110), func(id): return id in Game.WANDS and a.altar_wands().size() < a.ALTAR_SLOTS, func(d): a.altar_put(d.id))
+		var f := _drop_field("Staff" if i >= ws.size() else "", Vector2(110, 118), func(id): return id in Game.WANDS and a.altar_wands().size() < a.ALTAR_SLOTS, func(d): a.altar_put(d.id))
 		row.add_child(f)
 		if i < ws.size():
 			var wid: String = ws[i][0]
 			var ic := Control.new()
-			_place(ic, Control.PRESET_CENTER_TOP, -24, 10, 24, 58)
+			_place(ic, Control.PRESET_TOP_LEFT, 31, 18, 79, 66)
 			ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			ic.draw.connect(_draw_icon.bind(ic, wid))
 			f.add_child(ic)
 			var sl := _label("", 13, f)
 			sl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			sl.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-			sl.offset_top = -40
+			sl.offset_top = -36
 			sl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			altar_slot_l.append(sl)
 			f.tooltip_text = "Click: take %s out" % Game.item_name(wid)
@@ -6389,19 +6499,35 @@ func _refresh_altar() -> void:
 				if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
 					a.altar_take(i)
 					_refresh_altar())
-	# Mitte darunter: Opferfeld
-	_label("Sacrifice – drag a stack here: it turns into elements and a little altar mana:", 15, altar_box)
-	var mid := HBoxContainer.new()
-	mid.alignment = BoxContainer.ALIGNMENT_CENTER
-	altar_box.add_child(mid)
-	mid.add_child(_drop_field("drop to sacrifice", Vector2(220, 80), func(id): return id not in Game.WANDS and Game.count(id) > 0 and id != "gold", func(d):
+	row.add_child(VSeparator.new())
+	row.add_child(_drop_field("Sacrifice", Vector2(130, 118), func(id): return id not in Game.WANDS and Game.count(id) > 0 and id != "gold", func(d):
 		var n := _drag_amount(d)
 		if n <= 0:
 			return
 		if d.has("slot"):
 			Piles.take(d.slot, n)
 		a.altar_sacrifice(d.id, n)))
-	_label("Elements: %s" % Game.elements_text(Game.elements, false), 16, altar_box)
+	row.add_child(VSeparator.new())
+	for e in Game.ELEMENTS:   # Elemente als farbige Kugeln
+		var orb := Control.new()
+		orb.custom_minimum_size = Vector2(74, 118)
+		orb.draw.connect(func():
+			var o := Vector2(37, 42)
+			var col: Color = Game.ELEMENT_COLORS[e]
+			var there := int(Game.elements.get(e, 0)) > 0
+			orb.draw_circle(o, 27, col.darkened(0.45 if there else 0.75))
+			orb.draw_circle(o + Vector2(-3, -4), 20, col.darkened(0.15 if there else 0.68))
+			orb.draw_circle(o + Vector2(-9, -11), 6, Color(1, 1, 1, 0.45 if there else 0.08)))
+		var ol := _label(str(int(Game.elements.get(e, 0))), 18, orb)
+		_place(ol, Control.PRESET_TOP_WIDE, 0, 29, 0, 55)
+		ol.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		ol.add_theme_color_override("font_outline_color", Color(0.1, 0.07, 0.04))
+		ol.add_theme_constant_override("outline_size", 6)
+		_caption(Game.ELEMENT_NAMES[e], 76, orb)
+		row.add_child(orb)
+	var how := _label("Drag a staff in and it slowly soaks up the altar's mana. Whatever you sacrifice turns into elements.", 14, altar_box)
+	how.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	how.modulate.a = 0.75
 	# dein Inventar zum Herausziehen
 	var g := GridContainer.new()
 	g.columns = 11   # kleine Kacheln: das ganze Inventar (samt Hotbar-Sachen) passt ins Fenster
@@ -6448,13 +6574,15 @@ func _update_altar_live() -> void:
 	if not is_instance_valid(altar_node) or altar_mana_l == null:
 		return
 	var a = altar_node
-	altar_mana_l.text = "Altar mana %.2f / %d  (+%.2f per minute)" % [a.altar_mana(), a.altar_cap(), a.ALTAR_REGEN * 60.0 * (1.0 + Game.ts("altar_charge"))]
+	altar_mana_l.text = "Altar mana %d / %d  (+%.1f per minute)" % [int(a.altar_mana()), a.altar_cap(), a.ALTAR_REGEN * 60.0 * (1.0 + Game.ts("altar_charge"))]
 	altar_bar.max_value = a.altar_cap()
 	altar_bar.value = a.altar_mana()
 	var ws: Array = a.altar_wands()
 	for i in mini(ws.size(), altar_slot_l.size()):
 		if is_instance_valid(altar_slot_l[i]):
-			altar_slot_l[i].text = "%s\n%.2f %%" % [Game.item_name(ws[i][0]), a.slot_charge(i) * 100.0]
+			altar_slot_l[i].text = "%s\n%d %%" % [Game.item_name(ws[i][0]), int(a.slot_charge(i) * 100.0)]
+			altar_slot_l[i].get_parent().set_meta("charge", a.slot_charge(i))
+			altar_slot_l[i].get_parent().queue_redraw()
 
 
 ## Großer Talentbaum (scripts/skill_tree.gd) statt der Talentseite im Buch.

@@ -18417,7 +18417,7 @@ func _wave_kinds_base(n: int) -> Array:
 		kinds.append("witch")
 	for i in int((n - 2) / 2.0):
 		kinds.append("troll")
-	for i in int((n - 1) / 2.0):
+	for i in int((n - 1) / 3.0):
 		kinds.append("ram")
 	if n >= CATAPULT_NIGHT:   # Katapulte: schlagen Stapel von unten kaputt
 		for i in mini(3, 1 + int((n - CATAPULT_NIGHT) / 6.0)):
@@ -18425,7 +18425,7 @@ func _wave_kinds_base(n: int) -> Array:
 	if TOWERS and n >= TOWER_NIGHT:   # Belagerungstürme: Antwort auf hohe Mauern
 		for i in mini(3, 1 + int((n - TOWER_NIGHT) / 7.0)):
 			kinds.append("siege_tower")
-	for i in 1 + int(n / 3.0):   # Leiterträger
+	for i in 1 + int(n / 4.0):   # Leiterträger
 		kinds.append("ladder")
 	if boss_wave(n) and n % 10 == 0:   # alle 10 Wellen führt der Schwarze Ritter an
 		kinds.append("dark_knight")
@@ -18464,8 +18464,8 @@ const TROOPS := {
 	"desert": {"name": "Scorpion Brood", "tier": 2, "kinds": ["scorpion"]},   # nur wenn die Wüste übers Lager hinausreicht
 }
 ## Kampfkraft je Gegner (Ork = 0,8): davon hängt ab, wie viele in einen Trupp passen.
-const KIND_POWER := {"rat": 0.35, "wolf": 0.6, "skeleton_small": 0.4, "skeleton": 1.0, "orc": 0.8, "orc_archer": 0.8, "spider": 0.8,
-	"cultist": 0.8, "witch": 1.1, "wraith": 1.1, "dwarf": 1.5, "troll": 3.0, "ice_wolf": 0.8, "scorpion": 1.1}
+const KIND_POWER := {"rat": 0.35, "wolf": 0.6, "skeleton_small": 0.4, "skeleton": 1.0, "orc": 0.8, "orc_archer": 0.8, "spider": 1.0,
+	"cultist": 0.8, "witch": 1.2, "wraith": 1.4, "dwarf": 1.5, "troll": 3.0, "ice_wolf": 0.8, "scorpion": 1.1}
 const TOWERS := false   # Belagerungstürme ausgeschaltet (Wunsch), der Code bleibt
 const LEADERS := ["chief", "dark_knight", "ram", "ladder", "siege_tower", "siege_catapult"]   # zählen nicht zum Fußvolk
 
@@ -18602,6 +18602,13 @@ func _wave_troops(n: int) -> Array:
 			continue
 		if k in LEADERS:
 			out[out.size() - 1 if k in ["chief", "dark_knight"] else at][1].append(k)
+	var witches := 2 + int(n / 4.0)   # jede ruft Skelette: zwei Trupps voller Hexen wären eine Lawine
+	for t in out:
+		for i in t[1].size():
+			if t[1][i] == "witch":
+				witches -= 1
+				if witches < 0:
+					t[1][i] = "skeleton"
 	return out
 
 

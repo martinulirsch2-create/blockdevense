@@ -14,7 +14,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	var btn: Button = null
 	for b in hud.build_list.find_children("*", "Button", true, false):
-		if b.tooltip_text.begins_with(Game.BLUEPRINTS.cannon.name):
+		if b.get_meta("bp", "") == "cannon":
 			btn = b
 	print("TEST menu_open=%s tile=%s" % [hud.build_panel.visible, btn != null])
 	btn.pressed.emit()

@@ -46,7 +46,7 @@ func _ready() -> void:
 	await get_tree().create_timer(0.3).timeout
 	var tiles: Array = p.hud.build_list.find_children("*", "Button", true, false)
 	for b in tiles:
-		if b.get_signal_connection_list("pressed").size() > 0 and b.tooltip_text.begins_with(Game.BLUEPRINTS.wood_block.name):
+		if b.get_signal_connection_list("pressed").size() > 0 and b.get_meta("bp", "") == "wood_block":
 			b.pressed.emit()
 	print("TEST build click hotbar_same=", Game.hotbar == hb0, " hint='", p.hud.build_hint.text, "'")
 	p.hud.close_menus()
