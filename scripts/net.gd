@@ -58,10 +58,11 @@ func _calc_version() -> String:
 		var files := Array(DirAccess.get_files_at(dir))
 		files.sort()
 		for f in files:
+			if f == "warm_list.gd":   # nur Vorladeliste; make_zip schreibt darin Bildnamen um, das Spiel ist dasselbe
+				continue
 			if f.ends_with(".gd") or f.ends_with(".gdshader") or f.ends_with(".gdshaderinc"):
 				# Zeilenenden vereinheitlichen (Git/Zip können CRLF und LF mischen)
-				parts.append(f + ":" + FileAccess.get_file_as_string(dir + "/" + f).replace("
-", "").md5_text())
+				parts.append(f + ":" + FileAccess.get_file_as_string(dir + "/" + f).replace("\r", "").replace("\n", "").md5_text())
 	return "".join(parts).md5_text().left(6)
 
 
