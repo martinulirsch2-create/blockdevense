@@ -101,6 +101,9 @@ void fragment() {
 		float up = normalize(ln).y;
 		float speck = fract(sin(dot(floor(lp * 40.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
 		float sk = snow2 * smoothstep(0.15, 0.55, up + (speck - 0.5) * 0.3);
+		float blow = normalize((MODEL_MATRIX * vec4(ln, 0.0)).xyz).x * 0.8 + (fract(sin(dot(floor(lp.xy * vec2(60.0, 22.0)), vec2(41.3, 289.1))) * 4758.5) - 0.5) * 0.7 + (bark_h(q0, w) * 2.0);
+		sk = max(sk, snow2 * m * smoothstep(0.35, 0.75, blow) * 0.9);   // angewehter Schnee auf der Wetterseite des Stamms
+		ALBEDO = mix(ALBEDO, dot(ALBEDO, vec3(0.35, 0.5, 0.15)) * vec3(1.12, 0.98, 0.88), snow2 * m * 0.6);   // Kälte bleicht die Rinde
 		ALBEDO = mix(ALBEDO, vec3(0.9, 0.93, 0.98), sk);
 	}
 	ROUGHNESS = 0.92;

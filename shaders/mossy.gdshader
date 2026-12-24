@@ -10,10 +10,14 @@ uniform float moss = 0.5;
 uniform vec3 tint : source_color = vec3(1.0);
 uniform float blocks = 0.0;    // > 0: Mauerwerk aufmalen (für Modelle mit glatten Wänden); Wert = Modellmaß je Meter, macht aus p Meter
 uniform float sand = 0.0;      // Wüstengrab: Sand am Fuß angeweht (m hoch), Regenrinnen und Schichten
+uniform float runes = 0.0;     // Steinkreis: Leuchtkraft des eingemeißelten Runenbands auf den Innenseiten
+uniform vec3 rune_at = vec3(0.0);   // Mitte des Kreises, Höhe des Bands (Welt)
 uniform vec3 moss_tint = vec3(1.15, 1.2, 0.85);
 uniform float holes = 1000.0;   // ab dieser Höhe fehlen einzelne Bretter
 varying vec3 p;
 varying vec3 n;
+varying vec3 wp;
+varying vec3 wn;
 
 float h2(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 q) {
@@ -25,7 +29,26 @@ float cloud(vec3 q) {
 	return (noise(q.xy + q.z * 0.7) + noise(q.zy * 1.1 + 7.3) + noise(q.xz * 0.9 + 3.1)) / 3.0;
 }
 
+float seg(vec2 q, vec2 a, vec2 b) {
+	vec2 d = b - a;
+	return length(q - a - d * clamp(dot(q - a, d) / dot(d, d), 0.0, 1.0));
+}
+
+// Abstand zum nächsten Runenstrich (wie rune_band.gdshader), g = Zeichenfeld -1..1, id = welches Zeichen
+float rune(vec2 g, float id) {
+	float d = seg(g, vec2(-0.1, -0.8), vec2(-0.1, 0.8));
+	for (int i = 0; i < 3; i++) {
+		float r = h2(vec2(id * 3.7, float(i) * 1.9 + 1.0));
+		float side = h2(vec2(id, float(i) * 5.3 + 2.0)) > 0.4 ? 0.62 : -0.68;
+		float y0 = mix(-0.75, 0.6, floor(r * 4.0) / 3.0);
+		d = min(d, seg(g, vec2(-0.1, y0), vec2(side, y0 + (h2(vec2(r * 91.0, 4.0)) > 0.5 ? 0.45 : -0.4))));
+	}
+	return d;
+}
+
 void vertex() {
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wn = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 	p = VERTEX;
 	n = NORMAL;
 }
@@ -55,6 +78,7 @@ void fragment() {
 		c = mix(c, c * 0.42, joint * (1.0 - gone));
 	}
 	if (sand > 0.0) {
+		c = mix(c, dot(c, vec3(0.35, 0.5, 0.15)) * vec3(1.22, 1.0, 0.74), 0.72);   // ausgeblichen statt orange
 		float along = abs(nn.x) > abs(nn.z) ? p.z : p.x;
 		float lay = noise(vec2(p.y * 5.0, along * 0.15)) * 0.6 + noise(vec2(p.y * 17.0, along * 0.4)) * 0.4;
 		c *= 0.78 + 0.4 * lay;
@@ -78,4 +102,12 @@ void fragment() {
 	NORMAL_MAP = mix(texture(nor, UV).rgb, mn, k);
 	ROUGHNESS = max(mix(texture(rm, UV).g, 1.0, k), rough_add);
 	SPECULAR = mix(0.4, 0.2, k);
+	vec2 to = wp.xz - rune_at.xz;
+	if (runes > 0.0 && abs(wp.y - rune_at.y) < 0.24 && dot(normalize(wn), normalize(vec3(-to.x, 0.0, -to.y))) > 0.45) {
+		float cell = atan(to.y, to.x) / 6.28318 * 84.0;
+		float d = rune(vec2(fract(cell) * 2.0 - 1.0, (wp.y - rune_at.y) / 0.2) * vec2(1.25, 1.1), floor(cell));
+		float cut = 1.0 - smoothstep(0.08, 0.17, d);
+		ALBEDO *= 1.0 - 0.75 * cut;
+		EMISSION = vec3(0.12, 0.42, 1.0) * (cut * 2.0 + exp(-d * 6.0) * 0.3) * runes * (0.6 + 0.4 * sin(TIME * 0.8 + cell * 0.35));
+	}
 }

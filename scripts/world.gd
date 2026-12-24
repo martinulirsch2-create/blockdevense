@@ -10420,6 +10420,7 @@ func _make_landmarks() -> void:
 			cm.rotation.y = float(hv % 360) * PI / 180.0
 			body.add_child(cm)
 			_fit_model(cm, CIRCLE_MODEL, Vector3(10.4, 4.0, 10.4))
+			mossy(cm, 0.4, Color(0.8, 0.8, 0.78))
 			var faces := PackedVector3Array()
 			var altar_top := -1000.0
 			var altar_bot := 1000.0
@@ -10454,32 +10455,7 @@ func _make_landmarks() -> void:
 			cps.set_faces(faces)
 			ccs.shape = cps
 			body.add_child(ccs)
-			var rm := StandardMaterial3D.new()
-			rm.albedo_color = Color(0.3, 0.6, 1.0)
-			rm.emission_enabled = true
-			rm.emission = Color(0.35, 0.65, 1.0)
-			rm.emission_energy_multiplier = 0.5
-			rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			for k in 4:   # Runenzeichen auf dem Altar
-				var rr := MeshInstance3D.new()
-				var bm := BoxMesh.new()
-				bm.size = Vector3(0.08, 0.01, 0.34) if k % 2 == 0 else Vector3(0.34, 0.01, 0.08)
-				rr.mesh = bm
-				rr.material_override = rm
-				rr.position = Vector3(c.x + 0.5 + (0.18 if k == 0 else (-0.18 if k == 2 else 0.0)), h + altar_top + 0.01, c.y + 0.5 + (0.18 if k == 1 else (-0.18 if k == 3 else 0.0)))
-				rr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				body.add_child(rr)
-			var lt := OmniLight3D.new()
-			lt.light_color = Color(0.45, 0.7, 1.0)
-			lt.light_energy = 0.0
-			lt.omni_range = 9.0
-			lt.position = Vector3(c.x + 0.5, h + altar_top + 0.8, c.y + 0.5)
-			lt.visible = false
-			body.add_child(lt)
-			body.set_script(LandmarkScript)
-			body.kind = "circle"
-			body.rune_mat = rm
-			body.rune_light = lt
+			_altar_runes(body, Vector3(c.x + 0.5, h + altar_top + 0.01, c.y + 0.5))
 		elif lm.kind == "circle":   # alter Block-Steinkreis, falls das Modell fehlt
 			# acht Steinsäulen im Kreis (2-3 Blöcke, bemoost), zwei davon mit Deckstein
 			var n := 8
@@ -10497,32 +10473,7 @@ func _make_landmarks() -> void:
 					_ruin_block(st, body, Vector3(c.x + px, h + y, c.y + pz), Color(0.85, 0.85, 0.82), tex)
 			# Altarstein in der Mitte (Kollision/Interaktion über den Körper des Steinkreises)
 			_ruin_block(st, body, Vector3(c.x, h, c.y), Color(0.75, 0.75, 0.78), Tex.CRACKED_BRICK)
-			var rm := StandardMaterial3D.new()
-			rm.albedo_color = Color(0.3, 0.6, 1.0)
-			rm.emission_enabled = true
-			rm.emission = Color(0.35, 0.65, 1.0)
-			rm.emission_energy_multiplier = 0.5
-			rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			for k in 4:   # Runenzeichen auf dem Altar
-				var rr := MeshInstance3D.new()
-				var bm := BoxMesh.new()
-				bm.size = Vector3(0.08, 0.01, 0.34) if k % 2 == 0 else Vector3(0.34, 0.01, 0.08)
-				rr.mesh = bm
-				rr.material_override = rm
-				rr.position = Vector3(c.x + 0.5 + (0.18 if k == 0 else (-0.18 if k == 2 else 0.0)), h + 1.006, c.y + 0.5 + (0.18 if k == 1 else (-0.18 if k == 3 else 0.0)))
-				rr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				body.add_child(rr)
-			var lt := OmniLight3D.new()
-			lt.light_color = Color(0.45, 0.7, 1.0)
-			lt.light_energy = 0.0
-			lt.omni_range = 9.0
-			lt.position = Vector3(c.x + 0.5, h + 1.8, c.y + 0.5)
-			lt.visible = false
-			body.add_child(lt)
-			body.set_script(LandmarkScript)
-			body.kind = "circle"
-			body.rune_mat = rm
-			body.rune_light = lt
+			_altar_runes(body, Vector3(c.x + 0.5, h + 1.006, c.y + 0.5))
 		elif ResourceLoader.exists("res://assets/models/well_model.glb"):
 			# Verlassener Brunnen (Dorfbrunnen, verwittert: Moos, schief, Löcher im Dach); fester Kasten, damit man nicht hineinfällt und ihn anklicken kann
 			var wm := Node3D.new()
@@ -10855,6 +10806,37 @@ func _pyramid_model(body: StaticBody3D, lm: Dictionary) -> void:
 		lt.omni_range = 8.0
 		lt.position = Vector3(q.x, lm.h + 2.6, q.y)
 		body.add_child(lt)
+
+
+## Glühender Kreis auf dem Altar und Runen auf den Steinen: beides wird nachts heller (landmark.gd).
+func _altar_runes(body: StaticBody3D, at: Vector3) -> void:
+	var rm := ShaderMaterial.new()
+	rm.shader = preload("res://shaders/rune_circle.gdshader")
+	rm.set_shader_parameter("glow", Color(0.35, 0.65, 1.0))
+	var disc := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(1.1, 1.1)
+	disc.mesh = pm
+	disc.material_override = rm
+	disc.position = at
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body.add_child(disc)
+	var lt := OmniLight3D.new()
+	lt.light_color = Color(0.45, 0.7, 1.0)
+	lt.light_energy = 0.0
+	lt.omni_range = 9.0
+	lt.position = at + Vector3.UP * 0.8
+	lt.visible = false
+	body.add_child(lt)
+	body.set_script(LandmarkScript)
+	body.kind = "circle"
+	body.rune_mats = [rm]
+	for mi: MeshInstance3D in body.find_children("*", "MeshInstance3D", true, false):
+		var m := mi.material_override as ShaderMaterial
+		if m and m.shader == preload("res://shaders/mossy.gdshader"):
+			m.set_shader_parameter("rune_at", Vector3(at.x, at.y + 0.55, at.z))
+			body.rune_mats.append(m)
+	body.rune_light = lt
 
 
 ## Wüstengrab aus dem Modell (tomb_game.glb, 12,4 m breit, Tür auf +Z), innen eine Grabkammer (tomb_inside.glb).

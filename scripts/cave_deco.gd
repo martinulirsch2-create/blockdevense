@@ -466,7 +466,7 @@ static func _materials() -> void:
 	for k in ["crate", "reeds"]:
 		_mat[k] = plain   # eigenes Material des Modells (siehe dress)
 	_mat.skull = plain.duplicate()
-	_mat.skull.albedo_color = Color(0.5, 0.44, 0.33)
+	_mat.skull.albedo_color = Color(0.74, 0.66, 0.52)
 
 
 # ------------------------------------------------------------ Formen

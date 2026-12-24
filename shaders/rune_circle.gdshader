@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded, blend_add, cull_disabled, shadows_disabled;
 // Glühender Ritualkreis auf dem Boden: zwei Ringe, Siebenstern und umlaufende Zeichen (dungeon_deco.gd)
 uniform vec3 glow : source_color = vec3(0.6, 0.22, 1.0);
+uniform float power = 1.0;
 
 float line(float d, float w) {
 	return smoothstep(w, w * 0.35, abs(d)) + 0.35 * smoothstep(w * 5.0, 0.0, abs(d));
@@ -34,5 +35,5 @@ void fragment() {
 		c += on * smoothstep(0.5, 0.25, abs(fract(k.x) - 0.5)) * 0.9;
 	}
 	float pulse = 0.75 + 0.25 * sin(TIME * 1.3 + r * 5.0);
-	ALBEDO = glow * (c * pulse + 0.10 * smoothstep(1.0, 0.0, r)) * 1.6 * smoothstep(1.0, 0.985, r);
+	ALBEDO = glow * (c * pulse + 0.10 * smoothstep(1.0, 0.0, r)) * 1.6 * power * smoothstep(1.0, 0.985, r);
 }

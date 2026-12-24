@@ -7,7 +7,8 @@ extends StaticBody3D
 var kind := "circle"
 var index := 0          # Platz in world.landmarks
 const RINGS := ["ring_life", "ring_stamina", "ring_swift", "ring_strength", "ring_guard", "ring_archer", "ring_gold"]
-var rune_mat: StandardMaterial3D
+var rune_mats: Array = []   # Kreis auf dem Altar, Runenbänder der Steine
+var _glow := 0.15
 var rune_light: OmniLight3D
 var _t := 0.0
 
@@ -133,7 +134,7 @@ func _curse(p: Node, w: Node, top: Vector3) -> void:
 
 
 func _process(delta: float) -> void:
-	if rune_mat == null:
+	if rune_mats.is_empty():
 		return
 	_t -= delta
 	if _t > 0.0:
@@ -144,6 +145,9 @@ func _process(delta: float) -> void:
 	var k := 1.0 if night else 0.15
 	if _claimed():
 		k *= 0.3
-	rune_mat.emission_energy_multiplier = lerpf(rune_mat.emission_energy_multiplier, 3.5 * k, 0.5)
+	_glow = lerpf(_glow, k, 0.5)
+	for m: ShaderMaterial in rune_mats:
+		m.set_shader_parameter("power", _glow)
+		m.set_shader_parameter("runes", _glow)
 	rune_light.light_energy = lerpf(rune_light.light_energy, 1.6 * k if night else 0.0, 0.5)
 	rune_light.visible = rune_light.light_energy > 0.05
