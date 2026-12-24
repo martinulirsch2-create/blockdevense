@@ -13,6 +13,7 @@ const Fx := preload("res://scripts/fx.gd")
 const Wild := preload("res://scripts/wildlife.gd")
 const Spot := preload("res://scripts/big_cave_spot.gd")
 const Deco := preload("res://scripts/cave_deco.gd")
+const Ledge := preload("res://scripts/cave_ledge.gd")
 ## Wer in welchem Raum haust ("" = Kristallhalle)
 const FOES := {"": ["spider", "skeleton", "spider", "wraith", "troll"], "nest": ["spider", "spider", "rat"], "wood": ["wraith", "spider", "witch"],
 	"crypt": ["skeleton", "skeleton_small", "skeleton", "wraith", "skeleton_small"], "mine": ["troll", "dwarf", "dwarf"], "lava": ["cultist", "troll", "cultist"],
@@ -314,6 +315,7 @@ func _build(i: int) -> void:
 		l.distance_fade_begin = 60.0
 		root.add_child(l)
 		l.global_position = s.pts[k] + Vector3.UP * (7.5 if k != "P_shore" else 5.0)
+	Ledge.raise(self, i, root)
 	# Truhen: Schlüssel ist der Ort, jeder Spieler öffnet sie einmal für sich
 	world._make_chest(s.pts.X_chest, {"gold": 90, "crystal": 5, "silver_ore": 6}, "crystal_lamp")
 	world._make_chest(s.pts.X_nestchest, {"gold": 70, "hide": 8, "feather_arrow": 20}, "")

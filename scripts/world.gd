@@ -14150,6 +14150,8 @@ func snap_ladder(cell: Vector3i) -> Vector3i:
 ## Steht der Punkt an einer Leiter? Gibt die Leiter zurück (oder null).
 ## Auch die Leiter am Wachturm zählt: sie steht im Feld vor seiner Leiterseite (+Z des Turms).
 func ladder_at(p: Vector3) -> Node:
+	if p.y < -30.0:   # Kletterlianen in der tiefen Höhle
+		return bigcave.Ledge.climb_at(bigcave, p)
 	var c := Vector3i(floori(p.x), floori(p.y + 0.2), floori(p.z))
 	for k in [0, -1]:
 		var n = structures.get(c + Vector3i.UP * k)
