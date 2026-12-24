@@ -402,6 +402,8 @@ var threat_t := 0.0   # > 0: kurz nach einem Treffer, achtet weiter auf Gegner
 
 const FLEE_MSG_CD := 90.0
 var _flee_msg_at := -1000.0
+var _flee_turn := 0.0
+var _flee_turn_t := 0.0
 
 
 ## Gegner in der Nähe: mit Waffe stellt er sich zum Kampf, ohne Waffe rennt er weg.
@@ -440,11 +442,16 @@ func _defend(delta: float) -> bool:
 	var away: Vector3 = global_position - foe.global_position
 	away.y = 0.0
 	var goal: Vector3
-	if camp.distance_to(foe.global_position) > camp.distance_to(global_position) + 2.0 and _flat(camp) > 4.0:
+	if camp.distance_to(foe.global_position) > camp.distance_to(global_position) + 2.0 and _flat(camp) > 5.5:
 		goal = camp   # Gegner steht nicht zwischen ihm und dem Lager: heim
 	else:
-		goal = global_position + away.normalized() * 9.0
-	_go(goal, 1.0, delta, 3.0)
+		if no_way and clock > _flee_turn_t:   # kein Weg in diese Richtung: seitlich ausbrechen statt stehen bleiben
+			_flee_turn_t = clock + 1.5
+			_flee_turn = randf_range(0.8, 1.7) * (1.0 if randf() < 0.5 else -1.0)
+		elif clock > _flee_turn_t + 1.5:
+			_flee_turn = 0.0
+		goal = global_position + away.normalized().rotated(Vector3.UP, _flee_turn) * 9.0
+	_go(goal, 5.0 if goal == camp else 1.0, delta, 3.0)   # in der Mitte steht das Totem: bis davor
 	return true
 
 

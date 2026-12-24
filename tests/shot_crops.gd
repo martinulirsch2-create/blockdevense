@@ -1,29 +1,34 @@
 extends Node
-## Pflanzen (gemeinsame Meshes): Weizen, Kartoffel, Karotte und Keimling nebeneinander.
+## Äcker in allen Wachstumsstufen: s_crop.jpg
 func _ready() -> void:
-	var dir := OS.get_environment("SHOT_DIR")
-	var main: Node3D = load("res://main.tscn").instantiate()
-	add_child(main)
-	await get_tree().create_timer(1.0).timeout
-	main.hour = 12.0
-	var p = main.player
-	p.set_physics_process(false)
-	var base := Vector3(6.5, main.h_at(6, 6), 6.5)
-	var items := ["wheat", "potato", "carrot", "wheat"]
-	for i in items.size():
-		var crop := StaticBody3D.new()
-		crop.set_script(main.CropScript)
-		crop.item = items[i]
-		crop.planted = i == 3
-		crop.position = base + Vector3(i * 0.9, 0.05, 0)
-		main.add_child(crop)
+	var m = load("res://main.tscn").instantiate()
+	add_child(m)
+	await get_tree().create_timer(1.5).timeout
+	m.hour = 10.0
+	m.player.set_physics_process(false)
+	for e in get_tree().get_nodes_in_group("enemies"):
+		e.queue_free()
+	m.place_structure("farmhouse", Vector3i(5, m.h_at(5, 20), 20), 0)
+	var items := ["wheat", "carrot", "potato"]
+	for r in 6:
+		for i in 8:
+			var x := 9 + i
+			var z := 24 + r
+			m.till(Vector3(x + 0.5, m.h_at(x, z), z + 0.5))
+			m.plant_crop(items[r / 2], Vector3(x + 0.5, m.ground_y(x + 0.5, z + 0.5), z + 0.5))
+	await get_tree().process_frame
+	for c in get_tree().get_nodes_in_group("crops"):
+		if c.planted:
+			c.grow_left = c.GROW * (1.0 - (floorf(c.global_position.x) - 9.0) / 7.0)
+	m.player.hud.visible = false
 	var cam := Camera3D.new()
-	main.add_child(cam)
-	cam.global_position = base + Vector3(1.4, 1.3, 2.6)
-	cam.look_at(base + Vector3(1.4, 0.2, 0))
+	add_child(cam)
+	cam.fov = 55
+	cam.global_position = Vector3(13, m.ground_y(13, 30) + 2.4, 31)
+	cam.look_at(Vector3(13, m.ground_y(13, 24), 24))
 	cam.current = true
-	await get_tree().create_timer(0.5).timeout
-	print("TEST crops=", get_tree().get_nodes_in_group("crops").size())
-	get_viewport().get_texture().get_image().save_png(dir + "/crops.png")
-	print("TEST DONE")
+	await get_tree().create_timer(1.5).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_jpg(OS.get_environment("SHOT_DIR") + "/s_crop.jpg")
+	print("TEST Pflanzen ", get_tree().get_nodes_in_group("crops").filter(func(c): return c.planted).size())
 	get_tree().quit()

@@ -8,7 +8,7 @@ signal status(text: String)   # für das Menü: "Verbinde ...", Fehler usw.
 
 const PORT := 24565
 const MAX_PLAYERS := 4
-const CFG := "user://net.cfg"
+var CFG := preload("res://scripts/profile.gd").file("net.cfg")   # Tests: eigene Datei
 
 var active := false        # läuft gerade ein Mehrspieler-Spiel?
 var hosting := false

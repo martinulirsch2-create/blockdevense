@@ -120,6 +120,30 @@ func _ready() -> void:
 		vp.get_texture().get_image().save_png("res://assets/icons/%s.png" % rid)
 		print("ICON ", rid)
 		holder.free()
+	for fid in ["egg", "fried_egg", "mushroom_soup", "cooked_fish", "wool", "dirt", "feather"]:
+		if only != "" and fid not in only.split(","):
+			continue
+		var m: Node3D = preload("res://scripts/food_look.gd").make(fid) if not fid in ["wool", "dirt", "feather"] else call("_" + fid)
+		var pale: bool = fid in ["egg", "fried_egg", "wool", "feather"]
+		env.environment.ambient_light_energy = 0.55 if pale else 1.4
+		sun.light_energy = 0.95 if pale else 2.0
+		if fid == "egg":   # drei Eier beieinander, eins allein sieht verloren aus
+			for q in [Vector3(0.05, 0, 0.02), Vector3(0.02, 0, -0.055)]:
+				var e2: Node3D = preload("res://scripts/food_look.gd").make("egg")
+				e2.position = q
+				e2.rotation = Vector3(0.5, q.x * 40.0, 0.4)
+				m.add_child(e2)
+		var holder := Node3D.new()
+		holder.add_child(m)
+		vp.add_child(holder)
+		_frame_iso(holder, m, cam)
+		for i in 4:
+			await RenderingServer.frame_post_draw
+		vp.get_texture().get_image().save_png("res://assets/icons/%s.png" % fid)
+		print("ICON ", fid)
+		holder.free()
+	env.environment.ambient_light_energy = 1.4
+	sun.light_energy = 2.0
 	if only == "" or "heal_staff" in only.split(","):
 		var m: Node3D = preload("res://scripts/anim_util.gd").staff_model("heal_staff")
 		var holder := Node3D.new()
@@ -189,6 +213,96 @@ func _ready() -> void:
 		holder.free()
 	W.free()
 	get_tree().quit()
+
+
+## Erde: ein Häufchen Krumen.
+func _dirt() -> Node3D:
+	var root := Node3D.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9
+	for i in 170:
+		var a := rng.randf() * TAU
+		var r := sqrt(rng.randf()) * 0.5
+		var mi := MeshInstance3D.new()
+		var b := SphereMesh.new()
+		b.radius = rng.randf_range(0.05, 0.11)
+		b.height = b.radius * 1.7
+		b.radial_segments = 6
+		b.rings = 3
+		mi.mesh = b
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.27, 0.17, 0.09).lerp(Color(0.42, 0.29, 0.17), rng.randf())
+		mat.roughness = 1.0
+		mi.material_override = mat
+		mi.position = Vector3(cos(a) * r, (0.5 - r) * 0.75 * rng.randf_range(0.75, 1.0), sin(a) * r)
+		mi.rotation = Vector3(rng.randf(), rng.randf(), rng.randf()) * TAU
+		root.add_child(mi)
+	return root
+
+
+## Feder: Kiel mit vielen schmalen Ästen, leicht gebogen.
+func _feather() -> Node3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var at := func(t: float) -> Vector3: return Vector3(0.12 * sin(t * 2.2), t, 0.0)
+	for i in 90:
+		var t := 0.16 + 0.84 * i / 89.0
+		var w := 0.17 * pow(sin(PI * clampf((t - 0.1) / 0.92, 0.0, 1.0)), 0.6)
+		for s in [-1.0, 1.0]:
+			var p: Vector3 = at.call(t)
+			var tip := p + Vector3(s * w * (1.0 if s > 0 else 0.8), 0.13 + 0.02 * sin(i * 1.7), 0.03)
+			st.set_color(Color(0.93, 0.91, 0.86).darkened(0.05 + 0.13 * float(i % 3) / 2.0 + (0.35 if t > 0.82 else 0.0)))
+			st.set_normal(Vector3(s * 0.3, 0.2, 1).normalized())
+			for v in [p, tip, p + Vector3(0, 0.024, 0)]:
+				st.add_vertex(v)
+	for i in 30:
+		var a: Vector3 = at.call(i / 30.0)
+		var b: Vector3 = at.call((i + 1) / 30.0)
+		var k := 0.013 * (1.0 - i / 34.0)
+		st.set_color(Color(0.72, 0.64, 0.5))
+		st.set_normal(Vector3(0, 0, 1))
+		for v in [a - Vector3(k, 0, -0.01), a + Vector3(k, 0, 0.01), b + Vector3(k, 0, 0.01), a - Vector3(k, 0, -0.01), b + Vector3(k, 0, 0.01), b - Vector3(k, 0, -0.01)]:
+			st.add_vertex(v)
+	var root := Node3D.new()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var m := st.commit()
+	for q in [[0.5, Vector3.ZERO, 1.0], [0.85, Vector3(-0.05, -0.02, -0.05), 0.85]]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = m
+		mi.material_override = mat
+		mi.rotation = Vector3(0, 0.6, -q[0])
+		mi.position = q[1]
+		mi.scale = Vector3.ONE * q[2]
+		root.add_child(mi)
+	return root
+
+
+## Wolle: ein Bausch aus vielen kleinen Locken.
+func _wool() -> Node3D:
+	var root := Node3D.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for i in 150:
+		var y := 1.0 - 2.0 * i / 149.0
+		var a := i * 2.39996
+		var d := Vector3(cos(a) * sqrt(1.0 - y * y), y * 0.72, sin(a) * sqrt(1.0 - y * y))
+		var mi := MeshInstance3D.new()
+		var t := TorusMesh.new()
+		t.inner_radius = 0.045
+		t.outer_radius = 0.13
+		t.rings = 14
+		t.ring_segments = 8
+		mi.mesh = t
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.9, 0.87, 0.8).darkened(rng.randf() * 0.16)
+		mat.roughness = 1.0
+		mi.material_override = mat
+		mi.position = d * 0.42 * rng.randf_range(0.94, 1.08)
+		mi.basis = Basis(Quaternion(Vector3.UP, d.normalized())) * Basis(Vector3.RIGHT, rng.randf_range(-0.6, 0.6))
+		root.add_child(mi)
+	return root
 
 
 ## Bauwerk: um 35° gedreht, leicht von oben, mittig eingepasst.

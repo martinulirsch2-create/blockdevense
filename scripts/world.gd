@@ -8597,6 +8597,45 @@ func till(p: Vector3) -> bool:
 	return true
 
 
+static var _field_mesh: Mesh
+
+
+## Ein Beet (1x1 m, alle Beete teilen es): geharkte Furchen mit Krumen. Das Muster wiederholt sich genau je Meter,
+## darum schließen Nachbarbeete nahtlos an; ringsum ein Saum nach unten gegen Lücken am Hang.
+static func field_mesh() -> Mesh:
+	if _field_mesh:
+		return _field_mesh
+	const N := 18
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ridge := func(z: int) -> float: return 0.5 + 0.5 * sin(TAU * 3.0 * z / N - PI / 2.0)
+	var hgt := func(x: int, z: int) -> float:
+		var h := float(hash(Vector2i(posmod(x, N), posmod(z, N))) % 1000) / 1000.0
+		return 0.03 + 0.085 * ridge.call(z) + 0.03 * (h - 0.5)
+	for z in range(-1, N + 2):
+		for x in range(-1, N + 2):
+			var cx := clampi(x, 0, N)
+			var cz := clampi(z, 0, N)
+			var rim := x != cx or z != cz
+			var y: float = hgt.call(cx, cz)
+			st.set_color(Color(ridge.call(cz) if not rim else 0.2, 0, 0))
+			st.set_normal(Vector3(hgt.call(cx - 1, cz) - hgt.call(cx + 1, cz), 2.0 / N, hgt.call(cx, cz - 1) - hgt.call(cx, cz + 1)).normalized())
+			st.add_vertex(Vector3(float(cx) / N - 0.5, y - (0.3 if rim else 0.0), float(cz) / N - 0.5))
+	var W := N + 3
+	for z in N + 2:
+		for x in N + 2:
+			var a := z * W + x
+			for i in [a, a + 1, a + W, a + 1, a + W + 1, a + W]:
+				st.add_index(i)
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://shaders/field.gdshader")
+	m.set_shader_parameter("soil_c", load("res://assets/ground/dirt_c.webp"))
+	m.set_shader_parameter("soil_n", load("res://assets/ground/dirt_n.webp"))
+	st.set_material(m)
+	_field_mesh = st.commit()
+	return _field_mesh
+
+
 func _make_plot(cell: Vector2i) -> void:
 	var cx := cell.x
 	var cz := cell.y
@@ -8604,9 +8643,11 @@ func _make_plot(cell: Vector2i) -> void:
 	plot.position = Vector3(cx + 0.5, h_at(cx, cz), cz + 0.5)
 	plot.add_to_group("farmland")
 	plot.set_meta("cell", cell)
-	plot.add_child(_part_box(Vector3(1.0, 0.05, 1.0), Color(0.2, 0.13, 0.07), Vector3(0, 0.025, 0)))
-	for i in 4:   # aufgehäufte Erdreihen
-		plot.add_child(_part_box(Vector3(0.92, 0.07, 0.13), Color(0.33, 0.22, 0.12), Vector3(0, 0.06, -0.36 + i * 0.24)))
+	var soil := MeshInstance3D.new()
+	soil.mesh = field_mesh()
+	soil.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	soil.visibility_range_end = 140.0
+	plot.add_child(soil)
 	add_child(plot)
 	farmland[cell] = plot
 	_remove_grass(cell)   # kein Gras im Beet
@@ -8693,7 +8734,6 @@ func plant_crop(item: String, p: Vector3, perks := -1) -> bool:
 	crop.planted = true
 	crop.farm_perk = (Game.my_perks() if perks < 0 else perks) & Game.PERK_BITS.farming != 0
 	crop.position = Vector3(cell.x + 0.5, h_at(cell.x, cell.y) + 0.05, cell.y + 0.5)
-	crop.rotation.y = randf() * TAU
 	add_child(crop)
 	planted[cell] = crop
 	crop.tree_exiting.connect(func(): planted.erase(cell))

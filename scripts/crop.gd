@@ -28,6 +28,17 @@ func _ready() -> void:
 	add_child(plant)
 	sprout = Node3D.new()
 	sprout.add_child(_shared("sprout"))
+	if planted:   # Beet: mehrere Pflanzen auf den drei Furchenkämmen (die Reihen laufen in x)
+		var spots := [Vector2(-0.24, -0.33), Vector2(0.26, -0.33), Vector2(0.02, 0.0), Vector2(-0.27, 0.33), Vector2(0.23, 0.33)]
+		for holder: Node3D in [plant, sprout]:
+			var first: Node3D = holder.get_child(0)
+			for i in spots.size():
+				var mi: Node3D = first if i == 0 else first.duplicate()
+				if i > 0:
+					holder.add_child(mi)
+				mi.position = Vector3(spots[i].x + randf_range(-0.05, 0.05), 0.0, spots[i].y + randf_range(-0.03, 0.03))
+				mi.rotation.y = randf() * TAU
+				mi.scale *= randf_range(0.62, 0.8) if holder == plant else randf_range(0.8, 1.2)
 	sprout.visible = false
 	add_child(sprout)
 	var cs := CollisionShape3D.new()
@@ -72,7 +83,9 @@ static func _shared(kind: String) -> MeshInstance3D:
 		var parts := []   # [Größe, Farbe, Transform]
 		match kind:
 			"sprout":
-				parts.append([Vector3(0.05, 0.12, 0.05), Color(0.35, 0.6, 0.25), Transform3D(Basis(), Vector3(0, 0.06, 0))])
+				for i in 9:   # Büschel schmaler Blättchen
+					var tilt := Basis(Vector3.UP, i * 2.4) * Basis(Vector3.RIGHT, 0.2 + 0.12 * (i % 4))
+					parts.append([Vector3(0.022, 0.11 + 0.02 * (i % 3), 0.006), Color(0.3, 0.55, 0.18).lightened(0.05 * (i % 3)), Transform3D(tilt, tilt.y * 0.055)])
 			"wheat":
 				for i in 7:
 					var a := i * 2.4
@@ -187,8 +200,39 @@ func _process(delta: float) -> void:
 	grow_left -= delta * boost * Game.PLANT_SPEED * Game.rule("grow") * Game.growth_mult * (1.0 - Net.world().season_amount(global_position.x, global_position.z, 1)) * (1.15 if (farm_perk if planted else Game.team_has("farming")) else 1.0) * (1.0 + (Game.ts("grow_speed") if planted else 0.0))
 	if not planted:
 		plant.scale = Vector3.ONE * lerpf(1.0, 0.3, clampf(grow_left / REGROW, 0.0, 1.0))
+	else:
+		_young(1.0 - clampf(grow_left / GROW, 0.0, 1.0))
 	if grow_left <= 0.0:
 		_regrow()
+
+
+## Gesäte Pflanze: erst ein Keimling, dann wächst sie sichtbar heran (Weizen erst grün, reif gelb).
+var _stage := -1
+
+
+func _young(f: float) -> void:
+	var s := int(f * 24.0)
+	if s == _stage:
+		return
+	_stage = s
+	sprout.visible = f < 0.22
+	sprout.scale = Vector3.ONE * lerpf(0.5, 1.3, f / 0.22)
+	plant.visible = not sprout.visible
+	plant.scale = Vector3.ONE * lerpf(0.3, 0.9, (f - 0.22) / 0.78)
+	if item == "wheat":
+		var mi: MeshInstance3D = plant.get_child(0)
+		if _green == null and mi.mesh.surface_get_material(0) is BaseMaterial3D:
+			_green = mi.mesh.surface_get_material(0).duplicate()
+			_green.albedo_color = Color(0.5, 0.85, 0.35)
+		_tint(_green if f < 0.85 else null)
+
+
+func _tint(m: Material) -> void:
+	for mi: MeshInstance3D in plant.get_children():
+		mi.material_override = m
+
+
+static var _green: BaseMaterial3D
 
 
 ## Gießen: wirkt eine Weile, die Erde darunter wird dunkler.
@@ -216,5 +260,7 @@ func water() -> void:
 func _regrow() -> void:
 	ripe = true
 	plant.scale = Vector3.ONE
+	if item == "wheat" and planted:
+		_tint(null)
 	plant.visible = true
 	sprout.visible = false
