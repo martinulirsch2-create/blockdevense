@@ -84,7 +84,9 @@ func _home(kind: String, at: Vector3, rot: float, n: int, back := 0) -> Dictiona
 
 func add_den(d: Array) -> void:
 	dens.append(d)
-	world.add_child(den_node(d[0], d[1], 1.0))
+	var n := den_node(d[0], d[1], 1.0)
+	world.add_child(n)
+	preload("res://scripts/den_look.gd").dress(world, n, 1.0, false)
 	var c := Vector2i(floori(d[0].x), floori(d[0].z))
 	for dz in range(-5, 6):
 		for dx in range(-5, 6):

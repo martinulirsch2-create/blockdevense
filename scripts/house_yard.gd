@@ -80,7 +80,7 @@ static func _build(id: String) -> Array:
 				var c := Vector3(b[1] - b[3] / 2 + (i + 0.5) * b[3] / nx + rng.randf_range(-0.03, 0.03), 0.0, b[2] - b[4] / 2 + (j + 0.5) * b[4] / nz + rng.randf_range(-0.03, 0.03))
 				soil.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3(0.36, rng.randf_range(0.12, 0.2), 0.36)), c))
 	var sm := StandardMaterial3D.new()
-	sm.albedo_color = Color(0.12, 0.075, 0.042)
+	sm.albedo_color = Color(0.26, 0.17, 0.1)
 	sm.roughness = 1.0
 	out.append([_mm(clod, soil), sm, false])
 	# Zaun: gespaltene Pflöcke mit zwei Latten, vorn eine Lücke vor der Tür
@@ -112,7 +112,7 @@ static func _build(id: String) -> Array:
 			wood.append(Transform3D(up * Basis.from_scale(Vector3(0.05, ln, 0.04)), Vector3(mid.x, high * y, mid.y)))
 	var wm := StandardMaterial3D.new()
 	wm.albedo_texture = load("res://assets/textures/bark_oak.png")
-	wm.albedo_color = Color(0.6, 0.53, 0.45)
+	wm.albedo_color = Color(1.1, 0.98, 0.86)
 	wm.uv1_triplanar = true
 	wm.uv1_scale = Vector3.ONE * 2.5
 	out.append([_mm(stick, wood), wm, false])

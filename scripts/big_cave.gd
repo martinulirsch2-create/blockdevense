@@ -75,6 +75,7 @@ func add_site(a: Array) -> void:
 	sites.append({"at": a[0], "rot": a[1], "dead": false, "back": 0, "cut": {}, "node": null, "pts": {}, "live": [], "foes": {}, "fell": {}})
 	var n: StaticBody3D = Wild.den_node(a[0], a[1], 1.45)
 	world.add_child(n)
+	preload("res://scripts/den_look.gd").dress(world, n, 1.45, true)
 	var c := Vector2i(floori(a[0].x), floori(a[0].z))
 	for dz in range(-7, 8):
 		for dx in range(-7, 8):

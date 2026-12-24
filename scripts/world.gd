@@ -9261,7 +9261,17 @@ func _make_meadows() -> void:
 		var part := _meadow_part(i % per * GC - HALF, i / per * GC - HALF, GC, rock_cells, petals, up, blossoms)
 		if not new_tufts.is_empty() and not (part.tufts.is_empty() and part.under.all(func(u): return u[0].is_empty())):
 			part.groups = _meadow_groups(new_tufts, new_flowers, part)
+		var bare := PackedByteArray()   # Zellen ohne Gras: dort läuft die Wiese niedrig aus
+		bare.resize(GC * GC)
+		bare.fill(255)
+		for c in part.tcell:
+			bare[c.x + HALF - i % per * GC + (c.y + HALF - i / per * GC) * GC] = 0
+		part.bare = bare
 		parts[i] = part)
+	_gap_img = Image.create(SIZE, SIZE, false, Image.FORMAT_R8)
+	for i in parts.size():
+		_gap_img.blit_rect(Image.create_from_data(GC, GC, false, Image.FORMAT_R8, parts[i].bare), Rect2i(0, 0, GC, GC), Vector2i(i % per * GC, i / per * GC))
+	_gap_tex = ImageTexture.create_from_image(_gap_img)
 	for part in parts:
 			var tufts: Array[Transform3D] = part.tufts
 			var tcols: Array[Color] = part.tcols
@@ -9581,6 +9591,7 @@ func _cut_grass(p: Vector3) -> bool:
 		grass_at[h[1]].erase(g)
 		if grass_at[h[1]].is_empty():
 			grass_at.erase(h[1])
+			_grass_gap(h[1])
 	return true
 
 
@@ -9608,6 +9619,7 @@ func _grass_clear(c: Vector2i) -> void:
 					grass_at[n].erase(g)
 			if grass_at[n].is_empty():
 				grass_at.erase(n)
+				_grass_gap(n)
 
 
 func _remove_grass(c: Vector2i) -> bool:
@@ -9617,7 +9629,24 @@ func _remove_grass(c: Vector2i) -> bool:
 	for g in grass_at[c]:
 		_hide_tuft(g[0], g[1])
 	grass_at.erase(c)
+	_grass_gap(c)
 	return true
+
+
+var _gap_img: Image         # 255 = Zelle ohne Gras (grass_body.gdshaderinc: Büschel daneben werden niedrig und rund)
+var _gap_tex: ImageTexture
+var _gap_new := false
+
+
+func _grass_gap(c: Vector2i) -> void:
+	if _gap_img == null or absi(c.x) >= HALF or absi(c.y) >= HALF:
+		return
+	_gap_img.set_pixel(c.x + HALF, c.y + HALF, Color.WHITE)
+	if not _gap_new:   # viele Zellen auf einmal: nur ein Hochladen
+		_gap_new = true
+		(func():
+			_gap_new = false
+			_gap_tex.update(_gap_img)).call_deferred()
 
 
 ## Wasser über der Wiese: Gras und Blumen schwemmt es weg, zurück bleibt Erde (Höhe bleibt, kein Spatenstich).
@@ -9676,6 +9705,7 @@ func _add_multimesh(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], 
 			gm.set_shader_parameter("fade", GRASS_FAR)
 			gm.set_shader_parameter("fade_in", Vector2(GRASS_FADE.x - 4.0, GRASS_FADE.y - 8.0))
 			gm.set_shader_parameter("far_tex", load("res://assets/textures/grass_far.png"))
+		gm.set_shader_parameter("gap", _gap_tex)
 		grass_mats.append(gm)
 		_grass_mat_cache[str(wind)] = gm
 		mat = gm

@@ -31,7 +31,7 @@ float h1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
 bool card_blades(vec2 uv, float seed, out float v, out float hue) {
 	const float N[3] = float[](11.0, 17.0, 25.0);   // Halme je Fläche und Schicht
 	float off = uv.x * 2.0 - 1.0;
-	float rim = 1.0 - tuft * off * off * 0.95;
+	float rim = 1.0 - mix(0.5 * off * off, 0.95, tuft) * off * off;   // auch in der Wiese keine senkrechten Kartenkanten
 	for (int l = 0; l < 3; l++) {
 		float x = uv.x * N[l];
 		float c0 = floor(x);
@@ -84,6 +84,7 @@ global uniform float autumn;
 #include "res://shaders/ground_tile.gdshaderinc"
 uniform float wild = 0.0;   // 1: Farn und Kräuter wachsen auch auf Moos und Laub
 varying vec3 gtint;   // Farbe nach Ort: trockene und saftige Flecken wie der Boden darunter
+uniform sampler2D gap : filter_linear, repeat_disable, hint_default_black;   // Zellen ohne Gras (world.gd _grass_gap)
 uniform float ground_check = 0.0;   // 1, sobald die Bodenkarten gesetzt sind
 
 void vertex() {
@@ -129,6 +130,18 @@ void vertex() {
 		float hp = vnoise(base.xz * 0.085 + 4.0) * 0.65 + vnoise(base.xz * 0.45 + 9.0) * 0.35;
 		float hk = mix(0.72, 1.45, smoothstep(0.2, 0.8, hp)) * (1.0 - 0.25 * dry);
 		float edge = max(grass_edge(base.xz), 1.0 - smoothstep(10.0, 13.5, length(base.xz)));
+#ifdef CARDS
+		// Rand der Wiese (Feld ohne Gras oder andere Bodenart daneben): niedrig und rund, sonst steht dort eine geschnittene Hecke
+		vec2 dv = base.xz - CAMERA_POSITION_WORLD.xz;
+		for (int i = 0; i < 4; i++) {
+			vec2 q = base.xz + vec2(i < 2 ? 0.65 : -0.65, (i & 1) == 0 ? 0.65 : -0.65);
+			edge = max(edge, smoothstep(0.3, 0.95, texture(gap, (q + world_half) / world_size).r));
+			if (ground_check > 0.5 && edge < 0.8 && dot(dv, dv) < 900.0) {
+				float nw = 0.0;
+				edge = max(edge, 0.8 * step(0.5, abs(ground_tile(vec3(0.0, 1.0, 0.0), q, nw) - t_grass)) * (1.0 - smoothstep(20.0, 30.0, length(dv))));
+			}
+		}
+#endif
 		VERTEX.xz *= mix(1.0, 0.5, edge * (1.0 - wild));   // im Ganzen kleiner: nur flachgedrückt lägen die Halme wie Sterne da
 		VERTEX.y *= mix(hk, 0.4, edge * (1.0 - wild));
 #ifdef CARDS
@@ -213,6 +226,9 @@ void fragment() {
 		col = mix(vec3(dot(col, vec3(0.3, 0.59, 0.11))), col, 0.94) * vec3(0.6, 0.7, 0.56);   // sattes Wiesengrün: hellere Töne bleicht der Tonemapper zu Stroh aus
 	}
 	float k = mix(1.0, mix(0.5, 1.18, hgt), shade);
+#ifdef CARDS
+	k = mix(k, 0.9 + 0.12 * hgt, far_card);   // fern: Fuß und Spitze fast gleich hell, sonst hat jeder Hang Querstreifen
+#endif
 	ALBEDO = col * k;
 	if (shade < 0.5) {
 		// Blüte: innen etwas dunkler, außen hell; die Mitte (UV.x = 1) gelb-braun
