@@ -774,13 +774,17 @@ func _update_daylight() -> void:
 	var wk := weather_k
 	var gloom := wk * lerpf(0.5, 0.8, weather_storm_k)
 	sun.light_energy *= 1.0 - gloom
+	moon.light_energy *= 1.0 - gloom * 0.75   # sonst leuchtet der Dunst nachts hell vor schwarzem Himmel
 	env.ambient_light_energy *= 1.0 - gloom * 0.7
 	env.ambient_light_energy += flash * 2.5
-	var grey := Color(0.06, 0.07, 0.09).lerp(Color(0.42, 0.44, 0.48), day).lerp(Color(0.2, 0.21, 0.25), weather_storm_k * day)
+	var grey := Color(0.085, 0.095, 0.125).lerp(Color(0.42, 0.44, 0.48), day).lerp(Color(0.2, 0.21, 0.25), weather_storm_k * day)
 	sky_mat.sky_top_color = sky_mat.sky_top_color.lerp(grey * 0.85, wk * 0.9)
 	sky_mat.sky_horizon_color = sky_mat.sky_horizon_color.lerp(grey, wk * 0.85)
+	var lit := clampf(flash, 0.0, 1.0) * weather_storm_k   # der Blitz erhellt Himmel und Wolken von innen
+	sky_mat.sky_top_color = sky_mat.sky_top_color.lerp(Color(0.45, 0.5, 0.72), lit * 0.5)
+	sky_mat.sky_horizon_color = sky_mat.sky_horizon_color.lerp(Color(0.6, 0.66, 0.9), lit * 0.55)
 	if cloud_mat:
-		cloud_mat.albedo_color = cloud_mat.albedo_color.lerp(grey * 1.1, wk * 0.8)
+		cloud_mat.albedo_color = cloud_mat.albedo_color.lerp(grey * 1.1, wk * 0.8).lerp(Color(0.72, 0.77, 1.0), lit * 0.6)
 		cloud_shader.set_shader_parameter("tint", cloud_mat.albedo_color)
 		cloud_shader.set_shader_parameter("grow", lerpf(2.3, 3.2, weather_storm_k))
 		cloud_shader.set_shader_parameter("cover", wk)   # Sonnenschein: gar keine Wolken
@@ -863,6 +867,7 @@ var flash := 0.0
 var flash_t := 8.0
 var barrel_t := 0.0
 var rain: GPUParticles3D
+var storm: Storm
 
 
 func set_weather(w: String) -> void:
@@ -915,6 +920,8 @@ func _make_rain() -> void:
 	rain.draw_pass_1 = drop
 	rain.emitting = false
 	add_child(rain)
+	storm = Storm.new()
+	add_child(storm)
 
 
 var _rain_water_t := 0.0
@@ -1092,6 +1099,7 @@ func season_amount(x: float, z: float, kind: int) -> float:
 	return maxf(_biome_sand[k], smoothstep(0.35, 0.65, clampf((e - sand_front) / 45.0 + 0.5 + pn * 0.9, 0.0, 1.0)))
 
 
+const Storm := preload("res://scripts/storm.gd")
 const CampLook := preload("res://scripts/camp_look.gd")
 const DungeonDeco := preload("res://scripts/dungeon_deco.gd")
 const SeasonDeco := preload("res://scripts/season_deco.gd")
@@ -1264,6 +1272,7 @@ func _update_weather(delta: float) -> void:
 		if flash_t <= 0.0:
 			flash_t = rng.randf_range(5.0, 14.0)
 			flash = 1.0
+			storm.far_bolt()
 			get_tree().create_timer(0.18).timeout.connect(func(): flash = 0.8)
 	# Regen füllt die Wasserfässer
 	if weather_k > 0.5:
@@ -10622,29 +10631,9 @@ func lightning_bolt(at: Vector3) -> void:
 	var far: float = player.global_position.distance_to(at) if player else 0.0
 	if far > 160.0:
 		return   # niemand in Sichtweite: nichts bauen (spart Knoten, kein Krach im Lager)
-	if far > 40.0:   # aus der Ferne: dumpfer, verspäteter Donner (Schall braucht Zeit)
-		get_tree().create_timer(far / 340.0).timeout.connect(func() -> void: Sfx.ui("explosion", -14.0 - far / 20.0))
 	_scorch(at)
 	var root := Node3D.new()
 	add_child(root)
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_color = Color(0.85, 0.92, 1.0)
-	m.emission_enabled = true
-	m.emission = Color(0.7, 0.85, 1.0)
-	m.emission_energy_multiplier = 4.0
-	var p := at + Vector3(randf_range(-3, 3), 55.0, randf_range(-3, 3))
-	while p.y > at.y + 0.1:
-		var q := Vector3(at.x + randf_range(-1.2, 1.2) * (p.y - at.y) / 30.0, maxf(at.y, p.y - randf_range(3.0, 6.0)), at.z + randf_range(-1.2, 1.2) * (p.y - at.y) / 30.0)
-		var seg := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.18, 0.18, p.distance_to(q))
-		seg.mesh = bm
-		seg.material_override = m
-		seg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(seg)
-		seg.look_at_from_position((p + q) * 0.5, q, Vector3.RIGHT)
-		p = q
 	var lt := OmniLight3D.new()
 	lt.light_color = Color(0.7, 0.85, 1.0)
 	lt.light_energy = 8.0
@@ -10653,14 +10642,12 @@ func lightning_bolt(at: Vector3) -> void:
 	root.add_child(lt)
 	var tw := root.create_tween()
 	tw.tween_property(lt, "light_energy", 0.0, 0.45)
-	tw.parallel().tween_property(m, "albedo_color:a", 0.0, 0.45)
 	tw.tween_callback(root.queue_free)
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	preload("res://scripts/fx.gd").burst(self, at, Color(0.6, 0.8, 1.0), 40, 4.0, 0.08)
-	Sfx.play("explosion", at, 6.0)
+	if storm:
+		storm.near_bolt(at)
 	if player and far < 60.0:
 		flash = maxf(flash, 1.0 - far / 60.0)
-		get_tree().create_timer(0.7).timeout.connect(func() -> void: Sfx.play("explosion", at, -6.0, 0.25))   # Nachhall
 	if player and player.global_position.distance_to(at) < 4.0:
 		player.take_damage(25.0, at)
 
