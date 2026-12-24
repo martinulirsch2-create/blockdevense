@@ -59,6 +59,16 @@ void fragment() {
 	vec3 ty = texture(rock_n, p.xz).xyz * 2.0 - 1.0;
 	vec3 tz = texture(rock_n, p.xy).xyz * 2.0 - 1.0;
 	vec3 bump = vec3(0.0, tx.y, tx.x) * w.x + vec3(ty.x, 0.0, ty.y) * w.y + vec3(tz.x, tz.y, 0.0) * w.z;
+	float close = 1.0 - smoothstep(1.2, 4.5, length(VERTEX));
+	if (close > 0.0) {   // dicht vor der Wand: feine zweite Lage, sonst sieht man die Bildpunkte
+		vec3 f = wp.yzx * 1.7 + 0.37;
+		vec2 fu = w.y > 0.5 ? f.zy : (w.x > 0.5 ? f.xy : f.xz);
+		float fine = dot(texture(rock_c, fu).rgb, vec3(0.33)) / (dot(textureLod(rock_c, fu, 7.0).rgb, vec3(0.33)) + 0.02);
+		c *= mix(1.0, 0.45 + 0.6 * fine, close * 0.8);
+		vec3 fb = texture(rock_n, fu).xyz * 2.0 - 1.0;
+		vec3 fd = w.y > 0.5 ? vec3(fb.x, 0.0, fb.y) : (w.x > 0.5 ? vec3(0.0, fb.y, fb.x) : vec3(fb.x, fb.y, 0.0));
+		bump += fd * 0.45 * close;
+	}
 	float top = max(COLOR.r, max(COLOR.g, COLOR.b)) + 0.001;
 	float green = smoothstep(0.03, 0.16, (COLOR.g - COLOR.r) / top);
 	float heat = smoothstep(1.0, 0.6, distance(wp, fire.xyz) / fire.w);
