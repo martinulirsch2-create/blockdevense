@@ -37,6 +37,7 @@ var _out := Vector3.ZERO
 var _shown := {}
 var _t := 0.0
 var _fire: OmniLight3D
+var _dim := 0.0   # 1 = draußen Nacht: der Kamin leuchtet das Zimmer allein aus
 var _glass: Array = []   # [Material, Licht]
 var _busy := false
 static var _mats := {}
@@ -204,8 +205,8 @@ func _build() -> void:
 		add_child(wi)
 		for i in wi.mesh.get_surface_count():
 			if wi.mesh.surface_get_material(i).resource_name.begins_with("glass"):
-				var gm := StandardMaterial3D.new()
-				gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				var gm := ShaderMaterial.new()
+				gm.shader = preload("res://shaders/window_glass.gdshader")
 				wi.set_surface_override_material(i, gm)
 				var sp := SpotLight3D.new()
 				sp.spot_range = 6.0
@@ -416,15 +417,21 @@ static func _sheet(wide: float, long: float, high: float, flat_: float) -> Array
 ## Tageslicht durch die Scheiben.
 func _daylight() -> void:
 	var day: float = clampf(world.sun.light_energy / world.SUN_MAX, 0.0, 1.0) if world.sun.visible else 0.0
+	var at := house.global_position
+	var green := Color(0.42, 0.47, 0.27)
+	var land := green.lerp(Color(0.86, 0.9, 0.95), world.season_amount(at.x, at.z, world.BIOME_SNOW)).lerp(Color(0.8, 0.66, 0.42), world.season_amount(at.x, at.z, world.BIOME_DESERT))
+	_dim = 1.0 - day
 	for g in _glass:
-		g[0].albedo_color = Color(0.03, 0.05, 0.1).lerp(Color(0.95, 0.97, 1.0), day)
+		g[0].set_shader_parameter("day", day)
+		g[0].set_shader_parameter("sun", Color.WHITE.lerp(world.sun.light_color, 0.5))
+		g[0].set_shader_parameter("land", land)
 		g[1].light_color = Color(1.0, 0.95, 0.84)
 		g[1].light_energy = 2.4 * day
 
 
 func _process(delta: float) -> void:
 	if _fire:
-		_fire.light_energy = 2.1 + 0.25 * sin(world.t * 9.0) + 0.18 * sin(world.t * 23.0)
+		_fire.light_energy = 2.1 + 1.6 * _dim + 0.25 * sin(world.t * 9.0) + 0.18 * sin(world.t * 23.0)
 	if not inside:
 		return
 	if not is_instance_valid(house) or house.hp <= 0 or not house.is_inside_tree():
