@@ -12,7 +12,7 @@ static func awake(tree: SceneTree) -> Array:
 	var k := Engine.get_physics_frames() * 100003 + Engine.get_process_frames()   # beides: sonst stehen gelöschte Gegner noch darin
 	if k != _key:
 		_key = k
-		_list = tree.get_nodes_in_group("enemies").filter(func(e): return e.process_mode != Node.PROCESS_MODE_DISABLED)
+		_list = tree.get_nodes_in_group("enemies").filter(func(e): return e.process_mode != Node.PROCESS_MODE_DISABLED and not e.at_peace())
 	return _list
 
 

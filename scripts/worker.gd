@@ -523,7 +523,7 @@ func take_damage(amount: float) -> void:
 func get_prompt() -> String:
 	if job in SQUAD:
 		if guest() > 0:
-			return "%s (King's Soldier) · [F] %s" % [worker_name, "follow" if hold else "stay here"]
+			return "%s (%s) · [F] %s" % [worker_name, "King's Soldier" if int(stats.get("house", 0)) == 0 else "Ally", "follow" if hold else "stay here"]
 		return "[E] %s (%s) · [F] %s" % [worker_name, JOB_NAMES[job], "follow" if hold else "stay here"]
 	var s := "[E] %s (%s): inventory & job" % [worker_name, JOB_NAMES[job]]
 	if idle_reason() != "":
@@ -1711,7 +1711,7 @@ func _build_model() -> void:
 	_armor_parts.clear()
 	model = load("res://assets/models/%s.glb" % key).instantiate()
 	if guest() > 0:
-		preload("res://scripts/rival.gd").dress(model, preload("res://scripts/tax.gd").CLOTH)
+		preload("res://scripts/rival.gd").dress(model, ([preload("res://scripts/tax.gd").CLOTH] + preload("res://scripts/rival.gd").CLOTH)[int(stats.get("house", 0))])
 	model.scale = Vector3.ONE * (1.1 if key == "boy" else 1.0)
 	add_child(model)
 	anim = AnimUtil.setup(model, "worker")

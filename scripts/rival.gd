@@ -657,9 +657,20 @@ func _send(i: int, n: int, stronger := 0) -> void:
 	c.next = w.day_count + maxi(1, roundi(ATTACK_EVERY / Game.rule("rv_often"))) + (1 if w.tax.protects() else 0)
 
 
+## Vertrag unterschrieben: wer unterwegs ist, kehrt um; Groll ist vergessen, der nächste Kundschafter kommt erst nach einem Bruch.
+func stand_down(i: int) -> void:
+	var c: Dictionary = camps[i]
+	c.merge({"scout": 0, "scout_day": w.day_count + 1, "grudge": -1.0, "revenge": -1.0, "slain": 0}, true)
+	for e in _party[i]:
+		if is_instance_valid(e):
+			e.set_meta("back", true)
+			e.set_meta("spy", 99.0)
+	_share(i)
+
+
 func ready_to_attack(i: int) -> bool:
 	var c: Dictionary = camps[i]
-	return not c.dead and c.scout == 2 and w.day_count >= c.next and c.army >= band()
+	return not c.dead and not w.diplo.peace(i) and not (i == w.diplo.loved() and w.tax.protects()) and c.scout == 2 and w.day_count >= c.next and c.army >= band()
 
 
 ## Wert eines Bauwerks nach seinen Kosten: zehn Stachelspieße sind so viel wie eine Steinmauer, nicht wie zehn.
@@ -772,6 +783,8 @@ func _war(i: int) -> void:
 		_revenge(i)   # Drohbrief auch nachts
 		return
 	_revenge(i)
+	if w.diplo.peace(i) or i == w.diplo.loved() and w.tax.protects():   # Vertrag, oder Osric hält seinen Liebling zurück
+		return
 	if Game.rule("rv_often") <= 0.0 or c.age < WAR_AT or w.day_count < WAR_DAY or _seen(i, 95.0):   # solange ein Spieler am Lager ist, bleibt die Truppe zur Verteidigung da
 		return
 	if w.hour < 9.0 or w.hour > MARCH_LAST or not _party[i].is_empty() or w.wave_near:   # Reste der Nachtwelle am Lager: warten
@@ -1040,6 +1053,9 @@ func _scout(e: Node, i: int, delta: float) -> Vector3:
 		else:
 			spy += delta
 			q = me.rotated(0.28).normalized() * 34.0
+	elif me.length() > 106.0 and w.diplo.peace(i):   # Vertrag, während er unterwegs war
+		e.queue_free()
+		q = me
 	elif me.length() > 106.0:
 		camps[i].scout = 2
 		camps[i].next = w.day_count + 1
@@ -1112,6 +1128,9 @@ func loot_prompt(s: Node) -> String:
 func plunder(s: Node) -> void:
 	var i: int = s.get_meta("rival")
 	var k: int = s.get_meta("piece")
+	if w.diplo.peace(i):
+		Game.notify("You have a treaty with the %s. Declare war first (J)" % NAMES[i])
+		return
 	var got := loot(i, k)
 	if got.is_empty():
 		Game.notify("Nothing left – it fills up again over the next days" if not camps[i].dead else "Nothing left")
@@ -1178,7 +1197,8 @@ func fall(i: int) -> void:
 	Sfx.ui("levelup", 0.0)
 	_ruin(i)
 	_share(i)
-	w.tax.rival_fell(NAMES[i])
+	w.tax.rival_fell(NAMES[i], i == w.diplo.loved())
+	w.diplo.fell(i)
 
 
 ## Erloschenes Feuer, auf der Karte grau.

@@ -177,6 +177,8 @@ func _physics_process(delta: float) -> void:
 
 ## Nächster Spieler in Reichweite, den das Geschütz sieht.
 func _find_target() -> Node3D:
+	if has_meta("rival") and get_parent().diplo.peace(get_meta("rival")):
+		return null
 	var best: Node3D = null
 	var bd: float = k.range
 	for p in get_tree().get_nodes_in_group("player"):
@@ -273,7 +275,7 @@ func gun_name() -> String:
 
 
 func take_damage(amount: float, _from := Vector3.INF) -> void:
-	if hp <= 0:
+	if hp <= 0 or has_meta("rival") and get_parent().diplo.peace(get_meta("rival")):
 		return
 	hp -= amount
 	FxLib.burst(self, global_position + Vector3.UP * 0.7, Color(0.5, 0.4, 0.3), 6, 2.0, 0.05)

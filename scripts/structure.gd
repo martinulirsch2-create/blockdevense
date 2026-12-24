@@ -85,9 +85,10 @@ func _stab_player() -> void:
 func _update_door(delta: float) -> void:
 	var want := 0.0
 	var foreign := has_meta("rival")   # Tor eines fremden Lagers: nur für dessen Leute, sonst zu
-	for g in ["enemies"] if foreign else ["player", "workers", "inhabitants"]:
+	var guest: bool = foreign and get_parent().diplo.peace(get_meta("rival"))   # im Frieden auch für die Spieler
+	for g in (["enemies", "player"] if guest else ["enemies"]) if foreign else ["player", "workers", "inhabitants"]:
 		for n in get_tree().get_nodes_in_group(g):
-			if n is Node3D and (not foreign or n.has_meta("rival")) and n.global_position.distance_to(global_position) < (3.0 if door2 else 2.2):
+			if n is Node3D and (not foreign or n.has_meta("rival") or guest and g == "player") and n.global_position.distance_to(global_position) < (3.0 if door2 else 2.2):
 				want = 1.0
 	door_open = move_toward(door_open, want, delta * 3.0)
 	door.rotation.y = -door_open * 1.7
@@ -852,7 +853,7 @@ func set_barrel(n: int) -> void:
 
 
 func take_damage(amount: float) -> void:
-	if hp <= 0:
+	if hp <= 0 or has_meta("rival") and get_parent().diplo.peace(get_meta("rival")):
 		return
 	if has_meta("rival") and not get_parent().net_quiet:
 		get_parent().rivals.hit(self, amount)

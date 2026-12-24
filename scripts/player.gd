@@ -759,6 +759,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e.is_action_pressed("skill_book"):
 		hud.toggle_book()
 		return
+	if e.is_action_pressed("diplomacy"):
+		hud.toggle_diplomacy()
+		return
 	if e.is_action_pressed("production"):
 		hud.toggle_production()
 		return

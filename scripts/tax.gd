@@ -70,8 +70,18 @@ func protects() -> bool:
 
 
 ## Host: ein fremder König ist gefallen. Er war dem König abtrünnig, das bringt Gunst und halbiert die nächste Forderung.
-func rival_fell(who: String) -> void:
+func rival_fell(who: String, dear := false) -> void:
 	if not d.on or Net.is_client() or Game.rule("tax") <= 0.0:
+		return
+	if dear:   # sein Liebling: das rächt er sofort
+		d.favour = 0.0
+		d.streak = 0
+		d.strikes += 1
+		d.army = w.day_count + 1
+		d.sent = false
+		d.debt = d.owed.duplicate()
+		Game.letter_all("You killed my friend", "The %s held my stirrup when I was crowned. Now I hear that his fire is cold, and that it was you.\n\nTomorrow %d of my soldiers come to thank you." % [who, army_size()], KING, SEAL)
+		_share()
 		return
 	d.favour += 3.0
 	d.strikes = maxi(0, d.strikes - 1)
@@ -457,7 +467,7 @@ func _beaten() -> void:
 	if d.beaten >= FREE_AFTER:
 		d.free = true
 		d.on = false
-		Game.letter_all("Keep your village", "Three times I sent my soldiers, and three times nobody came back.\n\nI am too old to lose a kingdom over wood and wool. Keep your fire, your walls and your gold. You owe the crown nothing any more.", KING, SEAL)
+		Game.letter_all("Keep your village", "Three times I sent my soldiers, and three times nobody came back.\n\nI will not lose a kingdom over wood and wool. Keep your fire, your walls and your gold. You owe the crown nothing any more.", KING, SEAL)
 		Game.announce_all("Free!\nThe king gives up his claim. No collector will ever come again.")
 		Game.unlock_achievement("taxfree")
 		w.net_send("ach", ["taxfree"])
@@ -468,24 +478,26 @@ func _beaten() -> void:
 
 
 # ------------------------------------------------------------ Geliehene Soldaten
-func guests() -> Array:
-	return get_tree().get_nodes_in_group("workers").filter(func(x): return x.guest() > 0)
+## house: 0 = Osrics Soldaten, 1 und 2 = Krieger der verbündeten Könige (diplomacy.gd)
+func guests(house := 0) -> Array:
+	return get_tree().get_nodes_in_group("workers").filter(func(x): return x.guest() > 0 and int(x.stats.get("house", 0)) == house)
 
 
-func _guest(i: int, until: int) -> void:
-	var g: Node = w.spawn_worker("Sir %s" % NAMES[i % NAMES.size()], {"guest": until, "fight": 8}, true)
+func _guest(i: int, until: int, house := 0) -> void:
+	var g: Node = w.spawn_worker("Sir %s" % NAMES[i % NAMES.size()] if house == 0 else w.diplo.KNIGHTS[house - 1][i], {"guest": until, "fight": 8, "house": house}, true)
 	g.set_job("warrior", true)
 	g.gear.weapon = "iron_sword"
 	g._refresh_gear()
 	var c := get_node_or_null("Collector")
-	if c:
+	if c and house == 0:
 		var a := TAU * i / 8.0
 		g.global_position = c.global_position + Vector3(cos(a), 0.3, sin(a)) * 1.8
 
 
 func _guests() -> void:
-	var due := guests().filter(func(g): return w.day_count > g.guest() or w.day_count == g.guest() and w.hour >= 12.0)
-	for g in due:
-		g.leave_camp()
-	if not due.is_empty():
-		Game.announce_all("The king's men march home\nTheir service in your village is over.")
+	for house in 3:
+		var due := guests(house).filter(func(g): return w.day_count > g.guest() or w.day_count == g.guest() and w.hour >= 12.0)
+		for g in due:
+			g.leave_camp()
+		if not due.is_empty():
+			Game.announce_all("The king's men march home\nTheir service in your village is over." if house == 0 else "Your allies march home\nTheir service in your village is over.")

@@ -579,6 +579,9 @@ func _ready() -> void:
 	rivals.name = "Rivals"
 	add_child(rivals)
 	rivals.setup(self)
+	diplo.w = self
+	diplo.name = "Diplo"
+	add_child(diplo)
 	tax.w = self
 	tax.name = "Tax"
 	add_child(tax)
@@ -1691,6 +1694,14 @@ func net_apply(kind: String, a: Array) -> void:
 			rivals.apply(a[0], a[1])
 		"tax":   # Host: Stand der Abgaben
 			tax.load_state(a[0])
+		"diplo":   # Host: Stand der Diplomatie
+			diplo.load_state(a[0])
+		"diplosay":   # Host: Antwort eines Königs
+			diplo.changed.emit(a[0])
+		"diplodo":   # Mitspieler hat im Diplomatie-Menü etwas gewählt
+			if Net.hosting:
+				net_quiet = false
+				diplo.act(a[0], a[1])
 		"taxdo":   # Mitspieler hat mit dem Steuereintreiber gesprochen
 			if Net.hosting:
 				net_quiet = false
@@ -1888,6 +1899,7 @@ func save_data() -> Dictionary:
 	d.yield_days = yield_days
 	d.rivals = rivals.save()
 	d.tax = tax.save()
+	d.diplo = diplo.save()
 	d.citadel = citadel
 	d.bays = bays
 	d.road = road.save()
@@ -2164,6 +2176,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 		if not Game.letters.is_empty():
 			Game.letter_came.emit()
 	live_water.load_state(d.get("live_water", {}))
+	if d.has("diplo"):
+		diplo.load_state(d.diplo)
 	if d.has("tax"):
 		tax.load_state(d.tax)
 	if d.has("rivals"):
@@ -10085,6 +10099,7 @@ var high_lake := true            # der See am Dorf liegt höher als das Dorf (nu
 var live_water: Node3D          # lebendiges Wasser, sobald jemand am Ufer gräbt (live_water.gd)
 var stream_dir := {}           # Bachzelle -> Fließrichtung (Vector2, vom höheren zum tieferen See)
 const RivalScript := preload("res://scripts/rival.gd")
+var diplo: Node = preload("res://scripts/diplomacy.gd").new()   # Ruf und Verträge
 var tax: Node3D = preload("res://scripts/tax.gd").new()   # Abgaben an den König
 var rivals: Node3D      # fremde Lager (rival.gd)
 var heating: Node       # Heizen mit Holz und Kohle (heating.gd)

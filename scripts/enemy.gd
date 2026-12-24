@@ -390,6 +390,21 @@ func _give_crown(s: Dictionary) -> void:
 	crown.add_child(mi)
 
 
+## Krone auf den Kopf einer Figur im Bildnis (diplomacy_panel.gd).
+static func crown_on(fig: Node3D, sk: Skeleton3D) -> void:
+	var ba := BoneAttachment3D.new()
+	ba.bone_name = "head"
+	sk.add_child(ba)
+	var rest := sk.global_transform * sk.get_bone_global_rest(sk.find_bone("head"))
+	var top := 0.0
+	for mi in fig.find_children("*", "MeshInstance3D", true, false):
+		top = maxf(top, (mi.global_transform * mi.get_aabb()).end.y)
+	var crown := MeshInstance3D.new()
+	crown.mesh = _crown_mesh()
+	ba.add_child(crown)
+	crown.transform = rest.affine_inverse() * Transform3D(Basis().scaled(Vector3.ONE * 0.35), Vector3(rest.origin.x, top - 0.07, rest.origin.z + 0.02))
+
+
 ## Geschmiedete Krone: gewölbter Reif mit dickem Rand, sechs geschwungene Zacken mit Kugeln, Edelsteine und dunkles Futter.
 static func _crown_mesh() -> ArrayMesh:
 	const N := 72
@@ -1271,6 +1286,11 @@ func _near_player() -> Node3D:
 
 
 ## Wer oben auf einem Bogenturm steht, ist nicht direkt erreichbar: erst muss der Turm fallen.
+## Leute eines fremden Königs, mit dem ein Vertrag besteht: greifen nicht an und nehmen keinen Schaden (diplomacy.gd).
+func at_peace() -> bool:
+	return kind.begins_with("r%s_" % kind.substr(1, 1)) and get_parent().get("diplo") != null and get_parent().diplo.peace(int(kind.substr(1, 1)))
+
+
 func _pick_target() -> Node3D:
 	var t := _pick_target_raw()
 	if t != null and not t.is_in_group("structures"):
@@ -1281,6 +1301,10 @@ func _pick_target() -> Node3D:
 
 
 func _pick_target_raw() -> Node3D:
+	if at_peace():
+		alerted = false
+		provoked = 0.0
+		return null
 	var me := _near_player()
 	var pd := me.global_position.distance_to(global_position) if me else INF
 	if wild != null:
@@ -1933,7 +1957,7 @@ func _king_shoot(delta: float) -> void:
 	if d > KING_RANGE or absf(to.y) > 14.0:
 		return
 	rotation.y = lerp_angle(rotation.y, atan2(to.x, to.z), minf(1.0, 5.0 * delta))
-	if attack_cd > 0.0:
+	if attack_cd > 0.0 or at_peace():
 		return
 	attack_cd = randf_range(1.9, 2.6)
 	var from := global_position + Vector3.UP * 1.0 + Vector3(to.x, 0, to.z).normalized() * 0.7
@@ -2242,7 +2266,7 @@ func _poison(target: Node) -> void:
 
 ## trap: Schaden aus einer Falle (kein Wegstoßen, kein Verfolgen des Spielers).
 func take_damage(amount: float, trap := false) -> void:
-	if hp <= 0:
+	if hp <= 0 or at_peace():
 		return
 	if puppet:
 		_puppet_hit(amount, trap)

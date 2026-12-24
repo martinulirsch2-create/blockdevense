@@ -926,6 +926,9 @@ func close_menus() -> void:
 		pact_panel.hide()
 	if prod_panel:
 		prod_panel.hide()
+	if diplo_panel:
+		diplo_panel.queue_free()
+		diplo_panel = null
 	Game.set_ui_open(false)
 
 
@@ -935,7 +938,7 @@ const KEY_HELP := [["move_forward", "Forward"], ["move_left", "Left"], ["move_ba
 	["attack", "hit, mine, build"], ["demolish", "rotate building / empty bucket"], ["1 – 9, mouse wheel", "choose hotbar slot"], ["Press mouse wheel", "zoom minimap (3 steps)"],
 	["inventory", "Inventory"], ["build_menu", "Build menu (look at troops: follow/stay)"], ["workers_menu", "Workers"], ["squad", "troops: follow / hold, hold key: attack"], ["map", "Map"], ["skill_book", "Talent tree"], ["dash", "Dash (learn in the talent tree)"],
 	["production", "Production"], ["drop", "look at a worker: why they are idle"], ["wheel", "choose arrow type / spell (hold)"], ["tear_down", "demolish (hold)"],
-	["news", "Latest news"], ["letter", "Open letter"], ["book", "Torn book"], ["chat", "Chat (multiplayer)"], ["Esc", "Menu / close"], ["F11", "Fullscreen"]]
+	["news", "Latest news"], ["letter", "Open letter"], ["book", "Torn book"], ["diplomacy", "Diplomacy"], ["chat", "Chat (multiplayer)"], ["Esc", "Menu / close"], ["F11", "Fullscreen"]]
 var keys_panel: PanelContainer
 
 
@@ -968,6 +971,25 @@ func _toggle_keys() -> void:
 
 # ------------------------------------------------------------ Produktion (H): was die Arbeiter je Tag ins Lager brachten
 var prod_panel: PanelContainer
+
+
+var diplo_panel: PanelContainer
+
+
+func toggle_diplomacy() -> void:
+	var show := diplo_panel == null
+	close_menus()
+	if not show:
+		return
+	if not get_parent().diplo.d.met:
+		Game.notify("Nobody out there knows you yet")
+		return
+	diplo_panel = preload("res://scripts/diplomacy_panel.gd").new()
+	diplo_panel.hud = self
+	diplo_panel.w = get_parent()
+	add_child(diplo_panel)
+	_place(diplo_panel, Control.PRESET_CENTER, -560, -320, 560, 320)
+	Game.set_ui_open(true)
 
 
 func toggle_production() -> void:

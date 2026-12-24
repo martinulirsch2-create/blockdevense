@@ -2,7 +2,7 @@ extends Node
 ## Mehrspieler: Abgaben an den König (mit mp_tax_join). Der Gast zahlt aus seinem Rucksack und nimmt danach die Soldaten.
 
 func _ready() -> void:
-	get_tree().create_timer(95.0).timeout.connect(get_tree().quit)
+	get_tree().create_timer(190.0).timeout.connect(get_tree().quit)
 	Game.reset()
 	Net.my_name = "Host"
 	Net.host()
@@ -33,6 +33,17 @@ func _ready() -> void:
 	var g0: int = Game.money
 	await get_tree().create_timer(9.0).timeout
 	print("TEST host stand=", main.tax.d.state, " gold=", Game.money - g0, " angebot=", main.tax.d.offer, " soldaten=", main.tax.guests().size(), " stelle=", main.tax.get_node("Collector").global_position.round())
-	await get_tree().create_timer(6.0).timeout
+	await get_tree().create_timer(3.0).timeout
+	# Straftrupp: der Gast erschlägt den Hauptmann, der Rest fällt beim Host
+	main.tax.d.merge({"strikes": 1, "army": 8, "sent": false}, true)
+	main.tax._share()
+	main.day_count = 8
+	main.hour = 9.7
+	await get_tree().create_timer(8.0).timeout
+	print("TEST host trupp=", main.tax.men.size(), " größe=", main.tax.army_size())
+	for e in main.tax.men.duplicate():
+		e.take_damage(1.0e6)
+	await get_tree().create_timer(5.0).timeout
+	print("TEST host abgewehrt=", main.tax.d.beaten, " zug=", main.tax.d.army)
 	print("TEST DONE")
 	get_tree().quit()

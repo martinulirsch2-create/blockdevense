@@ -16,7 +16,7 @@ func _ready() -> void:
 
 
 func _check() -> void:
-	get_tree().create_timer(85.0).timeout.connect(get_tree().quit)
+	get_tree().create_timer(180.0).timeout.connect(get_tree().quit)
 	var w = null
 	while w == null or not w.has_method("save_data") or not w.player:
 		await get_tree().create_timer(0.3).timeout
@@ -36,5 +36,16 @@ func _check() -> void:
 	await get_tree().create_timer(4.0).timeout
 	var gs: Array = t.guests()
 	print("TEST join soldaten=", gs.size(), " figur=", gs.map(func(g): return g.model_key), " ", gs[0].get_prompt() if gs else "")
+	var most := []
+	for i in 70:
+		await get_tree().create_timer(0.3).timeout
+		var r := get_tree().get_nodes_in_group("enemies").filter(func(e): return is_instance_valid(e) and str(e.kind).begins_with("royal"))
+		if r.size() > most.size():
+			most = r.map(func(e): return e.kind)
+			if most.size() > 5:
+				print("TEST join sieht hauptmann level=", r[0].level, " abbild=", r[0].puppet)
+		if t.d.beaten > 0:
+			break
+	print("TEST join trupp=", most.size(), " ", most, " abgewehrt=", t.d.beaten, " briefe=", Game.letters.map(func(l): return l.title))
 	print("TEST DONE")
 	get_tree().quit()

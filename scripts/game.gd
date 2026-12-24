@@ -1763,7 +1763,7 @@ const BINDS := [["move_forward", "Forward", KEY_W], ["move_back", "Backward", KE
 	["jump", "jump", KEY_SPACE], ["sprint", "sprint", KEY_SHIFT], ["interact", "use, talk, open", KEY_E], ["dash", "Dash", KEY_V],
 	["attack", "hit, mine, build", -MOUSE_BUTTON_LEFT], ["demolish", "rotate building, block", -MOUSE_BUTTON_RIGHT], ["tear_down", "demolish (hold)", KEY_X], ["wheel", "arrows, spells (hold)", KEY_R],
 	["inventory", "Inventory", KEY_TAB], ["build_menu", "Build menu", KEY_F], ["workers_menu", "Workers", KEY_G], ["map", "Map", KEY_M],
-	["skill_book", "Talent tree", KEY_K], ["production", "Production", KEY_H], ["drop", "drop one, ask worker", KEY_Q], ["news", "Latest news", KEY_Z], ["letter", "Open letter", KEY_B], ["book", "Torn book", KEY_L], ["chat", "Chat", KEY_T], ["squad", "troops: follow / hold, hold key: attack", KEY_C]]
+	["skill_book", "Talent tree", KEY_K], ["production", "Production", KEY_H], ["drop", "drop one, ask worker", KEY_Q], ["news", "Latest news", KEY_Z], ["letter", "Open letter", KEY_B], ["book", "Torn book", KEY_L], ["diplomacy", "Diplomacy", KEY_J], ["chat", "Chat", KEY_T], ["squad", "troops: follow / hold, hold key: attack", KEY_C]]
 
 
 func reset_keys(keep := true) -> void:
