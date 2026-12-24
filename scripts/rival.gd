@@ -90,6 +90,10 @@ static func plan(world: Node, save: Dictionary) -> void:
 		_wild_site(world, i, got, built)
 	for i in range(have.size(), got.size()):
 		_site(world, got[i])
+	if got.size() > 2:
+		world.spread_biome(got[2], SITE_R + 12.0, world.BIOME_DESERT)
+	if got.size() > 3:
+		world.spread_biome(got[3], SITE_R + 12.0, world.BIOME_SNOW)
 
 
 ## Platz im eigenen Landstrich: tief in der Wüste oder im Schnee, eben, fern von allem anderen.

@@ -7208,6 +7208,23 @@ func _build_biomes() -> void:
 	biome_tex = ImageTexture.create_from_image(img)
 
 
+## Sand bzw. Schnee rund um einen Platz ausbreiten, mit fransigem Rand (Lager am Rand ihres Landstrichs stehen sonst halb auf der Wiese).
+func spread_biome(at: Vector2i, r: float, kind: int) -> void:
+	if _biome_n == 0:
+		_build_biomes()
+	var img := biome_tex.get_image()
+	for j in range(maxi(int((at.y - r + HALF) / BIOME_RES), 0), mini(int((at.y + r + HALF) / BIOME_RES) + 1, _biome_n)):
+		for i in range(maxi(int((at.x - r + HALF) / BIOME_RES), 0), mini(int((at.x + r + HALF) / BIOME_RES) + 1, _biome_n)):
+			var k := i + j * _biome_n
+			var d := Vector2((i + 0.5) * BIOME_RES - HALF - at.x, (j + 0.5) * BIOME_RES - HALF - at.y).length()
+			var on := smoothstep(r, r - 9.0, d - _biome_pn[k] * 10.0 + 3.0)
+			_biome_snow[k] = maxf(_biome_snow[k], on) if kind == BIOME_SNOW else minf(_biome_snow[k], 1.0 - on)
+			_biome_sand[k] = maxf(_biome_sand[k], on) if kind == BIOME_DESERT else minf(_biome_sand[k], 1.0 - on)
+			var c := img.get_pixel(i, j)
+			img.set_pixel(i, j, Color(_biome_snow[k], _biome_sand[k], c.b, c.a))
+	biome_tex.update(img)
+
+
 ## 0..1: wie sehr hier Schnee (Art BIOME_SNOW) bzw. Wüste liegt.
 func biome_amount(x: float, z: float, kind: int) -> float:
 	if _biome_n == 0:
