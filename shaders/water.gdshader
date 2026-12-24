@@ -12,6 +12,7 @@ uniform float live_on = 0.0;
 uniform float world_half = 336.0;
 uniform float world_size = 672.0;
 global uniform float winter;
+#include "res://shaders/lake_ice.gdshaderinc"
 #include "res://shaders/season.gdshaderinc"
 #include "res://shaders/water_mirror.gdshaderinc"
 #include "res://shaders/rain_rings.gdshaderinc"
@@ -182,11 +183,11 @@ void fragment() {
 			ALPHA = mix(ALPHA, smoothstep(0.0, 0.1, real), ice);
 		}
 	} else if (ice > 0.01) {
-		float crack = smoothstep(0.47, 0.5, noise(wpos.xz * 0.9)) * (1.0 - smoothstep(0.5, 0.53, noise(wpos.xz * 0.9)));
-		vec3 icec = mix(vec3(0.62, 0.76, 0.86), vec3(0.86, 0.92, 0.97), noise(wpos.xz * 0.35)) * (1.0 - crack * 0.35);
-		ALBEDO = mix(ALBEDO, icec * mix(1.0, 0.35, night), ice);
-		NORMAL = normalize(mix(NORMAL, (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz, ice));
-		ROUGHNESS = mix(ROUGHNESS, 0.25, ice);
+		vec2 bump;
+		vec4 li = lake_ice(wpos.xz, normalize(wpos - CAMERA_POSITION_WORLD), length(VERTEX), bump);
+		ALBEDO = mix(ALBEDO, li.rgb * mix(1.0, 0.35, night), ice);
+		NORMAL = normalize(mix(NORMAL, normalize((VIEW_MATRIX * vec4(-bump.x, 1.0, -bump.y, 0.0)).xyz), ice));
+		ROUGHNESS = mix(ROUGHNESS, li.a, ice);
 		ALPHA = mix(ALPHA, 0.96, ice);
 	}
 	ALPHA *= 1.0 - sea * smoothstep(0.45, 0.97, length(VERTEX) / view_end);

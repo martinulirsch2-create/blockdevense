@@ -279,3 +279,24 @@ static func _totem(root: Node3D, w: Node3D, at: Vector3, lots: Dictionary) -> vo
 		rag.material_override.set_shader_parameter("sway", 0.4)
 		rag.visibility_range_end = 95.0
 		root.add_child(rag)
+
+
+## Verwittertes Holz für die Palisade (shaders/camp_logs.gdshader); ground = Höhe des Bodens.
+static func weather(logs: Node3D, ground: float) -> void:
+	var made := {}
+	for mi: MeshInstance3D in logs.find_children("*", "MeshInstance3D", true, false):
+		for s in mi.mesh.get_surface_count():
+			var o := mi.get_active_material(s) as BaseMaterial3D
+			if o == null or o.albedo_texture == null:
+				continue
+			if not made.has(o):
+				var m := ShaderMaterial.new()
+				m.shader = preload("res://shaders/camp_logs.gdshader")
+				m.set_shader_parameter("paint", o.albedo_texture)
+				m.set_shader_parameter("relief", o.normal_texture)
+				m.set_shader_parameter("ground", ground)
+				made[o] = m
+			if mi.material_override:
+				mi.material_override = made[o]
+			else:
+				mi.set_surface_override_material(s, made[o])

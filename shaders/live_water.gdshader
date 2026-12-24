@@ -11,6 +11,7 @@ uniform vec3 shallow_color : source_color = vec3(0.12, 0.4, 0.46);
 uniform vec3 sky_color : source_color = vec3(0.55, 0.7, 0.9);
 uniform float night = 0.0;
 global uniform float winter;
+#include "res://shaders/lake_ice.gdshaderinc"
 #include "res://shaders/season.gdshaderinc"
 #include "res://shaders/water_mirror.gdshaderinc"
 #include "res://shaders/rain_rings.gdshaderinc"
@@ -133,10 +134,9 @@ void fragment() {
 		ALPHA = max(ALPHA, mk);
 	}
 	if (ice > 0.01) {
-		float c = noise(wpos.xz * 0.9);
-		float crack = smoothstep(0.47, 0.5, c) * (1.0 - smoothstep(0.5, 0.53, c));
-		vec3 icec = mix(vec3(0.62, 0.76, 0.86), vec3(0.86, 0.92, 0.97), noise(wpos.xz * 0.35)) * (1.0 - crack * 0.35);
-		ALBEDO = mix(ALBEDO, icec * mix(1.0, 0.35, night), ice * 0.8);
-		ROUGHNESS = mix(ROUGHNESS, 0.25, ice);
+		vec2 bump;
+		vec4 li = lake_ice(wpos.xz, normalize(wpos - CAMERA_POSITION_WORLD), length(VERTEX), bump);
+		ALBEDO = mix(ALBEDO, li.rgb * mix(1.0, 0.35, night), ice * 0.9);
+		ROUGHNESS = mix(ROUGHNESS, li.a, ice);
 	}
 }

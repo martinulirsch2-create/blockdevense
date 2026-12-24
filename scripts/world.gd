@@ -12222,6 +12222,7 @@ func _make_camps() -> void:
 			cs.position = base + Vector3.UP
 			logs.add_child(cs)
 		merge_parts(logs)
+		preload("res://scripts/camp_look.gd").weather(logs, h)
 		# Bogentürme (wie der baubare) mit Ork-Schützen, die oben stehen bleiben
 		var towers := [cc + gd * (R - 1) + side * 3, cc + gd * (R - 1) - side * 3]
 		if camp.guards.size() >= 11:
@@ -15239,7 +15240,14 @@ func make_visual(id: String, ghost := false) -> Node3D:
 			_model_parts(root, "res://assets/models/watchtower.glb")
 			root.add_child(_part_box(Vector3(0.08, 1.6, 0.08), col.darkened(0.3), Vector3(-0.45, 3.8, -0.5)))
 			root.add_child(_part_box(Vector3(0.45, 0.07, 0.07), col.darkened(0.3), Vector3(-0.27, 4.6, -0.5)))
-			var bell := _part_cyl(0.07, 0.17, 0.24, Color(0.6, 0.43, 0.17), Vector3(-0.1, 4.44, -0.5))
+			var bell := MeshInstance3D.new()   # Bronzeglocke mit Krone, Wulst und Klöppel; hängt am Ursprung
+			bell.mesh = Small.lathe([[0.0, -0.355], [0.022, -0.35], [0.026, -0.33], [0.016, -0.31], [0.012, -0.27], [0.13, -0.27], [0.165, -0.32], [0.172, -0.308], [0.166, -0.29], [0.146, -0.26], [0.142, -0.25], [0.147, -0.242], [0.138, -0.23], [0.112, -0.17], [0.1, -0.11], [0.092, -0.08], [0.06, -0.058], [0.022, -0.05], [0.026, -0.02], [0.0, 0.0]], 20)
+			var bronze := StandardMaterial3D.new()
+			bronze.albedo_color = Color(0.42, 0.29, 0.13)
+			bronze.metallic = 0.75
+			bronze.roughness = 0.42
+			bell.material_override = bronze
+			bell.position = Vector3(-0.1, 4.58, -0.5)
 			bell.name = "Bell"
 			root.add_child(bell)
 		"food_storage" when ResourceLoader.exists("res://assets/models/food_storage1.glb"):
