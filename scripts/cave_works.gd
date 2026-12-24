@@ -43,6 +43,7 @@ static func furnish(cave: Node3D, i: int, root: Node3D) -> void:
 	_mine(cave, s, root, lots, i)
 	_vault(cave, s, root, lots, i)
 	preload("res://scripts/cave_tomb.gd").furnish(cave, i, root, lots)
+	preload("res://scripts/cave_ways.gd").furnish(cave, i, root)
 	Deco._emit(root, lots, s.rock)
 
 
