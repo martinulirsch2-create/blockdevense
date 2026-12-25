@@ -168,7 +168,7 @@ func _camp_life(delta: float) -> void:
 		_bell_day = day_count
 		for t in get_tree().get_nodes_in_group("watchtowers"):
 			for i in 3:
-				get_tree().create_timer(i * 1.3).timeout.connect(func(): if is_instance_valid(t): Sfx.play("bell", t.global_position + Vector3.UP * 3.0, -3.0, 0.02, 0.5))
+				get_tree().create_timer(i * 1.3, false).timeout.connect(func(): if is_instance_valid(t): Sfx.play("bell", t.global_position + Vector3.UP * 3.0, -3.0, 0.02, 0.5))
 			break
 
 
@@ -633,7 +633,7 @@ func _ready() -> void:
 		Game.Profile.give_kit(Game.rules.kit)
 	if Net.hosting:
 		var ips: Array = Net.local_ips()
-		get_tree().create_timer(2.5).timeout.connect(func(): Game.announce("Your game is open for players!\nAddress: %s" % (", ".join(ips) if not ips.is_empty() else "127.0.0.1")))
+		get_tree().create_timer(2.5, false).timeout.connect(func(): Game.announce("Your game is open for players!\nAddress: %s" % (", ".join(ips) if not ips.is_empty() else "127.0.0.1")))
 
 
 # ---------------------------------------------------------------- Umgebung
@@ -1311,7 +1311,7 @@ func _update_weather(delta: float) -> void:
 			flash_t = rng.randf_range(5.0, 14.0)
 			flash = 1.0
 			storm.far_bolt()
-			get_tree().create_timer(0.18).timeout.connect(func(): flash = 0.8)
+			get_tree().create_timer(0.18, false).timeout.connect(func(): flash = 0.8)
 	# Regen füllt die Wasserfässer
 	if weather_k > 0.5:
 		barrel_t -= delta
@@ -1937,7 +1937,8 @@ func save_data() -> Dictionary:
 	d.herds = herds.save()
 	d.live_water = live_water.save()
 	d.heat = heating.save()
-	d.wave_foes = get_tree().get_nodes_in_group("wave_foes").filter(func(e): return e.hp > 0 and not e.is_queued_for_deletion()).map(func(e): return [e.kind, e.global_position, e.hp, e.level])
+	d.wave_foes = get_tree().get_nodes_in_group("wave_foes").filter(func(e): return e.hp > 0 and not e.is_queued_for_deletion()).map(func(e): return [e.kind, e.global_position, e.hp, e.level, e.mount.coat if e.mount else -1])
+	d.late_troops = late_troops.duplicate(true)
 	d.day_yield = day_yield
 	var gd := []
 	for i in castle_guns.size():
@@ -2444,6 +2445,10 @@ func _load_rest_inner(d: Dictionary) -> void:
 			var foe := _wave_spawn(wf[0], wf[1] + Vector3.UP * 0.3)
 			foe.set_level(wf[3])
 			foe.hp = wf[2]
+			if wf.size() > 4 and wf[4] >= 0:
+				foe.set_mount(wf[4])
+		for t in d.get("late_troops", []):
+			_send_later(t[0], t[1], t[2], t[3], t[4])
 	_update_daylight()
 	if Net.is_client():
 		Game.announce("Playing with %s – day %d" % [Net.last_ip, day_count])
@@ -17614,7 +17619,7 @@ func support_lost(cells: Array, heavy := []) -> void:
 		return
 	_heavy.append_array(heavy)
 	if _lost.is_empty():
-		get_tree().create_timer(FALL_DELAY).timeout.connect(_check_support)
+		get_tree().create_timer(FALL_DELAY, false).timeout.connect(_check_support)
 	_lost.append_array(cells)
 
 
@@ -18585,6 +18590,7 @@ func _cloud_puff_tex() -> ImageTexture:
 func _update_waves(delta: float) -> void:
 	if Net.is_client():
 		return   # Mitspieler: Ansage kommt vom Host ("wtext")
+	_tick_troops(delta)
 	if game_over or not Game.has_axe or story.ending == "burn":
 		Game.set_wave_text("")
 		return
@@ -18943,35 +18949,46 @@ func _start_wave() -> void:
 	announce_all(" + ".join(names) if names.size() > 1 else names[0], "horn", -2.0)   # Mitternacht: z. B. "Ork-Welle" oder "Ork-Welle + Wilde Welle"
 	if not boss:
 		nights.maybe_leader(a0, troops.reduce(func(l, t): return l + t, []))
-	var wv := wave
 	for si in stages:
 		var troop: Array = troops[si]
 		var ga: float = sides[si].a
 		if si == 0:
 			_spawn_troop(troop, ga, sides[0].want)
 			continue
-		wave_alive += troop.size()   # schon mitzählen, damit die Welle nicht vorher als besiegt gilt
-		get_tree().create_timer(STAGE_DELAY * si).timeout.connect(func():
-			wave_alive -= troop.size()
-			if game_over or wave != wv or wave_paid >= wv:   # Welle schon vorbei (6 Uhr): kein Nachzügler-Trupp
-				return
-			announce_all(names[si], "horn", -2.0)   # nächster Trupp: nur der Name
-			_spawn_troop(troop, ga, sides[si].want))
+		_send_later(STAGE_DELAY * si, names[si], troop, ga, sides[si].want)
 	if boss:   # Häuptlingswelle: Verstärkung fällt später von der Seite ein
 		var a1 := a0 + (PI * 0.6 if rng.randf() < 0.5 else -PI * 0.6)
-		var n := 0
+		var late := []
 		for k in REINFORCE:
-			n += REINFORCE[k]
-		wave_alive += n   # schon mitzählen, damit die Welle nicht vorher als besiegt gilt
-		var w := wave
-		get_tree().create_timer(REINFORCE_DELAY).timeout.connect(func():
-			if game_over or wave != w or wave_paid >= w:
-				return
-			announce_all("Reinforcements", "horn", 0.0)
-			for k in REINFORCE:
-				for i in REINFORCE[k]:
-					wave_alive -= 1
-					_wave_spawn(k, _edge_pos(a1 + rng.randf_range(-0.4, 0.4))))
+			for i in REINFORCE[k]:
+				late.append(k)
+		_send_later(REINFORCE_DELAY, "Reinforcements", late, a1, "")
+
+
+var late_troops: Array = []   # Trupps, die noch unterwegs sind: [Sekunden, Name, Gegner, Winkel, Ziel]; steht im Spielstand
+
+
+func _send_later(secs: float, title: String, troop: Array, a: float, want: String) -> void:
+	late_troops.append([secs, title, troop, a, want])
+	wave_alive += troop.size()   # schon mitzählen, damit die Welle nicht vorher als besiegt gilt
+
+
+func _tick_troops(delta: float) -> void:
+	for t in late_troops.duplicate():
+		t[0] -= delta
+		var over := game_over or wave_paid >= wave   # Welle schon vorbei (6 Uhr): kein Nachzügler-Trupp
+		if t[0] > 0.0 and not over:
+			continue
+		late_troops.erase(t)
+		wave_alive -= t[2].size()
+		if over:
+			continue
+		announce_all(t[1], "horn", -2.0)
+		if t[1] == "Reinforcements":   # fallen ohne Sammeln direkt von der Seite ein
+			for k in t[2]:
+				_wave_spawn(k, _edge_pos(t[3] + rng.randf_range(-0.4, 0.4)))
+		else:
+			_spawn_troop(t[2], t[3], t[4])
 
 
 const CATAPULT_NIGHT := 9

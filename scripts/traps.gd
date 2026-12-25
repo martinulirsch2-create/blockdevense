@@ -178,7 +178,7 @@ func _floor() -> float:
 ## Wer eingebrochen ist, stürzt so tief, wie das Loch gegraben wurde.
 func _hurt() -> void:
 	var deep := s.global_position.y - _floor()
-	await get_tree().create_timer(sqrt(maxf(0.1, deep) * 0.09) + 0.1).timeout
+	await get_tree().create_timer(sqrt(maxf(0.1, deep) * 0.09) + 0.1, false).timeout
 	for g in ["enemies", "animals"]:
 		for e in get_tree().get_nodes_in_group(g):
 			var d: Vector3 = e.global_position - s.global_position

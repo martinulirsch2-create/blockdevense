@@ -275,7 +275,7 @@ func _element_fx(got: Dictionary) -> void:
 		get_tree().current_scene.add_child(p2)
 		p2.global_position = top
 		p2.emitting = true
-		get_tree().create_timer(3.0).timeout.connect(p2.queue_free)
+		get_tree().create_timer(3.0, false).timeout.connect(p2.queue_free)
 	# Licht in der Farbe des stärksten Elements, heller bei großen Opfern
 	if best != "":
 		var l := OmniLight3D.new()
@@ -752,8 +752,8 @@ func _pour(e: Node3D) -> void:
 	get_parent().add_child(fx)
 	fx.global_position = from
 	fx.emitting = true
-	get_tree().create_timer(1.5).timeout.connect(fx.queue_free)
-	await get_tree().create_timer(0.35).timeout
+	get_tree().create_timer(1.5, false).timeout.connect(fx.queue_free)
+	await get_tree().create_timer(0.35, false).timeout
 	if not is_inside_tree():
 		return
 	var Pitch := preload("res://scripts/pitch.gd")

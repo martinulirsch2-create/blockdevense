@@ -254,7 +254,7 @@ func water() -> void:
 		d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(d)
 	d.visible = true
-	get_tree().create_timer(WET_TIME).timeout.connect(func(): if is_instance_valid(d) and wet <= 0.0: d.visible = false)
+	get_tree().create_timer(WET_TIME, false).timeout.connect(func(): if is_instance_valid(d) and wet <= 0.0: d.visible = false)
 
 
 func _regrow() -> void:

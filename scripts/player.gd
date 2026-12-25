@@ -2571,7 +2571,7 @@ func _food_tick(delta: float) -> void:
 func poison() -> void:
 	set_meta("poison_until", Time.get_ticks_msec() / 1000.0 + 4.0)   # Effektanzeige
 	for i in 4:
-		await get_tree().create_timer(1.0).timeout
+		await get_tree().create_timer(1.0, false).timeout
 		if not is_instance_valid(self) or hp <= 0.0 or downed > 0.0:
 			return
 		take_damage(2.0 * maxf(0.1, 1.0 - Game.ts("elem_prot")))
@@ -2582,7 +2582,7 @@ func poison() -> void:
 func _mushroom_poison() -> void:
 	set_meta("poison_until", Time.get_ticks_msec() / 1000.0 + 6.0)
 	for i in 6:
-		await get_tree().create_timer(1.0).timeout
+		await get_tree().create_timer(1.0, false).timeout
 		if not is_instance_valid(self) or hp <= 0.0:
 			return
 		take_damage(2.0)

@@ -187,4 +187,4 @@ func _explode() -> void:
 	look.stop()
 	Look.impact(self, "fire", hit[0], hit[1], RADIUS * 0.75)
 	FxLib.burst(get_parent(), at, Color(0.2, 0.18, 0.16), 18, 2.5, 0.12)   # Rußbrocken
-	get_tree().create_timer(1.6).timeout.connect(queue_free)
+	get_tree().create_timer(1.6, false).timeout.connect(queue_free)

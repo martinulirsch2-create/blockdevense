@@ -111,7 +111,7 @@ func thunder(at: Vector3) -> void:
 	var d := cam.global_position.distance_to(at) if cam else 100.0
 	if d < 90.0:
 		_crash("thunder", 2.0 - d * 0.09)
-	get_tree().create_timer(maxf(d / 340.0, 0.05)).timeout.connect(func() -> void: _crash("thunder_far", -1.0 - d * 0.018))
+	get_tree().create_timer(maxf(d / 340.0, 0.05), false).timeout.connect(func() -> void: _crash("thunder_far", -1.0 - d * 0.018))
 
 
 ## Eigener Spieler je Donner: der gemeinsame Menü-Spieler würde beim nächsten Klick abbrechen.

@@ -40,7 +40,7 @@ func open_door(sound: bool, instant := false) -> void:
 		return
 	opened = true
 	if get_parent() and get_parent().has_method("forget_sites"):
-		get_tree().create_timer(0.5).timeout.connect(get_parent().forget_sites)   # Gegner finden jetzt hindurch
+		get_tree().create_timer(0.5, false).timeout.connect(get_parent().forget_sites)   # Gegner finden jetzt hindurch
 	for c in get_children():
 		if c is CollisionShape3D:
 			c.set_deferred("disabled", true)

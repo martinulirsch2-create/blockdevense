@@ -878,7 +878,7 @@ func _splash(p: Vector3) -> void:
 	sp.mesh = sm
 	add_child(sp)
 	sp.global_position = p + Vector3.UP * 0.05
-	get_tree().create_timer(1.0).timeout.connect(sp.queue_free)
+	get_tree().create_timer(1.0, false).timeout.connect(sp.queue_free)
 	Sfx.play("splash", p, -14.0)
 
 

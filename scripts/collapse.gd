@@ -59,7 +59,7 @@ static func crumble(world: Node, s: Node3D) -> void:
 	var low: float = (frame * box).position.y
 	var floor_y := _floor_below(world, s, Vector3(mid.x, low + 0.1, mid.z))
 	var t := sqrt(maxf(0.0, low - floor_y) * 2.0 / 9.8)
-	world.get_tree().create_timer(maxf(0.08, t)).timeout.connect(func():
+	world.get_tree().create_timer(maxf(0.08, t), false).timeout.connect(func():
 		var at := Vector3(mid.x, floor_y + 0.15, mid.z)
 		_cloud(world, at, dust, 26, wide * 0.6, 1.7)
 		Fx.burst(world, at, dust.darkened(0.3), 16, 4.0, 0.08)
@@ -342,4 +342,4 @@ static func _cloud(world: Node, pos: Vector3, col: Color, amount: int, radius: f
 	world.add_child(p)
 	p.global_position = pos
 	p.emitting = true
-	world.get_tree().create_timer(2.8).timeout.connect(p.queue_free)
+	world.get_tree().create_timer(2.8, false).timeout.connect(p.queue_free)

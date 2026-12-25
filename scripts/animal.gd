@@ -220,7 +220,7 @@ func _stay_together() -> void:
 func _warn_herd(from: Vector3) -> void:
 	for o in get_tree().get_nodes_in_group("animals"):
 		if o != self and not o.has_meta("owner") and o.get("kind") == kind and kind in GRAZERS and o.flee_t <= 0.0 and o.global_position.distance_squared_to(global_position) < 144.0:
-			get_tree().create_timer(randf_range(0.05, 0.45)).timeout.connect(func():
+			get_tree().create_timer(randf_range(0.05, 0.45), false).timeout.connect(func():
 				if is_instance_valid(o) and o.hp > 0 and o.flee_t <= 0.0:
 					o.flee_from = from
 					o.flee_plan = 0.0

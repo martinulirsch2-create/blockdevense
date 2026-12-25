@@ -137,7 +137,7 @@ static func _day(cave: Node3D, root: Node3D, rays: Array) -> void:
 			q[1].set_shader_parameter("day", lerpf(0.22, 1.0, day))
 			q[2].light_color = c
 			q[2].light_energy = lerpf(0.9, 7.0, day)
-		await root.get_tree().create_timer(2.0).timeout
+		await root.get_tree().create_timer(2.0, false).timeout
 
 
 # ---------------------------------------------------------------- Lianenvorhang

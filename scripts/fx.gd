@@ -19,7 +19,7 @@ static func soft_burst(at: Node, pos: Vector3, cols: Array, amount := 18, speed 
 	at.get_tree().current_scene.add_child(p)
 	p.global_position = pos
 	p.emitting = true
-	at.get_tree().create_timer(1.5).timeout.connect(p.queue_free)
+	at.get_tree().create_timer(1.5, false).timeout.connect(p.queue_free)
 
 
 ## Spur am Boden: Blutfleck, aufgewühlte Erde, Ruß. pos irgendwo darüber; bleibt eine Weile und verblasst.
@@ -135,7 +135,7 @@ static func burst(at: Node, pos: Vector3, color: Color, amount := 14, speed := 3
 	at.get_tree().current_scene.add_child(p)
 	p.global_position = pos
 	p.emitting = true
-	at.get_tree().create_timer(p.lifetime + 0.3).timeout.connect(p.queue_free)
+	at.get_tree().create_timer(p.lifetime + 0.3, false).timeout.connect(p.queue_free)
 
 
 ## Lässt alle Meshes eines Modells kurz in einer Farbe aufleuchten.
@@ -201,7 +201,7 @@ static func flash(model: Node, color := Color(1, 0.15, 0.1, 0.6), time := 0.12) 
 	var meshes := model.find_children("*", "MeshInstance3D", true, false)
 	for mi in meshes:
 		mi.material_overlay = m
-	model.get_tree().create_timer(time).timeout.connect(func():
+	model.get_tree().create_timer(time, false).timeout.connect(func():
 		for mi in meshes:
 			if is_instance_valid(mi) and mi.material_overlay == m:
 				mi.material_overlay = _rim if mi.has_meta("rim") else null)
@@ -402,7 +402,7 @@ static func _emit(at: Node, p: CPUParticles3D, pos: Vector3) -> void:
 	at.get_tree().current_scene.add_child(p)
 	p.global_position = pos
 	p.emitting = true
-	at.get_tree().create_timer(p.lifetime + 0.4).timeout.connect(p.queue_free)
+	at.get_tree().create_timer(p.lifetime + 0.4, false).timeout.connect(p.queue_free)
 
 
 static func _ramp(cols: Array) -> Gradient:
@@ -505,7 +505,7 @@ static func muzzle_smoke(at: Node, pos: Vector3, fwd: Vector3) -> void:
 	_emit(at, cloud, pos)
 	# danach kräuselt noch ein paar Mal ein dünnes Wölkchen aus der Mündung
 	for i in 3:
-		at.get_tree().create_timer(0.35 + i * 0.4).timeout.connect(func():
+		at.get_tree().create_timer(0.35 + i * 0.4, false).timeout.connect(func():
 			if not is_instance_valid(at):
 				return
 			var w := CPUParticles3D.new()

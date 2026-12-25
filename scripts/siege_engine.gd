@@ -573,7 +573,7 @@ func collapse() -> void:
 		piece.global_position = global_position + Vector3(randf_range(-1, 1), randf_range(0.4, tall), randf_range(-1, 1))
 		piece.rotation = Vector3(randf() * TAU, randf() * TAU, randf() * TAU)
 		piece.apply_central_impulse(Vector3(randf_range(-2, 2), randf_range(0.5, 2.5), randf_range(-2, 2)))
-		get_tree().create_timer(9.0 + randf() * 2.0).timeout.connect(piece.queue_free)
+		get_tree().create_timer(9.0 + randf() * 2.0, false).timeout.connect(piece.queue_free)
 	for i in 3:
 		FxLib.burst(w, global_position + Vector3.UP * tall * (0.2 + 0.3 * i), Color(0.55, 0.45, 0.32), 22, 4.5, 0.1)
 	if not host.puppet:

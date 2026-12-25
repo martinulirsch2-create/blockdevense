@@ -108,7 +108,7 @@ func splash(at: Vector3, size: float) -> void:
 	Fx.burst(world, at, _drops(), int(46 * size), 3.0 + 2.4 * size, 0.035)
 	Fx.puff(world, at, _drops(), int(10 * size) + 2, 1.6 * size, 0.2 * size)
 	for i in 3:
-		get_tree().create_timer(i * 0.16).timeout.connect(ring.bind(at, (1.3 + i * 0.5) * size, 0.7))
+		get_tree().create_timer(i * 0.16, false).timeout.connect(ring.bind(at, (1.3 + i * 0.5) * size, 0.7))
 	Sfx.play("splash", at, linear_to_db(clampf(size, 0.15, 1.2)) - 4.0, 0.1)
 
 

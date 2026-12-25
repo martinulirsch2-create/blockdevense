@@ -400,7 +400,7 @@ static func impact(on: Node, k: String, at: Vector3, nrm: Vector3, r: float) -> 
 	_soft(root, 14, 1.2, 0.35 + r * 0.45, [Color(sc, 0.0), sc, Color(sc, 0.0)], nrm, 0.4, 1.4, 0.7, false, true)
 	if k != "primitive" and k != "lightning":
 		mark(scene, at, nrm, r * (1.15 if fire else 0.75), Color(0.7, 0.88, 1.0, 0.5) if k == "frost" else Color(look.dark.darkened(0.6), 0.7))
-	root.get_tree().create_timer(1.6).timeout.connect(root.queue_free)
+	root.get_tree().create_timer(1.6, false).timeout.connect(root.queue_free)
 
 
 static func _burst(root: Node3D, n: int, life: float, nrm: Vector3, lo: float, hi: float, grav: float) -> CPUParticles3D:

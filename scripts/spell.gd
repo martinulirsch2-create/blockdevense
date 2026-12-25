@@ -86,7 +86,7 @@ func _impact(b: Node) -> void:
 		_apply(b, at)
 	_fx(at)
 	look.stop()
-	get_tree().create_timer(1.0).timeout.connect(queue_free)
+	get_tree().create_timer(1.0, false).timeout.connect(queue_free)
 
 
 func _target(b: Node) -> Node:
@@ -183,7 +183,7 @@ func _bolt(a: Vector3, b: Vector3) -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	get_tree().current_scene.add_child(mi)
 	_soft_burst(b, [Color(1, 1, 1, 1), Color(0.55, 0.75, 1.0, 0.0)], 12, 3.0, 0.1, true)
-	get_tree().create_timer(0.18).timeout.connect(mi.queue_free)
+	get_tree().create_timer(0.18, false).timeout.connect(mi.queue_free)
 
 
 ## Gift: jede Sekunde Schaden, secs Mal (grüne Bläschen am Ziel). Erneutes Vergiften verlängert nicht doppelt.
@@ -193,7 +193,7 @@ static func poison(n: Node, dps: float, secs: int) -> void:
 	n.set_meta("spell_poison", true)
 	var tree := n.get_tree()
 	for i in secs:
-		await tree.create_timer(1.0).timeout
+		await tree.create_timer(1.0, false).timeout
 		if not is_instance_valid(n) or n.get("hp") == null or n.hp <= 0:
 			return
 		n.take_damage(dps)
@@ -223,4 +223,4 @@ func _soft_burst(at: Vector3, cols: Array, n: int, speed: float, size: float, ad
 	get_tree().current_scene.add_child(p)
 	p.global_position = at
 	p.emitting = true
-	get_tree().create_timer(1.5).timeout.connect(p.queue_free)
+	get_tree().create_timer(1.5, false).timeout.connect(p.queue_free)

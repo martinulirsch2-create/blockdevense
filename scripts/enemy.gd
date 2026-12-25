@@ -205,7 +205,7 @@ func setup(k: String, the_player: Node3D) -> void:
 	speed = s.speed * SLOW * randf_range(0.9, 1.1) * (1.0 if rv else Game.rule("speed"))
 	damage = s.damage * Game.rule("rv_dmg" if rv else "dmg") * bs
 	if base_kind == "wolf" and kind != "wild_wolf" and randf() < 0.4:   # Wolfsrudel kündigt sich an
-		Sfx.get_tree().create_timer(randf_range(0.5, 4.0)).timeout.connect(func(): if is_instance_valid(self) and hp > 0: Sfx.play("howl", global_position + Vector3.UP, 0.0, 0.1, 2.0))
+		Sfx.get_tree().create_timer(randf_range(0.5, 4.0), false).timeout.connect(func(): if is_instance_valid(self) and hp > 0: Sfx.play("howl", global_position + Vector3.UP, 0.0, 0.1, 2.0))
 	if s.get("ram", false):
 		_make_ram(s)
 	elif s.get("engine", false):
@@ -946,7 +946,7 @@ func _slam() -> void:
 	act_n += 1
 	act_anim = "attack"
 	_damage_number(0, global_position + Vector3.UP * 3.0, "STOMP!")
-	await get_tree().create_timer(0.45).timeout
+	await get_tree().create_timer(0.45, false).timeout
 	if hp <= 0 or not is_inside_tree():
 		return
 	var world := get_parent()
@@ -2024,7 +2024,7 @@ func _cast(target: Node3D) -> void:
 		_shoot_arrow(target)
 		return
 	Sfx.play("magic", global_position + Vector3.UP * 1.5, -4.0)
-	await get_tree().create_timer(0.62).timeout   # der Stab stößt zum Ziel (motion.gd _wave)
+	await get_tree().create_timer(0.62, false).timeout   # der Stab stößt zum Ziel (motion.gd _wave)
 	if hp <= 0 or not is_instance_valid(target):
 		return
 	if randi() % 7 == 0:
@@ -2145,7 +2145,7 @@ func _process(delta: float) -> void:
 
 func _shoot_rival(target: Node3D) -> void:
 	var xb: bool = STATS[kind].shooter == "crossbow"
-	await get_tree().create_timer(0.3 if xb else 0.6).timeout
+	await get_tree().create_timer(0.3 if xb else 0.6, false).timeout
 	if hp <= 0 or not is_instance_valid(target) or not is_inside_tree():
 		return
 	var fwd := global_transform.basis.z
@@ -2177,7 +2177,7 @@ func _flex_bow() -> void:
 
 func _shoot_arrow(target: Node3D) -> void:
 	_flex_bow()
-	await get_tree().create_timer(0.72).timeout
+	await get_tree().create_timer(0.72, false).timeout
 	if hp <= 0 or not is_instance_valid(target):
 		return
 	Sfx.play("bow", global_position + Vector3.UP, -5.0)
@@ -2219,7 +2219,7 @@ func _special_volley(target: Node3D) -> void:
 		var ang := deg_to_rad(10.0 - i * 5.0)
 		var shot := dir + target_right * tan(ang) * Vector3(dir.x, 0, dir.z).length()
 		_orb(from, from + shot, Color(0.95, 0.35, 1.0))
-		await get_tree().create_timer(0.14).timeout
+		await get_tree().create_timer(0.14, false).timeout
 
 
 ## Skelett: in Einzelteile zerfallen, die liegen bleiben.
@@ -2275,7 +2275,7 @@ func _shatter() -> void:
 		piece.global_basis = Basis(Quaternion(Vector3.UP, dir))
 		piece.apply_central_impulse(Vector3(randf_range(-1, 1), randf_range(0.5, 2.0), randf_range(-1, 1)) * 0.6)
 		piece.apply_torque_impulse(Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.05)
-		get_tree().create_timer(40.0).timeout.connect(piece.queue_free)
+		get_tree().create_timer(40.0, false).timeout.connect(piece.queue_free)
 
 
 ## Kopfgeld: so viel Gold bringt ein besiegter Gegner.
@@ -2321,7 +2321,7 @@ func _attack(target: Node) -> void:
 	_voice()
 	Sfx.play("swing", global_position + Vector3.UP, -10.0, 0.15)
 	var push_k: float = mount.force() if mount else 1.0
-	await get_tree().create_timer(0.47).timeout   # Treffer, wenn die Waffe unten ist (nach dem Ausholen)
+	await get_tree().create_timer(0.47, false).timeout   # Treffer, wenn die Waffe unten ist (nach dem Ausholen)
 	if hp > 0 and stun <= 0.0 and is_instance_valid(target) and target.is_inside_tree() and is_inside_tree() and target.has_method("take_damage"):
 		if target.global_position.distance_to(global_position) < 3.6 + _girth(target) * 2.0:   # auch Schützen auf Geschützen
 			Sfx.play("hit_wood" if target.is_in_group("structures") else "hit", target.global_position + Vector3.UP, -6.0, 0.1, 0.15)
@@ -2370,7 +2370,7 @@ func _poison(target: Node) -> void:
 		target.poison()
 		return
 	for i in 4:
-		await get_tree().create_timer(1.0).timeout
+		await get_tree().create_timer(1.0, false).timeout
 		if not is_instance_valid(target):
 			return
 		if target.has_method("is_alive") and not target.is_alive():
@@ -2495,7 +2495,7 @@ func _death_fx() -> void:
 	if engine:
 		engine.collapse()
 		label.hide()
-		get_tree().create_timer(0.5).timeout.connect(queue_free)
+		get_tree().create_timer(0.5, false).timeout.connect(queue_free)
 		return
 	if true:
 		if kind in ["skeleton", "skeleton_small"]:
@@ -2507,12 +2507,12 @@ func _death_fx() -> void:
 		if anim and not anim.has_animation("dead") and anim.has_animation("dead2") and randf() < 0.5:   # zweite Todesart: nach hinten umfallen
 			AnimUtil.once(anim, "dead2")
 			label.hide()
-			get_tree().create_timer(4.0).timeout.connect(queue_free)
+			get_tree().create_timer(4.0, false).timeout.connect(queue_free)
 			return
 		if anim and anim.has_animation("dead"):   # eigene Sterbe-Animation statt Umkippen
 			AnimUtil.once(anim, "dead")
 			label.hide()
-			get_tree().create_timer(4.0).timeout.connect(queue_free)
+			get_tree().create_timer(4.0, false).timeout.connect(queue_free)
 			return
 		if anim:
 			anim.stop()
@@ -2520,7 +2520,7 @@ func _death_fx() -> void:
 			_shatter()
 			model.hide()
 			label.hide()
-			get_tree().create_timer(0.1).timeout.connect(queue_free)
+			get_tree().create_timer(0.1, false).timeout.connect(queue_free)
 			return
 		var tw := create_tween()
 		if base_kind == "rival_king":   # fällt vom Baumstumpf, der bleibt stehen: rückwärts oder zur Seite
@@ -2642,7 +2642,7 @@ func puppet_apply(s: Array) -> void:
 		if s[6] == "shoot":
 			_aim_t = 1.6
 			if _pose and STATS[kind].shooter == "bow":
-				get_tree().create_timer(0.6).timeout.connect(func(): if is_instance_valid(self) and _pose: _pose.draw = 0.0)
+				get_tree().create_timer(0.6, false).timeout.connect(func(): if is_instance_valid(self) and _pose: _pose.draw = 0.0)
 		if engine:
 			engine.remote_act(s[6], false)
 		if anim and anim.has_animation(s[6]):
@@ -2946,7 +2946,7 @@ func _break_ram(tip: Vector3) -> void:
 		piece.global_basis = global_basis * Basis(Vector3.UP, randf_range(-0.6, 0.6))
 		piece.apply_central_impulse(Vector3(randf_range(-2, 2), randf_range(1.5, 4.0), randf_range(-2, 2)) * (1.0 if big else 0.4))
 		piece.apply_torque_impulse(Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.3)
-		get_tree().create_timer(10.0).timeout.connect(piece.queue_free)
+		get_tree().create_timer(10.0, false).timeout.connect(piece.queue_free)
 	FxLib.burst(world, tip, Color(0.62, 0.48, 0.3), 30, 5.0, 0.07)
 	_damage_number(0, tip + Vector3.UP, "CRASH!")
 	# Träger werden zu normalen Orks mit Keulen. Der Rammbock zählt als Gegner, bis beide tot sind.

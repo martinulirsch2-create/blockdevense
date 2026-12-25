@@ -317,7 +317,7 @@ func _raise(i: int) -> void:
 			slow[plans[i][k].id] = maxi(slow.get(plans[i][k].id, 0), (Time.get_ticks_usec() - t1) / 1000)
 	if _queue[i].is_empty():
 		if i >= 2:
-			get_tree().create_timer(1.5).timeout.connect(_tint_stone.bind(i))   # erst müssen sich die Mauern verbunden haben
+			get_tree().create_timer(1.5, false).timeout.connect(_tint_stone.bind(i))   # erst müssen sich die Mauern verbunden haben
 		_recell()
 
 

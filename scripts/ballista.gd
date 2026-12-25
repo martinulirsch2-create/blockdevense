@@ -328,7 +328,7 @@ func fire(dir: Vector3) -> bool:
 	_aim(dir)
 	_recoil()
 	if id == "catapult":   # der Stein fliegt erst los, wenn der Arm oben ist
-		get_tree().create_timer(0.1).timeout.connect(func():
+		get_tree().create_timer(0.1, false).timeout.connect(func():
 			if is_instance_valid(self):
 				_launch(dir))
 	else:
@@ -374,7 +374,7 @@ func _recoil() -> void:
 			tw.tween_property(head, "position:z", head.position.z, 0.5)
 			if operator and operator.is_in_group("player"):
 				operator.shake = maxf(operator.shake, 0.35)
-			get_tree().create_timer(0.7).timeout.connect(func():
+			get_tree().create_timer(0.7, false).timeout.connect(func():
 				if is_instance_valid(self):
 					Sfx.play("crank", global_position + Vector3.UP, -4.0, 0.06, 0.0))
 		_:
