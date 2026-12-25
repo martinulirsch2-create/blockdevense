@@ -9478,10 +9478,13 @@ func _blossom_mesh(i: int) -> Mesh:
 	st.set_color(Color.WHITE)
 	var r := 0.07
 	var b := Basis(Vector3.RIGHT, -0.55)   # leicht zur Seite geneigt: von vorn und von oben gut zu sehen
-	for p in [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]:
-		st.set_uv(Vector2((i + (p[0] * 0.5 + 0.5)) / 8.0, p[1] * 0.5 + 0.5))
-		st.set_uv2(Vector2(1.0, 1.0))
-		st.add_vertex(Vector3(0, SH, 0) + b * Vector3(p[0] * r, 0, p[1] * r))
+	var rim := [Vector2(-1, -1), Vector2(0, -1), Vector2(1, -1), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1), Vector2(-1, 1), Vector2(-1, 0)]
+	for k in 8:   # flache Schale: die Blütenblätter stehen außen hoch
+		for p: Vector2 in [Vector2.ZERO, rim[k], rim[(k + 1) % 8]]:
+			st.set_uv(Vector2((i + (p.x * 0.5 + 0.5)) / 8.0, p.y * 0.5 + 0.5))
+			st.set_uv2(Vector2(1.0, 1.0))
+			st.set_color(Color.WHITE if p != Vector2.ZERO else Color(0.78, 0.78, 0.78))
+			st.add_vertex(Vector3(0, SH, 0) + b * Vector3(p.x * r, 0.28 * r * p.length(), p.y * r))
 	return st.commit()
 
 
