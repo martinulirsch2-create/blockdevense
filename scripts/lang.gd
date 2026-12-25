@@ -63,6 +63,18 @@ func _find(s: String, depth: int) -> String:
 		return hit.replace("%%", "%") if "%%" in s else hit
 	if depth > 8 or s.length() < 2:
 		return s
+	if s.begins_with("I need "):   # Arbeiter sagt, was ihm fehlt: wie "needs an axe" im Dorfbuch, nur in der Ich-Form
+		var de := _find("needs " + s.trim_prefix("I need ").trim_suffix("."), depth + 1)
+		if de.begins_with("braucht"):
+			return "Ich brauche" + de.trim_prefix("braucht") + "."
+	if s.begins_with("no ") and D.has(s.substr(3)):   # "no Wood": geht für jedes Geschlecht
+		return "es fehlt: " + D[s.substr(3)]
+	if s.ends_with(".") and s[0] != s[0].to_lower():   # Meldung aus der Liste als Satz gesprochen
+		var plain := s[0].to_lower() + s.substr(1, s.length() - 2)
+		if D.has(plain) or plain.begins_with("no "):
+			var de := _find(plain, depth + 1)
+			if de != plain:
+				return de[0].to_upper() + de.substr(1) + "."
 	for p in _pats:
 		if not p[0] in s:
 			continue

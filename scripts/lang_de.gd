@@ -2,6 +2,18 @@ extends RefCounted
 ## Deutsche Texte: Original im Spiel (englisch) -> Deutsch. Platzhalter (%d, %s ...) behalten ihre Reihenfolge.
 
 const D := {
+	"sleeps outside": "schläft im Freien",
+	"The logs are being stacked again ...": "Die Stämme werden wieder aufgeschichtet ...",
+	"Skeletons and spiders are coming from outside!": "Skelette und Spinnen kommen von draußen!",
+	"Dig the pit first: 2 x 2 tiles, at least 2 deep": "Erst die Grube graben: 2 x 2 Felder, mindestens 2 tief",
+	"The signal fire stands strong": "Das Signalfeuer steht fest",
+	"Damaged (%d %%) – can be repaired in %d:%d": "Beschädigt (%d %%) – reparierbar in %d:%d",
+	"%f altar mana": "%f Altar-Mana",
+	"%s (fishing rod missing)": "%s (Angel fehlt)",
+	"Level %d (%d %%)": "Stufe %d (%d %%)",
+	"Talent points %d": "Talentpunkte %d",
+	"%s – a tree is in the way.": "%s – ein Baum ist im Weg.",
+	"%s – a stone is in the way.": "%s – ein Stein ist im Weg.",
 	"Pick up *sticks* and *pebbles* from the ground, then press {build_menu} to make a *hand axe*. It fells trees and breaks stone.": "Sammle *Stöcke* und *Kiesel* vom Boden und drück {build_menu} für einen *Faustkeil*. Damit fällst du Bäume und schlägst Stein.",
 	"Someone left a *book* by the fire. Step up to it and press {interact}.": "Am Feuer hat jemand ein *Buch* liegen lassen. Geh hin und drück {interact}.",
 	"Open the *torn book* with {book} and turn the pages. You learn a *blueprint* as soon as you carry its materials. They are not used up. Learned: %d of %d.": "Schlag das *zerrissene Buch* mit {book} auf und blättere. Einen *Bauplan* lernst du, sobald du sein Material dabeihast. Es wird nicht verbraucht. Gelernt: %d von %d.",
