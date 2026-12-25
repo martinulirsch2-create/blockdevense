@@ -243,7 +243,7 @@ vec2 biome_at(vec2 xz) {
 
 // Wie gut Schnee am Hang liegen bleibt: deckend oder gar nicht, mit zackiger Kante. Halb durchsichtiger Schnee zeigte die Dreiecke des Geländes.
 float snow_hold(float ny, vec3 p) {
-	return smoothstep(0.4, 0.47, ny + (vnoise(p.xz * 1.9 + p.y * 0.9) - 0.5) * 0.16 + (vnoise(p.xz * 6.7 - p.y * 2.0) - 0.5) * 0.08);
+	return smoothstep(0.27, 0.34, ny + (vnoise(p.xz * 1.9 + p.y * 0.9) - 0.5) * 0.16 + (vnoise(p.xz * 6.7 - p.y * 2.0) - 0.5) * 0.08);
 }
 
 void fragment() {

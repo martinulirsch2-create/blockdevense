@@ -10,7 +10,22 @@ const WALL_Y := 5.4
 const FRONT_Z := 6.5     # Außenkante der Torseite
 
 
+static var _look := {}   # Material des Modells -> Mauerwerk (shaders/castle.gdshader)
 static var _hull := {}   # Mesh -> Kollisionsform
+
+
+static func _stone(from: BaseMaterial3D) -> ShaderMaterial:
+	if not _look.has(from):
+		var s := ShaderMaterial.new()
+		s.shader = preload("res://shaders/castle.gdshader")
+		s.set_shader_parameter("tex", from.albedo_texture)
+		s.set_shader_parameter("nor", from.normal_texture)
+		s.set_shader_parameter("stone", preload("res://assets/textures/wall_stone.png"))
+		s.set_shader_parameter("stone_n", preload("res://assets/textures/wall_stone_n.png"))
+		s.set_shader_parameter("rock_c", preload("res://assets/ground/rock_c.webp"))
+		s.set_shader_parameter("rock_n", preload("res://assets/ground/rock_n.webp"))
+		_look[from] = s
+	return _look[from]
 
 
 ## Fertige Burg: Ursprung = Mitte unten, Breite width.
@@ -38,6 +53,8 @@ static func make(width: float, citadel := false) -> Node3D:
 		sk.scale = Vector3.ONE * 8.0
 		m.add_child(sk)
 	for mi: MeshInstance3D in m.find_children("*", "MeshInstance3D", true, false):
+		if mi.name == "Burg":
+			mi.set_surface_override_material(0, _stone(mi.mesh.surface_get_material(0)))
 		if _hull.has(mi.mesh):   # vier Burgen aus demselben Modell: die Form nur einmal rechnen (0,3 s je Burg)
 			var b := StaticBody3D.new()
 			var c := CollisionShape3D.new()
