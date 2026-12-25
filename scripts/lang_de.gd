@@ -2,6 +2,7 @@ extends RefCounted
 ## Deutsche Texte: Original im Spiel (englisch) -> Deutsch. Platzhalter (%d, %s ...) behalten ihre Reihenfolge.
 
 const D := {
+	"Everything is full – take the goods out": "Alles voll – nimm die Ware heraus",
 	"Beds: %d": "Betten: %d",
 	"You cannot build the next stage yet.": "Die nächste Stufe kannst du noch nicht bauen.",
 	"Tower": "Turm",
@@ -1929,7 +1930,7 @@ const D := {
 	"Center": "Mitte",
 	"Close (K)": "Schließen (K)",
 	"Drag: move  ·  Mouse wheel: zoom  ·  Click a glowing rim: learn  ·  Workstations are free, magic costs gold and elements": "Ziehen: bewegen  ·  Mausrad: zoomen  ·  Klick auf leuchtenden Rand: lernen  ·  Werkstätten sind frei, Magie kostet Gold und Elemente",
-	"Level %d  ·  %d gold  ·  Workshops: first the building, then its upgrades – paid with resources and gold": "Stufe %d  ·  %d Gold  ·  Werkstätten: erst das Gebäude, dann der Ausbau – bezahlt mit Rohstoffen und Gold",
+	"Level %d  ·  %d gold  ·  First the building, then its upgrades": "Stufe %d  ·  %d Gold  ·  Erst das Gebäude, dann der Ausbau",
 	"Nothing yet. Start in the middle: each path unlocks a workshop, its upgrades branch out from there.": "Noch nichts. Beginne in der Mitte: Jeder Weg schaltet eine Werkstatt frei, von dort zweigt ihr Ausbau ab.",
 	"Level %d  ·  Talent points: %d  ·  %d gold  ·  %s": "Stufe %d  ·  Talentpunkte: %d  ·  %d Gold  ·  %s",
 	"Your bonuses (%d nodes)": "Deine Boni (%d Knoten)",

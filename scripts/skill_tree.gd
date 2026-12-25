@@ -202,7 +202,7 @@ func refresh() -> void:
 		return
 	title.text = "Research Table" if research else "Talent Tree"
 	if research:
-		info.text = "Level %d  ·  %d gold  ·  Workshops: first the building, then its upgrades – paid with resources and gold" % [Game.level, Game.money]
+		info.text = "Level %d  ·  %d gold  ·  First the building, then its upgrades" % [Game.level, Game.money]
 		var rl := ["Researched"]
 		for id in _learned():
 			rl.append("• " + String(_nd()[id].name))

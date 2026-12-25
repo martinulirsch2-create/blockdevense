@@ -1745,12 +1745,23 @@ func _errand_next() -> void:
 ## Eigene Figuren für einige Berufe, sonst der Junge mit Mütze.
 const JOB_MODELS := {"wood": "worker_lumber", "stone": "worker_stone", "cook": "worker_chef", "fish": "worker_angler", "warrior": "worker_warrior",
 	"farm": "worker_farmer", "hunt": "worker_hunter", "": "worker_idle", "mason": "worker_mason", "saw": "worker_sawyer", "fletch": "worker_fletcher", "ballista": "worker_archer", "archer": "worker_archer", "coal": "worker_coal", "smelt": "worker_mason", "craft": "worker_idle", "healer": "worker_healer", "bake": "worker_chef", "smoke": "worker_coal", "bees": "worker_farmer"}   # Gießer vorerst wie Steinmetz
+## Frauennamen aus merchant.NAMES: ohne Beruf tragen sie Kleid und Kopftuch statt der Männerfigur
+const WOMEN := ["Gunda", "Ida", "Hilde", "Adela", "Mechthild", "Liutgard", "Walburga", "Frieda", "Irmgard", "Agnes", "Alheid", "Bertha",
+	"Clothilde", "Dietlinde", "Elsbeth", "Erna", "Gerlinde", "Gertrud", "Hadwig", "Hedwig", "Hiltrud", "Imma", "Jutta", "Kunigunde",
+	"Mathilde", "Notburga", "Oda", "Radegund", "Richardis", "Rotraut", "Sigrun", "Swanhild", "Ulrike", "Waltraud", "Wilburg", "Yrsa",
+	"Kriemhild", "Ute", "Hildegard"]
 var model_key := ""
+
+
+## Figur und Bildnis nach Beruf ("Ida 12": die Nummer zählt nicht zum Namen)
+static func figure(j: String, wname: String) -> String:
+	var key: String = JOB_MODELS.get(j, "worker_idle")
+	return "worker_farmer" if key == "worker_idle" and wname.get_slice(" ", 0) in WOMEN else key
 
 
 ## Lädt die Figur passend zum Beruf (beim Berufswechsel neu, samt Werkzeug und Rüstung).
 func _build_model() -> void:
-	var key: String = JOB_MODELS.get(job, "boy") if guest() == 0 else "worker_knight"
+	var key: String = figure(job, worker_name) if guest() == 0 else "worker_knight"
 	if not ResourceLoader.exists("res://assets/models/%s.glb" % key):   # Figur (noch) nicht da: Ersatz
 		key = {"fish": "worker_fisher"}.get(job, "boy")
 	if model and key == model_key:
@@ -3316,11 +3327,14 @@ func puppet_apply(s: Array) -> void:
 		collision_mask = 0
 	_p_pos = s[2]
 	_p_rot = s[3]
+	var was_name := worker_name
 	worker_name = s[1]
 	var was := guest()
 	stats = s[13]
 	if was != guest():   # Abbild eines geliehenen Soldaten: jetzt erst bekannt
 		model_key = ""
+		_build_model()
+	elif was_name != worker_name:
 		_build_model()
 	if s[12] is Dictionary:   # Streifenweg kommt nur ab und zu mit (0 = unverändert)
 		area = s[12]

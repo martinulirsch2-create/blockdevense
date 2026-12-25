@@ -901,7 +901,7 @@ func _open_build(bench: bool, station := "") -> void:
 	build_hint.text = ""
 	build_panel.show()
 	_refresh_build()
-	_over_hotbar(build_panel, 1010, 560)
+	_over_hotbar(build_panel, 1010, 400 if station != "" else 560)   # Ofen, Schmiede: nur ein paar Rezepte
 	Game.set_ui_open(true)
 
 
@@ -2219,7 +2219,7 @@ func _build_worker_detail(w: Node) -> void:
 	back.add_theme_font_size_override("font_size", 30)
 	back.pressed.connect(toggle_workers)
 	top.add_child(back)
-	top.add_child(Village.portrait(w.job, 84))
+	top.add_child(Village.portrait(w.job, 84, w.worker_name))
 	var who := VBoxContainer.new()
 	who.custom_minimum_size.x = 330
 	who.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -2276,7 +2276,7 @@ func _build_worker_detail(w: Node) -> void:
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(83, 104)
 		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		var pic := Village.portrait(w.job if on else jb[0], 54)
+		var pic := Village.portrait(w.job if on else jb[0], 54, w.worker_name)
 		pic.position = Vector2(14, 6)
 		b.add_child(pic)
 		var skill: String = JOB_STAT.get(jb[0], "")
@@ -3647,7 +3647,7 @@ func _icons(parent: Node, d: Dictionary, have := false) -> void:
 func _person(w: Node, caption: String, on_click := Callable(), on := false) -> Button:
 	var b := _round("", caption, "on" if on else ("" if w else "off"), "", on_click)
 	if w:
-		var pic := Village.portrait(w.job, 62)
+		var pic := Village.portrait(w.job, 62, w.worker_name)
 		pic.position = Vector2(21, 5)
 		b.add_child(pic)
 	return b
@@ -4036,7 +4036,7 @@ func _refresh_shop() -> void:
 		var top := HBoxContainer.new()
 		v.add_child(top)
 		top.add_theme_constant_override("separation", 8)
-		top.add_child(Village.portrait("", 58))
+		top.add_child(Village.portrait("", 58, o.name))
 		var nl := _label(o.name, 19, top)
 		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		nl.add_theme_color_override("font_color", Color(1, 0.92, 0.75))

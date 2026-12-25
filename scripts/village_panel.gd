@@ -224,12 +224,12 @@ static func tone(v: float) -> Color:
 
 
 ## Rundes Bildnis nach Beruf (aufgenommen mit tests/shot_faces.gd)
-static func face(job: String) -> Texture2D:
-	var p := "res://assets/ui/faces/%s.png" % Worker.JOB_MODELS.get(job, "worker_idle")
+static func face(job: String, who := "") -> Texture2D:
+	var p := "res://assets/ui/faces/%s.png" % Worker.figure(job, who)
 	return load(p) if ResourceLoader.exists(p) else load("res://assets/ui/faces/worker_idle.png")
 
 
-static func portrait(job: String, px: float) -> TextureRect:
+static func portrait(job: String, px: float, who := "") -> TextureRect:
 	if _mask == null:
 		_mask = ShaderMaterial.new()
 		_mask.shader = Shader.new()
@@ -239,7 +239,7 @@ void fragment() {
 	COLOR.a = 1.0 - smoothstep(0.48, 0.5, length(UV - 0.5));
 }"""
 	var t := TextureRect.new()
-	t.texture = face(job)
+	t.texture = face(job, who)
 	t.material = _mask
 	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	t.custom_minimum_size = Vector2(px, px)
@@ -309,7 +309,7 @@ func _people() -> void:
 		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		b.pressed.connect(func(): _open(p))
 		side.add_child(b)
-		var pic := portrait(p.job, 40)
+		var pic := portrait(p.job, 40, p.worker_name)
 		pic.position = Vector2(2, 5)
 		b.add_child(pic)
 		var nl := _ink(b, p.worker_name, 16)
@@ -351,7 +351,7 @@ func _card(p: Node, k := 1.0) -> Button:
 	all.scale = Vector2(k, k)
 	all.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b.add_child(all)
-	var pic := portrait(p.job, 64)
+	var pic := portrait(p.job, 64, p.worker_name)
 	pic.position = Vector2(12, 7)
 	all.add_child(pic)
 	var over := Control.new()
