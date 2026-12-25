@@ -25,6 +25,8 @@ static func dress(w: Node3D, d: Dictionary) -> void:
 	for r in w.DG_ROOMS:
 		if r > 0:
 			await w.get_tree().process_frame   # ein Raum je Bild
+			if not is_instance_valid(root):   # Spiel inzwischen verlassen
+				return
 		var room := Node3D.new()
 		room.position.z = r * (rl + 1)
 		root.add_child(room)
@@ -34,7 +36,17 @@ static func dress(w: Node3D, d: Dictionary) -> void:
 		else:
 			_mine(w, room, r, rl, lots, rng)
 		Deco._emit(room, lots, Deco.rock(), 45.0)
-		WorkerThreadPool.add_task(_shell.bind(w, d, r, room))
+		_jobs.append(WorkerThreadPool.add_task(_shell.bind(w, d, r, room)))
+
+
+static var _jobs := []
+
+
+## Beim Verlassen der Welt: die Rechnungen im Hintergrund lesen noch aus ihr.
+static func finish() -> void:
+	for id in _jobs:
+		WorkerThreadPool.wait_for_task_completion(id)
+	_jobs.clear()
 
 
 # ---------------------------------------------------------------- Wände und Decke
@@ -156,7 +168,7 @@ static func _shell(w: Node3D, d: Dictionary, r: int, room: Node3D) -> void:
 	_hang.bind(arr, d.kind, r, room, rl).call_deferred()
 
 
-static func _hang(arr: Array, kind: String, r: int, room: Node3D, rl: int) -> void:
+static func _hang(arr: Array, kind: String, r: int, room, rl: int) -> void:
 	if not is_instance_valid(room):
 		return
 	var m := ArrayMesh.new()
@@ -168,7 +180,7 @@ static func _hang(arr: Array, kind: String, r: int, room: Node3D, rl: int) -> vo
 	mi.material_override = stone(Color(0.62, 0.6, 0.64)) if kind == "temple" else Deco.rock()
 	if kind == "dwarf" and r == 2:   # Lavagraben: glühende Risse im Fels
 		mi.material_override = Deco.rock().duplicate()
-		var c := room.to_global(Vector3(0, -0.5, (rl - 1) / 2))
+		var c: Vector3 = room.to_global(Vector3(0, -0.5, (rl - 1) / 2))
 		mi.material_override.set_shader_parameter("fire", Vector4(c.x, c.y, c.z, 9.0))
 	room.add_child(mi)
 

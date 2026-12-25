@@ -475,6 +475,12 @@ func _update_wave_left() -> void:
 	if not (pts.is_empty() and wave_left.is_empty()):
 		net_send("wleft", [pts])
 	wave_left = pts
+
+
+func _exit_tree() -> void:
+	DungeonDeco.finish()
+
+
 var trickle_timer := 90.0
 var trickle_alive := 0
 var trickle_foes: Array = []   # nachts gekommene Streuner: verschwinden bei Tag, wenn kein Spieler nah ist

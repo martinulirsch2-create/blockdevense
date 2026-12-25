@@ -1672,6 +1672,8 @@ var _words: Translation
 
 
 func _exit_tree() -> void:
+	if _auto_task >= 0:   # Autospeichern noch zu Ende schreiben
+		WorkerThreadPool.wait_for_task_completion(_auto_task)
 	TranslationServer.remove_translation(_words)   # sonst fragt die Engine beim Beenden ein schon gelöschtes Skript
 
 
@@ -2014,6 +2016,9 @@ func newest_save() -> String:
 
 
 func read_save(path := "") -> Dictionary:
+	if _auto_task >= 0:   # erst zu Ende schreiben
+		WorkerThreadPool.wait_for_task_completion(_auto_task)
+		_auto_task = -1
 	var f := FileAccess.open(path if path != "" else save_path, FileAccess.READ)
 	if f == null:
 		return {}
@@ -2026,17 +2031,25 @@ func write_save(d: Dictionary, path := "") -> bool:
 	var target := path if path != "" else save_path
 	if path == AUTO_SAVE:   # Autospeichern: Schreiben im Hintergrund, damit das Spiel nicht kurz hängt
 		var bytes := var_to_bytes(d)
-		WorkerThreadPool.add_task(func():
-			var bf := FileAccess.open(target, FileAccess.WRITE)
-			if bf:
-				bf.store_32(bytes.size())
-				bf.store_buffer(bytes))
+		if _auto_task >= 0:
+			WorkerThreadPool.wait_for_task_completion(_auto_task)
+		_auto_task = WorkerThreadPool.add_task(_write_safe.bind(target, bytes))
 		return true
-	var f := FileAccess.open(target, FileAccess.WRITE)
+	return _write_safe(target, var_to_bytes(d))
+
+
+var _auto_task := -1
+
+
+## Erst daneben schreiben, dann austauschen: stürzt der PC beim Speichern ab, bleibt der alte Stand heil.
+func _write_safe(target: String, bytes: PackedByteArray) -> bool:
+	var f := FileAccess.open(target + ".neu", FileAccess.WRITE)
 	if f == null:
 		return false
-	f.store_var(d)
-	return true
+	f.store_32(bytes.size())
+	var ok := f.store_buffer(bytes)
+	f.close()
+	return ok and DirAccess.rename_absolute(target + ".neu", target) == OK
 
 
 ## Kurzbeschreibung eines Spielstands für die Menüs ("" = leer).
