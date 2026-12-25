@@ -170,6 +170,14 @@ for i in rng.permutation(len(cand)):   # gleichmäßig verteilt, nie zwei dicht 
     if any(np.sum((p - q) ** 2) < D * D for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) for q in grid.get((g[0] + x, g[1] + y, g[2] + z), ())): continue
     grid.setdefault(g, []).append(p); pick.append(p)
     if len(pick) >= NC: break
+# Lücken der Krone füllen: wo in einer Richtung kein Laub hängt, sah man durch den Baum in den Himmel.
+E = (np.array(pick) - np.array(C)) / R; have = E[np.linalg.norm(E, axis=1) > .5]; have /= np.linalg.norm(have, axis=1)[:, None]; full = len(pick)
+for i in range(900):
+    z = 1 - 1.62 * (i + .5) / 900; a = i * 2.39996; u = np.array([math.cos(a) * math.sqrt(1 - z * z), math.sin(a) * math.sqrt(1 - z * z), z])
+    if (have @ u > math.cos(.17)).sum() >= 3: continue
+    have = np.vstack([have, u]); pick.append(np.array(C) + u * R * rng.uniform(.6, .84))
+rng.shuffle(pick)   # die ferne Fassung nimmt jede vierte
+print("INFO Lücken gefüllt", len(pick) - full)
 cards = [(p, SIZE * rng.uniform(.8, 1.2)) for p in pick]; near_n = len(cards)
 cards += [(p, s * 1.75) for p, s in cards[::4]]
 for ci, (p, size) in enumerate(cards):

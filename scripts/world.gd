@@ -1207,12 +1207,29 @@ func _snow_caps(delta: float) -> void:
 			s.set_meta("snowcap", true)
 		else:
 			s.remove_meta("snowcap")
-		for m: MeshInstance3D in s.find_children("*", "MeshInstance3D", true, false):
+		var parts := s.find_children("*", "MeshInstance3D", true, false)
+		var dry := _dry_below(s, parts) if on else 0.0
+		for m: MeshInstance3D in parts:
 			var mat := m.get_active_material(0) if m.mesh != null and m.mesh.get_surface_count() > 0 else null
 			if on and m.material_overlay == null and not (mat is BaseMaterial3D and (mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA or mat.emission_enabled)):
 				m.material_overlay = _snow_cap
+				if dry > 0.0:
+					m.set_instance_shader_parameter("dry_below", dry)
 			elif not on and m.material_overlay == _snow_cap:
 				m.material_overlay = null
+
+
+## Unter dem eigenen Dach bleibt es trocken: Weltkoordinate y, ab der auf einem Bauwerk Schnee liegt (0 = überall, etwa Mauern).
+func _dry_below(s: Node3D, parts: Array) -> float:
+	if not s.is_in_group("structures"):
+		return 0.0
+	var top := 0.0
+	for m: MeshInstance3D in parts:
+		if m.has_meta("wall"):
+			return 0.0
+		if m.mesh != null and m.is_visible_in_tree():
+			top = maxf(top, (m.global_transform * m.get_aabb()).end.y - s.global_position.y)
+	return s.global_position.y + maxf(1.1, top * 0.3) if top > 1.8 else 0.0
 
 
 func _season_tick() -> void:

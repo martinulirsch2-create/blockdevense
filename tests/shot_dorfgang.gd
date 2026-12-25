@@ -1,5 +1,5 @@
 extends Node
-## Volles Dorf mit allen Bauwerken und Berufen, Rundgang auf Augenhöhe: s_dg_<BD_PART><n>.jpg. BD_PART 0 = Mittag, 1 = Abend, 2 = Nacht
+## Volles Dorf mit allen Bauwerken und Berufen, Rundgang auf Augenhöhe: s_dg_<BD_PART><n>.jpg. BD_PART 0 = Mittag, 1 = Abend, 2 = Nacht, 3 = Winter
 var m: Node3D
 
 
@@ -9,7 +9,9 @@ func _ready() -> void:
 	await get_tree().create_timer(3.0).timeout
 	m.autosave_t = -1e9
 	var part := int(OS.get_environment("BD_PART"))
-	m.hour = [11.0, 20.0, 22.5][part]
+	m.hour = [11.0, 20.0, 22.5, 11.0][part]
+	if part == 3:
+		m.day_count = 14
 	Game.give_axe()
 	m.player.hp = 1.0e6
 	m.player.set_physics_process(false)
