@@ -3091,7 +3091,8 @@ func _fire(target: Node3D) -> void:
 	var Look := preload("res://scripts/shot_look.gd")
 	var orb: MeshInstance3D = Look._mesh(Look._ball(), Look.orb_mat("fire", 0.0, 0.4))
 	glow.add_child(orb)
-	get_parent().add_child(glow)
+	glow.top_level = true
+	add_child(glow)   # hängt an ihm: verschwindet er beim Ausholen, bleibt kein Licht in der Welt stehen
 	var t := 0.0
 	while t < WINDUP:
 		await get_tree().process_frame

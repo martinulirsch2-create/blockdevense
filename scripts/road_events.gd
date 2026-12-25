@@ -75,16 +75,18 @@ func start(kind: String, at: Vector3) -> void:
 	add(e)
 	Net.world_event("road", ["add", e])
 	if kind == "wagon":
-		guards(at)
+		guards(at, randi_range(3, 4))
 	Game.notify_all({"wounded": "Someone nearby calls for help", "wagon": "You hear fighting nearby", "treasure": "There is a treasure map among the things – take it in hand to read it"}[kind])
 
 
-func guards(at: Vector3) -> void:
-	for i in randi_range(3, 4):
+func guards(at: Vector3, n: int) -> void:
+	var g := []
+	events[-1].guards = g
+	for i in n:
 		var a := TAU * i / 4.0 + 0.4
 		var p := at + Vector3(cos(a) * 4.2, 0, sin(a) * 4.2)
 		p.y = world.ground_y(p.x, p.z) + 0.3
-		world._guard_at(["orc", "orc", "orc_archer", "orc"][i], p)
+		g.append(world._guard_at(["orc", "orc", "orc_archer", "orc"][i], p))
 
 
 func add(e: Array) -> void:
@@ -151,7 +153,7 @@ func solved(id: int, map: bool) -> void:
 ## Schatz vergraben; die Karte liegt dort, wo Ereignis from war.
 func new_treasure(from: int) -> void:
 	var best := Vector3.INF
-	var most := 0
+	var most := -1
 	var good := 0
 	for i in 80:   # die Stelle nehmen, um die es am meisten wiederzuerkennen gibt
 		var at := find_place(Vector3.ZERO, 90.0, 230.0)
@@ -198,7 +200,7 @@ func marks() -> Array:
 
 
 func save() -> Array:
-	return events.filter(func(e): return not e.node.done).map(func(e): return [e.id, e.kind, e.pos, e.rot, e.day])
+	return events.filter(func(e): return not e.node.done).map(func(e): return [e.id, e.kind, e.pos, e.rot, e.day, e.get("guards", []).filter(func(o): return is_instance_valid(o) and o.hp > 0).size()])
 
 
 func load_events(l: Array) -> void:
@@ -209,4 +211,4 @@ func load_events(l: Array) -> void:
 	for e in l:
 		add(e)
 		if e[1] == "wagon" and not Net.is_client():
-			guards(e[2])
+			guards(e[2], e[5] if e.size() > 5 else 4)

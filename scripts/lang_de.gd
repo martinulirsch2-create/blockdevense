@@ -2342,7 +2342,6 @@ const D := {
 	"%s · Day %d · %02d:%02d%s": "%s · Tag %d · %02d:%02d%s",
 	"%s begins": "Jahreszeit: %s",
 	"A storm is coming!": "Ein Sturm zieht auf!",
-	"It is freezing cold: wear warm clothes or stay near an oven, a forge or a burning brazier. The totem only warms you while it burns.": "Es ist eiskalt: Zieh dich warm an oder bleib nahe an Ofen, Schmiede oder brennender Feuerschale. Das Totem wärmt nur, solange es brennt.",
 	"The cold is over.": "Die Kälte ist vorbei.",
 	"Winter is coming: get warm clothes and store wood or coal – your workers need heating!": "Der Winter kommt: Besorg warme Kleidung und lagere Holz oder Kohle ein – deine Arbeiter müssen heizen!",
 	"In multiplayer only the host saves.": "Im Mehrspieler speichert nur der Host.",

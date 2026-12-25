@@ -189,6 +189,12 @@ func _process(delta: float) -> void:
 	idle_t = 0.0
 	var aim_at := target.global_position + Vector3.UP * 0.9
 	var dir := _launch_dir(aim_at)
+	var v: Vector3 = target.velocity if target is CharacterBody3D else Vector3.ZERO
+	v.y = 0.0
+	for i in 2:   # vorhalten: dorthin zielen, wo er ist, wenn das Geschoss ankommt
+		var way := aim_at + v * _t_fly - _muzzle()
+		_t_fly = Vector2(way.x, way.z).length() / maxf(5.0, w.speed * Vector2(dir.x, dir.z).length()) + (0.1 if id == "catapult" else 0.0)
+		dir = _launch_dir(aim_at + v * _t_fly)
 	_aim(dir)
 	if cd <= 0:
 		var acc: float = operator.stats.accuracy
@@ -199,6 +205,9 @@ func _process(delta: float) -> void:
 			dir = dir.rotated(side, randf_range(-spread, spread) * 0.5)
 		if fire(dir) and operator.has_method("_train"):
 			operator._train("accuracy", 1.0)
+
+
+var _t_fly := 0.0   # Flugzeit bis zum Ziel
 
 
 ## Abschussrichtung, die bei der Flugbahn das Ziel trifft (flacher Bogen).
@@ -239,6 +248,11 @@ func _nearest_enemy() -> Node3D:
 			continue
 		if d < w.range:
 			cands.append([d, e])
+	if w.splash > 0.0:   # Steine und Kugeln lohnen sich dort, wo mehrere beieinander stehen
+		for a in cands:
+			a.append(cands.filter(func(b): return b[1].global_position.distance_squared_to(a[1].global_position) < w.splash * w.splash).size())
+		for a in cands:
+			a[0] -= 6.0 * mini(a[2] - 1, 4)
 	cands.sort_custom(func(a, b): return a[0] < b[0])
 	seen = null
 	for i in mini(cands.size(), 8):

@@ -1755,7 +1755,7 @@ func reset() -> void:
 	achievements = []
 
 
-const TITLE := "The Totem Hungers"
+const TITLE := "Balefire Watch"   # altes Wort für Signalfeuer, dazu die Nachtwache
 
 ## Belegbare Tasten: [Aktion, Beschreibung, Taste oder Maustaste]
 const BINDS := [["move_forward", "Forward", KEY_W], ["move_back", "Backward", KEY_S], ["move_left", "Left", KEY_A], ["move_right", "Right", KEY_D],

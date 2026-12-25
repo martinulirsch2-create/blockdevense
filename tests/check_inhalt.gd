@@ -73,7 +73,7 @@ func _ready() -> void:
 	var fh: Node = get_tree().get_first_node_in_group("farmhouses")
 	fh.set_meta("herd", {"chicken": 2, "egg": 7})
 	fh.take_damage(1.0e6)
-	ok("Eier vom Bauernhof", lying().get("egg", 0) == 7, str(lying()))
+	ok("Eier und Fleisch vom Bauernhof", lying() == {"egg": 7, "meat": 2, "feather": 6}, str(lying()))
 	await clear()
 	for way in ["stirbt", "geht"]:
 		var wk: Node = m.spawn_worker("Test", {}, true)

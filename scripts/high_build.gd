@@ -663,7 +663,8 @@ func tower_update(t: Node3D, without: Node = null) -> void:
 	t.set_meta("open", open)
 	var mi: MeshInstance3D = t.find_child("Stone", true, false)
 	if mi:
-		mi.mesh = _tower_mesh_for(open)
+		mi.mesh = TowerMesh.walls(open, TOWER_R)
+		t.find_child("Trim", true, false).mesh = TowerMesh.trims(open, TOWER_R)
 	for cs in t.get_children():
 		if cs is CollisionShape3D and cs.shape is BoxShape3D:
 			var s := posmod(roundi(atan2(cs.position.x, cs.position.z) / TAU * TOWER_SEG), TOWER_SEG)
@@ -776,86 +777,23 @@ func _dip(i: int, n: int) -> float:
 
 
 # ---------------------------------------------------------------- Rundturm
-static var _tower_meshes := {}   # offene Stücke der Brüstung (Bits) -> Mesh
-
-
-## Turm aus dem Stein der Steinmauer: deren Stücke sind rund um den Zylinder gebogen, drei Lagen mit Gesims,
-## oben ein Zinnenkranz mit Lücke über der Leiter (+z).
-func _tower_stone() -> MeshInstance3D:
-	var wall: Node3D = w.wall_model()
-	var src: MeshInstance3D = wall.find_children("*", "MeshInstance3D", true, false)[0]
-	var mi := MeshInstance3D.new()
-	mi.name = "Stone"
-	mi.mesh = _tower_mesh_for(0)
-	mi.material_override = src.material_override.duplicate()
-	mi.set_meta("base", Color.WHITE)
-	wall.free()
-	return mi
-
-
-## Alle zwölf Stücke sind gleich, nur gedreht: gebogen wird nur eins mit und eins ohne Zinne, der Turm daraus zusammengesetzt.
-func _tower_mesh_for(open: int) -> ArrayMesh:
-	open |= 1   # Stück 0: über der Leiter immer offen
-	if not _tower_meshes.has(open):
-		var st := SurfaceTool.new()
-		for s in TOWER_SEG:
-			st.append_from(_tower_seg(open >> s & 1 == 1), 0, Transform3D(Basis(Vector3.UP, s * TAU / TOWER_SEG), Vector3.ZERO))
-		var am: ArrayMesh = st.commit()
-		am.surface_set_material(0, _tower_seg(true).surface_get_material(0))
-		_tower_meshes[open] = am
-	return _tower_meshes[open]
-
-
-static var _tower_segs := {}   # offen? -> Mesh eines Zwölftels
-
-
-func _tower_seg(open: bool) -> ArrayMesh:
-	if not _tower_segs.has(open):
-		var wall: Node3D = w.wall_model()
-		var src: MeshInstance3D = wall.find_children("*", "MeshInstance3D", true, false)[0]
-		var tr := Transform3D.IDENTITY
-		var up: Node = src
-		while up != wall:
-			tr = up.transform * tr
-			up = up.get_parent()
-		var a: Array = src.mesh.surface_get_arrays(0)
-		var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
-		var nm: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
-		var uv: PackedVector2Array = a[Mesh.ARRAY_TEX_UV]
-		var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX]
-		var st := _begin()
-		for r in 3:
-			_bend(st, v, nm, uv, idx, tr, 0, Vector2(0.0, 1.0), r * 2.0, 1.0, 2.0 if r == 2 and open else 9.0)
-		if not open:   # Zinnen: je Stück eine, dazwischen Scharten
-			_bend(st, v, nm, uv, idx, tr, 0, Vector2(0.24, 0.76), 6.2, 0.4, 9.0)
-		st.generate_tangents()
-		st.index()
-		var am: ArrayMesh = st.commit()
-		am.surface_set_material(0, src.mesh.surface_get_material(0))
-		_tower_segs[open] = am
-		wall.free()
-	return _tower_segs[open]
-
-
-func _bend(st: SurfaceTool, v: PackedVector3Array, nm: PackedVector3Array, uv: PackedVector2Array, idx: PackedInt32Array, tr: Transform3D, s: int, part: Vector2, y0: float, ky: float, ymax: float) -> void:
-	for k in range(0, idx.size() - 2, 3):
-		var face := tr.basis * (nm[idx[k]] + nm[idx[k + 1]] + nm[idx[k + 2]])
-		if y0 < 6.0 and face.normalized().z < -0.5 and y0 < 3.9:
-			continue   # Innenseite der unteren Lagen sieht niemand
-		for j in 3:
-			var i := idx[k + j]
-			var q := tr * v[i]
-			var ang := (s - 0.5 + lerpf(part.x, part.y, clampf(q.x + 0.5, 0.0, 1.0))) * TAU / TOWER_SEG
-			var rad := TOWER_R - 0.3 * (0.5 - q.z)
-			var n := (tr.basis * nm[i]).normalized()
-			st.set_normal(Basis(Vector3.UP, ang) * n)
-			st.set_uv(uv[i])
-			st.add_vertex(Vector3(sin(ang) * rad, y0 + minf(q.y * ky, ymax), cos(ang) * rad))
+const TowerMesh := preload("res://scripts/tower_mesh.gd")
 
 
 func tower_visual(ghost := false) -> Node3D:
 	var root := Node3D.new()
-	root.add_child(_tower_stone())
+	var stone := MeshInstance3D.new()
+	stone.name = "Stone"
+	stone.mesh = TowerMesh.walls(0, TOWER_R)
+	stone.material_override = TowerMesh.WallMesh.material()
+	stone.set_meta("wall", true)
+	root.add_child(stone)
+	var trim := MeshInstance3D.new()
+	trim.name = "Trim"
+	trim.mesh = TowerMesh.trims(0, TOWER_R)
+	trim.material_override = trim.mesh.surface_get_material(0).duplicate()
+	trim.set_meta("base", TowerMesh.STONE)
+	root.add_child(trim)
 	var st := _begin()
 	for i in 9:   # Plattform aus Dielen
 		var z := -1.2 + i * 0.3
@@ -863,16 +801,11 @@ func tower_visual(ghost := false) -> Node3D:
 		_bar(st, Vector3(-h, TOWER_H - 0.05, z), Vector3(h, TOWER_H - 0.05, z), 0.285, 0.1, WOOD * (0.95 if i % 2 == 0 else 0.85))
 	wood_part(root, st, "Wood")
 	st = _begin()
-	for i in 6:   # Schießscharten, nicht hinter der Leiter
-		var ang := TAU * (i + 1) / 7.0
-		var b := Basis(Vector3.UP, ang)
-		var y := 1.3 + 1.9 * (i % 2)
-		var p := b * Vector3(0, 0, TOWER_R - 0.02) + Vector3(0, y, 0)
+	for i in 6:   # dunkler Spalt der Schießscharten (Rahmen: tower_mesh.gd)
+		var b := Basis(Vector3.UP, TAU * (i + 1) / 7.0)
+		var p := b * Vector3(0, 0, TOWER_R + 0.012) + Vector3(0, TowerMesh.slit_y(i), 0)
 		var x := b.x * 0.07
-		w._quad(st, p - x + Vector3(0, 0.7, 0) + b.z * 0.05, p + x + Vector3(0, 0.7, 0) + b.z * 0.05, p + x + b.z * 0.05, p - x + b.z * 0.05, b.z, Color(0.03, 0.03, 0.035), w.Tex.PLAIN)
-		for e in [-0.13, 0.13]:
-			_bar_tex(st, p + b.x * e + Vector3(0, -0.05, 0), p + b.x * e + Vector3(0, 0.75, 0), 0.1, 0.1, Color(0.6, 0.6, 0.62))
-		_bar_tex(st, p - b.x * 0.2 + Vector3(0, 0.78, 0), p + b.x * 0.2 + Vector3(0, 0.78, 0), 0.12, 0.1, Color(0.62, 0.62, 0.64))
+		w._quad(st, p - x + Vector3(0, 0.76, 0), p + x + Vector3(0, 0.76, 0), p + x, p - x, b.z, Color(0.03, 0.03, 0.035), w.Tex.PLAIN)
 	w._block_part(root, st, "Slits")
 	var lad := Node3D.new()
 	w._ladder_parts(lad, TOWER_H, Color.WHITE)

@@ -101,6 +101,11 @@ func _ready() -> void:
 	Game.wear["axe"] = 5
 	m.trade_sold = {"wood": 12}
 	m.drop_items(Vector3(6, m.CAMP_H + 1.0, 6), {"stone": 4})
+	var tw: Node = m._wave_spawn("siege_tower", Vector3(90, m.ground_y(90, 0), 0))   # Turm mit Rest-Besatzung
+	tw.set_physics_process(false)
+	tw.engine.crew_left = 1
+	m.road.start("wagon", Vector3(-90, m.ground_y(-90, 20), 20))   # überfallener Wagen, ein Räuber ist schon tot
+	m.road.events[-1].guards[0].hp = 0.0
 	await get_tree().create_timer(1.0).timeout
 	var a: Dictionary = m.save_data().duplicate(true)
 	var la := live(m)

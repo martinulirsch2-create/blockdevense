@@ -3367,12 +3367,7 @@ func puppet_apply(s: Array) -> void:
 		_show_craft_tool(pose.act not in ["", "drink"])
 		_hide_tool(pose.act == "drink")
 	if not is_equal_approx(hat_hue, s[10]):
-		hat_hue = s[10]
-		for c in get_children():
-			if c is MeshInstance3D and c.has_meta("hat"):
-				var m := StandardMaterial3D.new()
-				m.albedo_color = Color.from_hsv(hat_hue, 0.6, 0.7)
-				c.material_override = m
+		dye_hat(s[10])
 	if s.size() > 20 and str(s[20]) != _p_bag:
 		_p_bag = str(s[20])
 		bag.slots = s[20].duplicate(true)
@@ -4025,3 +4020,12 @@ func _work(delta: float) -> void:
 				if _carried() >= CARRY_MAX:
 					delivering = true
 					target = null
+
+
+func dye_hat(hue: float) -> void:
+	hat_hue = hue
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color.from_hsv(hat_hue, 0.6, 0.7)
+	for c in get_children():
+		if c is MeshInstance3D and c.has_meta("hat"):
+			c.material_override = m

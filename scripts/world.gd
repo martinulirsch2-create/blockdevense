@@ -1948,7 +1948,7 @@ func save_data() -> Dictionary:
 	d.herds = herds.save()
 	d.live_water = live_water.save()
 	d.heat = heating.save()
-	d.wave_foes = get_tree().get_nodes_in_group("wave_foes").filter(func(e): return e.hp > 0 and not e.is_queued_for_deletion()).map(func(e): return [e.kind, e.global_position, e.hp, e.level, e.mount.coat if e.mount else -1])
+	d.wave_foes = get_tree().get_nodes_in_group("wave_foes").filter(func(e): return e.hp > 0 and not e.is_queued_for_deletion()).map(func(e): return [e.kind, e.global_position, e.hp, e.level, e.mount.coat if e.mount else -1, e.engine.crew_left if e.engine else 0])
 	d.late_troops = late_troops.duplicate(true)
 	d.drops = get_tree().get_nodes_in_group("drops").filter(func(o): return not o.taken).map(func(o): return [o.uid, bigcave.top_pos(room.save_pos(o.global_position) if o.global_position.y < room.DEEP * 0.5 else o.global_position), o.item, o.amount, o.wear, o.age])
 	d.day_yield = day_yield
@@ -2046,7 +2046,7 @@ func save_data() -> Dictionary:
 			continue
 		ws.append({"name": w.worker_name, "stats": w.stats.duplicate(), "job": w.job, "area": w.area.duplicate(),
 			"gear": w.gear.duplicate(), "bag": w.bag.slots.duplicate(true), "hp": w.hp, "pos": w.global_position,
-			"idle": w.idle_spot, "hunger": w.hunger, "xp": w.xp.duplicate(), "thirst": w.thirst, "mood": w.mood, "water_q": w.water_q, "bought": w.bought, "job_t": w.job_t, "tool_wear": w.tool_wear, "fights": w.fights, "hold": w.hold, "hold_pos": w.hold_pos, "carry": w.carry.duplicate()})
+			"idle": w.idle_spot, "hunger": w.hunger, "xp": w.xp.duplicate(), "thirst": w.thirst, "mood": w.mood, "water_q": w.water_q, "bought": w.bought, "job_t": w.job_t, "tool_wear": w.tool_wear, "hat": w.hat_hue, "fights": w.fights, "hold": w.hold, "hold_pos": w.hold_pos, "carry": w.carry.duplicate()})
 	d.workers = ws
 	return d
 
@@ -2434,6 +2434,7 @@ func _load_rest_inner(d: Dictionary) -> void:
 		w.idle_spot = e.idle if not _idle_blocked(e.idle) else free_idle_spot()   # alte Stände: nicht auf dem Platz des Sklavenhändlers
 		w.global_position = e.pos + Vector3.UP * 0.2
 		w.fights = e.get("fights", 0)
+		w.dye_hat(e.get("hat", w.hat_hue))
 		w.hold = e.get("hold", false)
 		w.hold_pos = e.get("hold_pos", e.pos)
 		w.hp = e.hp
@@ -2472,6 +2473,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 			foe.hp = wf[2]
 			if wf.size() > 4 and wf[4] >= 0:
 				foe.set_mount(wf[4])
+			if wf.size() > 5 and foe.engine:   # leerer Belagerungsturm füllt sich nicht wieder
+				foe.engine.crew_left = wf[5]
 		for t in d.get("late_troops", []):
 			_send_later(t[0], t[1], t[2], t[3], t[4])
 	_update_daylight()

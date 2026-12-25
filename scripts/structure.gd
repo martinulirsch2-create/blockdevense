@@ -954,7 +954,13 @@ func spill() -> void:
 	if inv != null:
 		get_parent().drop_items(at, inv.contents())
 	if id == "farmhouse":
-		get_parent().drop_items(at, get_node("Stock").collect())
+		var st := get_node("Stock")
+		get_parent().drop_items(at, st.collect())
+		for k in st.KINDS:   # ohne Hof keine Tiere: ihr Fleisch bleibt
+			var meat: Dictionary = st.KINDS[k].meat.duplicate()
+			for it in meat:
+				meat[it] *= st.count(k)
+			get_parent().drop_items(at, meat)
 	if id == "altar":
 		for s in altar_wands():
 			get_parent().drop_items(at, {s[0]: 1}, false, float(s[1]) + 1000.0 * (int(s[2]) if s.size() > 2 else 0))
