@@ -41,10 +41,26 @@ static func make_theme() -> Theme:
 	_theme.set_color("font_hover_color", "Button", Color(1, 0.82, 0.4))
 	_theme.set_color("font_disabled_color", "Button", Color(0.6, 0.55, 0.48))
 	_theme.set_stylebox("panel", "PanelContainer", frame(Color(0.17, 0.12, 0.08), 0.95))
-	_theme.set_stylebox("panel", "TooltipPanel", frame(Color(0.2, 0.15, 0.1), 0.97, 8))
-	_theme.set_color("font_color", "TooltipLabel", Color(1, 0.9, 0.7))
+	_theme.set_stylebox("panel", "TooltipPanel", tip_box())
+	_theme.set_color("font_color", "TooltipLabel", Color(0.9, 0.86, 0.76))
+	_theme.set_font_size("font_size", "TooltipLabel", 17)
 	_theme.set_color("font_color", "Label", Color(0.98, 0.92, 0.8))
 	return _theme
+
+
+## Erklärungen: fast schwarze Tafel, dünner heller Rahmen, weicher Schatten.
+static func tip_box() -> StyleBoxFlat:
+	var b := StyleBoxFlat.new()
+	b.bg_color = Color(0.025, 0.022, 0.02, 0.9)
+	b.set_border_width_all(1)
+	b.border_color = Color(0.7, 0.68, 0.62)
+	b.shadow_color = Color(0, 0, 0, 0.45)
+	b.shadow_size = 7
+	b.content_margin_left = 14
+	b.content_margin_right = 14
+	b.content_margin_top = 8
+	b.content_margin_bottom = 9
+	return b
 
 
 ## Rahmen: dunkle Eisenkante, Bronzeleiste, Nieten in den Ecken, innen gemasertes Holz (fill).

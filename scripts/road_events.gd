@@ -5,7 +5,8 @@ extends Node
 const Spot := preload("res://scripts/road_spot.gd")
 const NAMES := {"wounded": "Wounded traveller", "wagon": "Ambushed wagon", "treasure": "Buried treasure"}
 const FROM_CAMP := 70.0
-const DEEP := 2          # so viele Erdschichten liegen über der Schatztruhe
+const FROM_DAY := 6      # vorher trifft man niemanden
+const DEEP := 3          # so viele Erdschichten liegen über der Schatztruhe
 var world: Node
 var events := []         # {id, kind, pos, rot, day, node}
 var wait := 200.0        # Sekunden unterwegs bis zum nächsten Ereignis
@@ -22,7 +23,7 @@ func _process(delta: float) -> void:
 		if (e.node.done or e.kind != "treasure" and world.day_count > e.day) and not _seen(e.pos):
 			drop(e.id)
 			Net.world_event("road", ["drop", e.id])
-	if world.hour < 7.0 or world.hour > 18.0 or world.wave_near:
+	if world.day_count < FROM_DAY or world.hour < 7.0 or world.hour > 18.0 or world.wave_near:
 		return
 	var who: Array = ([world.player] + Net.remotes.values()).filter(func(p): return is_instance_valid(p) and p.hp > 0 and Vector2(p.global_position.x, p.global_position.z).length() > FROM_CAMP)
 	if who.is_empty():
@@ -75,7 +76,7 @@ func start(kind: String, at: Vector3) -> void:
 	Net.world_event("road", ["add", e])
 	if kind == "wagon":
 		guards(at)
-	Game.notify_all({"wounded": "Someone nearby calls for help", "wagon": "You hear fighting nearby", "treasure": "You have a treasure map – open it with %s" % Game.key_text("letter")}[kind])
+	Game.notify_all({"wounded": "Someone nearby calls for help", "wagon": "You hear fighting nearby", "treasure": "There is a treasure map among the things – take it in hand to read it"}[kind])
 
 
 func guards(at: Vector3) -> void:
@@ -90,9 +91,8 @@ func add(e: Array) -> void:
 	_next_id = maxi(_next_id, e[0] + 1)
 	if e[1] == "treasure":
 		var c := Vector2i(floori(e[2].x), floori(e[2].z))
-		if e[2].y > world.h_at(c.x, c.y) - 0.5 and not world.dug.has(c):   # liegt wirklich zwei Schichten unter der Erde
+		if e[2].y > world.h_at(c.x, c.y) - DEEP + 0.5 and not world.dug.has(c):   # am Hang liegt der Boden tiefer als die Zelle: immer von ihr aus messen
 			e[2] = Vector3(c.x + 0.5, world.h_at(c.x, c.y) - DEEP, c.y + 0.5)
-		_map_letter(e[0], e[2])
 	var s = Spot.new()
 	s.setup(e[1], e[0])
 	s.position = e[2]
@@ -101,15 +101,9 @@ func add(e: Array) -> void:
 	events.append({"id": e[0], "kind": e[1], "pos": e[2], "rot": e[3], "day": e[4], "node": s})
 
 
-## Jeder Spieler bekommt die Karte als Brief; er behält sie, bis der Schatz gehoben ist.
-func _map_letter(id: int, at: Vector3) -> void:
-	if Game.letters.any(func(l): return l.get("map", 0) == id):
-		return
-	var d := Vector2(at.x, at.z)
-	var dir: String = world.DIR_NAMES[posmod(roundi((d.angle() + PI / 2.0) / (PI / 4.0)), 8)]
-	Game.letter("Treasure map", "The cross lies %s of the beacon, about %d steps away. Bring a shovel." % [tr(dir), roundi(d.length() / 10.0) * 10], "Unknown", Color(0.35, 0.2, 0.08))
-	Game.letters[-1].map = id
-	Game.letters[-1].at = at
+## Noch nicht gehobene Schätze (map_sheet.gd zeichnet sie).
+func treasures() -> Array:
+	return events.filter(func(e): return e.kind == "treasure" and not e.node.done)
 
 
 ## Hier wurde gegraben (world.gd _dig_apply): in der Nähe eines Schatzes verrät der Boden etwas, tief genug liegt die Truhe frei.
@@ -139,10 +133,11 @@ func drop(id: int) -> void:
 
 
 func finish(id: int) -> void:
-	Game.letters = Game.letters.filter(func(l): return l.get("map", 0) != id)
 	for e in events:
 		if e.id == id:
 			e.node.finish()
+			if e.kind == "treasure" and Game.count("treasure_map") > treasures().size():   # diese Karte ist erledigt
+				Game.remove_items({"treasure_map": 1})
 
 
 ## Ein Spieler hat das Ereignis abgeschlossen; map: er bekommt eine Schatzkarte dazu.
@@ -150,15 +145,20 @@ func solved(id: int, map: bool) -> void:
 	finish(id)
 	Net.world_event("road", ["done", id, map])
 	if map and not Net.is_client():
-		new_treasure()
+		new_treasure(id)
 
 
-func new_treasure() -> void:
+## Schatz vergraben; die Karte liegt dort, wo Ereignis from war.
+func new_treasure(from: int) -> void:
 	var best := Vector3.INF
 	var most := 0
-	for i in 12:   # die Stelle nehmen, um die es am meisten wiederzuerkennen gibt
+	var good := 0
+	for i in 80:   # die Stelle nehmen, um die es am meisten wiederzuerkennen gibt
 		var at := find_place(Vector3.ZERO, 90.0, 230.0)
-		if at != Vector3.INF and world.terrain_locked(floori(at.x), floori(at.z)) == "" and world.h_at(floori(at.x), floori(at.z)) > DEEP + 1:
+		if at != Vector3.INF and _wild(at) and world.h_at(floori(at.x), floori(at.z)) > DEEP + 1:
+			good += 1
+			if good > 8:
+				break
 			var kinds := {}
 			for m in preload("res://scripts/treasure_map.gd").sketch(world, at, _next_id):
 				kinds[m[0]] = true
@@ -167,6 +167,19 @@ func new_treasure() -> void:
 				best = at
 	if best != Vector3.INF:
 		start("treasure", best)
+		for e in events:
+			if e.id == from:
+				world.drop_items(e.pos + Vector3.UP * 1.2, {"treasure_map": 1})
+
+
+## Freies Land: kein Lager, Dorf, Bau, keine Ruine, Höhle oder Straße in der Nähe.
+func _wild(at: Vector3) -> bool:
+	for o in [Vector2.ZERO, Vector2(7, 0), Vector2(-7, 0), Vector2(0, 7), Vector2(0, -7)]:
+		var x := floori(at.x + o.x)
+		var z := floori(at.z + o.y)
+		if world.terrain_locked(x, z) != "" or world.rivals != null and world.rivals.holds(Vector3i(x, 0, z)):
+			return false
+	return world.bigcave.site_at(at) < 0 and not get_tree().get_nodes_in_group("structures").any(func(s): return s.global_position.distance_squared_to(at) < 144.0)
 
 
 func net(a: Array) -> void:
@@ -176,7 +189,7 @@ func net(a: Array) -> void:
 		"done":
 			finish(a[1])
 			if a[2] and Net.hosting:
-				new_treasure()
+				new_treasure(a[1])
 
 
 ## Offene Ereignisse für Karte und Kompass (Form wie world.dungeons).
@@ -189,6 +202,10 @@ func save() -> Array:
 
 
 func load_events(l: Array) -> void:
+	var old := Game.letters.filter(func(q): return q.has("map")).size()   # früher war die Karte ein Brief
+	Game.letters = Game.letters.filter(func(q): return not q.has("map"))
+	if old > 0:
+		Game.add_item("treasure_map", old)
 	for e in l:
 		add(e)
 		if e[1] == "wagon" and not Net.is_client():

@@ -1,170 +1,147 @@
 extends Node
-## Mauern auf Mauern (höchstens 4), Treppe auf der Mauer bis zur nächsten hinauf, lange Leiter, Einsturz, Speichern; Spieß in drei Stufen (SHOT_DIR).
-var main
-var p
+## Prüft die Punkte vom 25. Dezember: Schatzkarte, vergrabene Truhe, Bauring, Signalfeuer, Felder am Kanal, Fallgrube, Esc.
+var m: Node3D
+var bad := 0
 
 
-func _shot(n: String, at: Vector3, from: Vector3) -> void:
-	var cam := Camera3D.new()
-	add_child(cam)
-	cam.position = from
-	cam.look_at(at)
-	cam.make_current()
-	await get_tree().create_timer(0.6).timeout
-	await RenderingServer.frame_post_draw
-	get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOT_DIR") + "/" + n + ".png")
-	cam.queue_free()
+func shot(n: String) -> void:
+	await get_tree().create_timer(0.7).timeout
+	get_viewport().get_texture().get_image().save_jpg(OS.get_environment("SHOT_DIR") + "/s_%s.jpg" % n)
 
 
-## Bauwerk in die Hand und auf at zielen: Vorschau wie im Spiel.
-func _aim(id: String, eye: Vector3, at: Vector3) -> void:
-	Game.hotbar[0] = id
-	Game.selected = 0
-	Game.held_bp = ""
-	Game.hotbar_changed.emit()
-	p.set_physics_process(true)
-	p.velocity = Vector3.ZERO
-	p.global_position = eye - Vector3(0, p.cam.position.y, 0)
-	p.look_at(Vector3(at.x, p.global_position.y, at.z))
-	p.cam.rotation = Vector3.ZERO
-	p.cam.look_at(at)
-	for k in 3:
-		await get_tree().physics_frame
-	p.set_physics_process(false)
+func check(what: String, ok: bool, more = "") -> void:
+	if not ok:
+		bad += 1
+	print("TEST ", "ok   " if ok else "FALSCH ", what, " ", more)
 
 
-func _walk(from: Vector3, to: Vector3, n := 240) -> Vector3:
-	p.hp = 100.0
-	p.set_physics_process(true)
-	p.velocity = Vector3.ZERO
-	p.global_position = from
-	p.look_at(Vector3(to.x, from.y, to.z))
-	Input.action_press("move_forward")
-	for i in n:
-		await get_tree().physics_frame
-		if Vector2(p.global_position.x - to.x, p.global_position.z - to.z).length() < 0.35:
-			break
-	Input.action_release("move_forward")
-	p.set_physics_process(false)
-	return p.global_position
+func esc() -> void:
+	var e := InputEventKey.new()
+	e.physical_keycode = KEY_ESCAPE
+	e.keycode = KEY_ESCAPE
+	e.pressed = true
+	get_viewport().push_input(e)
+	await get_tree().process_frame
 
 
 func _ready() -> void:
-	main = load("res://main.tscn").instantiate()
-	add_child(main)
-	await get_tree().create_timer(1.5).timeout
-	main.trickle_timer = 9999.0
-	main.hour = 11.0
-	main.pause_menu._unlock_all()
-	p = main.player
-	p.set_physics_process(false)
-	for e in get_tree().get_nodes_in_group("enemies"):
-		e.free()
-	# ebener Platz
-	var o := Vector3i.ZERO
-	var best := 1e9
-	for x in range(-40, 40, 2):
-		for z in range(-40, 40, 2):
-			if Vector2(x, z).length() < 16.0:
-				continue
-			var bad := 0.0
-			var h: int = main.h_at(x, z)
-			for dx in range(-3, 11):
-				for dz in range(-3, 6):
-					bad += absf(main.h_at(x + dx, z + dz) - h) + (5.0 if main.water_level(x + dx, z + dz) > -INF else 0.0)
-			bad += main.quarry_at(Vector2(x, z), 40.0) * 5.0 + 5.0
-			if bad < best:
-				best = bad
-				o = Vector3i(x, h, z)
-	for g in ["harvest_wood", "harvest_stone"]:
-		for t in get_tree().get_nodes_in_group(g):
-			if Vector2(t.global_position.x - o.x - 4, t.global_position.z - o.z).length() < 13.0:
-				t.free()
-	print("TEST uneven=", best)
-	var far := Vector3(0, 60, 0)
-	var U2 := Vector3i.UP * 2
-	for i in 8:
-		main.place_structure("rampart" if i < 6 else "stone_wall", o + Vector3i(i, 0, 0), 0)   # eine Reihe Wehrmauer allein ist zwischen den Zinnen zu schmal zum Gehen
-	print("TEST on wall: wall=", main.can_place("stone_wall", o + U2, far), " rampart=", main.can_place("rampart", o + U2, far), " palisade=", main.can_place("palisade", o + U2, far), " gate=", main.can_place("gate", o + U2, far), " load=", snappedf(main.load_at("stone_wall", o + U2), 0.01))
-	await _aim("rampart", Vector3(o) + Vector3(0.5, 4.5, 3.0), Vector3(o) + Vector3(0.5, 2.3, 0.5))
-	print("TEST hand wall cell=", p.ghost_cell == o + U2, " ok=", p.ghost_ok, " y=", snappedf(p.ghost.position.y - o.y, 0.01))
-	for i in 3:
-		main.place_structure("rampart" if i < 1 else "stone_wall", o + Vector3i(i, 2, 0), 0)
-	main.place_structure("stone_wall", o + Vector3i(0, 4, 0), 0)
-	print("TEST 4th=", main.can_place("stone_wall", o + U2 * 3, far), " load=", snappedf(main.load_at("stone_wall", o + U2 * 3), 0.01))
-	main.place_structure("stone_wall", o + U2 * 3, 0)
-	print("TEST 5th=", main.can_place("stone_wall", o + U2 * 4, far), " tops=", [0, 1, 2, 3].map(func(k): return snappedf(main.structures[o + U2 * k].position.y + main.WALL_TOP - o.y, 0.01)))
-	print("TEST merlons under=", main.structures[o + Vector3i(1, 0, 0)].get_children().filter(func(c): return c.has_meta("merlon")).size(), " top=", main.structures[o + Vector3i(4, 0, 0)].get_children().filter(func(c): return c.has_meta("merlon")).size())
-	# Treppe auf der unteren Mauer bis auf die nächste, aus der Hand gesetzt
-	await _aim("stairs", Vector3(o) + Vector3(6.5, 4.0, 0.5), Vector3(o) + Vector3(3.0, 3.2, 0.5))
-	print("TEST stairs ok=", p.ghost_ok, " cell=", p.ghost_cell - o, " why=", "" if p.ghost_hb.is_empty() else main.high.block("stairs", p.ghost_hb.cell, p.ghost_hb.rot, p.global_position))
-	if not p.ghost_hb.is_empty():
-		var hb: Dictionary = p.ghost_hb
-		main.place_structure("stairs", hb.cell, hb.rot)
-	await get_tree().physics_frame
-	var up: Vector3 = await _walk(Vector3(o) + Vector3(7.5, 2.5, 0.5), Vector3(o) + Vector3(2.5, 0, 0.5))
-	print("TEST walked to ", up - Vector3(o), " (top 4.6)")
-	print("TEST merlons under stairs=", main.structures[o + Vector3i(4, 0, 0)].get_children().filter(func(c): return c.has_meta("merlon")).size())
-	main.nav_cache.clear()
-	print("TEST nav heights ", range(8).map(func(i): return main.nav_h(Vector2i(o.x + i, o.z)) - o.y))
-	# Leiter bis ganz nach oben
-	main.place_structure("ladder", o + Vector3i(0, 0, 1), 0)
-	p.set_physics_process(true)
-	p.velocity = Vector3.ZERO
-	p.global_position = Vector3(o) + Vector3(0.5, 0.2, 1.5)
-	p.look_at(p.global_position + Vector3.FORWARD)
-	Input.action_press("move_forward")
-	var top := 0.0
-	for i in 330:
-		await get_tree().physics_frame
-		top = maxf(top, p.global_position.y - o.y)
-	Input.action_release("move_forward")
-	p.set_physics_process(false)
-	print("TEST ladder climbed to ", snappedf(top, 0.1), " end ", p.global_position - Vector3(o))
-	main.place_structure("rampart", o + Vector3i(1, 2, 0) + U2, 0)
-	for n in main.find_children("*", "CanvasLayer", true, false):
-		n.visible = false
-	p.visible = false
-	await _shot("d25_stack", Vector3(o) + Vector3(3, 3, 0), Vector3(o) + Vector3(6, 6, 9))
-	# Ork-Leiter an der gestapelten Mauer
-	var lad = main.place_enemy_ladder(Vector3(o) + Vector3(2.5, 0, -1.0), main.structures[o + Vector3i(2, 0, 0)])
-	print("TEST orc ladder top=", lad.top - o.y if lad else null)
-	if lad:
-		var orc = main._spawn_enemy("orc", lad.foot())
-		if orc:
-			orc._start_climb(lad)
-			await get_tree().create_timer(8.0).timeout
-			if is_instance_valid(orc):
-				print("TEST orc at ", orc.global_position - Vector3(o), " climbing=", orc.climb != null)
-				orc.free()
-	# Speichern und Laden
-	var d: Dictionary = bytes_to_var(var_to_bytes(main.save_data()))
-	main.free()
-	Game.load_data = d
-	Game.load_pending = true
-	main = load("res://main.tscn").instantiate()
-	add_child(main)
+	m = load("res://main.tscn").instantiate()
+	add_child(m)
 	await get_tree().create_timer(3.0).timeout
-	p = main.player
-	p.set_physics_process(false)
-	print("TEST loaded tops=", [0, 1, 2, 3].map(func(k): return snappedf(main.structures[o + U2 * k].position.y + main.WALL_TOP - o.y, 0.01) if main.structures.has(o + U2 * k) else null), " stairs=", get_tree().get_nodes_in_group("structures").filter(func(s): return s.id == "stairs").size())
-	# unten herausgebrochen: alles darüber fällt
-	main._fall([main.structures[o]])
-	await get_tree().create_timer(3.0).timeout
-	print("TEST fallen=", [0, 1, 2, 3].map(func(k): return not main.structures.has(o + U2 * k)))
-	# Spieße
-	for n in main.find_children("*", "CanvasLayer", true, false):
-		n.visible = false
-	p.visible = false
-	var sp := []
-	for i in 3:
-		var c := o + Vector3i(2 + i * 2, 0, 3)
-		c.y = main.h_at(c.x, c.z)
-		main.place_structure("spikes", c, 0)
-		sp.append(main.structures[c])
-		sp[i].hp = sp[i].max_hp * [1.0, 0.5, 0.2][i]
-		sp[i]._shade()
-	var a: Vector3 = sp[1].global_position
-	await _shot("d25_spikes", a + Vector3(0, 0.4, 0), a + Vector3(-1.2, 2.0, 3.4))
+	m.autosave_t = -1e9
+	m.hour = 12.0
+	Game.give_axe()
+	Game.xp_unlocked = true
+	Game.player_class = "krieger"
+	var p: Node3D = m.player
+	var tot: Node = m.get_node("Camp/Totem")
+	# Feuer
+	var f := []
+	for h in [12.0, 18.0, 20.0, 22.0, 23.9, 0.5, 3.0, 5.5, 7.5]:
+		m.hour = h
+		f.append(snappedf(m.totem_fire(), 0.01))
+	check("Feuer die ganze Nacht, Gipfel Mitternacht", f[0] == 0.0 and f[2] > 0.3 and f[4] > 0.95 and f[7] > 0.3 and f[8] == 0.0, f)
+	m.hour = 12.0
+	# Bauring
+	check("nichts im Ring", not m.can_place("workbench", Vector3i(3, m.h_at(3, 3), 3), Vector3(20, 0, 20)) and m.can_place("workbench", Vector3i(8, m.h_at(8, 8), 8), Vector3(20, 0, 20)))
+	# Phasen
+	var ph := []
+	for k in [1.0, 0.76, 0.7, 0.45, 0.2]:
+		tot.hp = tot.max_hp * k
+		ph.append([tot.phase(), tot.lure()])
+	check("vier Phasen", ph[0][0] == 0 and ph[1][0] == 0 and ph[2][0] == 1 and ph[3][0] == 2 and ph[4][0] == 3, ph)
+	tot.hp = tot.max_hp
+	Game.rules = Game.new_rules()
+	var sizes := []
+	for n in range(1, 11):
+		var c := 0
+		for tr_ in m._wave_troops(n):
+			c += tr_[1].size()
+		sizes.append(c)
+	print("TEST Wellen Normal ", sizes)
+	# Schatz
+	m.day_count = 7
+	m.road.events.append_array([])
+	p.global_position = Vector3(20, m.ground_y(20, 20) + 0.5, 20)
+	var had: int = m.road.treasures().size()
+	m.road.new_treasure(-1)
+	var ok: bool = m.road.treasures().size() == had + 1
+	check("Schatz vergraben", ok)
+	if ok:
+		var e: Dictionary = m.road.treasures()[-1]
+		var c := Vector2i(floori(e.pos.x), floori(e.pos.z))
+		check("drei Schichten tief", roundi(m.h_at(c.x, c.y) - e.pos.y) == 3, m.h_at(c.x, c.y) - e.pos.y)
+		Game.add_item("treasure_map")
+		Game.hotbar[4] = "treasure_map"
+		p.global_position = Vector3(c.x + 0.5, m.h_at(c.x, c.y) + 0.3, c.y + 2.6)
+		p.rotation.y = 0.0
+		p.cam.rotation.x = -0.15
+		Game.select_slot(4)
+		await shot("karte")
+		Game.select_slot(5)
+		p.cam.rotation.x = -0.9
+		for i in 3:
+			await shot("truhe%d" % i)
+			var why: String = m.dig(c.x, c.y)
+			check("graben %d" % i, why == "" and e.node._bare() == (i == 2), why)
+		await shot("truhe3")
+		e.node.interact(p)
+		check("Karte weg", Game.count("treasure_map") == 0)
+	# Kanal und Feld
+	var spot := Vector2i(26, 26)
+	for z in range(20, 60):
+		var flat := true
+		for dx in 6:
+			for dz in 4:
+				flat = flat and m.h_at(30 + dx, z + dz) == m.h_at(30, z) and m.terrain_locked(30 + dx, z + dz) == "" and m._ground_free(30 + dx, z + dz)
+		if flat:
+			spot = Vector2i(30, z)
+			break
+	check("kein Feld ohne Wasser", not m.near_flow(spot.x, spot.y + 1))
+	# Fallgrube
+	var h: int = m.h_at(spot.x, spot.y)
+	for i in 2:
+		for q in [Vector2i(1, 1), Vector2i(2, 1), Vector2i(1, 2), Vector2i(2, 2)]:
+			m._dig_apply(spot.x + q.x, spot.y + q.y, h - 1 - i)
+	var cell: Vector3i = m.pit_spot(Vector3(spot.x + 2, h, spot.y + 2))
+	check("Grube 2x2", m.pit_why(cell) == "", [cell, m.pit_why(cell)])
+	m._dig_apply(spot.x + 3, spot.y + 1, h - 2)
+	m._dig_apply(spot.x + 3, spot.y + 2, h - 2)
+	cell = m.pit_spot(Vector3(spot.x + 2, h, spot.y + 2))
+	check("Grube 3x2 geht nicht", m.pit_why(cell) != "", m.pit_why(cell))
+	# Feld anlegen und wieder einebnen
+	var fc := Vector2i(spot.x, spot.y)
+	m._make_plot(fc)
+	m.plant_crop("seed_wheat", Vector3(fc.x + 0.5, h, fc.y + 0.5))
+	await get_tree().create_timer(0.3).timeout
+	check("bepflanzt", m.farmland.has(fc) and m.planted.has(fc))
+	m.untill(fc)
+	await get_tree().create_timer(0.3).timeout
+	check("Feld zerstört", not m.farmland.has(fc) and not m.planted.has(fc))
+	if not m.stream_cells.is_empty():
+		var n := 0
+		for s in m.stream_cells:
+			if m.near_flow(s.x + 2, s.y):
+				n += 1
+		check("Felder am Bach", n > m.stream_cells.size() / 3, [n, m.stream_cells.size()])
+	# Leiste über den Fenstern
+	p.global_position = Vector3(8, m.ground_y(8, 8) + 0.4, 8)
+	for k in 4:
+		tot.hp = tot.max_hp * (0.98 - k * 0.25)
+		await get_tree().create_timer(0.15).timeout
+		if k == 0:
+			await shot("leiste_spiel")
+		p.hud.toggle_inventory() if not Game.ui_open else null
+		await shot("leiste%d" % k)
+	await esc()
+	check("Esc schließt Inventar", not Game.ui_open)
+	m.diplo.d.met = true   # sonst geht die Diplomatie nicht auf und Esc öffnet das Pausenmenü
+	for o in ["toggle_workers", "toggle_map", "toggle_book", "toggle_diplomacy", "toggle_production", "toggle_build_menu"]:
+		p.hud.call(o)
+		await get_tree().create_timer(0.2).timeout
+		var was: bool = Game.ui_open
+		await esc()
+		check("Esc " + o, was and not Game.ui_open, was)
+	print("TEST Fehler: ", bad)
 	print("TEST DONE")
 	get_tree().quit()

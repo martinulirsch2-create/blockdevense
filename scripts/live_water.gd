@@ -24,6 +24,7 @@ const SEEP_BED := 0.0012       # und im alten Bachbett
 const DRY_TIME := 420.0        # so lange (s) braucht ein See ohne Zufluss etwa, bis er leer ist
 const SETTLE := 160            # Schritte, bis die Strömung eingelaufen ist (im Hintergrund, bevor man sie sieht)
 const TILE := 32
+const FALL_ROWS := 6           # Abschnitte, in denen sich ein Wasserfall wölbt
 const DRAW_EVERY := 2          # nach so vielen Schritten werden Kacheln neu gemalt
 const MAX_ACT := 90000         # höchstens so viele Felder rechnen; darüber breitet sich Wasser nicht auf neues Land aus
 const REACH := 6.0             # so nah am Wasser weckt ein Spatenstich
@@ -751,6 +752,38 @@ func _show(key: Vector2i, px: PackedFloat32Array) -> void:
 	s.b = tex
 	s.k = 0.0
 	s.mi.visible = true
+	_mist(s, px)
+
+
+## Gischt am Fuß hoher Stufen: höchstens vier Wolken je Kachel, nur neu gesetzt, wenn sich die Stufen verschieben.
+func _mist(s: Dictionary, px: PackedFloat32Array) -> void:
+	var now := Time.get_ticks_msec()
+	if now < s.get("mist_at", 0):   # Leistung: Stufen verschieben sich langsam
+		return
+	s.mist_at = now + 2000
+	var n := TILE + 2
+	var at := []
+	for z in range(1, TILE + 1):
+		for x in range(1, TILE + 1):
+			var i := (x + z * n) * 4
+			if px[i + 1] <= WET:
+				continue
+			for nb in [1, -1, n, -n]:
+				var j: int = i + nb * 4
+				if px[j + 1] > WET and px[j] - px[i] > 1.4:
+					var p := Vector3(x - 0.5, px[i] + 0.05, z - 0.5)
+					if at.size() < 4 and at.all(func(q): return q.distance_to(p) > 2.5):
+						at.append(p)
+					break
+	var old: Array = s.get("mist", [])
+	if old.size() == at.size() and range(at.size()).all(func(k): return old[k].position.distance_to(at[k]) < 0.7):
+		return
+	for q in old:
+		q.queue_free()
+	s.mist = at.map(func(p):
+		var sp: CPUParticles3D = w._spray(p)
+		s.mi.add_child(sp)
+		return sp)
 
 
 ## Gitter einer Kachel: je Feld ein eigenes Viereck (Höhe kommt aus dem Bild, siehe Shader), dazu senkrechte Stücke zu den
@@ -762,6 +795,7 @@ func _grid() -> ArrayMesh:
 	var nm := PackedVector3Array()
 	var own := PackedVector2Array()
 	var other := PackedVector2Array()
+	var way := PackedColorArray()   # r = Fallzeit 0 (Kante) bis 1 (Fuß)
 	var ix := PackedInt32Array()
 	for z in TILE:
 		for x in TILE:
@@ -772,21 +806,27 @@ func _grid() -> ArrayMesh:
 				nm.append(Vector3.UP)
 				own.append(c)
 				other.append(c)
+				way.append(Color.BLACK)
 			ix.append_array([o, o + 1, o + 2, o, o + 2, o + 3])   # gleiche Diagonale wie das Gelände
 			for side in [Vector2(1, 0), Vector2(0, 1)]:
 				o = v.size()
-				for k in 4:
-					var e: Vector2 = side + (Vector2(side.y, side.x) if k in [1, 2] else Vector2.ZERO)
-					v.append(Vector3(x + e.x, 0, z + e.y))
-					nm.append(Vector3(side.x, 0, side.y))
-					own.append(c if k < 2 else c + side)
-					other.append(c + side if k < 2 else c)
-				ix.append_array([o, o + 1, o + 2, o, o + 2, o + 3])
+				for r in FALL_ROWS + 1:
+					for k in 2:
+						var e: Vector2 = side + Vector2(side.y, side.x) * k
+						v.append(Vector3(x + e.x, 0, z + e.y))
+						nm.append(Vector3(side.x, 0, side.y))
+						own.append(c)
+						other.append(c + side)
+						way.append(Color(float(r) / FALL_ROWS, 0, 0))
+					if r > 0:
+						var p := o + r * 2
+						ix.append_array([p - 2, p - 1, p + 1, p - 2, p + 1, p])
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = v
 	arr[Mesh.ARRAY_NORMAL] = nm
 	arr[Mesh.ARRAY_TEX_UV] = own
+	arr[Mesh.ARRAY_COLOR] = way
 	arr[Mesh.ARRAY_TEX_UV2] = other
 	arr[Mesh.ARRAY_INDEX] = ix
 	_mesh = ArrayMesh.new()

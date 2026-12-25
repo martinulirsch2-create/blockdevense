@@ -28,6 +28,20 @@ const PACTS := {
 	"greed": {"name": "The High Fire", "text": "The light carries across the whole land: half as many attackers again, and half again as much gold at the beacon.", "need": {"stone": 40}},
 }
 const PACT_RISE := 0.25   # so viel vom Grundpreis kommt jede Nacht dazu
+const LURE := [1.0, 1.12, 1.25, 1.4]   # je schwächer das Feuer, desto mehr Feinde lockt es an
+const PHASE_COLORS := [Color(0.36, 0.72, 0.2), Color(0.86, 0.74, 0.14), Color(0.95, 0.46, 0.08), Color(0.85, 0.1, 0.06)]
+const PHASE_NAMES := ["The signal fire stands strong", "The signal fire is damaged – its smoke draws more enemies", "The signal fire is badly damaged – more and more enemies come", "The signal fire is about to fall – every enemy smells it"]
+
+
+## Viertel des Lebensbalkens: 0 = grün … 3 = rot.
+func phase() -> int:
+	return clampi(4 - ceili(hp / max_hp * 4.0 - 0.001), 0, 3)
+
+
+func lure() -> float:
+	return LURE[phase()]
+
+
 const REGEN := 0.15   # 9 Leben pro Minute: von fast tot bis heil knapp ein Tag und eine Nacht (55 Minuten)
 
 var girth := 1.6   # Halbmesser: Gegner schlagen vom Rand aus zu (enemy.gd)
@@ -184,9 +198,10 @@ func get_prompt() -> String:
 		return "[E] Build up the fire: %s" % Game.cost_text(quests[stage].need)
 	if world.pact_open():
 		return "[E] Stoke the fire for the night"
+	var ring: String = tr("[E] Hide the stone border" if Game.settings.border > 0.5 else "[E] Show the stone border")
 	if stage < quests.size():
-		return "To build up the fire: %s" % Game.cost_text(quests[stage].need) if _wait() == 0 else "Nights until the fire can grow: %d" % _wait()
-	return ""
+		return tr("To build up the fire: %s" % Game.cost_text(quests[stage].need) if _wait() == 0 else "Nights until the fire can grow: %d" % _wait()) + "\n" + ring
+	return ring
 
 
 func interact(p: Node) -> void:
@@ -200,6 +215,9 @@ func interact(p: Node) -> void:
 		_build_up()
 	elif world.pact_open():
 		p.hud.open_pact(self)
+	else:   # Steinkranz, in dem nichts gebaut werden darf, nur aus- und einblenden
+		Game.set_setting("border", 0.0 if Game.settings.border > 0.5 else 1.0)
+		world.get_node("SafeZone").visible = Game.settings.border > 0.5
 
 
 ## Nächste Stufe bezahlt: das Feuer wächst, der Lohn kommt als Randmeldung.

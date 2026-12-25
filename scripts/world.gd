@@ -1549,8 +1549,11 @@ func net_apply(kind: String, a: Array) -> void:
 			cut_grass(a[0])
 		"wash":   # Host: Wasser hat hier das Gras weggeschwemmt [Felder]
 			wash_grass(a[0])
-		"till":
-			till(a[0])
+		"till":   # wer gehackt hat, hat schon geprüft: hier nur anlegen
+			if not farmland.has(a[0]):
+				_make_plot(a[0])
+		"untill":
+			untill(a[0])
 		"crop":
 			plant_crop(a[0], a[1], a[2] if a.size() > 2 else -1)
 		"sapling":
@@ -6197,6 +6200,22 @@ func raise_ground(x: int, z: int) -> String:
 	return ""
 
 
+var reed_at := {}   # Zelle -> [[MultiMesh-Knoten, Index, Fuß], ...]: Schilf
+
+
+## Schilf, dem der Boden weggegraben oder das zugeschüttet wurde, verschwindet (auch nebenan, dort wird es schräg).
+func _drop_reeds(c: Vector2i) -> void:
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var q := c + Vector2i(dx, dz)
+			if reed_at.has(q):
+				reed_at[q] = reed_at[q].filter(func(r):
+					if absf(ground_y(r[2].x, r[2].z) - r[2].y) < 0.25:
+						return true
+					_hide_tuft(r[0], r[1])
+					return false)
+
+
 func _dig_apply(x: int, z: int, new_h: int) -> void:
 	live_water.hold()
 	heights[(x + HALF) + (z + HALF) * SIZE] = new_h
@@ -6211,6 +6230,7 @@ func _dig_apply(x: int, z: int, new_h: int) -> void:
 		_soil_dug(Vector2i(x, z))
 		soil_tex.update(soil_img)
 	refresh_terrain_at(x, z)
+	_drop_reeds(Vector2i(x, z))
 	live_water.ground_changed(Vector2i(x, z))
 	nav_rev += 1
 	nav_cache.clear()
@@ -8689,7 +8709,7 @@ func _ground_free(cx: int, cz: int, clearance := 0.9) -> bool:
 
 
 func can_till(cx: int, cz: int) -> bool:
-	return not farmland.has(Vector2i(cx, cz)) and _ground_free(cx, cz) and (near_water(cx, cz) >= 0 or near_farm(cx, cz))
+	return not farmland.has(Vector2i(cx, cz)) and _ground_free(cx, cz) and (near_water(cx, cz) >= 0 or near_flow(cx, cz) or near_farm(cx, cz))
 
 
 const WATER_REACH := 2.0   # so weit vom Teichufer dürfen Felder höchstens liegen
@@ -8713,6 +8733,16 @@ func near_water(cx: int, cz: int) -> int:
 				if dx * dx + dz * dz <= WATER_REACH * WATER_REACH + 0.5 and _cell_wet(cx + dx, cz + dz, surf):
 					return i
 	return -1
+
+
+## Fließt bis WATER_REACH Blöcke neben dieser Zelle Wasser: Bach, Fluss oder ein selbst gegrabener Kanal?
+func near_flow(cx: int, cz: int) -> bool:
+	var reach := ceili(WATER_REACH)
+	for dx in range(-reach, reach + 1):
+		for dz in range(-reach, reach + 1):
+			if dx * dx + dz * dz <= WATER_REACH * WATER_REACH + 0.5 and (_drinkable(Vector2i(cx + dx, cz + dz)) or river and river_out(cx + dx + 0.5, cz + dz + 0.5) < 0.0):
+				return true
+	return false
 
 
 ## Steht diese Zelle (teilweise) unter Wasser? (eine Ecke unter der Wasserfläche)
@@ -8871,7 +8901,20 @@ func till(p: Vector3) -> bool:
 		return false
 	var cell := Vector2i(cx, cz)
 	_make_plot(cell)
+	net_send("till", [cell])
 	return true
+
+
+## Beet wieder einebnen (X halten); was darauf wächst, geht verloren.
+func untill(cell: Vector2i) -> void:
+	var plot = farmland.get(cell)
+	if plot == null:
+		return
+	farmland.erase(cell)
+	if planted.has(cell):
+		planted[cell].queue_free()
+	preload("res://scripts/fx.gd").burst(self, plot.position + Vector3.UP * 0.2, Color(0.35, 0.24, 0.12), 14, 2.4, 0.06)
+	plot.queue_free()
 
 
 static var _field_mesh: Mesh
@@ -9613,6 +9656,8 @@ func _meadow_part(cx: int, cz: int, gc: int, rock_cells: Dictionary, petals: Arr
 			var tall := smoothstep(-0.3, 0.45, bloomn.get_noise_2d(mx * 1.3 + 70.0, mz * 1.3 - 210.0))
 			var hk := lerpf(0.68, 1.22, tall)
 			tint = tint.lerp(Color(0.92, 0.74, 0.34), 0.8 * smoothstep(0.55, 0.95, tall))
+			var sx := clampf((y1 - y0 + y2 - y3) * 0.5, -1.8, 1.8)   # Hangneigung: die breiten Karten werden mitgeschert, sonst stehen sie am Hang wie waagrechte Bretter in der Luft
+			var sz := clampf((y3 - y0 + y2 - y1) * 0.5, -1.8, 1.8)
 			for k in dens:
 				var qx := x + g.randf()
 				var qz := z + g.randf()
@@ -9624,6 +9669,8 @@ func _meadow_part(cx: int, cz: int, gc: int, rock_cells: Dictionary, petals: Arr
 				else:
 					qy = y0 + (y2 - y3) * (qx - x) + (y3 - y0) * (qz - z)
 				var tr := Transform3D(Basis(Vector3.UP, g.randf() * TAU).scaled(Vector3.ONE * g.randf_range(0.75, 1.35)), Vector3(qx, qy, qz))
+				tr.basis.x.y = tr.basis.x.x * sx + tr.basis.x.z * sz
+				tr.basis.z.y = tr.basis.z.x * sx + tr.basis.z.z * sz
 				tufts.append(tr.scaled_local(Vector3(1.0, hk, 1.0)))
 				tcols.append(tint.lerp(Color(0.38, 0.62, 0.18), g.randf() * 0.45))
 				tcell.append(c)
@@ -9681,7 +9728,11 @@ func _meadow_groups(tmeshes: Array, fmeshes: Array, part: Dictionary) -> Array:
 		var fx: Array[Transform3D] = []
 		var fcols: Array[Color] = []
 		var fc := []
-		for i in range(0, tufts.size(), GRASS_FAR_STEP):
+		for i in tufts.size():
+			var bs := tufts[i].basis
+			var steep := absf(bs.x.y) + absf(bs.z.y) > 0.4   # am Hang sieht man von vorn auf die Fläche: dort doppelt so dicht, sonst klafft der Boden
+			if i % (GRASS_FAR_STEP / 2 if steep else GRASS_FAR_STEP) != 0:
+				continue
 			fx.append(tufts[i])
 			fcols.append(tcols[i])
 			fc.append(tcell[i])
@@ -11501,14 +11552,18 @@ func lake_h_at(c: Vector2i) -> int:
 	return -999
 
 
-## Ein Stück Wasserfall: UV.y läuft von oben (0) nach unten (Höhe in Blöcken), damit der Shader die Streifen fließen lässt.
-func _fall_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3, drop: float) -> void:
-	var uvs := [Vector2(0, 0), Vector2(1, 0), Vector2(1, drop), Vector2(0, drop)]
-	var pts := [a, b, c, d]
-	for idx in [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]:   # beidseitig
-		st.set_normal(n if idx < 6 else -n)
-		st.set_uv(uvs[idx])
-		st.add_vertex(pts[idx] + n * 0.02)
+## Ein Stück Wasserfall: das Wasser schießt über die Kante und fällt im Bogen. UV.y = Fallzeit (0 Kante, 1 Fuß), UV2.x = Höhe.
+func _fall_quad(st: SurfaceTool, a: Vector3, b: Vector3, _c: Vector3, _d: Vector3, n: Vector3, drop: float) -> void:
+	const ROWS := 7
+	var reach := minf(0.75, 0.34 * sqrt(drop))   # wie fall_reach im Shader
+	var deep := a.y - _c.y
+	for r in ROWS:
+		for q in [[0, r], [1, r], [1, r + 1], [0, r], [1, r + 1], [0, r + 1]]:   # der Shader zeichnet beide Seiten
+			var s := float(q[1]) / ROWS
+			st.set_normal((n * 2.0 * deep * s + Vector3.UP * (reach + 0.05)).normalized())
+			st.set_uv(Vector2(q[0], s))
+			st.set_uv2(Vector2(drop, 0))
+			st.add_vertex((b if q[0] else a) + n * (0.02 + reach * s) + Vector3.DOWN * deep * s * s)
 
 
 var _spray_mat: StandardMaterial3D   # leuchtet nicht selbst: wird nachts mit dem Wasser dunkler
@@ -11679,6 +11734,10 @@ func _make_water_plants() -> void:
 			mmi.visibility_range_end = 95.0
 			mmi.visibility_range_end_margin = 6.0
 			add_child(mmi)
+			if pair[1] in [g.s, g.h]:
+				for k in pair[1].size():
+					var ro: Vector3 = pair[1][k].origin
+					reed_at.get_or_add(Vector2i(floori(ro.x), floori(ro.z)), []).append([mmi, k, ro])
 			var gi := groups.find(g)
 			if gi < lakes.size() and pair[1] in [g.p, g.b]:
 				lakes[gi]["pads"] = lakes[gi].get("pads", []) + [mmi]
@@ -13398,7 +13457,9 @@ func _make_camp() -> void:
 ## Rand der Schutzzone: kleine Feldsteine und Holzpflöcke im Gras.
 ## Innerhalb darf nichts gebaut werden (außer auf den festen Plätzen für Lager und Werkstätten).
 func _make_safe_zone_marker() -> void:
-	_stone_border(Vector3.ZERO, float(SAFE_ZONE), 1.0).name = "SafeZone"
+	var b := _stone_border(Vector3.ZERO, float(SAFE_ZONE), 1.0)
+	b.name = "SafeZone"
+	b.visible = Game.settings.border > 0.5
 
 
 ## Quadratischer Rand aus Steinen (unregelmäßig, mit Lücken) und Pflöcken an den Ecken und alle paar Meter.
@@ -14682,13 +14743,9 @@ func plot_cell(id: String) -> Vector3i:
 	return Vector3i(c.x, h_at(c.x, c.y), c.y)
 
 
-## Dürfen in der Schutzzone ums Totem stehen: alles außer Mauern, Fallen, Geschützen und Blöcken.
-func zone_ok(id: String) -> bool:
-	return id == "ammo_depot" or Game.BLUEPRINTS.get(id, {}).get("cat", "") in ["Settlement", "Workshops"]
-
-
-func _no_build(c: Vector3i, id := "") -> bool:
-	if in_safe_zone(c) and not zone_ok(id) or rivals != null and rivals.holds(c):
+## Innerhalb des Steinkranzes ums Signalfeuer wird nichts gebaut (was in alten Ständen dort steht, bleibt stehen).
+func _no_build(c: Vector3i, _id := "") -> bool:
+	if in_safe_zone(c) or rivals != null and rivals.holds(c):
 		return true
 	var dgc := dungeon_cell(c.x, c.z)
 	return not dgc.is_empty() and dgc.t != "wall" and c.y < dgc.d.h
@@ -14903,8 +14960,6 @@ func can_place(id: String, cell: Vector3i, player_pos: Vector3, loose := false, 
 			continue
 		if _no_build(c, id):
 			return false
-		if zone_ok(id) and Vector2(c.x + 0.5, c.z + 0.5).length() < 2.3:
-			return false   # Platz fürs Totem und seinen Holzstoß
 		if not loose and not flat and id != "bracket" and c.y == cell.y and not carried(c):
 			return false   # nichts schwebt: Boden, Mauer, Block oder Balken darunter
 		if structures.has(c) or (c.y < h_at(c.x, c.z) and not (flat and c.y == cell.y)):
@@ -14942,12 +14997,11 @@ func pit_why(cell: Vector3i) -> String:
 			return "Dig the pit first: 2 x 2 tiles, at least 2 deep"
 		if structures.has(c) or structures.has(c + Vector3i.UP) or _no_build(c, "pit_trap") or farmland.has(Vector2i(c.x, c.z)):
 			return "Something is in the way"
-	var rim := 0
-	for dx in range(-1, 3):
-		for dz in range(-1, 3):
-			if (dx < 0 or dx > 1 or dz < 0 or dz > 1) and absi(h_at(cell.x + dx, cell.z + dz) - cell.y - 1) == 0:
-				rim += 1
-	return "" if rim >= 8 else "The pit needs an even rim"
+	for i in 2:   # genau 2 x 2: alle acht Felder daneben liegen auf Randhöhe
+		for q in [Vector2i(i, -1), Vector2i(i, 2), Vector2i(-1, i), Vector2i(2, i)]:
+			if h_at(cell.x + q.x, cell.z + q.y) != cell.y + 1:
+				return "The hole must be exactly 2 x 2 tiles with an even rim"
+	return ""
 
 
 ## Die Grube rund um diese Stelle: das 2x2-Loch, das der Blick meint, samt Randhöhe.
@@ -18528,7 +18582,7 @@ func _update_waves(delta: float) -> void:
 	if Game.rule("roam") <= 0.0 or nights.tonight() == "calm":   # Spielregel oder stille Nacht: keine Streuner
 		Game.set_wave_text("")
 		return
-	trickle_timer -= delta * 1.5 * Game.rule("roam")
+	trickle_timer -= delta * 1.5 * Game.rule("roam") * get_node("Camp/Totem").lure()
 	if trickle_timer <= 0:
 		trickle_timer = rng.randf_range(TRICKLE_MIN, TRICKLE_MAX)
 		if trickle_alive < TRICKLE_CAP:
@@ -18794,7 +18848,9 @@ func camp_season_theme() -> String:
 ## schwache Trupps sind viele kleine Gegner, starke wenige zähe.
 func _wave_troops(n: int) -> Array:
 	var ids := wave_themes(n)
-	var power: float = (6.0 + 3.2 * (n - 1) + 0.12 * (n - 1) * (n - 1)) * Game.rule("count") * 0.75 * {"mist": 0.9, "greed": 1.5}.get(pact, 1.0) * (1.3 if nights.tonight() == "blood" else 1.0) * story.wave_mult() * (1.25 if Game.rules.get("totem", "") == "gold" else 1.0)
+	var power: float = (6.0 + 3.2 * (n - 1) + 0.12 * (n - 1) * (n - 1)) * Game.rule("count") * 0.75 * {"mist": 0.9, "greed": 1.5}.get(pact, 1.0) * (1.3 if nights.tonight() == "blood" else 1.0) * story.wave_mult() * (1.25 if Game.rules.get("totem", "") == "gold" else 1.0) * get_node("Camp/Totem").lure()
+	if n >= 3 and Game.rule("count") < 1.0:   # Leicht und Normal: ab der dritten Nacht deutlich sanfter
+		power *= 0.75
 	var share := {1: 0.8, 2: 1.0, 3: 1.2}
 	var total := 0.0
 	for id in ids:
@@ -19025,7 +19081,7 @@ func _on_wave_enemy_killed(e: Node) -> void:
 func _pay_wave() -> void:
 	if wave_paid < wave and not game_over:
 		wave_paid = wave
-		var gold := roundi((60 + wave * 3) * Game.rule("gold") * (1.5 if pact == "greed" else 1.0) * {"blood": 1.5, "calm": 0.5}.get(nights.tonight(), 1.0) * (1.4 if Game.rules.get("totem", "") == "gold" else 1.0) * (1.4 if story.ending == "feed" else 1.0))   # Wellenlohn (Tage sind 1,5x so lang: Lohn 1,5x): mit Abschüssen etwa 75–180 Gold je Nacht
+		var gold := roundi((30 + wave * 1.5) * Game.rule("gold") * (1.5 if pact == "greed" else 1.0) * {"blood": 1.5, "calm": 0.5}.get(nights.tonight(), 1.0) * (1.4 if Game.rules.get("totem", "") == "gold" else 1.0) * (1.4 if story.ending == "feed" else 1.0))   # Wellenlohn (Tage sind 1,5x so lang: Lohn 1,5x): ohne Abschüsse etwa 35–60 Gold je Nacht
 		_set_totem_gold(totem_gold + gold, false)   # liegt am Totem, bis es jemand holt (gemeinsame Kasse)
 		Game.waves_done = maxi(Game.waves_done, wave)
 		if wave_title == "":   # mitten in der Nacht geladen
@@ -19034,14 +19090,12 @@ func _pay_wave() -> void:
 		story.night_paid()
 
 
-## Wie stark das Totem gerade brennen soll: tagsüber gar nicht, ab der Dämmerung immer mehr, von Mitternacht an lodert es,
-## bis die Welle besiegt und das Gold geholt ist.
+## Wie stark das Signalfeuer gerade brennt: tagsüber gar nicht, von der Dämmerung an immer mehr, um Mitternacht lodert es
+## am höchsten, danach sinkt es bis zum Morgen auf Glut. Es brennt die ganze Nacht, auch wenn das Gold schon geholt ist.
 func totem_fire() -> float:
-	if totem_gold > 0:
-		return 1.0
 	if hour >= 12.0:
-		return clampf((hour - 19.0) / 5.0, 0.0, 1.0)
-	return 0.0 if fire_out else 1.0 - smoothstep(6.0, 7.0, hour)
+		return smoothstep(18.5, 20.0, hour) * lerpf(0.45, 1.0, smoothstep(19.0, 24.0, hour))
+	return lerpf(1.0, 0.4, smoothstep(0.5, 6.0, hour)) * (1.0 - smoothstep(6.0, 7.0, hour))
 
 
 func _totem_fire_tick(delta: float) -> void:

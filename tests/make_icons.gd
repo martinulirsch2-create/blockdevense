@@ -38,8 +38,22 @@ const VISUALS := {"pitch_nose": ["pitch_nose"], "pitch_bucket": ["pitch_bucket"]
 	"beam": ["beam"], "bracket": ["bracket"], "wall_step": ["wall_step"], "wood_block": ["wood_block"], "dirt_block": ["dirt_block"], "stone_block": ["stone_block"], "gate": ["gate"], "torch": ["torch"],
 	"ammo_depot": ["ammo_depot"], "personal_chest": ["personal_chest"], "farmhouse": ["farmhouse"], "sawmill": ["sawmill"], "stonemason": ["stonemason"], "arrow_workshop": ["arrow_workshop"], "charcoal_kiln": ["charcoal_kiln"], "foundry": ["foundry"]}
 const OWN := ["fence", "nail", "sapling", "ring_strength", "ring_guard", "ring_archer", "ring_swift", "ring_life", "ring_stamina", "ring_gold", "ring_king", "ring_frost", "ring_hearth", "ring_oasis",
-	"key_t1", "key_t2", "key_t3", "key_d1", "key_d2", "key_d3", "throw_net"]
+	"key_t1", "key_t2", "key_t3", "key_d1", "key_d2", "key_d3", "throw_net", "treasure_map"]
 const ToolLook := preload("res://scripts/tool_look.gd")
+
+
+func _treasure_map() -> Node3D:   # Schriftrolle mit rotem Kreuz, wie in der Hand
+	var n := Node3D.new()
+	var s = preload("res://scripts/map_sheet.gd").new()
+	n.add_child(s)
+	add_child(n)   # _ready baut den Bogen
+	s.marks = []
+	for q in [["tree", -0.6, -0.5], ["tree", -0.4, -0.65], ["tree", -0.65, -0.1], ["hill", 0.5, -0.5], ["hill", 0.65, -0.3], ["x", 0.15, 0.25], ["stream", -0.3, 0.5], ["stream", -0.1, 0.6], ["ruin", -0.5, 0.45]]:
+		s.marks.append([q[0], Vector2(q[1], q[2])])
+	s._paper.queue_redraw()
+	s._vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	remove_child(n)
+	return n
 
 
 func _throw_net() -> Node3D:

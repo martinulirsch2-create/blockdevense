@@ -74,6 +74,7 @@ const USE := {
 	"fishing_rod": "For fishing at the shore.",
 	"fine_rod": "Better catch than the simple rod.",
 	"throw_net": "Catches hens and sheep for your pasture.",
+	"treasure_map": "Take it in hand to read it, then dig at the cross with a shovel.",
 	"shield": "Hold it up in time and the blow bounces off.",
 	"heal_staff": "For the healer: she needs it to treat others.",
 }

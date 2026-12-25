@@ -3946,7 +3946,9 @@ func _work(delta: float) -> void:
 						delivering = true
 				elif target.is_in_group("farmland"):
 					var sid := _resow if bag.count(_resow) > 0 else _best_seed()
-					if sid != "" and world.plant_crop(sid.trim_prefix("seed_"), target.global_position, Game.PERK_BITS.farming if Game.team_has("farming") else 0):
+					var pb: int = Game.PERK_BITS.farming if Game.team_has("farming") else 0
+					if sid != "" and world.plant_crop(sid.trim_prefix("seed_"), target.global_position, pb):
+						world.net_send("crop", [sid.trim_prefix("seed_"), target.global_position, pb])   # sonst sieht der Mitspieler ein leeres Beet
 						bag.take(sid, 1)
 				elif target.is_in_group("pens"):
 					var st: Node = target.get_meta("stock")

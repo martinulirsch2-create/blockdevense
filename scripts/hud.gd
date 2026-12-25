@@ -92,6 +92,7 @@ var sea_fx: ColorRect
 var prompt: Label
 var gold: Label
 var quest: Label
+var tut: PanelContainer   # Erklärkasten der Einleitung (tutorial_tip.gd)
 var fps_l: Label   # Bildrate oben rechts
 var weather_icon: Control   # Wettersymbol oben rechts (Sonne/Mond, Wolke, Regen, Sturm, Schnee)
 var fps_t := 0.0
@@ -155,11 +156,14 @@ func _ready() -> void:
 	parch.position = Vector2(10, 4)
 	parch.size = Vector2(UI_PARCHMENT.get_size()) * UI_K
 	add_child(parch)
+	parch.visible = PARCH   # der Zettel oben links ist abgeschaltet: Gold, Tag und Dorf stehen im Inventar
 	gold = _ink_label(14)
 	gold.position = Vector2(23, 12)
 	clock = _ink_label(14)
 	clock.position = Vector2(23, 32)
 	clock.add_theme_constant_override("line_spacing", 0)
+	gold.visible = PARCH
+	clock.visible = PARCH
 
 	fps_l = _label("", 15)
 	_place(fps_l, Control.PRESET_TOP_RIGHT, -120, 4, -12, 24)
@@ -173,6 +177,12 @@ func _ready() -> void:
 	quest = _label("", 18)
 	_place(quest, Control.PRESET_TOP_RIGHT, -376, 28, -16, 416)
 	quest.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	tut = preload("res://scripts/tutorial_tip.gd").new()
+	add_child(tut)
+	_place(tut, Control.PRESET_TOP_RIGHT, -372, 92, -16, 92)
+	get_tree().node_added.connect(func(n: Node):   # Tooltips: Text mittig wie im Erklärkasten
+		if n is Label and n.theme_type_variation == &"TooltipLabel":
+			n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER)
 
 	compass = Control.new()
 	_place(compass, Control.PRESET_CENTER_TOP, -COMPASS_W / 2, 8, COMPASS_W / 2, 80)
@@ -185,6 +195,12 @@ func _ready() -> void:
 	boss_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	boss_bar.draw.connect(_draw_boss_bar)
 	add_child(boss_bar)
+	totem_bar = Control.new()   # eigenes Feld über den Fenstern: auch an der Werkbank sieht man, wie es dem Feuer geht
+	totem_bar.z_index = 40
+	_place(totem_bar, Control.PRESET_CENTER_TOP, -200, 104, 200, 150)
+	totem_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	totem_bar.draw.connect(_draw_totem_bar)
+	add_child(totem_bar)
 
 	status = _label("", 20)
 	_place(status, Control.PRESET_CENTER_TOP, -250, 76, 250, 126)   # unter den Kompass-Markierungen
@@ -196,7 +212,7 @@ func _ready() -> void:
 	bad_feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bad_feed)
 	letters = preload("res://scripts/letters.gd").new()
-	letters.icon_at = Vector2(parch.position.x + 4, parch.position.y + parch.size.y + 10)
+	letters.icon_at = Vector2(parch.position.x + 4, parch.position.y + parch.size.y + 10) if PARCH else Vector2(14, 12)
 	add_child(letters)
 	book = preload("res://scripts/torn_book.gd").new()
 	add_child(book)
@@ -548,6 +564,8 @@ func _build_player_gear() -> void:
 			_place(icon, Control.PRESET_CENTER, -24, -24, 24, 24)
 			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			icon.draw.connect(_draw_icon.bind(icon, id))
+			icon.pivot_offset = Vector2(24, 24)
+			icon.scale = Vector2.ONE * (0.6 if slot.begins_with("ring") else 0.84)   # Bild ist 56 hoch, der Platz 40 bzw. 52
 			t.add_child(icon)
 		else:
 			var l := _label(Game.GEAR_NAMES[slot], 12, t)
@@ -907,6 +925,11 @@ func _in_menu(bp: Dictionary, id := "") -> bool:
 	if bench_mode:
 		return bp.get("bench", false) or anywhere
 	return not (bp.get("bench", false) or bp.get("oven", false) or bp.get("forge", false) or bp.get("anvil", false)) and bp.cat != "Food"
+
+
+## Ist irgendein Fenster offen, das close_menus schließt?
+func any_menu() -> bool:
+	return [inv_panel, build_panel, shop_panel, bld_panel, trade_panel, store_panel, workers_panel, map_panel, research_panel, book_panel, tree_panel, rtree_panel, altar_panel, pact_panel, village_panel, diplo_panel].any(func(p): return p != null and is_instance_valid(p) and p.visible)
 
 
 func close_menus() -> void:
@@ -2022,7 +2045,7 @@ func _draw_map() -> void:
 		if not is_instance_valid(rp_node) or not rp_node.is_inside_tree():
 			continue
 		var mp := _world_to_map(Vector2(rp_node.global_position.x, rp_node.global_position.z))
-		var rf: Vector3 = -rp_node.global_transform.basis.z
+		var rf: Vector3 = rp_node.global_transform.basis.z   # die Figur schaut nach +Z (net.gd dreht sie um)
 		var f2 := Vector2(rf.x, rf.z)
 		f2 = f2.normalized() if f2.length() > 0.01 else Vector2.UP
 		var pc: Color = MATE_COLORS[absi(int(id)) % MATE_COLORS.size()]
@@ -3844,7 +3867,7 @@ func _house_furniture(s: Node, top: int, cozy: int) -> void:
 			var it: String = Game.FURNITURE[kind][i]
 			var on: bool = it == now
 			var n := Game.count(it)
-			var b := _round(it, Game.item_name(it), "on" if on else ("" if n > 0 else "off"), "" if on or n == 0 else "×%d" % n, func():
+			var b := _round(it, Game.item_name(it), "on" if on else ("" if n > 0 else "off"), "✓" if on else ("" if n == 0 else "×%d" % n), func():
 				if not is_instance_valid(s):
 					return
 				if on:
@@ -4062,7 +4085,11 @@ func _refresh_inventory() -> void:
 			func(_p, d): _drop_on_inv(i, d))
 		inv_grid.add_child(t)
 	var cw := Game.carried_weight()
+	inv_info.tooltip_text = Game.clock_text
+	inv_info.mouse_filter = Control.MOUSE_FILTER_PASS
+	var today := "    " + clock.text.replace("\n", "  ·  ")
 	inv_info.text = "Gold: %d    Weight: %.1f kg (no limit)" % [Game.money, cw] if Game.cheat_carry else "Gold: %d    Weight: %.1f / %.0f kg%s" % [Game.money, cw, Game.carry_max(), "  (too heavy – slower)" if cw > Game.carry_max() else ""]
+	inv_info.text = tr(inv_info.text) + today
 	_build_player_gear()
 	inv_char.refresh()
 	inv_items.visible = inv_tab == "items"
@@ -4154,7 +4181,10 @@ func _tile(id: String, amount: int, small := false, slot := -1) -> Panel:
 		return t
 	var name_l := Label.new()
 	name_l.text = Game.item_name(id)
-	name_l.add_theme_font_size_override("font_size", 12)
+	var fs := 12
+	while fs > 8 and UiStyle.body_font().get_string_size(tr(name_l.text), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > 86.0:
+		fs -= 1   # lange Namen kleiner statt abgeschnitten
+	name_l.add_theme_font_size_override("font_size", fs)
 	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_place(name_l, Control.PRESET_BOTTOM_WIDE, 2, -24, -2, -4)
 	t.add_child(name_l)
@@ -4247,7 +4277,7 @@ func _drop_on_slot(idx: int, d: Dictionary) -> void:
 ## Werkzeuge, Waffen und Bauwerke mit eigenem Modell: gerenderte Bilder der Modelle
 ## (tests/make_icons.tscn rendert sie nach assets/icons).
 const MODEL_ICONS := ["fence", "nail", "sapling", "pitch_nose", "pitch_bucket", "ring_strength", "ring_guard", "ring_archer", "ring_swift", "ring_life", "ring_stamina", "ring_gold", "ring_king", "ring_frost", "ring_hearth", "ring_oasis",
-	"key_t1", "key_t2", "key_t3", "key_d1", "key_d2", "key_d3", "iron_helmet", "armor", "iron_legs", "iron_boots", "chief_helmet", "egg", "fried_egg", "mushroom_soup", "cooked_fish", "wool", "dirt", "feather", "path", "fishing_rod", "fine_rod", "throw_net", "shield", "heal_staff", "stable", "campfire", "heal_potion", "mana_potion", "bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
+	"key_t1", "key_t2", "key_t3", "key_d1", "key_d2", "key_d3", "iron_helmet", "armor", "iron_legs", "iron_boots", "chief_helmet", "egg", "fried_egg", "mushroom_soup", "cooked_fish", "wool", "dirt", "feather", "path", "fishing_rod", "fine_rod", "throw_net", "treasure_map", "shield", "heal_staff", "stable", "campfire", "heal_potion", "mana_potion", "bucket", "water_bucket", "pitch_bucket_full", "hoe", "shovel", "crossbow", "stone_gate", "farmhouse", "brazier", "railing", "stairs", "rope_bridge", "hoarding", "stone_pile", "round_tower", "platform", "beam", "bracket", "wall_step", "stone_ball", "wheat", "seed_wheat", "carrot", "seed_carrot", "potato", "seed_potato", "nail", "fire_arrow", "fur_helmet", "fur_vest", "fur_legs", "fur_boots", "copper_helmet", "copper_armor", "copper_legs", "copper_boots", "meat", "cooked_meat", "bridge", "sawmill", "stonemason", "arrow_workshop", "ammo_depot", "ak47", "hand_axe", "wood_axe", "wood_pickaxe", "forge", "research_table", "axe", "iron_axe", "pickaxe", "iron_pickaxe", "sword", "iron_sword", "bow",
 	"windmill", "watermill", "pit_trap", "net_trap", "log_trap", "crystal", "crystal_lamp", "smokehouse", "beehives", "drawbridge", "flour", "smoked_meat", "smoked_fish", "honey", "wax", "candle", "straw_bed", "wood_bed", "canopy_bed", "stump_table", "dining_table", "feast_table", "stick_shelf", "clothes_chest", "wardrobe", "hide_rug", "wool_carpet", "chandelier",
 	"hut", "house", "big_house", "workbench", "oven", "watchtower", "catapult", "cannon", "wall_crossbow", "crossbow_tower", "archer_tower", "ballista", "ladder",
 	"market_post", "worker_stall", "resource_stall", "arms_stall", "palisade", "well", "storage", "personal_chest", "stone_wall", "rampart", "fish", "stick", "pebble", "wood_block", "dirt_block", "arrow", "feather_arrow",
@@ -5070,16 +5100,8 @@ func _refresh() -> void:
 	Piles.sync()
 	gold.text = _gold_text()
 	var q := []
-	if not Game.xp_unlocked:   # Fortschritt der Einleitung, am Totem
-		q.append("Introduction")
-		if not Game.has_axe:
-			q.append("• Craft a hand axe (F)")
-		if not Game.has_book:
-			q.append("• Pick up the torn book by the fire (E)")
-		elif book and book.known() < book.plans().size():
-			q.append("• Learn from the torn book (L): %d / %d blueprints" % [book.known(), book.plans().size()])
-		q.append("• Beacon repairs %d / %d" % [Game.intro_stage(), Game.INTRO_TOTEM])
-		q.append("")
+	var reading: bool = Game.has_book and book != null and book.known() < book.plans().size()
+	tut.show_steps(self, reading)   # Einleitung und Buch
 	var tx: Node = get_parent().tax if get_parent().get("tax") else null
 	if tx and tx.d.on and tx.d.state in ["", "here"] and get_parent().day_count >= tx.d.next - 1:
 		q.append("The king's taxes, today" if get_parent().day_count == tx.d.next else "The king's taxes, tomorrow")
@@ -5093,6 +5115,7 @@ func _refresh() -> void:
 			q.append("%s %d / %d" % [Game.item_name(id), mini(Game.count(id), need[id]), need[id]])
 		q.append("")
 	quest.text = "\n".join(PackedStringArray(q))
+	_under_tut()
 	status.text = Game.wave_text
 	for i in hotbar_slots.size():
 		var slot := hotbar_slots[i]
@@ -5109,6 +5132,11 @@ func _refresh() -> void:
 		_refresh_inventory()
 	if build_panel.visible:
 		_refresh_build()
+
+
+## Die Aufgabenliste rückt unter den Erklärkasten der Einleitung.
+func _under_tut() -> void:
+	quest.position.y = tut.position.y + tut.size.y + 12.0 if tut.visible else 28.0
 
 
 func _on_message(text: String) -> void:
@@ -5187,6 +5215,8 @@ func _make_news(parch: Control) -> void:
 	news_panel = PanelContainer.new()
 	news_panel.add_theme_stylebox_override("panel", _style(Color(0.1, 0.07, 0.05, 0.92), Color(0.5, 0.4, 0.25)))
 	news_panel.position = parch.position + Vector2(0, parch.size.y + 2)
+	news_icon.visible = PARCH
+	key.visible = PARCH
 	news_panel.custom_minimum_size = Vector2(420, 0)
 	news_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	news_panel.hide()
@@ -5487,18 +5517,21 @@ func _draw_minimap() -> void:
 			_sym_wagon(v, cm)
 	_draw_wave_left(v, world.wave_left, to_mini, 0.8, c, rad - 6.0)
 	var font := UiStyle.body_font()
-	# Mitspieler: blaue Punkte mit Anfangsbuchstaben; außerhalb am Rand festgehalten
-	for r in Net.remotes.values():
+	# Mitspieler: Pfeile in der Farbe der großen Karte; außerhalb am Rand festgehalten
+	for id in Net.remotes:
+		var r = Net.remotes[id]
 		if not is_instance_valid(r):
 			continue
 		var rm: Vector2 = to_mini.call(Vector2(r.global_position.x, r.global_position.z))
 		if not inside.call(rm):
 			rm = c + (rm - c).normalized() * (rad - 6.0)
-		v.draw_circle(rm, 5.0, Color(0.35, 0.7, 1.0))
-		v.draw_arc(rm, 5.0, 0, TAU, 12, Color(0.05, 0.1, 0.2), 1.5)
+		var pc: Color = MATE_COLORS[absi(int(id)) % MATE_COLORS.size()]
+		var rz: Vector3 = r.global_transform.basis.z
+		var to_dir: Vector2 = to_mini.call(Vector2(r.global_position.x + rz.x, r.global_position.z + rz.z)) - to_mini.call(Vector2(r.global_position.x, r.global_position.z))
+		_sym_arrow(v, rm, to_dir.normalized() if to_dir.length() > 0.001 else Vector2.UP, pc, 0.95)
 		var nm: String = r.label.text.substr(0, 1) if r.label else ""
 		v.draw_string_outline(font, rm + Vector2(6, -4), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color(0, 0, 0, 0.9))
-		v.draw_string(font, rm + Vector2(6, -4), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.75, 0.9, 1.0))
+		v.draw_string(font, rm + Vector2(6, -4), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, pc.lightened(0.4))
 	# Spieler: Pfeil in Blickrichtung
 	var f: Vector3 = -pl.global_transform.basis.z
 	var d := Vector2(f.x, f.z).normalized()
@@ -5748,7 +5781,9 @@ func _make_effects() -> void:
 	_place(effects, Control.PRESET_BOTTOM_LEFT, 250, -200, 614, -140)
 
 
-const FX_ICONS := {"warm": preload("res://assets/icons/fx_warm.png"), "burn": preload("res://assets/icons/fx_burn.png"), "drink": preload("res://assets/icons/fx_water.png"),
+const FX_GOOD := preload("res://assets/icons/fx_gut.png")
+const FX_BAD := preload("res://assets/icons/fx_schlecht.png")
+const FX_ICONS := {"heart": preload("res://assets/icons/fx_herz.png"), "warm": preload("res://assets/icons/fx_warm.png"), "burn": preload("res://assets/icons/fx_burn.png"), "drink": preload("res://assets/icons/fx_water.png"),
 	"eat": preload("res://assets/icons/cooked_meat.png"), "poison": preload("res://assets/icons/fx_poison.png"), "chill": preload("res://assets/icons/fx_ice.png"),
 	"tar": preload("res://assets/icons/pitch.png"), "dash": preload("res://assets/icons/fur_boots.png"), "bless": preload("res://assets/icons/fx_bless.png"), "curse": preload("res://assets/icons/fx_curse.png")}
 
@@ -5765,12 +5800,8 @@ func _active_effects() -> Array:
 	var pact: String = get_parent().pact if "pact" in get_parent() else ""
 	if pact != "":   # Segen oder Fluch dieser Nacht
 		out.append(["curse", false] if pact == "greed" else ["bless", true])
-	if Game.food_left > 0.0:   # Essen und Trinken wirken noch: so viel kommt noch dazu
-		out.append(["eat", true, "+%d" % ceili(Game.food_left)])
-	if Game.drink_left > 0.0:
-		out.append(["drink", true, "+%d" % ceili(Game.drink_left)])
-	if p.hp > 0.0 and p.hp < Game.hp_max():   # Leben: aus dem Essen, von der Heilerin oder von selbst
-		var tended: bool = float(p.get_meta("tended_until", 0.0)) > now
+	var tended: bool = float(p.get_meta("tended_until", 0.0)) > now
+	if p.hp > 0.0 and p.hp < Game.hp_max() and (p.food_heal > 0.0 or tended or p.heal_per_min() >= 0.5):   # Leben: aus dem Essen, von der Heilerin, am Feuer
 		out.append(["heart", true, "+%d" % ceili(p.food_heal) if p.food_heal > 0.0 and not tended else "+%d/min" % roundi(p.heal_per_min() + (WorkerScript.HEAL_PLAYER * 60.0 if tended else 0.0))])
 	if p.dash_cd > 0.0:   # Sprint-Stoß lädt nach
 		out.append(["dash", false])
@@ -5785,34 +5816,19 @@ func _active_effects() -> Array:
 	return out
 
 
-## Je Effekt ein Bild, daneben ein Pfeil: grün nach oben = hilft, rot nach unten = schadet.
+## Je Effekt ein Medaillon: grün = hilft, blutrot = schadet.
 func _draw_effects() -> void:
 	var x := 0.0
 	for e in _active_effects():
-		if e[0] == "heart":
-			var h := Vector2(x + 22, 29)
-			for q in [[Color(0.12, 0.02, 0.02), 2.5], [Color(0.82, 0.1, 0.1), 0.0]]:   # Rand, dann Herz
-				var g: float = q[1]
-				effects.draw_circle(h + Vector2(-8.5, -7), 10.0 + g, q[0], true, -1.0, true)
-				effects.draw_circle(h + Vector2(8.5, -7), 10.0 + g, q[0], true, -1.0, true)
-				effects.draw_colored_polygon(PackedVector2Array([h + Vector2(-17.5 - g, -2.5), h + Vector2(0, -9), h + Vector2(17.5 + g, -2.5), h + Vector2(0, 18 + g * 1.4)]), q[0])
-			effects.draw_circle(h + Vector2(-10, -10), 3.2, Color(1, 0.7, 0.65, 0.75), true, -1.0, true)
-		else:
-			effects.draw_texture_rect(FX_ICONS[e[0]], Rect2(x, 8, 44, 44), false)
+		effects.draw_texture_rect(FX_GOOD if e[1] else FX_BAD, Rect2(x, 0, 56, 56), false)   # Medaillon: grünes oder blutrotes Email
+		effects.draw_texture_rect(FX_ICONS[e[0]], Rect2(x + 11, 11, 33, 33), false, Color(0.9, 0.87, 0.82))
 		if e.size() > 2:
 			var f := UiStyle.body_font()
 			var fs := 17 if e[2].length() < 5 else 13
-			var at := Vector2(x + 22 - f.get_string_size(e[2], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x / 2.0, 51)
+			var at := Vector2(x + 28 - f.get_string_size(e[2], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x / 2.0, 58)
 			effects.draw_string_outline(f, at, e[2], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 5, Color(0, 0, 0, 0.9))
 			effects.draw_string(f, at, e[2], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
-		var up := -1.0 if e[1] else 1.0
-		var c := Vector2(x + 49, 32 + up * 2.0 * sin(time * 3.0))
-		var pts := PackedVector2Array()
-		for q in [Vector2(0, 11), Vector2(8, 1), Vector2(3, 1), Vector2(3, -10), Vector2(-3, -10), Vector2(-3, 1), Vector2(-8, 1)]:
-			pts.append(c + Vector2(q.x, q.y * up))
-		effects.draw_polyline(pts + PackedVector2Array([pts[0]]), Color(0, 0, 0, 0.8), 4.0, true)
-		effects.draw_colored_polygon(pts, Color(0.4, 0.88, 0.3) if e[1] else Color(0.95, 0.25, 0.16))
-		x += 68.0
+		x += 62.0
 
 
 func _make_orb() -> void:
@@ -5952,6 +5968,8 @@ func _hourglass(c: Control, at: Vector2) -> void:
 
 
 var boss_bar: Control
+var totem_bar: Control
+const PARCH := false   # Zettel oben links zeigen
 
 
 ## Lebensbalken des Ork-Häuptlings, solange er lebt.
@@ -5960,7 +5978,6 @@ var _boss_shown: Node = null
 
 
 func _draw_boss_bar() -> void:
-	_draw_totem_bar()
 	var pl = get_parent().get("player")
 	# Nur Bosse auf derselben Ebene wie der Spieler (Höhlentroll unter der Erde nicht von oben),
 	# Burg-Häuptlinge erst, wenn man ihnen nahe kommt oder sie einen jagen.
@@ -6012,57 +6029,79 @@ var _tot_until := 0.0   # bis dahin ist der Balken zu sehen
 var _tot_lag := 1.0
 
 
-## Lebensbalken des Totems: sobald es getroffen wird, und nachts, solange es angeschlagen ist (unter dem Balken des Bosses).
-func _draw_totem_bar() -> void:
+var _tot_phase := -1
+var _tot_call := -1e9   # letzte Warnung (Zeit)
+
+
+## Signalfeuer im Blick behalten: bei Treffern Glocke und Meldung, bei jeder neuen Phase ein Horn.
+func _watch_totem() -> void:
 	var tot = get_parent().get_node_or_null("Camp/Totem")
 	if tot == null:
 		return
 	if tot.hp < _tot_hp - 0.01:
 		_tot_until = time + 10.0
+		if time - _tot_call > 20.0 and tot.hp > 0.0:
+			Sfx.ui("bell", -6.0)
+			Game.notify("The signal fire is under attack!")
+		_tot_call = time
+	var ph: int = tot.phase()
+	if ph > _tot_phase and _tot_phase >= 0 and tot.hp > 0.0:
+		Sfx.ui("horn", -9.0)
+		Game.notify(tot.PHASE_NAMES[ph])
+	_tot_phase = ph
 	_tot_hp = tot.hp
 	var frac := clampf(tot.hp / tot.max_hp, 0.0, 1.0)
 	_tot_lag = maxf(frac, move_toward(_tot_lag, frac, get_process_delta_time() * 0.35))
-	if tot.hp <= 0.0 or time > _tot_until and not (get_parent().is_night and frac < 0.99):
+	totem_bar.visible = tot.hp > 0.0 and (time < _tot_until or get_parent().is_night and frac < 0.99) and not (map_panel and map_panel.visible)
+	if totem_bar.visible:
+		totem_bar.position.y = get_viewport().get_visible_rect().size.y - 44.0 if Game.ui_open else (160.0 if _boss_shown and is_instance_valid(_boss_shown) else 104.0)
+		totem_bar.queue_redraw()
+
+
+## Lebensbalken des Signalfeuers: sobald es getroffen wird, und nachts, solange es angeschlagen ist. Jedes Viertel hat seine Farbe.
+func _draw_totem_bar() -> void:
+	var tot = get_parent().get_node_or_null("Camp/Totem")
+	if tot == null:
 		return
-	var bar := Rect2(70, 80 if _boss_shown and is_instance_valid(_boss_shown) else 22, boss_bar.size.x - 140, 12)
-	_life_bar(bar, frac, _tot_lag, Color(1.0, 0.5, 0.12))
+	var bar := Rect2(20, 22, totem_bar.size.x - 40, 12)
+	_life_bar(bar, clampf(tot.hp / tot.max_hp, 0.0, 1.0), _tot_lag, tot.PHASE_COLORS[tot.phase()], totem_bar)
 	var f := UiStyle.body_font()
-	var s := "Beacon  %d / %d" % [ceili(tot.hp), tot.max_hp]
+	var s := tr("Signal fire  %d / %d") % [ceili(tot.hp), tot.max_hp]
 	var at := Vector2(bar.get_center().x - f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x / 2, bar.position.y - 8)
-	boss_bar.draw_string_outline(f, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0, 0, 0, 0.85))
-	boss_bar.draw_string(f, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 0.85, 0.6))
+	totem_bar.draw_string_outline(f, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0, 0, 0, 0.85))
+	totem_bar.draw_string(f, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 0.85, 0.6))
 
 
-func _life_bar(bar: Rect2, frac: float, lag: float, blood: Color) -> void:
+func _life_bar(bar: Rect2, frac: float, lag: float, blood: Color, on: Control = boss_bar) -> void:
 	var dark := Color(0.06, 0.03, 0.02, 0.92)
 	# Rahmen: dunkles Eisen mit Messingkante, an den Enden spitze Zierkappen
-	boss_bar.draw_rect(bar.grow(4), dark)
+	on.draw_rect(bar.grow(4), dark)
 	for side in [-1.0, 1.0]:
 		var x := bar.position.x - 4.0 if side < 0 else bar.end.x + 4.0
 		var cy := bar.get_center().y
 		var cap := PackedVector2Array([Vector2(x, cy - 12), Vector2(x - side * 14, cy), Vector2(x, cy + 12)])
-		boss_bar.draw_colored_polygon(cap, dark)
+		on.draw_colored_polygon(cap, dark)
 		var capl := cap.duplicate()
 		capl.append(cap[0])
-		boss_bar.draw_polyline(capl, BRASS, 1.5)
-		boss_bar.draw_circle(Vector2(x - side * 5, cy), 2.5, BRASS)
+		on.draw_polyline(capl, BRASS, 1.5)
+		on.draw_circle(Vector2(x - side * 5, cy), 2.5, BRASS)
 	# nachlaufender Schaden, dann das Blut mit Verlauf und Glanz
-	boss_bar.draw_rect(Rect2(bar.position, Vector2(bar.size.x * lag, bar.size.y)), Color(0.95, 0.75, 0.45, 0.75))
+	on.draw_rect(Rect2(bar.position, Vector2(bar.size.x * lag, bar.size.y)), Color(0.95, 0.75, 0.45, 0.75))
 	var fw := bar.size.x * frac
 	if fw > 0.5:
 		var steps := 12
 		for i in steps:
 			var t := float(i) / steps
 			var col := blood.darkened(0.5).lerp(blood, sin(t * PI))
-			boss_bar.draw_rect(Rect2(bar.position.x, bar.position.y + bar.size.y * t, fw, bar.size.y / steps + 0.5), col)
-		boss_bar.draw_rect(Rect2(bar.position.x, bar.position.y + 2, fw, 2), Color(1, 0.55, 0.45, 0.45))
+			on.draw_rect(Rect2(bar.position.x, bar.position.y + bar.size.y * t, fw, bar.size.y / steps + 0.5), col)
+		on.draw_rect(Rect2(bar.position.x, bar.position.y + 2, fw, 2), Color(1, 0.55, 0.45, 0.45))
 		if frac < 0.3:   # wenig Leben: pulsiert
-			boss_bar.draw_rect(Rect2(bar.position, Vector2(fw, bar.size.y)), Color(1, 0.3, 0.2, 0.15 + 0.15 * sin(time * 8.0)))
+			on.draw_rect(Rect2(bar.position, Vector2(fw, bar.size.y)), Color(1, 0.3, 0.2, 0.15 + 0.15 * sin(time * 8.0)))
 	for k in range(1, 4):   # Viertelmarken
 		var mx := bar.position.x + bar.size.x * k / 4.0
-		boss_bar.draw_line(Vector2(mx, bar.position.y), Vector2(mx, bar.end.y), Color(0, 0, 0, 0.45), 1.0)
-	boss_bar.draw_rect(bar.grow(4), BRASS.darkened(0.25), false, 2.0)
-	boss_bar.draw_rect(bar.grow(1), Color(0, 0, 0, 0.6), false, 1.0)
+		on.draw_line(Vector2(mx, bar.position.y), Vector2(mx, bar.end.y), Color(0, 0, 0, 0.45), 1.0)
+	on.draw_rect(bar.grow(4), BRASS.darkened(0.25), false, 2.0)
+	on.draw_rect(bar.grow(1), Color(0, 0, 0, 0.6), false, 1.0)
 
 
 func _on_player_hit(amount: float) -> void:
@@ -6291,6 +6330,7 @@ func _process(delta: float) -> void:
 	compass.queue_redraw()
 	if redraw:
 		boss_bar.queue_redraw()
+		_watch_totem()
 	if research_panel and research_panel.visible:
 		_research_t -= get_process_delta_time()
 		if _research_t <= 0.0:

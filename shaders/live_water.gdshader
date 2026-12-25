@@ -16,6 +16,7 @@ global uniform float winter;
 #include "res://shaders/water_mirror.gdshaderinc"
 #include "res://shaders/water_look.gdshaderinc"
 #include "res://shaders/rain_rings.gdshaderinc"
+#include "res://shaders/fall_look.gdshaderinc"
 uniform float rain = 0.0;
 
 varying vec3 wpos;
@@ -31,17 +32,15 @@ float noise(vec2 p) {
 	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
 }
 varying float fall;
+varying vec3 fall_at;   // quer, Fallzeit, Höhe
+varying float splash;   // 1: hier schlägt Wasser von oben auf
 
 vec4 cell(ivec2 c) {   // Rand von einem Feld
 	c = clamp(c + 1, ivec2(0), ivec2(33));
 	return mix(texelFetch(state_old, c, 0), texelFetch(state_new, c, 0), glide);
 }
 
-void vertex() {
-	ivec2 o = ivec2(UV + 0.5);
-	vec4 me = cell(o);
-	// Ecke = Mittel der vier Felder ringsum, aber nur, was etwa gleich hoch steht: Stufen bleiben Stufen
-	ivec2 c = ivec2(VERTEX.xz + 0.5);
+vec4 corner(ivec2 c, vec4 me) {   // Ecke = Mittel der Felder ringsum, die etwa gleich hoch stehen
 	vec4 s = vec4(0.0);
 	float n = 0.0;
 	for (int j = 0; j < 4; j++) {
@@ -51,7 +50,15 @@ void vertex() {
 			n += 1.0;
 		}
 	}
-	s = n > 0.0 ? s / n : me;
+	return n > 0.0 ? s / n : me;
+}
+
+void vertex() {
+	ivec2 o = ivec2(UV + 0.5);
+	vec4 me = cell(o);
+	// Ecke = Mittel der vier Felder ringsum, aber nur, was etwa gleich hoch steht: Stufen bleiben Stufen
+	ivec2 c = ivec2(VERTEX.xz + 0.5);
+	vec4 s = corner(c, me);
 	// Neigung an der Ecke (nicht je Feld): benachbarte Felder teilen sie, die Fläche wirkt rund statt gekachelt
 	float r00 = clamp(cell(c - ivec2(1, 1)).r - s.r, -0.6, 0.6);
 	float r10 = clamp(cell(c - ivec2(0, 1)).r - s.r, -0.6, 0.6);
@@ -62,12 +69,38 @@ void vertex() {
 	fall = 1.0 - abs(NORMAL.y);
 	up = fall > 0.5 ? NORMAL : normalize(vec3(-hx, 2.0, -hz));
 	NORMAL = up;
-	deep = fall > 0.5 ? min(me.g, cell(ivec2(UV2 + 0.5)).g) : s.g;
+	deep = s.g;
+	splash = 0.0;
+	fall_at = vec3(0.0);
 	flow = s.ba;
 	VERTEX.y = s.r;
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float calm = smoothstep(0.05, 0.5, s.g) * (1.0 - winter);
-	VERTEX.y += (sin(wpos.x * 1.3 + TIME * 1.4) + cos(wpos.z * 1.1 + TIME * 1.1)) * 0.025 * calm;
+	float bob = (sin(wpos.x * 1.3 + TIME * 1.4) + cos(wpos.z * 1.1 + TIME * 1.1)) * 0.025 * calm;
+	VERTEX.y += bob;
+	if (fall > 0.5) {   // Stufe: das Wasser schießt über die Kante und fällt im Bogen
+		vec4 other = cell(ivec2(UV2 + 0.5));
+		vec4 so = corner(c, other);
+		vec4 hi = s.r > so.r ? s : so;
+		vec4 lo = s.r > so.r ? so : s;
+		float drop = hi.r - lo.r;
+		float way = COLOR.r;
+		vec2 out_dir = -vec2(hx, hz);   // vom hohen zum tiefen Feld, an der Ecke für alle Flächen gleich: keine Fugen
+		out_dir = length(out_dir) > 0.01 ? normalize(out_dir) : NORMAL.xz * (me.r > other.r ? 1.0 : -1.0);
+		float reach = fall_reach(drop) * smoothstep(0.1, 0.6, drop);
+		fall_at = vec3(wpos.x + wpos.z, way, drop);
+		VERTEX.y = hi.r + bob - (drop + 0.08) * way * way;
+		VERTEX.xz += out_dir * reach * way;
+		up = normalize(vec3(out_dir.x * 2.0 * drop * way, reach + 0.05, out_dir.y * 2.0 * drop * way));
+		NORMAL = up;
+		deep = min(me.g, other.g) > 0.012 ? clamp(max(me.g, other.g) * 2.0, 0.05, 1.0) * smoothstep(0.12, 0.4, drop) : 0.0;
+		wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	} else {
+		for (int j = 0; j < 4; j++) {
+			vec4 q = cell(c - ivec2(j & 1, j >> 1));
+			splash = max(splash, smoothstep(0.7, 1.6, q.r - s.r) * step(0.02, q.g));
+		}
+	}
 }
 
 void fragment() {
@@ -107,6 +140,10 @@ void fragment() {
 	float rapid = smoothstep(1.3, 3.0, speed) * 0.7 + steep;
 	float foam = smoothstep(0.62, 0.9, grain + edge * 0.35) * edge * 0.7;
 	foam = max(foam, smoothstep(0.72 - 0.42 * clamp(rapid, 0.0, 1.0), 0.95, grain) * clamp(rapid * 1.4, 0.0, 1.0) * 0.85);
+	if (splash > 0.01) {   // Aufprall: brodelnder Schaum, der ringsum ausläuft
+		float boil = fall_noise(wpos.xz * 4.0 + vec2(t * 1.7, -t * 1.3)) * 0.55 + fall_noise(wpos.xz * 11.0 - vec2(t * 2.3, t * 1.9)) * 0.45;
+		foam = max(foam, smoothstep(1.0 - splash * 0.8, 1.45 - splash * 0.75, boil + 0.2) * (0.6 + 0.35 * fall_noise(wpos.xz * 23.0 + t * 2.0)));
+	}
 	vec4 th = water_through(SCREEN_UV, VERTEX, (VIEW_MATRIX * vec4(n.x, 0.0, n.z, 0.0)).xy * 0.4, vert, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, t, night);
 	bool below = view_w.y < 0.0;   // Blick von unten gegen die Fläche
 	if (fall <= 0.5 && !below) {
@@ -125,12 +162,10 @@ void fragment() {
 		ROUGHNESS = 0.6;
 	}
 	if (fall > 0.5) {   // Wasserfall an einer Stufe
-		float side = wpos.x + wpos.z;
-		float st = noise(vec2(side * 5.0, wpos.y * 0.9 + t * 3.4)) * 0.6 + noise(vec2(side * 14.0, wpos.y * 1.7 + t * 5.0)) * 0.4;
-		float white = smoothstep(0.35, 0.8, st);
-		ALBEDO = mix(shallow_color * 1.3, vec3(0.9, 0.95, 0.97), white) * mix(0.9, 0.35, night);
-		ROUGHNESS = 0.4;
-		ALPHA = (0.6 + white * 0.35) * smoothstep(0.02, 0.1, deep);
+		vec2 fl = fall_look(fall_at.x, fall_at.y, fall_at.z, t);
+		ALBEDO = mix(shallow_color * 0.9, vec3(0.86, 0.92, 0.94), fl.x) * mix(0.9, 0.35, night);
+		ROUGHNESS = mix(0.08, 0.6, fl.x);
+		ALPHA = fl.y * smoothstep(0.0, 0.1, deep);
 	}
 	float ice = smoothstep(0.4, 0.6, season_cover(wpos.xz).x);
 	if (mirror > 0.5 && !below && max(ice, fall) < 0.5) {   // Hoch: Bäume und Ufer spiegeln sich, je flacher der Blick, desto klarer

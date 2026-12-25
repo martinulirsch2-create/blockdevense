@@ -73,6 +73,7 @@ func _ready() -> void:
 	wood.material_override.set_shader_parameter("power", 0.0)
 	wood.visibility_range_end = 60.0
 	add_child(wood)
+	wood.visible = false   # kein Holzstapel neben dem Feuer
 	smoke = _make_smoke()
 	totem.body.add_child(smoke)
 	var soft := Gradient.new()

@@ -44,7 +44,7 @@ func _ready() -> void:
 	p.set_physics_process(false)
 	p.draw_t = 1.0
 	p.bow.position = Vector3(-0.09, -0.2, -0.47)
-	p.bow.rotation = Vector3(-p.BOW_AIM_PITCH, -0.1, -0.4)
+	p.bow.rotation = Vector3(-0.12, -0.1, -0.4)
 	p._show_nocked(1.0)
 	await _pic()
 	p.draw_t = -1.0

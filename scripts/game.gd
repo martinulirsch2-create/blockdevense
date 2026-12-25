@@ -77,6 +77,7 @@ const ITEM_NAMES := {
 	"cooked_fish": "Fried Fish",
 	"fishing_rod": "Fishing Rod",
 	"throw_net": "Throwing Net",
+	"treasure_map": "Treasure Map",
 	"fine_rod": "Fine Fishing Rod",
 	"meat": "Raw Meat",
 	"cooked_meat": "Cooked Meat",
@@ -959,8 +960,6 @@ func difficulty_name(r: Dictionary = rules) -> String:
 
 const PLANT_SPEED := 0.2   # alle Pflanzen (Feldfrüchte, Setzlinge) wachsen nur 0.2-mal so schnell
 var growth_mult := 1.0   # Wetter: bei Regen wachsen Pflanzen schneller
-var food_left := 0.0    # schon gegessen, macht nach und nach satt (player.gd: _food_tick)
-var drink_left := 0.0   # schon getrunken
 var hunger := 100.0   # 100 = satt, 0 = verhungert (kostet Leben)
 var body_temp := 37.0   # Körpertemperatur (°C): unter 35 kostet es Leben
 var felt_temp := 15.0   # gefühlte Temperatur samt Kleidung (Anzeige)
@@ -1732,8 +1731,6 @@ func reset() -> void:
 	player_hp = 100.0
 	player_stamina = STAMINA_MAX
 	hunger = 100.0
-	food_left = 0.0
-	drink_left = 0.0
 	body_temp = 37.0
 	thirst = 100.0
 	wave_dir = Vector3.INF
@@ -1872,7 +1869,7 @@ const WEIGHT := {
 	"iron_legs": 5.0, "iron_boots": 2.5, "armor": 8.0, "fur_vest": 2.5, "fur_boots": 1.0, "fur_helmet": 0.8, "fur_legs": 1.5,
 	"axe": 2.0, "pickaxe": 2.5, "hand_axe": 1.0, "wood_axe": 1.5, "wood_pickaxe": 1.5, "shovel": 2.0, "hoe": 1.5,
 	"iron_axe": 2.5, "iron_pickaxe": 3.0, "bow": 1.0, "crossbow": 2.0, "ak47": 4.0, "sword": 2.0, "iron_sword": 2.5, "silver_sword": 2.5,
-	"fishing_rod": 0.8, "fine_rod": 0.8, "throw_net": 1.0, "wand_arcane": 1.0, "wand_fire": 1.0, "wand_frost": 1.0, "heal_staff": 1.0, "shield": 3.0,
+	"fishing_rod": 0.8, "fine_rod": 0.8, "throw_net": 1.0, "treasure_map": 0.1, "wand_arcane": 1.0, "wand_fire": 1.0, "wand_frost": 1.0, "heal_staff": 1.0, "shield": 3.0,
 	"arrow": 0.05, "feather_arrow": 0.05, "silver_arrow": 0.06,
 	"wheat": 0.2, "potato": 0.3, "carrot": 0.2, "mushroom": 0.1, "mushroom_soup": 0.5, "heal_potion": 0.3, "mana_potion": 0.3, "bread": 0.4, "baked_potato": 0.3,
 	"fish": 0.5, "cooked_fish": 0.4, "meat": 0.5, "cooked_meat": 0.4, "egg": 0.1, "fried_egg": 0.2, "wool": 0.3, "flour": 0.2, "smoked_meat": 0.3, "smoked_fish": 0.3, "honey": 0.3, "wax": 0.1, "candle": 0.1,
@@ -2119,7 +2116,7 @@ func unlock_achievement(id: String) -> void:
 
 func save_state() -> Dictionary:
 	return {"stats": stats.duplicate(), "inventory": inventory.duplicate(), "money": money, "has_axe": has_axe, "blueprints": Array(blueprints),
-		"hotbar": Array(hotbar), "selected": selected, "quests": quests.duplicate(true), "hunger": minf(100.0, hunger + food_left), "thirst": minf(100.0, thirst + drink_left),
+		"hotbar": Array(hotbar), "selected": selected, "quests": quests.duplicate(true), "hunger": hunger, "thirst": thirst,
 		"skill_xp": skill_xp.duplicate(), "skill_lv": skill_lv.duplicate(), "waves_done": waves_done,
 		"level": level, "xp": xp, "talent_points": talent_points, "talents": talents.duplicate(), "tree": tree.keys(), "spell_pick": spell_pick, "magic_research": magic_research.keys(), "player_class": player_class, "research_points": research_points, "elements": elements.duplicate(), "sacrificed": sacrificed.keys(),
 		"xp_unlocked": xp_unlocked, "scholar_paid": scholar_paid, "quest_ver": QUEST_VER,
@@ -2713,9 +2710,8 @@ var letters: Array = []   # ungelesene Briefe
 
 func letter(title: String, text: String, from: String, seal := Color(0.6, 0.12, 0.1)) -> void:
 	letters.append({"title": title, "text": text, "from": from, "seal": seal})
-	while letters.size() > 5:   # nur die neuesten, Schatzkarten bleiben
-		var old := letters.find_custom(func(l): return not l.has("map"))
-		letters.remove_at(maxi(old, 0))
+	while letters.size() > 5:   # nur die neuesten
+		letters.remove_at(0)
 	letter_came.emit()
 
 
@@ -2743,7 +2739,7 @@ func announce_all(text: String) -> void:
 signal settings_changed
 signal language_changed
 var language := ""   # "en" oder "de", anfangs wie das Betriebssystem
-var settings := {"quality": 1.0, "vsync": 1.0, "fps": 0.0, "master": 1.0, "sens": 1.0, "view": 300.0, "fov": 75.0, "res3d": 0.85, "auto": 1.0}   # res3d: 3D-Auflösung (Leistung), Oberfläche bleibt scharf
+var settings := {"quality": 1.0, "vsync": 1.0, "fps": 0.0, "master": 1.0, "sens": 1.0, "view": 300.0, "fov": 75.0, "res3d": 0.85, "auto": 1.0, "border": 1.0}   # res3d: 3D-Auflösung (Leistung), Oberfläche bleibt scharf
 
 
 ## Automatische Anpassung (gfx_auto.gd): [3D-Auflösung, Gras-Weite, Grafikstufe tiefer, Sichtweite höchstens]

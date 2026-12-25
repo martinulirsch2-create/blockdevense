@@ -17,6 +17,8 @@ var gravity := 25.0
 var goal := Vector3.ZERO
 var wait := 0.0
 var flee_t := 0.0
+var hops := 0              # vergebliche Sprünge an derselben Stelle
+var hop_at := Vector3.INF
 var wall_t := 0.0   # wie lange es schon gegen ein Hindernis läuft
 var flee_from := Vector3.ZERO
 var flee_way: Array = []      # Wegpunkte der Flucht (world.flee_path)
@@ -143,7 +145,23 @@ func _physics_process(delta: float) -> void:
 		velocity.z = dir.z * spd
 		rotation.y = lerp_angle(rotation.y, atan2(dir.x, dir.z), 8 * delta)
 		if is_on_floor() and is_on_wall() and not _wet(dir):   # nie über einen Zaun springen
-			velocity.y = 8.2 if kind == "rabbit" else 7.5   # über Stufen springen (Hase: einen ganzen Block)
+			hops = hops + 1 if hop_at.distance_squared_to(global_position) < 0.5 else 0
+			hop_at = global_position
+			var ahead := global_position + dir * 0.9
+			var steep: bool = get_parent().has_method("ground_y") and get_parent().ground_y(ahead.x, ahead.z) - global_position.y > 1.2
+			if steep or hops >= 2:   # zu hoch: umkehren statt immer wieder dagegen zu springen
+				hops = 0
+				wall_t = 0.0
+				var back := -dir.rotated(Vector3.UP, randf_range(-1.0, 1.0))
+				calm_dir = back
+				if flee_t > 0.0:
+					flee_way = [global_position + back * 3.0]
+					flee_plan = 1.2
+				else:
+					calm_t = maxf(calm_t, 12.0)   # eine Weile woandershin, nicht gleich wieder der Herde nach
+					goal = global_position + back * randf_range(5.0, 9.0)
+			else:
+				velocity.y = 8.2 if kind == "rabbit" else 7.5   # über Stufen springen (Hase: einen ganzen Block)
 		# hängt es an einem Baum oder einer Mauer fest: andere Richtung nehmen
 		wall_t = wall_t + delta if is_on_wall() else 0.0
 		if wall_t > 0.5:

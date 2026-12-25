@@ -538,7 +538,7 @@ func _update_tip() -> void:
 	var lines := []
 	match n.kind:
 		"start":
-			lines = ["Origin", "Every path starts here and leads to a workstation;", "small and big nodes branch out from there."]
+			lines = ["Origin", "Before the first fire there was only the dark,", "and one who refused to kneel to it."]
 		"hub":
 			lines = [String(n.name)]
 			if n.get("unlock", false):

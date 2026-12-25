@@ -6,6 +6,7 @@ extends Node3D
 
 const TorchFlame := preload("res://scripts/torch_flame.gd")
 const COUNT := 28
+const RING := false     # Fackelkranz ums Lager: abgeschaltet, es bleibt der Nachtnebel
 const FIRST := 22.05     # Stunde der ersten Fackel, eine Stunde dauert nachts 37 Sekunden
 const SPAN := 1.8
 const OUT := 5.0         # ab hier gehen sie wieder aus
@@ -65,7 +66,7 @@ func _process(delta: float) -> void:
 		_plan()
 	if mist:
 		mist.visible = on
-		glow.visible = on
+		glow.visible = on and RING
 	if not on:
 		if not torches.is_empty():
 			_clear()
@@ -106,7 +107,7 @@ func _plan() -> void:
 		mist.multimesh.set_instance_transform(i, Transform3D(Basis(), p))
 		_mist_r.append(r)
 	var start := rng.randf() * TAU
-	for i in COUNT:
+	for i in COUNT if RING else 0:
 		glow.multimesh.set_instance_custom_data(i, Color(0, 0, 0))
 		var a := TAU * i / COUNT + rng.randf_range(-0.07, 0.07)
 		for attempt in 6:

@@ -28,11 +28,13 @@ func _ready() -> void:
 	var row: Array[Image] = [await _grab()]
 	for t in [0.21, 0.4]:
 		p._swing_view(p.tools["hand_axe"], Callable(), "", 1.0)
+		p.set_process(false)
 		p._view_tw.pause()
 		p._view_tw.custom_step(t)
 		await get_tree().create_timer(0.1).timeout
 		row.append(await _grab())
 	p._view_tw.kill()
+	p.set_process(true)
 	_sheet(row, 3, "hands_fp")
 	await _timing()
 	await _others()

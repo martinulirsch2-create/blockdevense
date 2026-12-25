@@ -79,25 +79,25 @@ func interact(_p: Node) -> void:
 			if Game.count(gift) <= 0:
 				return
 			Game.remove_items({gift: 1})
-			got.gold = roundi(randf_range(15, 35) * Game.rule("gold"))
-			Game.say("Traveller: Thank you, friend. Take this, and look at my map.")
+			got.gold = roundi(randf_range(8, 16) * Game.rule("gold"))
+			Game.say("Traveller: Thank you, friend. Take this for the road.")
 		"wagon":
 			if _foes_near():
 				return
-			got = {"gold": roundi(randf_range(30, 70) * Game.rule("gold")), "plank": randi_range(6, 12), "iron": randi_range(2, 6), "bread": randi_range(1, 3), "heal_potion": randi_range(0, 1)}
+			got = {"gold": roundi(randf_range(15, 35) * Game.rule("gold")), "plank": randi_range(6, 12), "iron": randi_range(2, 6), "bread": randi_range(1, 3), "heal_potion": randi_range(0, 1)}
 			Sfx.play("hit_wood", global_position + Vector3.UP, -4.0)
 		"treasure":
 			if not _bare():
 				return
-			got = {"gold": roundi(randf_range(120, 220) * Game.rule("gold")), "silver_ore": randi_range(3, 7)}
-			if randf() < 0.35:
+			got = {"gold": roundi(randf_range(40, 80) * Game.rule("gold")), "silver_ore": randi_range(2, 4)}
+			if randf() < 0.25:
 				got[Game.RINGS.keys().pick_random()] = 1
 			Sfx.play("ui_open", global_position + Vector3.UP, -2.0)
 	for k in got.keys():
 		if got[k] <= 0:
 			got.erase(k)
 	Net.world().drop_items(global_position + Vector3.UP * 1.0, got)
-	road.solved(id, kind == "wounded" or kind == "wagon" and randf() < 0.4)
+	road.solved(id, randf() < (0.6 if kind == "wounded" else (0.3 if kind == "wagon" else 0.0)))
 
 
 func finish() -> void:

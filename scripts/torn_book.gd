@@ -293,7 +293,7 @@ func _unhandled_input(e: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_look(delta)
-	icon.visible = Game.has_book and not is_open()
+	icon.visible = Game.has_book and not is_open() and (known() < plans().size() or _glow > 0.0)   # ausgelesen: verschwindet (L öffnet es weiterhin)
 	if icon.visible and _glow > 0.0:
 		_glow = 0.6 + 0.4 * sin(Time.get_ticks_msec() * 0.005)
 		icon.queue_redraw()

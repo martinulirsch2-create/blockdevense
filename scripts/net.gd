@@ -257,6 +257,7 @@ func join(ip: String) -> void:
 
 
 func leave() -> void:
+	_late.clear()
 	send_pstate()   # Mitspieler: letzter Stand an den Host (geht meist noch durch)
 	for r in remotes.values():
 		if is_instance_valid(r):
@@ -399,6 +400,7 @@ func _process(delta: float) -> void:
 		return
 	_send_state(delta)
 	if not hosting:
+		_catch_up()
 		_send_pstate(delta)
 		return
 	_send_snaps(delta)
@@ -635,9 +637,29 @@ func world_event(kind: String, args: Array) -> void:
 
 @rpc("any_peer", "reliable")
 func ev(kind: String, args: Array) -> void:
+	if not hosting:
+		_late.append([kind, args])
+		_catch_up()
+		return
 	var w := _world()
 	if w:
 		w.net_apply(kind, args)
+
+
+var _late := []   # Mitspieler: Weltmeldungen, die noch während des Ladens ankommen
+
+
+## Meldungen der Reihe nach anwenden, sobald die Welt steht (sonst fehlte alles, was in der Ladezeit gebaut wurde).
+func _catch_up() -> void:
+	if _late.is_empty() or Game.load_pending:
+		return
+	var w := _world()
+	if w == null or not w.is_node_ready():
+		return
+	var todo := _late
+	_late = []
+	for e in todo:
+		w.net_apply(e[0], e[1])
 
 
 # ---------------------------------------------------------------- Mitspieler
@@ -689,6 +711,7 @@ func receive_world(packed: PackedByteArray, size: int) -> void:
 		status.emit("The world arrived damaged.")
 		leave()
 		return
+	_late.clear()   # steckt schon in der Welt, die gerade kam
 	Game.reset()
 	Game.load_data = d
 	Game.load_pending = true

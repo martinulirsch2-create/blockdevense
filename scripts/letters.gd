@@ -23,7 +23,6 @@ var key: Label
 var paper: Control
 var hint: Label
 var _slide: Tween
-var _marks := []       # Skizze der offenen Schatzkarte
 
 
 func _ready() -> void:
@@ -99,8 +98,6 @@ func open() -> void:
 	if is_open() or Game.letters.is_empty():
 		return
 	letter = Game.letters.pop_front()
-	if letter.has("map"):   # die Schatzkarte behält man, bis der Schatz gehoben ist
-		Game.letters.append(letter)
 	icon.hide()
 	icon.queue_redraw()
 	t = 0.0
@@ -122,7 +119,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	if e.is_action("letter") and not is_open() and not Game.letters.is_empty():
 		open()
-	elif e is InputEventKey and e.physical_keycode in [KEY_ENTER, KEY_KP_ENTER] and is_open():
+	elif e is InputEventKey and e.physical_keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE] and is_open():
 		put_away()
 	else:
 		return
@@ -144,12 +141,8 @@ func _process(delta: float) -> void:
 			letter = {}
 			env.hide()
 			paper.hide()
-			if Game.letters.any(func(l): return not l.has("map")):
+			if not Game.letters.is_empty():
 				_arrive()
-			elif not Game.letters.is_empty():   # nur noch Schatzkarten: still an den Rand legen
-				icon.position = icon_at
-				icon.show()
-				icon.queue_redraw()
 			return
 	_pose()
 
@@ -245,8 +238,6 @@ func _draw_paper() -> void:
 		paper.draw_line(Vector2(4, y), Vector2(PAPER.x - 4, y), Color(0.5, 0.36, 0.2, 0.28), 2.0)
 		paper.draw_line(Vector2(4, y + 2), Vector2(PAPER.x - 4, y + 2), Color(1, 0.97, 0.88, 0.5), 1.5)
 	paper.draw_line(Vector2(60, 104), Vector2(PAPER.x - 60, 104), Color(INK, 0.45), 1.5)
-	if letter.has("map"):
-		preload("res://scripts/treasure_map.gd").draw(paper, Rect2(60, 122, PAPER.x - 120, 258), _marks)
 	_draw_seal(paper, Vector2(84, PAPER.y - 74), 32.0, letter.get("seal", Color(0.6, 0.12, 0.1)))
 
 
@@ -255,9 +246,6 @@ func _fill() -> void:
 		c.queue_free()
 	_text(letter.get("title", "Message"), 31, Rect2(40, 44, PAPER.x - 80, 50), UiStyle.title_font(), HORIZONTAL_ALIGNMENT_CENTER)
 	var top := 126.0
-	if letter.has("map"):
-		top = 390.0
-		_marks = preload("res://scripts/treasure_map.gd").sketch(Net.world(), letter.at, letter.map) if Net.world() else []
 	_text(letter.get("text", ""), 21, Rect2(50, top, PAPER.x - 100, PAPER.y - 134 - top), UiStyle.body_font(), HORIZONTAL_ALIGNMENT_LEFT)
 	_text("– " + letter.get("from", "Unknown"), 24, Rect2(130, PAPER.y - 104, PAPER.x - 176, 60), UiStyle.title_font(), HORIZONTAL_ALIGNMENT_RIGHT)
 	paper.queue_redraw()

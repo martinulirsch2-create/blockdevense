@@ -147,6 +147,19 @@ func _make_axe() -> void:
 	tools["fine_rod"] = _rod_model(true)
 	tools["throw_net"] = _tool_root()
 	preload("res://scripts/throw_net.gd").held(tools["throw_net"])
+	var tm := _tool_root()   # Schatzkarte: die rechte Hand am rechten Stab, die linke am linken
+	var sheet := preload("res://scripts/map_sheet.gd").new()
+	sheet.name = "Sheet"
+	sheet.position = Vector3(-sheet.SIZE.x * 0.5, -sheet.GRIP_Y, 0)
+	tm.add_child(sheet)
+	_add_grip(tm, "GripL", Vector3(-sheet.SIZE.x, 0, 0))
+	tm.position = Vector3(sheet.SIZE.x * 0.5, -0.245, -0.47)
+	tm.rotation = Vector3(-0.22, 0, 0)
+	tm.set_meta("rest", [tm.position, tm.rotation])
+	tm.visibility_changed.connect(func():
+		if tm.visible and world:
+			sheet.read.call_deferred())
+	tools["treasure_map"] = tm
 	tools["wand_arcane"] = _wand_model(1)   # deine Modelle: 1 Holz mit Federn, 2 violetter Kristall, 3 Gold mit weißem Kristall
 	tools["wand_frost"] = _wand_model(2)
 	shield_view = Node3D.new()   # Schild am linken Arm: Vorderseite vom Spieler weg
@@ -312,9 +325,8 @@ func _hand_axe_stone(root: Node3D) -> void:
 	root.set_meta("strike", "stone")
 	var st: Node3D = load(P).instantiate()
 	# breite Seite in Fingerrichtung (wie ein Messerheft), der runde Rücken steckt in der Faust, Spitze ragt nach vorn heraus
-	st.transform = Transform3D(Basis(Vector3.RIGHT, -0.4), Vector3(-0.006, 0, 0.015)) * Transform3D(Basis(Vector3.UP, PI / 2).scaled(Vector3.ONE * 0.59), Vector3(0, 0.038, -0.0253))   # nur die Spitze kippt nach vorn
-	root.get_node("GripR").set_meta("hand", ["wrap", 0.0378, 0.5])
-	root.get_node("GripR").translate_object_local(Vector3(-0.0045, 0, 0))   # Finger liegen auf dem Stein, nicht darin
+	st.transform = Transform3D(Basis(Vector3.UP, PI / 2) * Basis.from_scale(Vector3(0.62, 1.15, 1.12)), Vector3(0, 0.055, 0))   # der umwickelte Rücken füllt die geschlossene Faust, die Spitze steht darüber heraus
+	root.get_node("GripR").set_meta("hand", ["wrap", 0.0205, 0.5])
 	root.add_child(st)
 
 
@@ -694,6 +706,10 @@ func _door_arrow(front: float) -> MeshInstance3D:
 ## Spielende: Enter blendet die Übersicht ein/aus – vor der Oberfläche abgefangen,
 ## damit kein Knopf oder Eingabefeld mit Fokus die Taste schluckt.
 func _input(e: InputEvent) -> void:
+	if Game.ui_open and not game_ended and hud and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_ESCAPE and not hud.chat_edit.visible 			and not (world.pause_menu and world.pause_menu.is_open()) and hud.any_menu():   # Esc schließt jedes Fenster, auch wenn gerade ein Eingabefeld den Fokus hat
+		hud.close_menus()
+		get_viewport().set_input_as_handled()
+		return
 	if game_ended and hud and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode in [KEY_ENTER, KEY_KP_ENTER]:
 		hud.toggle_end()
 		get_viewport().set_input_as_handled()
@@ -704,6 +720,8 @@ func _input(e: InputEvent) -> void:
 
 
 func _unhandled_input(e: InputEvent) -> void:
+	if hud and not Game.ui_open and (hud.book.is_open() or hud.letters.is_open()) and (e is InputEventMouseButton and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] or e is InputEventKey and e.physical_keycode == KEY_ESCAPE):
+		return   # blättern und zuklappen: das macht das Buch, nicht die Hotbar
 	if e.is_action_pressed("news") and not Game.ui_open:   # die Taste, auf der Z steht
 		hud.toggle_news()
 		get_viewport().set_input_as_handled()
@@ -820,7 +838,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif busy == "" and _cold_pitch() != Vector3.INF:
 			world.film.light(_cold_pitch(), 1.0)
 			_show_act("shot", 0.3)
-		elif busy == "" and _can_drink():
+		elif busy == "" and fishing.is_empty() and _can_drink():
 			_drink()
 	elif e is InputEventKey and e.pressed and not e.echo:
 		if e.physical_keycode == KEY_ESCAPE:
@@ -966,6 +984,12 @@ func _attack() -> void:
 	if item == "throw_net" and Game.count(item) > 0:
 		_throw_net()
 		return
+	if item == "treasure_map" and Game.count(item) > 0:   # mehrere Schätze: nächste Skizze
+		if attack_cd <= 0.0:
+			attack_cd = 0.4
+			tools[item].get_node("Sheet").read(1)
+			Sfx.ui("page_turn", -8.0)
+		return
 	if item == "bow":
 		_start_draw()
 		return
@@ -1005,9 +1029,9 @@ func _attack() -> void:
 		return
 	if item in ["bucket", "water_bucket", "pitch_bucket_full"] and Game.count(item) > 0 and attack_cd <= 0 and _use_bucket(item):
 		return
-	if item == "water_bucket" and Game.count(item) > 0 and attack_cd <= 0 and Game.thirst + Game.drink_left < 90.0:   # aus dem Eimer trinken
+	if item == "water_bucket" and Game.count(item) > 0 and attack_cd <= 0 and Game.thirst < 90.0:   # aus dem Eimer trinken
 		_consume(item, func():
-			Game.drink_left = minf(100.0 - Game.thirst, Game.drink_left + 60.0)
+			Game.thirst = minf(100.0, Game.thirst + 60.0)
 			Game.swap_item("water_bucket", "bucket"))
 		return
 	var tool_node: Node3D = tools[item] if tools.has(item) and tools[item].visible else null
@@ -1179,7 +1203,7 @@ func _try_till() -> bool:
 	var p := _ground_point()
 	if p == Vector3.INF:
 		return false
-	if world.near_water(floori(p.x), floori(p.z)) < 0 and not world.near_farm(floori(p.x), floori(p.z)) and world.water_level(p.x, p.z) == -INF:
+	if world.near_water(floori(p.x), floori(p.z)) < 0 and not world.near_flow(floori(p.x), floori(p.z)) and not world.near_farm(floori(p.x), floori(p.z)) and world.water_level(p.x, p.z) == -INF:
 		Game.notify("Fields only near water or a farmhouse")
 		attack_cd = 0.4
 		return true
@@ -1189,7 +1213,6 @@ func _try_till() -> bool:
 	_show_act("hoe", attack_cd)
 	_swing_view(tools["hoe"], func():   # die Erde bricht auf, wenn das Blatt einschlägt
 		if Game.selected_item() == "hoe" and hp > 0.0 and world.till(p):
-			world.net_send("till", [p])
 			_use_stamina(SWING_COST * 0.5)
 			Game.use_tool("hoe"))
 	return true
@@ -2217,6 +2240,8 @@ func _demolish_hold(delta: float) -> void:
 		var n = ray.get_collider()
 		if n and n.is_in_group("structures"):
 			t = n
+		elif world.farmland.has(_field_cell()):   # Beet einebnen
+			t = world.farmland[_field_cell()]
 	if t == null or t != _demolish_target:
 		demolish_k = 0.0
 	_demolish_target = t
@@ -2239,6 +2264,17 @@ func _demolish() -> void:
 		world.drop_items(n.global_position + Vector3.UP * 0.6, refund)
 		Sfx.play("demolish", n.global_position, -4.0)
 		world.remove_structure(n)
+	elif world.farmland.has(_field_cell()):
+		Sfx.play("dig", ray.get_collision_point(), -4.0)
+		world.net_send("untill", [_field_cell()])
+		world.untill(_field_cell())
+
+
+## Feld unter dem Fadenkreuz (für Beete, samt dem, was darauf wächst).
+func _field_cell() -> Vector2i:
+	var n: Node3D = ray.get_collider()
+	var p: Vector3 = n.global_position if n and n.is_in_group("crops") else ray.get_collision_point() - ray.get_collision_normal() * 0.05
+	return Vector2i(floori(p.x), floori(p.z))
 
 
 ## Dreieckträger hängt sich an die Mauer, Mauerstufe legt sich auf die Krone und steigt zur höheren Mauer an.
@@ -2457,7 +2493,7 @@ func _update_ghost() -> void:
 func _eat(item: String) -> void:
 	if attack_cd > 0:
 		return
-	if hp + food_heal >= Game.hp_max() and Game.hunger + Game.food_left >= 98.0:
+	if hp + food_heal >= Game.hp_max() and Game.hunger >= 98.0:
 		attack_cd = 0.4
 		Game.notify("You are full")
 		return
@@ -2509,24 +2545,17 @@ func _eaten(item: String) -> void:
 	var heal: float = Game.EDIBLE[item] * (1.0 + Game.ts("food_hp"))
 	var food: float = Game.NUTRITION.get(item, 5.0) * (1.0 + Game.ts("food_eff"))
 	food_heal = minf(Game.hp_max(), food_heal + heal)
-	Game.food_left = minf(100.0 - Game.hunger, Game.food_left + food)
+	Game.hunger = minf(100.0, Game.hunger + food)   # fertig gekaut: gleich satt
 	Game.remove_items({item: 1})
 	if item == "mushroom":   # rohe Pilze sind giftig: erst mit Wasser zur Suppe kochen
 		_mushroom_poison()
 
 
 const FOOD_HEAL_RATE := 2.5   # Leben je Sekunde aus dem Essen
-const FILL_RATE := 4.0        # Hunger- und Durstpunkte je Sekunde aus Essen und Trinken
 var food_heal := 0.0          # Heilung, die noch aussteht
 
 
 func _food_tick(delta: float) -> void:
-	var f := minf(Game.food_left, FILL_RATE * delta)
-	Game.food_left -= f
-	Game.hunger = minf(100.0, Game.hunger + f)
-	f = minf(Game.drink_left, FILL_RATE * delta)
-	Game.drink_left -= f
-	Game.thirst = minf(100.0, Game.thirst + f)
 	if food_heal <= 0.0:
 		return
 	if hp <= 0.0 or downed > 0.0 or hp >= Game.hp_max():
@@ -2691,8 +2720,6 @@ func _respawn() -> void:
 	hp = 100
 	Game.hunger = 100.0   # nach dem Tod satt und ohne Durst neu anfangen
 	Game.thirst = 100.0
-	Game.food_left = 0.0
-	Game.drink_left = 0.0
 	Game.player_stamina = Game.STAMINA_MAX
 	global_position = SPAWN
 	velocity = Vector3.ZERO
@@ -2944,7 +2971,7 @@ func _physics_process(delta: float) -> void:
 	_hunger_thirst(delta, sprinting)
 	_food_tick(delta)
 	if hp < Game.hp_max() and Game.hunger > 30.0 and Game.thirst > 30.0:
-		# 1 Leben pro Minute (nur satt und getrunken), am Lagerfeuer 5 pro Minute
+		# von selbst heilt nichts: am Lagerfeuer 5 Leben pro Minute, sonst nur, was Ring und Talente geben
 		hp = minf(Game.hp_max(), hp + delta / 60.0 * heal_per_min())
 		Game.set_player_hp(hp)
 	_update_fishing(delta)
@@ -2957,7 +2984,7 @@ func _physics_process(delta: float) -> void:
 			pr = "[E] Set the sheep down" if carried == "sheep" else "[E] Set the chicken down"
 		if pr == "" and _cold_pitch() != Vector3.INF:
 			pr = "[E] Set the pitch on fire"
-		if pr == "" and Game.thirst + Game.drink_left < 99.0 and _can_drink():
+		if pr == "" and fishing.is_empty() and Game.thirst < 99.0 and _can_drink():
 			pr = "[E] Drink water"
 		if pr == "" and fishing.is_empty() and Game.selected_item() in ["fishing_rod", "fine_rod"] and _water_point(14.0) != Vector3.INF:
 			pr = "Hold the left mouse button: cast the line"
@@ -3244,10 +3271,9 @@ func _drink() -> bool:
 	if attack_cd > 0:
 		return false
 	attack_cd = 0.5
-	if Game.thirst + Game.drink_left >= 99.0:
+	if Game.thirst >= 99.0:
 		return false
 	attack_cd = DRINK_TIME
-	Game.drink_left = minf(100.0 - Game.thirst, Game.drink_left + 35.0)
 	view.visible = false   # beide Hände schöpfen, das Werkzeug ist so lange weg
 	var tw := _busy_start("drink", DRINK_TIME, -0.8)
 	tw.tween_interval(DRINK_TIME * 0.3)
@@ -3257,6 +3283,7 @@ func _drink() -> bool:
 	tw.tween_interval(DRINK_TIME * 0.45)
 	tw.tween_callback(func():
 		busy = ""
+		Game.thirst = minf(100.0, Game.thirst + 35.0)
 		view.visible = true)
 	return true
 
@@ -3526,8 +3553,10 @@ func _use_stamina(amount: float) -> void:
 ## Nah am Lagerfeuer (bis 8 m)?
 ## Leben je Minute (Lagerfeuer 5, sonst 1; Medizin, Ring und Lebenskraft obendrauf). Anzeige im HUD nutzt denselben Wert.
 func heal_per_min() -> float:
-	var fire_k := 5.0 if _near_campfire() else 1.0
-	return fire_k * (1.5 if world and world.pact == "blood" else 1.0) * (1.3 if Game.has_research("medicine") else 1.0) * (1.0 + Game.ring_bonus("regen")) * (1.0 + Game.ts("hp_regen")) 
+	var gift: float = Game.ring_bonus("regen") + Game.ts("hp_regen")
+	if not _near_campfire():
+		return gift
+	return 5.0 * (1.5 if world and world.pact == "blood" else 1.0) * (1.3 if Game.has_research("medicine") else 1.0) * (1.0 + gift)
 
 
 ## Nachts wärmt und heilt das Totem, wer bei ihm steht (am Tag ist es kalt).
@@ -3853,6 +3882,9 @@ func _view_sway(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if _view_tw and _view_tw.is_valid():   # selbst weiterschalten: von allein liefe der Schlag erst nach den Händen, sie hingen ein Bild hinterher
+		_view_tw.pause()
+		_view_tw.custom_step(delta)
 	_bucket_swing(delta)
 	_view_sway(delta)
 	world.preview_market(world.structure_center(ghost_id, ghost_cell) if ghost and ghost.visible and ghost_id == world.MARKET else Vector3.INF)

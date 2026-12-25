@@ -113,7 +113,8 @@ func setup(is_left: bool, tint: Color, band: String) -> void:
 	var mi: MeshInstance3D = m.find_children("*", "MeshInstance3D", true, false)[0]
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat: BaseMaterial3D = mi.get_active_material(0).duplicate()
-	mat.albedo_color = tint
+	mat.albedo_color = tint * Color(0.93, 0.83, 0.75)   # wettergegerbt statt blass
+	mat.cull_mode = BaseMaterial3D.CULL_BACK   # beidseitig dreht Godot an der gespiegelten linken Hand die Normalen um: sie war grau
 	mi.material_override = mat
 
 
