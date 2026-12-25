@@ -10,6 +10,9 @@ const WALL_Y := 5.4
 const FRONT_Z := 6.5     # Außenkante der Torseite
 
 
+static var _hull := {}   # Mesh -> Kollisionsform
+
+
 ## Fertige Burg: Ursprung = Mitte unten, Breite width.
 static func make(width: float, citadel := false) -> Node3D:
 	var root := Node3D.new()
@@ -35,7 +38,15 @@ static func make(width: float, citadel := false) -> Node3D:
 		sk.scale = Vector3.ONE * 8.0
 		m.add_child(sk)
 	for mi: MeshInstance3D in m.find_children("*", "MeshInstance3D", true, false):
-		mi.create_trimesh_collision()   # begehbar: Hof, Treppen, Mauerkrone
+		if _hull.has(mi.mesh):   # vier Burgen aus demselben Modell: die Form nur einmal rechnen (0,3 s je Burg)
+			var b := StaticBody3D.new()
+			var c := CollisionShape3D.new()
+			c.shape = _hull[mi.mesh]
+			b.add_child(c)
+			mi.add_child(b)
+		else:
+			mi.create_trimesh_collision()   # begehbar: Hof, Treppen, Mauerkrone
+			_hull[mi.mesh] = (mi.get_child(-1).get_child(0) as CollisionShape3D).shape
 	var body := StaticBody3D.new()   # unsichtbare Lauframpe auf der Tortreppe: bei der großen Königsburg wären die Stufen zu hoch
 	var cs := CollisionShape3D.new()
 	var ramp := ConvexPolygonShape3D.new()

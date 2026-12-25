@@ -2904,9 +2904,12 @@ const BRIDGE_W := 5.5        # Breite und Höhe: 0.6 * 5.5 = 3.3 m breit
 const BRIDGE_OVER := 2.0
 
 
+var _bridge_glb := ResourceLoader.exists(BRIDGE_MODEL)   # einmal nachsehen: 0,3 ms je Abfrage, bridge_y fragt oft
+
+
 func bridge_y(x: float, z: float) -> float:
 	var p := Vector2(x, z)
-	if ResourceLoader.exists(BRIDGE_MODEL):
+	if _bridge_glb:
 		for br in road_bridges:
 			var d: Vector2 = (br.b - br.a).normalized()
 			var a: Vector2 = br.a - d * BRIDGE_OVER
@@ -3016,11 +3019,11 @@ func _paint_roads() -> void:
 					for o in [-1.3, -0.7, 0.0, 0.7, 1.3]:
 						var w: Vector2 = q + side * o
 						var c := Vector2i(floori(w.x), floori(w.y))
-						if c.x < -HALF or c.x >= HALF or c.y < -HALF or c.y >= HALF or water_level(c.x + 0.5, c.y + 0.5) > -INF:
+						if c.x < -HALF or c.x >= HALF or c.y < -HALF or c.y >= HALF:
 							continue
 						var v := 1.0 - absf(o) * 0.4
 						var px := soil_img.get_pixel(c.x + HALF, c.y + HALF)
-						if px.b < v:
+						if px.b < v and water_level(c.x + 0.5, c.y + 0.5) == -INF:
 							px.b = v
 							px.a = maxf(px.a, v)
 							soil_img.set_pixel(c.x + HALF, c.y + HALF, px)
@@ -3426,7 +3429,7 @@ func water_level(x: float, z: float) -> float:
 		var lv: float = live_water.level(sc)
 		if not is_nan(lv):
 			return lv
-	if coast_d(x, z) > HALF - SEA_BAND and h_at(sc.x, sc.y) < SEA_Y:
+	if h_at(sc.x, sc.y) < SEA_Y and coast_d(x, z) > HALF - SEA_BAND:
 		return SEA_Y   # Meer
 	if stream_cells.has(sc):
 		return stream_cells[sc] - WATER_DROP
@@ -3524,8 +3527,8 @@ func _make_heights() -> void:
 ## Rechenarbeit beim Weltaufbau auf alle Prozessorkerne verteilen: job(0) ... job(n - 1), wartet bis alle fertig sind.
 ## Die Aufgaben dürfen gemeinsame Daten nur lesen und legen ihr Ergebnis an ihrem eigenen Platz ab.
 func _parallel(n: int, job: Callable) -> void:
-	if n > 0:
-		WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(job, n, -1, true))
+	if n > 0:   # nicht auf allen Kernen: Funktionsaufrufe teilen sich in Godot eine Sperre, mit 12 statt 7 Strängen dauerte es 60 % länger
+		WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(job, n, maxi(2, roundi(OS.get_processor_count() * 0.6)), true))
 
 
 ## Kopien der Orte, die den Abschnitt x .. x + seg der Zeile z überhaupt erreichen.
@@ -5669,7 +5672,7 @@ func _make_terrain() -> void:
 		_parallel(todo.size(), func(i): done[i] = _chunk_arrays(todo[i].x, todo[i].y, cave))
 		_warp_on = false
 		for i in todo.size():
-			_install_chunk(holder, todo[i].x, todo[i].y, _tri_mesh(done[i]))
+			_install_chunk(holder, todo[i].x, todo[i].y, _tri_mesh(done[i]), true, done[i][Mesh.ARRAY_VERTEX])
 
 
 var chunks := {}   # Vector2i(x0, z0) -> MeshInstance3D eines Geländestücks
@@ -6249,7 +6252,7 @@ func _make_chunk(holder: Node3D, x0: int, z0: int) -> void:
 	_warp_on = cave
 	var arr := _chunk_arrays(x0, z0, cave)
 	_warp_on = false
-	_install_chunk(holder, x0, z0, _tri_mesh(arr))
+	_install_chunk(holder, x0, z0, _tri_mesh(arr), true, arr[Mesh.ARRAY_VERTEX])
 
 
 ## Fertige Dreiecke eines Geländestücks (läuft beim Laden auf mehreren Kernen; _warp_on setzt der Aufrufer).
@@ -6501,7 +6504,7 @@ func _spade_top(st: SurfaceTool, x: int, z: int, h: int) -> void:
 				st.add_vertex(pt[q])
 
 
-func _install_chunk(holder: Node3D, x0: int, z0: int, mesh: ArrayMesh, collide := true) -> MeshInstance3D:
+func _install_chunk(holder: Node3D, x0: int, z0: int, mesh: ArrayMesh, collide := true, faces = null) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.material_override = _terrain_material()
@@ -6513,7 +6516,7 @@ func _install_chunk(holder: Node3D, x0: int, z0: int, mesh: ArrayMesh, collide :
 	var cs := CollisionShape3D.new()
 	var shape := ConcavePolygonShape3D.new()
 	if mesh.get_surface_count() > 0:
-		shape.set_faces(mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX])
+		shape.set_faces(faces)
 	shape.backface_collision = true   # Seitenflächen von beiden Seiten fest
 	cs.shape = shape
 	body.add_child(cs)
@@ -7778,6 +7781,8 @@ func _quarry_bank(faces: PackedVector3Array) -> ArrayMesh:
 	var foot := PackedFloat32Array()   # je Richtung: so weit außen ragt der Fels noch aus dem Boden
 	foot.resize(SEG)
 	for i in range(0, faces.size(), 3):
+		if maxf(faces[i].y, maxf(faces[i + 1].y, faces[i + 2].y)) < ground:
+			continue
 		for k in 3:
 			var a := faces[i + k]
 			var b := faces[i + (k + 1) % 3]
@@ -7841,6 +7846,8 @@ func _make_quarries() -> void:
 	var rock_look: Array[ShaderMaterial] = []
 	for i in mesh.get_surface_count():
 		rock_look.append(_rock_shader(mesh.surface_get_material(i), {"grain": 1.7, "moss": 0.8 if i == 0 else 0.0, "foot": QUARRY_PIT * QUARRY_S, "damp_h": 1.3 if i == 0 else 0.3}))
+	var bank_mesh := _quarry_bank(faces)
+	var bank_shape := bank_mesh.create_trimesh_shape()
 	for qi in quarries.size():
 		var q: Dictionary = quarries[qi]
 		var oy: float = q.h - QUARRY_RIM * QUARRY_S
@@ -7870,11 +7877,11 @@ func _make_quarries() -> void:
 		cs.shape = shape
 		body.add_child(cs)
 		var bank := MeshInstance3D.new()   # Böschung aus Gelände um den Rand: keine Kante, kein Blick unter das Modell
-		bank.mesh = _quarry_bank(faces)
+		bank.mesh = bank_mesh
 		bank.material_override = _terrain_material()
 		body.add_child(bank)
 		var bs := CollisionShape3D.new()
-		bs.shape = bank.mesh.create_trimesh_shape()
+		bs.shape = bank_shape
 		body.add_child(bs)
 		var fy := oy + QUARRY_PIT * QUARRY_S
 		for li in 5:   # Steinquelle wie früher in der Steinhöhle: nie leer
@@ -9078,7 +9085,7 @@ func _near_water(x: int, z: int, d: int, only_sea := false) -> bool:   # only_se
 		for dz in range(-d, d + 1):
 			if not only_sea and stream_cells.has(Vector2i(x + dx, z + dz)):
 				return true
-			if coast_d(x + dx, z + dz) > HALF - SEA_BAND - 4.0 and h_at(x + dx, z + dz) < SEA_Y + 0.4:
+			if h_at(x + dx, z + dz) < SEA_Y + 0.4 and coast_d(x + dx, z + dz) > HALF - SEA_BAND - 4.0:   # Höhe zuerst: schnell nachgeschlagen
 				return true   # Strand/Meer: keine Bäume unter Wasser
 	return false
 
