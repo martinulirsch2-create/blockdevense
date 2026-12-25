@@ -75,6 +75,25 @@ func _ready() -> void:
 	fh.take_damage(1.0e6)
 	ok("Eier vom Bauernhof", lying().get("egg", 0) == 7, str(lying()))
 	await clear()
+	for way in ["stirbt", "geht"]:
+		var wk: Node = m.spawn_worker("Test", {}, true)
+		wk.set_job("wood", true)
+		wk.set_physics_process(false)
+		wk.carry = {"wood": 7}
+		wk.bag.add("bread", 2)
+		wk.gear.tool = "axe"
+		wk.global_position = Vector3(-50, 60, 0)
+		var row: Dictionary = m.save_data().workers.filter(func(e): return e.name == "Test")[0]
+		ok("Last im Spielstand", row.carry == {"wood": 7})
+		if way == "stirbt":
+			wk.take_damage(1.0e6)
+		else:
+			wk.leave_camp()
+		ok("Arbeiter " + way, lying() == {"wood": 7, "bread": 2, "axe": 1} and wk.carry.is_empty(), str(lying()))
+		var far: float = get_tree().get_nodes_in_group("drops").map(func(d): return Vector2(d.global_position.x, d.global_position.z).length()).max()
+		ok("Ort", far > 40.0 if way == "stirbt" else far < 20.0, str(far))
+		wk.queue_free()
+		await clear()
 	var rv: Node = m.rivals
 	m.diplo.d.pact = [0, 0, 0, 0]
 	rv.camps[0].age = 9.0

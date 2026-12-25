@@ -2043,7 +2043,7 @@ func save_data() -> Dictionary:
 			continue
 		ws.append({"name": w.worker_name, "stats": w.stats.duplicate(), "job": w.job, "area": w.area.duplicate(),
 			"gear": w.gear.duplicate(), "bag": w.bag.slots.duplicate(true), "hp": w.hp, "pos": w.global_position,
-			"idle": w.idle_spot, "hunger": w.hunger, "xp": w.xp.duplicate(), "thirst": w.thirst, "mood": w.mood, "water_q": w.water_q, "bought": w.bought, "job_t": w.job_t, "tool_wear": w.tool_wear, "fights": w.fights, "hold": w.hold, "hold_pos": w.hold_pos})
+			"idle": w.idle_spot, "hunger": w.hunger, "xp": w.xp.duplicate(), "thirst": w.thirst, "mood": w.mood, "water_q": w.water_q, "bought": w.bought, "job_t": w.job_t, "tool_wear": w.tool_wear, "fights": w.fights, "hold": w.hold, "hold_pos": w.hold_pos, "carry": w.carry.duplicate()})
 	d.workers = ws
 	return d
 
@@ -2334,6 +2334,8 @@ func _load_rest_inner(d: Dictionary) -> void:
 			e.rot = posmod(e.rot, 4) + 4
 		if e.id in Game.HOUSE_BEDS and not d.get("yards", false):   # bis 23. Dez 2026 ohne Garten: bleibt klein, damit nichts im Weg steht
 			e.rot = posmod(e.rot, 4) + 4
+		if e.id in RECT and e.rot == 2:   # gesichert in Vierteldrehungen, gebaut wird in halben: stand sonst nach dem Laden verkehrt herum
+			e.rot = 1
 		if e.id == "pit_trap" and h_at(e.cell.x, e.cell.z) >= e.cell.y:   # bis 24. Dez 2026 lag sie auf dem Boden: Loch darunter ausheben
 			e.cell.y -= 1
 			for q in _cells_for("pit_trap", e.cell):
@@ -2442,6 +2444,9 @@ func _load_rest_inner(d: Dictionary) -> void:
 		w.job_t = e.get("job_t", -1000.0)   # ältere Stände: Beruf frei
 		w.gear = e.gear   # erst nach dem Beruf: sonst legt set_job das Werkzeug ab
 		w.tool_wear = e.get("tool_wear", 0)
+		w.carry = e.get("carry", {})
+		w.delivering = not w.carry.is_empty()   # bringt erst weg, was er auf dem Rücken hatte
+		w._refresh_bundle()
 		w._refresh_gear()
 		w._update_label()
 	herds.load_state(d.get("herds", {}), d.get("horses", []))

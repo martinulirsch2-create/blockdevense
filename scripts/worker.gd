@@ -494,12 +494,7 @@ func take_damage(amount: float) -> void:
 	# tot: Ausrüstung und Tasche fallen zu Boden
 	if guest() > 0:
 		gear.weapon = ""
-	var left := bag.contents()
-	for slot in gear:
-		if gear[slot] != "":
-			left[gear[slot]] = left.get(gear[slot], 0) + 1
-			gear[slot] = ""
-	get_parent().drop_items(global_position + Vector3.UP * 0.6, left)
+	get_parent().drop_items(global_position + Vector3.UP * 0.6, _belongings())
 	_release()
 	_drop_target()
 	target = null
@@ -2915,18 +2910,28 @@ func _check_leave() -> void:
 		leave_camp()
 
 
+## Alles, was er bei sich hat (Tasche, Last auf dem Rücken, Ausrüstung), zum Hinlegen; danach hat er nichts mehr.
+func _belongings() -> Dictionary:
+	var left := bag.contents()
+	for k in carry:
+		if carry[k] > 0:
+			left[k] = left.get(k, 0) + carry[k]
+	carry = {}
+	_refresh_bundle()
+	for slot in gear:
+		if gear[slot] != "":
+			left[gear[slot]] = left.get(gear[slot], 0) + 1
+			gear[slot] = ""
+	return left
+
+
 func leave_camp(why := "") -> void:
 	if guest() > 0:
 		gear.weapon = ""   # sein Schwert gehört dem König
 	if sleeping > 0:
 		_wake()
-	var left := bag.contents()   # Ausrüstung und Tasche lässt er am Lagerfeuer liegen
-	for slot in gear:
-		if gear[slot] != "":
-			left[gear[slot]] = left.get(gear[slot], 0) + 1
-			gear[slot] = ""
+	get_parent().drop_items(idle_spot + Vector3.UP * 0.6, _belongings())   # lässt er am Lagerfeuer liegen
 	_refresh_gear()
-	get_parent().drop_items(global_position + Vector3.UP * 0.6, left)
 	for i in bag.slots.size():
 		bag.slots[i] = {}
 	bag.changed.emit()
