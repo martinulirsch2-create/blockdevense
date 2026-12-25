@@ -94,6 +94,20 @@ func _ready() -> void:
 		ok("Ort", far > 40.0 if way == "stirbt" else far < 20.0, str(far))
 		wk.queue_free()
 		await clear()
+	m.place_structure("hut", Vector3i(20, m.h_at(20, 8), 8), 0)
+	m.room.enter(m.structures.values().filter(func(s): return is_instance_valid(s) and s.id == "hut")[0])   # im Haus gestorben
+	await get_tree().create_timer(1.0).timeout
+	Game.inventory = {"axe": 1, "wood": 30}
+	Game.wear["axe"] = 9.0
+	Game.body_temp = 41.0
+	Game.rules["death"] = 1.0
+	ok("in der Stube", m.room.inside and m.player.global_position.y < -40.0)
+	m.player._respawn()
+	await get_tree().create_timer(2.0).timeout
+	var axe: Array = get_tree().get_nodes_in_group("drops").filter(func(d): return d.item == "axe")
+	ok("Habe liegt vor der Tür", lying() == {"axe": 1, "wood": 30} and axe[0].global_position.y > -5.0 and axe[0].wear == 9.0, str(lying()))
+	ok("gesund aufgewacht", Game.body_temp == 37.0 and m.player.hp == Game.hp_max() and not m.room.inside)
+	await clear()
 	var rv: Node = m.rivals
 	m.diplo.d.pact = [0, 0, 0, 0]
 	rv.camps[0].age = 9.0

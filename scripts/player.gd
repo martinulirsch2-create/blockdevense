@@ -2706,10 +2706,15 @@ func take_damage(amount: float, from := Vector3.INF) -> void:
 
 
 func _respawn() -> void:
+	var worn := {}   # Werkzeug und Stäbe behalten ihre Abnutzung
+	for id in Game.inventory:
+		worn[id] = Game.pack_wear(id)
 	var lost := Game.lose_inventory()   # Spielregel "Beim Tod"
 	if not lost.is_empty():
 		if Game.rule("death") < 1.5:
-			world.drop_items(global_position + Vector3.UP * 0.8, lost)
+			var at: Vector3 = world.room.save_pos(global_position)   # im Haus gestorben: vor die Tür, die Stube wird gleich abgebaut
+			for id in lost:
+				world.drop_items(at + Vector3.UP * 0.8, {id: lost[id]}, false, worn[id])
 			Sfx.play("drop_bag", global_position, 0.0, 0.05, 0.0)
 			Game.notify("Inventory lies where you died (5 min.)")
 		else:
@@ -2718,7 +2723,8 @@ func _respawn() -> void:
 	if not game_ended:
 		stop_spectating()
 	cam.rotation.z = 0.0
-	hp = 100
+	hp = Game.hp_max()
+	Game.body_temp = 37.0
 	Game.hunger = 100.0   # nach dem Tod satt und ohne Durst neu anfangen
 	Game.thirst = 100.0
 	Game.player_stamina = Game.STAMINA_MAX
@@ -3177,6 +3183,9 @@ func _use_bucket(item: String) -> bool:
 			_bucket_done("pitch_bucket_full", "%d pitch filled in" % Game.PITCH_PER_BUCKET, "pitch_pour")
 			return true
 		if s.id == "brazier" and item == "pitch_bucket_full":
+			if s.inv.room("pitch") < Game.PITCH_PER_BUCKET:
+				Game.notify("The brazier is full.")
+				return true
 			s.inv.add("pitch", Game.PITCH_PER_BUCKET)
 			_bucket_done("pitch_bucket_full", "%d pitch filled in" % Game.PITCH_PER_BUCKET, "pitch_pour")
 			return true

@@ -2,6 +2,7 @@ extends RefCounted
 ## Deutsche Texte: Original im Spiel (englisch) -> Deutsch. Platzhalter (%d, %s ...) behalten ihre Reihenfolge.
 
 const D := {
+	"The brazier is full.": "Die Feuerschale ist voll.",
 	"sleeps outside": "schläft im Freien",
 	"The logs are being stacked again ...": "Die Stämme werden wieder aufgeschichtet ...",
 	"Skeletons and spiders are coming from outside!": "Skelette und Spinnen kommen von draußen!",
