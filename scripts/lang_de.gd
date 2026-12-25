@@ -2,6 +2,8 @@ extends RefCounted
 ## Deutsche Texte: Original im Spiel (englisch) -> Deutsch. Platzhalter (%d, %s ...) behalten ihre Reihenfolge.
 
 const D := {
+	"Beds: %d": "Betten: %d",
+	"You cannot build the next stage yet.": "Die nächste Stufe kannst du noch nicht bauen.",
 	"Tower": "Turm",
 	"World": "Welt",
 	"Keeper's Log": "Wächterbuch",

@@ -3705,7 +3705,7 @@ func open_building(s: Node) -> void:
 		_label("Esc: close", 13, v).modulate.a = 0.6
 	_refresh_building()
 	bld_panel.show()
-	_over_hotbar(bld_panel, 1000, 640)
+	_over_hotbar(bld_panel, 1130 if s.id == "big_house" else 1000, 470 if s.id in Game.HOUSE_BEDS else 640)
 	Game.set_ui_open(true)
 
 
@@ -3806,25 +3806,44 @@ func _house_page(s: Node) -> void:
 func _house_left(s: Node, left: VBoxContainer) -> void:
 	var page := bld_list
 	bld_list = left
-	var row := HBoxContainer.new()   # Bewohner: je Bett ein Platz
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	var w: Node = s.get_parent()
+	var to: String = w.HOUSE_NEXT.get(s.id, "")
+	var chain := HBoxContainer.new()   # die drei Hausstufen, verbunden bis zur jetzigen
+	chain.alignment = BoxContainer.ALIGNMENT_CENTER
+	chain.add_theme_constant_override("separation", 0)
+	bld_list.add_child(chain)
+	var here: int = Game.FURN_TIER[s.id]
+	for id: String in Game.HOUSE_BEDS:
+		var step: int = Game.FURN_TIER[id]
+		if step > 1:
+			var line := Control.new()
+			line.custom_minimum_size = Vector2(8, 96)
+			line.draw.connect(func(): line.draw_line(Vector2(-19, 36), Vector2(27, 36), Color(1.0, 0.8, 0.4) if step <= here else Color(0.4, 0.31, 0.2), 4.0, true))
+			chain.add_child(line)
+		var r := _round(id, Game.BLUEPRINTS[id].name, "on" if step == here else ("" if step < here else "off"))
+		r.tooltip_text = tr("Beds: %d") % Game.HOUSE_BEDS[id]
+		chain.add_child(r)
+	var row := GridContainer.new()   # Bewohner: je Bett ein Platz
+	row.columns = mini(int(Game.HOUSE_BEDS[s.id]), 2)
+	row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	bld_list.add_child(row)
 	var folk: Array = s.hut_residents()
 	for i in maxi(folk.size(), int(Game.HOUSE_BEDS[s.id])):
 		var who: Node = folk[i] if i < folk.size() else null
 		row.add_child(_person(who, who.worker_name if who else "free bed", open_worker.bind(who) if who else Callable()))
-	var w: Node = s.get_parent()
-	var to: String = w.HOUSE_NEXT.get(s.id, "")
-	if to == "" or not to in Game.blueprints:
+	if to == "":
 		bld_list = page
 		return
-	var uh := HBoxContainer.new()   # Ausbau: Bild, Kosten, Knopf
+	if not to in Game.blueprints:
+		_centered("You cannot build the next stage yet.", 14, Color(0.78, 0.72, 0.62))
+		bld_list = page
+		return
+	var uh := HBoxContainer.new()   # Ausbau: Kosten, Knopf
 	uh.alignment = BoxContainer.ALIGNMENT_CENTER
-	uh.add_theme_constant_override("separation", 8)
+	uh.add_theme_constant_override("separation", 14)
 	bld_list.add_child(uh)
-	uh.add_child(_round(to, Game.BLUEPRINTS[to].name))
 	var cg := GridContainer.new()
-	cg.columns = 2
+	cg.columns = 4
 	cg.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_icons(cg, w.house_upgrade_cost(s), true)
 	uh.add_child(cg)
@@ -3855,7 +3874,7 @@ func _house_furniture(s: Node, top: int, cozy: int) -> void:
 	cols.alignment = BoxContainer.ALIGNMENT_CENTER
 	cols.add_theme_constant_override("separation", 26)
 	var grid := GridContainer.new()
-	grid.columns = 1 if top == 3 else 2
+	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 34)
 	cols.add_child(grid)
 	bld_list.add_child(cols)

@@ -406,6 +406,8 @@ func dock_open() -> void:
 	docked = true
 	dir = Vector2i.ZERO
 	_out = 0.5
+	host.act_n += 1
+	host.act_anim = "unload"   # beim Mitspieler verschwinden die Schieber
 
 
 func _wake_paths() -> void:
@@ -539,6 +541,9 @@ func remote_act(a: String, late: bool) -> void:
 		tw.tween_property(bridge, "rotation:x", 0.06, 0.9).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
 		Sfx.play("ram", global_position + Vector3.UP * y, 0.0, 0.05, 0.2)
 		FxLib.burst(w, global_position + Vector3.UP * y, Color(0.6, 0.5, 0.36), 14, 3.0, 0.07)
+	elif a == "unload":
+		for c in crew:
+			c[0].hide()
 	elif a == "fire" and head and not late:
 		var arm := head.get_node_or_null("Arm")
 		if arm:

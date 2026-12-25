@@ -30,5 +30,15 @@ func _ready() -> void:
 		await get_tree().process_frame
 		print("TEST ", nm, " steht: ", s.furn())
 	await shot("nach")
+	m.player.hud.close_menus()
+	Game.unlock_blueprint("house")
+	Game.unlock_blueprint("big_house")
+	m.spawn_worker("Greta", {}, true)
+	for id in ["house", "big_house"]:
+		c.x += 12
+		c.y = m.anchor_height(id, c)
+		m.place_structure(id, c, 0)
+		m.player.hud.open_building(m.structures[c])
+		await shot(id)
 	print("TEST DONE")
 	get_tree().quit()

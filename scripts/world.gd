@@ -15354,12 +15354,18 @@ func refresh_store(s: Node) -> void:
 			var lm := Node3D.new()
 			_model_parts(lm, "res://assets/models/storage1.glb")
 			parts.append(lm)
-			var spots := [Vector2(-0.55, -0.55), Vector2(0, -0.55), Vector2(0.55, -0.55), Vector2(-0.55, 0), Vector2(0, 0), Vector2(0.55, 0), Vector2(-0.55, 0.55), Vector2(0, 0.55), Vector2(0.55, 0.55)]
-			var piles := ceili(f * spots.size()) if f > 0.0 else 0
-			var layers := 1 + int(f > 0.4) + int(f > 0.75)
-			for i in piles:
-				for k in layers:   # Füllstand als Kanonenkugeln (statt der eckigen Pfeil-/Warenhaufen)
-					parts.append_array(_pile("stone_ball", Vector3(spots[i].x, 0.15 + k * 0.28, spots[i].y), 1.35))
+			var left := mini(s.inv.count("stone_ball"), 40)   # so viele Kugeln, wie wirklich da sind, als Pyramide
+			for lay in 4:
+				for i in mini(left, (5 - lay) * (4 - lay)):
+					var row := i / (5 - lay)
+					parts.append(_ball(Vector3((i % (5 - lay) - (4 - lay) / 2.0) * 0.23, 0.265 + lay * 0.163, -0.35 + (row - (3 - lay) / 2.0) * 0.23), 0.115))
+				left -= mini(left, (5 - lay) * (4 - lay))
+			var rest := kinds.filter(func(q): return q != "stone_ball")   # davor Pfeile und Werkzeug
+			var many := 0
+			for q in rest:
+				many += s.inv.count(q)
+			for i in mini(maxi(rest.size(), ceili(many / 60.0)), 3):
+				parts.append_array(_pile(rest[i % rest.size()], Vector3(-0.55 + i * 0.55, 0.15, 0.55), 1.2))
 			parts.append_array(_depot_details())
 		"food_storage" when ResourceLoader.exists("res://assets/models/food_storage1.glb"):
 			# Lebensmittellager je Ausbaustufe (Modelle Stufe_1–3_Lebensmittellager, 2 x 2): Bretterboden,
@@ -15440,7 +15446,7 @@ static var _pile_cache := {}
 ## Stapel einer Ware: je Sorte einmal gebaut und verschmolzen, dann nur noch kopiert (volle Lager haben 30 davon).
 func _pile(kind: String, p: Vector3, sc := 1.0) -> Array:
 	if kind == "stone_ball":
-		return [0, 1, 2].map(func(i): return _ball(p + Vector3(-0.1 + i * 0.1, 0.1, 0) * sc, 0.1 * sc))
+		return [Vector3(-0.085, 0.085, -0.05), Vector3(0.085, 0.085, -0.05), Vector3(0, 0.085, 0.097), Vector3(0, 0.224, 0)].map(func(q): return _ball(p + q * sc, 0.085 * sc))
 	if not _pile_cache.has(kind):
 		var tmp := Node3D.new()
 		for q in _pile_parts(kind):
