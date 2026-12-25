@@ -873,8 +873,8 @@ func take_damage(amount: float) -> void:
 			Spikes.shatter(self)
 		else:
 			preload("res://scripts/collapse.gd").crumble(get_parent(), self)
-		if inv != null and not Net.is_client():   # Inhalt fällt heraus und bleibt liegen
-			get_parent().drop_items(global_position + Vector3.UP * 0.6, inv.contents())
+		if not Net.is_client():
+			spill()
 		destroyed.emit(self)
 		queue_free()
 
@@ -941,6 +941,23 @@ func set_furn(kind: String, item: String) -> void:
 		f[kind] = item
 	set_meta("furn", f)
 	Net.send("meta", [cells[0], "furn", f])
+
+
+## Inhalt fällt heraus und bleibt liegen (zerstört, eingestürzt oder abgerissen); Stäbe vom Altar mit ihrer Abnutzung.
+func spill() -> void:
+	var at := global_position + Vector3.UP * 0.6
+	if has_meta("rival"):   # im Lager eines Königs liegt nur Schaubestand (rival.gd _stock): es gibt, was beim Plündern herauskäme
+		var rv: Node = get_parent().rivals
+		get_parent().drop_items(at, rv.loot(get_meta("rival"), get_meta("piece")))
+		rv.took(get_meta("rival"), get_meta("piece"), rv._now())
+		return
+	if inv != null:
+		get_parent().drop_items(at, inv.contents())
+	if id == "farmhouse":
+		get_parent().drop_items(at, get_node("Stock").collect())
+	if id == "altar":
+		for s in altar_wands():
+			get_parent().drop_items(at, {s[0]: 1}, false, float(s[1]) + 1000.0 * (int(s[2]) if s.size() > 2 else 0))
 
 
 func get_demolish_refund() -> Dictionary:

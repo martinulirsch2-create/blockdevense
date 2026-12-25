@@ -2262,6 +2262,7 @@ func _demolish() -> void:
 	if n and n.is_in_group("structures"):
 		var refund: Dictionary = n.get_demolish_refund()
 		world.drop_items(n.global_position + Vector3.UP * 0.6, refund)
+		n.spill()
 		Sfx.play("demolish", n.global_position, -4.0)
 		world.remove_structure(n)
 	elif world.farmland.has(_field_cell()):

@@ -17726,11 +17726,8 @@ func _fall(fall: Array) -> void:
 	net_send("fall", [fall.map(func(n): return n.cells[0])])
 	for n in fall:
 		var items: Dictionary = n.get_demolish_refund()   # wie beim Abreißen bleibt die Hälfte übrig
-		if n.inv != null:
-			var inside: Dictionary = n.inv.contents()
-			for k in inside:
-				items[k] = int(items.get(k, 0)) + int(inside[k])
 		drop_items(n.global_position + Vector3.UP * 0.4, items)
+		n.spill()
 		_collapse(n)
 
 
