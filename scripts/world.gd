@@ -2495,6 +2495,8 @@ func _advance_time(delta: float) -> void:
 		if Game.intro_done():
 			story.seen += 1
 		day_count += 1
+		for k in trade_sold:   # der Markt erholt sich: jeden Tag ein Fünftel
+			trade_sold[k] = int(trade_sold[k] * 0.8)
 		if Game.has_axe and not game_over:
 			Game.Profile.bank(self)
 		if not Net.is_client():

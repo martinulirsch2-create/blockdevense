@@ -16,6 +16,7 @@ var title := "Resource Trader"
 var model := "res://assets/models/trader.glb"
 var color := Color(0.7, 1.0, 0.6)
 var hud: Node
+var _rest := 0.0
 var stall := false   # steht in einem Marktstand (Bauwerk): ohne eigenen Tresen und Hitbox
 
 
@@ -75,9 +76,11 @@ func sell(id: String, n: int) -> int:
 		sum += price(id)
 		sold[id] = sold.get(id, 0) + 1
 	Game.remove_items({id: n})
-	var gold := maxi(1, floori(sum))
+	_rest += sum   # Bruchteile stehen bis zum nächsten Verkauf an: einzeln verkauft bringt nicht mehr als alles auf einmal
+	var gold := floori(_rest + 0.0001)
+	_rest -= gold
 	Game.add_money(gold)
-	Sfx.ui("coin", -4.0)
+	Sfx.ui("coin" if gold > 0 else "ui_click", -4.0)
 	return gold
 
 

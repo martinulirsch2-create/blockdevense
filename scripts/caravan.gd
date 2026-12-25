@@ -45,6 +45,7 @@ var anims: Array = []
 var hud: Node
 const HOLD_FOR_PLAYER := false   # früher: hielt unterwegs an, wenn ein Spieler daneben stand
 var held := 0.0   # Stunden, die sie für den Spieler angehalten hat
+var _rest := 0.0
 var _last_h := -1.0
 
 
@@ -254,9 +255,11 @@ func sell(id: String, n: int) -> int:
 	if n <= 0 or not BASE.has(id):
 		return 0
 	Game.remove_items({id: n})
-	var gold := maxi(1, floori(price(id) * n))
+	_rest += price(id) * n   # wie trader.gd
+	var gold := floori(_rest + 0.0001)
+	_rest -= gold
 	Game.add_money(gold)
-	Sfx.ui("coin", -4.0)
+	Sfx.ui("coin" if gold > 0 else "ui_click", -4.0)
 	return gold
 
 
