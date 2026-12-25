@@ -1459,6 +1459,11 @@ func _regroup(delta: float, target: Node3D) -> Vector3:
 	return rally
 
 
+var _far := false     # weiter als 12 m von der Kamera
+var _light := false   # letzter Schritt war nur Laufen
+var _owed := 0.0      # noch nicht verrechnete Zeit
+
+
 func _physics_process(delta: float) -> void:
 	_bar_tick()
 	if puppet:
@@ -1467,6 +1472,22 @@ func _physics_process(delta: float) -> void:
 			return
 		_puppet(delta)
 		return
+	var step := delta
+	_owed += delta
+	if _far and not _light and hp > 0 and not _busy and climb == null and engine == null and mount == null and boss_phase < 2 and not _asleep and stun <= 0.0:
+		_light = true   # Leistung: weiter weg denkt er nur in jedem zweiten Schritt, laufen tut er in jedem
+		if is_on_floor():
+			if velocity.is_zero_approx():
+				return
+		else:
+			velocity.y -= gravity * delta
+		move_and_slide()
+		return
+	_light = false
+	delta = _owed
+	_owed = 0.0
+	var lens := get_viewport().get_camera_3d()
+	_far = lens != null and lens.global_position.distance_squared_to(global_position) > 144.0
 	if hp <= 0:   # auf 0 gesetzt, ohne über take_damage zu sterben (z. B. Kreiswächter): jetzt richtig fallen
 		hp = 0.001
 		take_damage(1.0, true)
@@ -1515,7 +1536,7 @@ func _physics_process(delta: float) -> void:
 		_king_shoot(delta)
 		return
 	if not is_on_floor():
-		velocity.y -= gravity * delta
+		velocity.y -= gravity * step
 	var roams := guard or base_kind == "rival_scout" or has_meta("back")   # hat ohne Gegner ein eigenes Ziel ("back": Krieger auf dem Heimweg)
 	var target: Node3D = null if base_kind == "rival_scout" or (has_meta("back") and provoked <= 0.0) else _pick_target()
 	var goal := target.global_position if target else home

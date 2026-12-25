@@ -7,11 +7,19 @@ func _rate(what: String, secs: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	var n := 0
 	var ph := 0.0
+	var gpu := 0.0
+	var cpu := 0.0
+	var vp := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp, true)
+	var ph0 := Engine.get_physics_frames()
 	while Time.get_ticks_usec() - t0 < secs * 1e6:
 		await get_tree().process_frame
 		n += 1
+		gpu += RenderingServer.viewport_get_measured_render_time_gpu(vp)
+		cpu += RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu()
 		ph += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
-	print("TEST %s: fps %d physik %.1f ms" % [what, n / secs, ph / n])
+	print("TEST %s: fps %d  Bild %.1f ms  Grafikkarte %.1f  Zeichnen(CPU) %.1f  Physikschritte/s %d  Aufrufe %d  Dreiecke %dk" % [what, n / secs, secs * 1000.0 / n, gpu / n, cpu / n, (Engine.get_physics_frames() - ph0) / secs,
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME) / 1000])
 
 
 func _ready() -> void:

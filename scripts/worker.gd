@@ -842,6 +842,11 @@ func _release() -> void:
 	manning = null
 
 
+var _far := false     # weiter als 12 m von der Kamera
+var _light := false   # letzter Schritt war nur Laufen
+var _owed := 0.0      # noch nicht verrechnete Zeit
+
+
 func _physics_process(delta: float) -> void:
 	_bar_tick()
 	_talk_tick(delta)
@@ -853,6 +858,22 @@ func _physics_process(delta: float) -> void:
 	if leaving > 0.0:
 		_walk_away(delta)
 		return
+	var step := delta
+	_owed += delta
+	if _far and not _light and sleeping == 0 and manning == null and hp > 0:
+		_light = true   # Leistung: weiter weg denkt er nur in jedem zweiten Schritt, laufen tut er in jedem (wie enemy.gd)
+		if is_on_floor():
+			if velocity.is_zero_approx():
+				return
+		else:
+			velocity.y -= gravity * delta
+		move_and_slide()
+		return
+	_light = false
+	delta = _owed
+	_owed = 0.0
+	var lens := get_viewport().get_camera_3d()
+	_far = lens != null and lens.global_position.distance_squared_to(global_position) > 144.0
 	clock += delta
 	if hp < MAX_HP:   # heilt langsam (1 Leben alle 4 s)
 		var before := ceili(hp)
@@ -860,7 +881,7 @@ func _physics_process(delta: float) -> void:
 		if ceili(hp) != before:
 			_update_label()
 	if not is_on_floor():
-		velocity.y -= gravity * delta
+		velocity.y -= gravity * step
 	var slow := 0.4 if sleeping > 0 else 1.0   # im Schlaf kaum Hunger und Durst
 	hunger = maxf(0.0, hunger - HUNGER_RATE * delta * slow)
 	thirst = maxf(0.0, thirst - THIRST_RATE * delta * (minf(slow, 0.4) if _on_watch() else slow))   # Schütze im Dienst: teilt sich sein Wasser ein

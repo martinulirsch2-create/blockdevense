@@ -594,6 +594,7 @@ func _ready() -> void:
 	tax.w = self
 	tax.name = "Tax"
 	add_child(tax)
+	add_child(preload("res://scripts/anim_pace.gd").new())
 	if river:
 		var bg := preload("res://scripts/bridge_guard.gd").new()
 		bg.name = "BridgeGuard"
