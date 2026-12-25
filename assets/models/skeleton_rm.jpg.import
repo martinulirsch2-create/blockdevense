@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://ueppkn5bh6do"
-path="res://.godot/imported/skeleton_rm.jpg-dbe7b41bf17a0b3ed1ea81f88867cfbb.ctex"
+path.s3tc="res://.godot/imported/skeleton_rm.jpg-dbe7b41bf17a0b3ed1ea81f88867cfbb.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "ae8a96e1089f5b13b357e729436b3b8f"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/skeleton_rm.jpg"
-dest_files=["res://.godot/imported/skeleton_rm.jpg-dbe7b41bf17a0b3ed1ea81f88867cfbb.ctex"]
+dest_files=["res://.godot/imported/skeleton_rm.jpg-dbe7b41bf17a0b3ed1ea81f88867cfbb.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

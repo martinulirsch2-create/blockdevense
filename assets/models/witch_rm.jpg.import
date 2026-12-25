@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://di7qg2846mua7"
-path="res://.godot/imported/witch_rm.jpg-86df8c9e3628344bf75d71e568cbb777.ctex"
+path.s3tc="res://.godot/imported/witch_rm.jpg-86df8c9e3628344bf75d71e568cbb777.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "30fecf2d1775332386692cc9d420bdcf"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/witch_rm.jpg"
-dest_files=["res://.godot/imported/witch_rm.jpg-86df8c9e3628344bf75d71e568cbb777.ctex"]
+dest_files=["res://.godot/imported/witch_rm.jpg-86df8c9e3628344bf75d71e568cbb777.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

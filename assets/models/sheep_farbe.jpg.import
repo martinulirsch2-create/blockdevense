@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://b53ye0rk3711r"
-path="res://.godot/imported/sheep_farbe.jpg-07bff1c557d870b5a38998e669c506b7.ctex"
+path.s3tc="res://.godot/imported/sheep_farbe.jpg-07bff1c557d870b5a38998e669c506b7.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "e048ed0c6b852eb45df7970a9760bd43"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/sheep_farbe.jpg"
-dest_files=["res://.godot/imported/sheep_farbe.jpg-07bff1c557d870b5a38998e669c506b7.ctex"]
+dest_files=["res://.godot/imported/sheep_farbe.jpg-07bff1c557d870b5a38998e669c506b7.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

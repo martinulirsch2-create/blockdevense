@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://8ufcgmu52i8o"
-path="res://.godot/imported/hare_rm.jpg-29d986d5b894c12af5bf10ea702a9cd6.ctex"
+path.s3tc="res://.godot/imported/hare_rm.jpg-29d986d5b894c12af5bf10ea702a9cd6.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "84f3bf680eae9de7c32d521c3b4359a0"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/hare_rm.jpg"
-dest_files=["res://.godot/imported/hare_rm.jpg-29d986d5b894c12af5bf10ea702a9cd6.ctex"]
+dest_files=["res://.godot/imported/hare_rm.jpg-29d986d5b894c12af5bf10ea702a9cd6.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0
