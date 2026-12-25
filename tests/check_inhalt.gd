@@ -32,6 +32,8 @@ func _ready() -> void:
 	m.set_process(false)
 	m.player.set_physics_process(false)
 	m.player.global_position = Vector3(-60, 60, 0)
+	m.hour = 2.0
+	m.raid.lost = {}
 	for way in ["abreißen", "zerschlagen", "Einsturz"]:
 		await clear()
 		m.place_structure("storage", m.plot_cell("storage"), 0)
@@ -52,6 +54,7 @@ func _ready() -> void:
 			"zerschlagen": s.take_damage(1.0e6)
 			"Einsturz": m._fall([s])
 		var n: int = lying().get("wood", 0)
+		ok("Nachtbericht " + way, m.raid.lost.get("storage", 0) == ["abreißen", "zerschlagen", "Einsturz"].find(way), str(m.raid.lost))
 		ok(way, n >= 40 and s.is_queued_for_deletion(), str(lying()))
 		await get_tree().create_timer(0.3).timeout
 	await clear()

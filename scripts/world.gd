@@ -17761,6 +17761,7 @@ func _stands(n: Node) -> bool:
 
 func _collapse(s: Node) -> void:
 	Collapse.crumble(self, s)
+	s.hp = 0.0   # zählt als zerstört (raid.broken), Abreißen und Ausbauen nicht
 	var q := net_quiet
 	net_quiet = true   # "fall" hat es schon allen gesagt
 	_on_structure_destroyed(s)
