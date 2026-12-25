@@ -34,8 +34,12 @@ func build(w: Node3D, taken: Dictionary, built: Array) -> void:
 	var life := preload("res://scripts/shore_life.gd").new()
 	life.world = w
 	add_child(life)
-	var mats := {"wood": Bio._mat(Color(0.5, 0.46, 0.4), "wood"), "rock": Bio._mat(Color(0.3, 0.3, 0.3)), "shell": Bio._mat(Color(0.62, 0.42, 0.34), "soft", 0.45),
-		"star": Bio._mat(Color(0.75, 0.27, 0.14), "soft"), "kelp": Bio._mat(Color(0.13, 0.14, 0.05), "soft", 0.35), "tar": Bio._mat(Color(0.17, 0.13, 0.1), "wood")}
+	var mats := {"wood": Bio._mat(Color(0.5, 0.46, 0.4), "wood"), "rock": Bio._mat(Color(0.85, 0.83, 0.8)), "shell": Bio._mat(Color(0.62, 0.42, 0.34), "soft", 0.45),
+		"star": Bio._mat(Color(0.75, 0.27, 0.14), "soft"), "kelp": Bio._mat(Color(0.13, 0.14, 0.05), "soft", 0.35), "tar": Bio._mat(Color(0.31, 0.26, 0.21), "wood")}
+	mats.rock.albedo_texture = preload("res://assets/ground/rock_c.webp")
+	mats.rock.normal_enabled = true
+	mats.rock.normal_texture = preload("res://assets/ground/rock_n.webp")
+	mats.rock.roughness = 0.75
 	mats.kelp.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mats.shell.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var fields := {}
@@ -120,7 +124,7 @@ func _make(kind: String, v: int, mats: Dictionary) -> Array:
 			for i in 4 + v:
 				var a := r.randf() * TAU
 				var s := r.randf_range(0.25, 0.7) if i > 1 else r.randf_range(0.9, 1.5)
-				Bio._rock(root, world.high.rock_mesh(), Vector3(s, s * r.randf_range(0.55, 0.8), s * r.randf_range(0.8, 1.2)), Vector3(cos(a), 0.0, sin(a)) * (0.35 if i < 2 else r.randf_range(0.8, 1.6)), mats.rock, r)
+				Bio._rock(root, _stone(i % 2 + v * 2), Vector3(s, s * r.randf_range(0.55, 0.8), s * r.randf_range(0.8, 1.2)), Vector3(cos(a), 0.0, sin(a)) * (0.35 if i < 2 else r.randf_range(0.8, 1.6)), mats.rock, r)
 		"wood":   # ausgebleichter Ast mit Stummeln, daneben ein paar Stöcke
 			var l := r.randf_range(0.8, 1.7)
 			P._tube(root, [Vector3(-l, 0.08, 0), Vector3(-l * 0.4, 0.14, r.randf_range(-0.2, 0.2)), Vector3(l * 0.3, 0.12, r.randf_range(-0.2, 0.2)), Vector3(l, 0.2, 0.1)], 0.13, 0.035, mats.wood, 9)
@@ -169,13 +173,13 @@ func _make(kind: String, v: int, mats: Dictionary) -> Array:
 			for i in 15:
 				var u := i / 7.0 - 1.0
 				keel.append(Vector3(u * 2.3, pow(absf(u), 5.0) * (0.95 if u > 0.0 else 0.6), 0))
-			P._tube(root, keel, 0.1, 0.08, mats.tar, 8)
+			_beam(root, keel, Vector3(0, 0, 0.08), 0.11, mats.tar)
 			for i in 9:
 				var x := -1.8 + i * 0.45
 				var wide := 0.85 * sqrt(maxf(1.0 - pow(x / 2.4, 2.0), 0.05))
 				for s in [-1.0, 1.0]:
 					var h: float = r.randf_range(0.45, 0.95) * (0.55 if s > 0.0 else 1.0)
-					P._tube(root, [Vector3(x, 0.02, 0), Vector3(x, 0.06, s * wide * 0.45), Vector3(x, 0.18, s * wide * 0.8), Vector3(x, 0.18 + h * 0.5, s * wide), Vector3(x, 0.18 + h, s * wide * 1.03)], 0.055, 0.03, mats.tar, 6)
+					_beam(root, [Vector3(x, 0.02, 0), Vector3(x, 0.06, s * wide * 0.45), Vector3(x, 0.18, s * wide * 0.8), Vector3(x, 0.18 + h * 0.5, s * wide), Vector3(x, 0.18 + h, s * wide * 1.03)], Vector3(0.055, 0, 0), 0.05, mats.tar)
 			for i in 5:   # Reste der Planken, außen auf den Spanten
 				var y := 0.2 + i * 0.13
 				var to := r.randf_range(0.0, 1.7)
@@ -183,7 +187,7 @@ func _make(kind: String, v: int, mats: Dictionary) -> Array:
 				for k in 8:
 					var x := lerpf(-2.0, to, k / 7.0)
 					pts.append(Vector3(x, y, -0.93 * sqrt(maxf(1.0 - pow(x / 2.35, 2.0), 0.02)) * (0.9 + 0.03 * i)))
-				P._tube(root, pts, 0.06, 0.055, mats.wood, 4)
+				_beam(root, pts, Vector3(0, 0.062, -0.012), 0.016, mats.wood)
 	P._merge(root)
 	var out := []
 	for mi in root.get_children():
@@ -191,6 +195,58 @@ func _make(kind: String, v: int, mats: Dictionary) -> Array:
 			out.append([mi.mesh, mi.material_override])
 	root.free()
 	return out
+
+
+## Vierkantiger Balken entlang einer Linie: side = halbe Breite (Richtung und Maß), thick = halbe Dicke quer dazu; das Ende ist abgewittert.
+func _beam(root: Node3D, pts: Array, side: Vector3, thick: float, mat: Material) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	var rings := []
+	for i in pts.size():
+		var along: Vector3 = pts[mini(i + 1, pts.size() - 1)] - pts[maxi(i - 1, 0)]
+		var out := along.cross(side).normalized() * thick
+		var k := 0.6 if i == pts.size() - 1 else 1.0
+		rings.append([pts[i] + (side + out) * k, pts[i] + (out - side) * k, pts[i] - (side + out) * k, pts[i] + (side - out) * k])
+	for i in rings.size() - 1:
+		for e in 4:
+			for q in [rings[i][e], rings[i + 1][e], rings[i][(e + 1) % 4], rings[i + 1][e], rings[i + 1][(e + 1) % 4], rings[i][(e + 1) % 4]]:
+				st.add_vertex(q)
+	for c in [[rings[0], [0, 1, 2, 0, 2, 3]], [rings[-1], [0, 2, 1, 0, 3, 2]]]:
+		for i in c[1]:
+			st.add_vertex(c[0][i])
+	st.generate_normals()
+	_mesh(root, st.commit(), mat)
+
+
+## Vom Wasser rund geschliffener Brocken mit Buckeln (Durchmesser 1).
+func _stone(v: int) -> ArrayMesh:
+	var noise := FastNoiseLite.new()
+	noise.seed = 70 + v
+	noise.frequency = 1.3
+	noise.fractal_octaves = 2
+	var sm := SphereMesh.new()
+	sm.radius = 0.5
+	sm.height = 1.0
+	sm.radial_segments = 20
+	sm.rings = 11
+	var a := sm.get_mesh_arrays()
+	var p: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	for i in p.size():
+		p[i] *= 1.0 + noise.get_noise_3dv(p[i].snapped(Vector3.ONE * 0.001) * 1.6) * 0.42
+	a[Mesh.ARRAY_VERTEX] = p
+	var b := []
+	b.resize(Mesh.ARRAY_MAX)
+	b[Mesh.ARRAY_VERTEX] = p
+	b[Mesh.ARRAY_INDEX] = a[Mesh.ARRAY_INDEX]
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, b)
+	var st := SurfaceTool.new()
+	st.create_from(m, 0)
+	st.deindex()
+	st.set_smooth_group(0)
+	st.generate_normals()
+	return st.commit()
 
 
 func _mesh(root: Node3D, mesh: Mesh, mat: Material, at := Vector3.ZERO, turn := Vector3.ZERO, size := Vector3.ONE) -> void:

@@ -1711,9 +1711,11 @@ func _draw_wave_plan(v: Control, world: Node, camp: Vector2) -> void:
 		for n in i + 1:
 			var c: Vector2 = camp + dir * (near + 9.0 + n * 6.0) + side * sin((1.0 - (9.0 + n * 6.0) / (far - near)) * PI) * far * 0.09
 			v.draw_line(c + side * 4.5, c - side * 4.5, Color(0.14, 0.05, 0.02, 0.9), 2.0)
-		var at: Vector2 = camp + dir * (far + 18.0) + Vector2(0, minf(dir.y, 0.0) * 14.0)
+		var what: String = tr(world.raid.TEXT[t.want])
+		var wide := maxf(UiStyle.body_font().get_string_size(tr(t.name), HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x, UiStyle.body_font().get_string_size(what, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x)
+		var at: Vector2 = camp + dir * (far + 10.0) + Vector2(dir.x * wide * 0.5, dir.y * 14.0)   # neben den Schweif, nicht darauf
 		_plan_text(v, at, tr(t.name), 15, col.lightened(0.45))
-		_plan_text(v, at + Vector2(0, 15), tr(world.raid.TEXT[t.want]), 12, Color(0.96, 0.9, 0.78))
+		_plan_text(v, at + Vector2(0, 15), what, 12, Color(0.96, 0.9, 0.78))
 
 
 func _plan_text(v: Control, at: Vector2, text: String, size: int, col: Color) -> void:

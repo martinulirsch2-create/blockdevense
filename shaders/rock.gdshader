@@ -70,19 +70,21 @@ void fragment() {
 	float ro = rough;
 	float patches = sm(wpos.xz * 0.9 + wpos.y * 0.6);
 	// unten feucht und dunkel
-	float damp = (1.0 - smoothstep(0.0, damp_h, over + (patches - 0.5) * damp_h * 0.9)) * 0.55;
+	vec2 zone = season_cover(wpos.xz);   // x = Schnee, y = Sand
+	float damp = (1.0 - zone.y) * (1.0 - smoothstep(0.0, damp_h, over + (patches - 0.5) * damp_h * 0.9)) * 0.55;
 	// Moos: Oberseiten und Absätze, fleckig, in den Vertiefungen zuerst
 	float up = smoothstep(0.45, 0.85, n.y + (h - 0.5) * -0.5);
-	float mk = moss * up * smoothstep(0.5, 0.68, patches + (0.5 - h) * 0.3);
+	float mk = moss * (1.0 - zone.y) * up * smoothstep(0.5, 0.68, patches + (0.5 - h) * 0.3);
 	if (mk > 0.01) {
 		vec3 mc = texture(moss_c, wpos.xz / 1.3).rgb;
 		col = mix(col, mc * vec3(0.9, 0.95, 0.8), mk);
 		ro = mix(ro, 0.95, mk);
 	}
+	col = mix(col, vec3(0.62, 0.48, 0.3) * (0.8 + 0.4 * patches), zone.y * mix(0.18, 0.6, up * smoothstep(0.35, 0.6, patches)));   // Wüste: warmer Stein, Flugsand auf den Absätzen
 	float w = max(damp, wet * 0.8);
 	col *= 1.0 - 0.45 * w;
 	ro = mix(ro, 0.35, w * 0.7 * (1.0 - mk));
-	float snow = season_cover(wpos.xz).x * smoothstep(0.35, 0.65, n.y + (h - 0.5) * 0.3);
+	float snow = zone.x * smoothstep(0.35, 0.65, n.y + (h - 0.5) * 0.3);
 	col = mix(col, vec3(0.88, 0.91, 0.96), snow);
 	ro = mix(ro, 0.8, snow);
 	ALBEDO = col * (1.0 - cloud_shade(wpos.xz) * 0.4 * smoothstep(0.2, 0.6, n.y));

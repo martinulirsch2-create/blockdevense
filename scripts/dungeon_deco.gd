@@ -595,6 +595,34 @@ static func _velvet() -> StandardMaterial3D:
 	return _mats.velvet
 
 
+## Quader mit gerundeten Kanten (Radius c): glatte Kisten sahen nach Bauklötzen aus.
+static func _slab(room: Node3D, size: Vector3, m: Material, at: Vector3, turn := Vector3.ZERO, c := 0.04) -> MeshInstance3D:
+	return _add(room, _mesh("slab%s%s" % [size, c], func():
+		var b := BoxMesh.new()
+		b.size = Vector3.ONE
+		b.subdivide_width = 5
+		b.subdivide_height = 5
+		b.subdivide_depth = 5
+		var a := b.get_mesh_arrays()
+		var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+		var n: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
+		var core := size / 2.0 - Vector3.ONE * c
+		for i in v.size():
+			var q := Vector3.ZERO
+			for k in 3:   # sechs Abschnitte je Kante: außen je zwei für die Rundung, innen gerade
+				q[k] = [-1.0, -0.45, 0.0, 0.0, 0.0, 0.45, 1.0][roundi((v[i][k] + 0.5) * 6.0)] * c
+			var side := (v[i] * 6.0).round() / 3.0
+			var at_core := Vector3(signf(side.x) * core.x * (1.0 if absf(side.x) > 0.5 else absf(side.x)), signf(side.y) * core.y * (1.0 if absf(side.y) > 0.5 else absf(side.y)), signf(side.z) * core.z * (1.0 if absf(side.z) > 0.5 else absf(side.z)))
+			n[i] = q.normalized()
+			v[i] = at_core + n[i] * c
+		a[Mesh.ARRAY_VERTEX] = v
+		a[Mesh.ARRAY_NORMAL] = n
+		a[Mesh.ARRAY_TANGENT] = null
+		var out := ArrayMesh.new()
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		return out), m, at, turn)
+
+
 static func _throne(w: Node3D, room: Node3D, z: float, lots: Dictionary, rng: RandomNumberGenerator) -> void:
 	var rock := Color(0.36, 0.33, 0.3)
 	var gold: StandardMaterial3D = smooth(Color(0.62, 0.42, 0.12)).duplicate()
@@ -602,12 +630,19 @@ static func _throne(w: Node3D, room: Node3D, z: float, lots: Dictionary, rng: Ra
 	gold.roughness = 0.35
 	for k in 3:   # Stufen
 		_block(room, Vector3(5.2 - k * 1.0, 0.2, 3.0 - k * 0.7), smooth(rock.darkened(0.08 * k)), Vector3(0, 0.1 + k * 0.2, z + 0.1 + k * 0.3))
-	var black := smooth(Color(0.1, 0.09, 0.09))
-	_block(room, Vector3(1.7, 0.55, 1.0), black, Vector3(0, 0.87, z + 0.4))
-	_block(room, Vector3(1.24, 0.14, 0.86), _velvet(), Vector3(0, 1.19, z + 0.36))
-	_block(room, Vector3(2.0, 2.9, 0.34), black, Vector3(0, 2.0, z + 0.95))
-	_block(room, Vector3(1.05, 1.5, 0.1), _velvet(), Vector3(0, 2.05, z + 0.77))
-	_block(room, Vector3(1.42, 1.42, 0.3), black, Vector3(0, 3.45, z + 0.95), Vector3(0, 0, PI / 4))
+	var black: StandardMaterial3D = smooth(Color(0.15, 0.135, 0.13)).duplicate()   # behauener Basalt
+	black.normal_enabled = true
+	black.normal_texture = preload("res://assets/ground/rock_n.webp")
+	black.normal_scale = 0.55
+	black.roughness = 0.5
+	_slab(room, Vector3(1.7, 0.55, 1.0), black, Vector3(0, 0.87, z + 0.4))
+	_slab(room, Vector3(1.24, 0.2, 0.86), _velvet(), Vector3(0, 1.19, z + 0.36), Vector3.ZERO, 0.09)
+	_slab(room, Vector3(2.0, 2.9, 0.34), black, Vector3(0, 2.0, z + 0.95))
+	_slab(room, Vector3(1.05, 1.5, 0.16), _velvet(), Vector3(0, 2.05, z + 0.77), Vector3.ZERO, 0.07)
+	_slab(room, Vector3(1.42, 1.42, 0.3), black, Vector3(0, 3.45, z + 0.95), Vector3(0, 0, PI / 4))
+	for y in 4:   # Knöpfe im Polster, versetzt
+		for x in 3 - y % 2:
+			_add(room, _mesh("rivet", _rivet), gold, Vector3((x - (2 - y % 2) / 2.0) * 0.34, 1.52 + y * 0.35, z + 0.69), Vector3.ZERO, Vector3(0.8, 0.8, 0.6))
 	var ruby := SphereMesh.new()
 	ruby.radius = 0.24
 	ruby.height = 0.48
@@ -626,8 +661,18 @@ static func _throne(w: Node3D, room: Node3D, z: float, lots: Dictionary, rng: Ra
 	for y in [1.28, 2.84]:
 		_block(room, Vector3(1.25, 0.09, 0.14), gold, Vector3(0, y, z + 0.76))
 	for s in [-1.0, 1.0]:
-		_block(room, Vector3(0.34, 0.5, 1.0), black, Vector3(s * 0.84, 1.35, z + 0.36))
-		_block(room, Vector3(0.4, 0.09, 1.08), gold, Vector3(s * 0.84, 1.64, z + 0.36))
+		_slab(room, Vector3(0.34, 0.5, 1.0), black, Vector3(s * 0.84, 1.35, z + 0.36))
+		_slab(room, Vector3(0.4, 0.1, 1.08), gold, Vector3(s * 0.84, 1.64, z + 0.36), Vector3.ZERO, 0.03)
+		_slab(room, Vector3(0.44, 0.3, 0.2), gold, Vector3(s * 0.84, 1.52, z - 0.2), Vector3.ZERO, 0.08)   # Knauf der Lehne
+		for k in 3:   # Pfeiler daneben, nach oben schmaler, mit Goldbändern und Winkelmuster
+			var wide := 0.62 - k * 0.12
+			var y := 0.6 + k * 1.0
+			_slab(room, Vector3(wide, 1.0, wide), black, Vector3(s * 1.42, y + 0.5, z + 0.95), Vector3.ZERO, 0.05)
+			_slab(room, Vector3(wide + 0.05, 0.08, wide + 0.05), gold, Vector3(s * 1.42, y + 0.97, z + 0.95), Vector3.ZERO, 0.025)
+			for e in 2:
+				for t in [-1.0, 1.0]:
+					_slab(room, Vector3(wide * 0.56, 0.045, 0.03), gold, Vector3(s * 1.42 + t * wide * 0.19, y + 0.36 + e * 0.2, z + 0.95 - wide * 0.5), Vector3(0, 0, -t * PI / 4), 0.012)
+		_add(room, ruby, glow, Vector3(s * 1.42, 3.78, z + 0.95), Vector3.ZERO, Vector3(0.75, 1.1, 0.75))
 		_block(room, Vector3(0.1, 1.64, 0.14), gold, Vector3(s * 0.6, 2.06, z + 0.76))
 		_block(room, Vector3(0.12, 2.92, 0.4), gold, Vector3(s * 1.0, 2.0, z + 0.95))
 		_block(room, Vector3(1.5, 0.12, 0.36), gold, Vector3(s * 0.5, 3.95, z + 0.95), Vector3(0, 0, -s * PI / 4))

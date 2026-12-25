@@ -80,10 +80,10 @@ func _ready() -> void:
 	print("TEST Beete ", beds.size(), " bepflanzt ", beds.filter(func(b): return b[1]).size())
 	m.net_send("untill", [Vector2i(floori(beds[0][0].x), floori(beds[0][0].z))])
 	m.untill(Vector2i(floori(beds[0][0].x), floori(beds[0][0].z)))
-	m.water_crops(beds[4][0])
-	Net.send("water_crops", [beds[4][0]])
 	for b in beds.slice(1):
 		m.net_send("crop", [m.planted[Vector2i(floori(b[0].x), floori(b[0].z))].item, b[0], 0])
+	m.water_crops(beds[4][0])
+	Net.send("water_crops", [beds[4][0]])
 	put("round_tower", 20, -31, 5)
 	var cw := Vector3i(26, m.h_at(26, -30), -30)
 	for y in [0, 2, 4]:   # Säule mit Ausleger: unten weg, alles fällt
