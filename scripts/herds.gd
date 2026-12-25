@@ -7,6 +7,7 @@ const HERDS := 3
 const NEAR := 120.0
 
 var world: Node3D
+var _tries := 0
 var homes := []          # [Ort, letzter Tag mit Nachwuchs]
 var all := {}            # Nummer -> Pferd
 var _next := 1
@@ -30,7 +31,8 @@ func _physics_process(delta: float) -> void:
 	_t = 0.2
 	if Net.is_client():
 		return
-	if homes.is_empty():
+	if homes.is_empty() and _tries < 3:   # kein Platz in dieser Welt: nicht ewig weitersuchen
+		_tries += 1
 		_settle()
 	for i in homes.size():
 		if homes[i][1] < world.day_count:   # Nachwuchs: jeden Tag eins, bis die Herde wieder vier hat

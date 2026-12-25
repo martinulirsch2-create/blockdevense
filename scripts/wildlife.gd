@@ -11,6 +11,7 @@ const DENS := 3
 const NEAR := 95.0       # so nah muss jemand sein, damit das Rudel wirklich da ist
 const BACK := {"wild_wolf": 4, "bear": 6}   # Tage, bis ein ausgerottetes Revier neu besetzt ist
 var world: Node
+var _tries := 0
 var homes := []          # {kind, home, rot, n, back, live: [Tiere], mood, t, goal, foe, prey}
 var dens := []           # [Ort, Drehung] – auch beim Mitspieler
 var _t := 0.6   # wie big_cave.gd: noch hinter dem Ladebildschirm
@@ -21,7 +22,8 @@ func _process(delta: float) -> void:
 	if _t > 0.0 or Net.is_client() or world.player == null or world.game_over:
 		return
 	_t = 0.5
-	if homes.is_empty():
+	if homes.is_empty() and _tries < 3:   # kein Platz in dieser Welt: nicht ewig weitersuchen
+		_tries += 1
 		_settle()
 	for h in homes:
 		h.live = h.live.filter(func(e): return is_instance_valid(e) and e.hp > 0)

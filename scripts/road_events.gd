@@ -130,6 +130,10 @@ func dug(c: Vector2i, h: int) -> void:
 
 func drop(id: int) -> void:
 	for e in events.filter(func(x): return x.id == id):
+		for o in e.get("guards", []):   # sonst bleiben die Wachen für immer in der Wildnis stehen
+			if is_instance_valid(o) and o.hp > 0 and not _seen(o.global_position):
+				o.remove_from_group("enemies")
+				o.queue_free()
 		e.node.queue_free()
 		events.erase(e)
 

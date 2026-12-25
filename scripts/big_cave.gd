@@ -28,6 +28,7 @@ const ROOMS := {"P_nest": [8.0, "The Spider Nest"], "P_mid": [11.0, "The Crystal
 const NEAR := 34.0    # so nah muss jemand sein, damit ein Gegner da ist
 const FAR := 52.0
 var world: Node3D
+var _tries := 0
 var sites := []        # {at, rot, dead (Boss besiegt), back (Tag), cut: {Kristall-Nr: Tag}, node, pts, live}
 var _seen := {}        # Räume, deren Name schon dran war
 var _t := 0.35   # noch hinter dem Ladebildschirm: das Setzen kostet einmal rund 0,2 s
@@ -39,7 +40,8 @@ func _process(delta: float) -> void:
 	if _t > 0.0 or world.player == null:
 		return
 	_t = 0.5
-	if sites.is_empty() and not Net.is_client() and not world.game_over:
+	if sites.is_empty() and _tries < 3 and not Net.is_client() and not world.game_over:   # kein Platz in dieser Welt: nicht ewig weitersuchen
+		_tries += 1
 		_settle()
 	for i in sites.size():
 		var who := false
