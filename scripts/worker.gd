@@ -2764,6 +2764,11 @@ func mood_mult() -> float:
 	return 1.0
 
 
+## Für den Hinweis an der Maus: ein Wert je Zeile, schon übersetzt.
+func mood_lines() -> String:
+	return tr(mood_text()).replace(": ", "\n").replace(", ", "\n")
+
+
 func mood_text() -> String:
 	var parts := mood_parts()
 	var bits := []

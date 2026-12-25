@@ -2791,7 +2791,7 @@ func _update_worker_rows() -> void:
 		r.activity.add_theme_color_override("font_color", Color(1.0, 0.6, 0.45) if stuck[1] == Village.BAD else (Color(1.0, 0.8, 0.4) if stuck[0] != "" else Color(0.7, 0.92, 0.6)))
 		for b in r.bars:
 			b.queue_redraw()
-			b.tooltip_text = w.mood_text() + "\nBelow 50 % they work slower, above 80 % faster."
+			b.tooltip_text = w.mood_lines() + "\n" + tr("Below 50 % they work slower, above 80 % faster.")
 		var cp := []
 		for k in w.carry:
 			if w.carry[k] > 0:
@@ -4975,6 +4975,7 @@ func _refresh_build() -> void:
 		b.pressed.connect(func(): build_cat = c; build_pick = ""; _refresh_build())
 		cats_box.add_child(b)
 	for c in build_list.get_children():
+		c.hide()   # sonst meldet eine alte Kachel unter der Maus noch ihr Rezept
 		c.queue_free()
 	var ids := []
 	for id in Game.blueprints:

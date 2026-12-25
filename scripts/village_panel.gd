@@ -376,7 +376,7 @@ func _card(p: Node, k := 1.0) -> Button:
 			over.draw_circle(o + Vector2(25, -24), 10, Color(0.2, 0.24, 0.4))
 			over.draw_circle(o + Vector2(24, -24), 6, Color(1, 0.93, 0.7))
 			over.draw_circle(o + Vector2(27, -26), 5.5, Color(0.2, 0.24, 0.4))
-		b.tooltip_text = "%s – %s\n%s\n%s" % [p.worker_name, tr(p.JOB_NAMES[p.job]), tr(p.activity()), tr(p.mood_text())])
+		b.tooltip_text = "%s – %s\n%s\n%s" % [p.worker_name, tr(p.JOB_NAMES[p.job]), tr(p.activity()), p.mood_lines()])
 	all.add_child(over)
 	_cards[p] = over
 	for q in [[p.worker_name, 76, 16, INK], [p.JOB_NAMES[p.job], 96, 13, SOFT]]:
