@@ -2170,6 +2170,9 @@ func _load_rest_inner(d: Dictionary) -> void:
 			if axe:
 				Game.give_axe()
 			d.erase("player")
+			Game.letters = d.get("letters", []).duplicate(true)   # neu dabei: was noch ungelesen beim Host liegt, erklärt auch ihm die Lage
+			if not Game.letters.is_empty():
+				Game.letter_came.emit()
 		for b in bps:   # Baupläne gehören allen (auch neuen Mitspielern, deren Quest beim Host schon erledigt ist)
 			if b not in Game.blueprints and not Game.research_blueprint(b):   # ... außer erforschte: jeder forscht für sich
 				Game.blueprints.append(b)
