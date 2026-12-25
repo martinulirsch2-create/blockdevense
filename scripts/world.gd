@@ -49,7 +49,7 @@ func _on_inventory_full(id: String, amount: int) -> void:
 		drop_items(player.global_position + Vector3.UP, {id: amount})
 
 
-func _spawn_drop(uid: int, pos: Vector3, id: String, n: int, vel: Vector3, hold := false, wear := 0.0) -> void:
+func _spawn_drop(uid: int, pos: Vector3, id: String, n: int, vel: Vector3, hold := false, wear := 0.0, age := 0.0) -> void:
 	var d := Node3D.new()
 	d.set_script(DropScript)
 	d.hold = hold
@@ -58,6 +58,10 @@ func _spawn_drop(uid: int, pos: Vector3, id: String, n: int, vel: Vector3, hold 
 	d.amount = n
 	d.wear = wear
 	d.vel = vel
+	d.age = age
+	if age > 0.0:   # aus dem Spielstand: liegt schon
+		d.landed = true
+		d.ground_y = pos.y
 	d.position = pos
 	add_child(d)
 var castle_guns: Array = []   # Verteidigungsgeschütze der Burgen (Reihenfolge gleich bei allen Spielern)
@@ -1939,6 +1943,7 @@ func save_data() -> Dictionary:
 	d.heat = heating.save()
 	d.wave_foes = get_tree().get_nodes_in_group("wave_foes").filter(func(e): return e.hp > 0 and not e.is_queued_for_deletion()).map(func(e): return [e.kind, e.global_position, e.hp, e.level, e.mount.coat if e.mount else -1])
 	d.late_troops = late_troops.duplicate(true)
+	d.drops = get_tree().get_nodes_in_group("drops").filter(func(o): return not o.taken).map(func(o): return [o.uid, bigcave.top_pos(room.save_pos(o.global_position) if o.global_position.y < room.DEEP * 0.5 else o.global_position), o.item, o.amount, o.wear, o.age])
 	d.day_yield = day_yield
 	var gd := []
 	for i in castle_guns.size():
@@ -2440,6 +2445,9 @@ func _load_rest_inner(d: Dictionary) -> void:
 		player.rotation.y = p.rot
 		player.hp = p.hp
 		Game.player_hp = p.hp
+	for o in d.get("drops", []):   # was am Boden lag (Mitspieler behalten die Nummern des Hosts, damit das Aufheben zusammenpasst)
+		_drop_seq += 1
+		_spawn_drop(o[0] if Net.is_client() else 1000000 + _drop_seq, o[1], o[2], o[3], Vector3.ZERO, false, o[4], o[5])
 	if not Net.is_client():   # übrige Wellengegner wieder hinstellen (Mitspieler bekommen Abbilder)
 		for wf in d.get("wave_foes", []):
 			var foe := _wave_spawn(wf[0], wf[1] + Vector3.UP * 0.3)
