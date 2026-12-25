@@ -12,6 +12,8 @@ func _ready():
 			var boss = null
 			for e in get_tree().get_nodes_in_group("enemies"):
 				if e.get_meta("castle", -1) == ci: boss = e
+				elif boss == null and Vector2(e.global_position.x - cv.center.x, e.global_position.z - cv.center.y).length() < R * 0.6 and e.global_position.y < cv.h + 7.0:
+					boss = e   # Zitadelle: dort hat keiner das Zeichen, irgendein Wächter im Hof
 			var ins: Vector3 = boss.global_position if boss else Vector3(cv.center.x, cv.h + 2, cv.center.y)
 			for a in [0.3, 1.9, 3.4, 5.0]:
 				var o := Vector3(cv.center.x + cos(a) * (R + 12), 0, cv.center.y + sin(a) * (R + 12))

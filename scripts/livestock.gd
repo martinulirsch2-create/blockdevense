@@ -258,7 +258,7 @@ func _grow() -> void:
 	var w := farm.get_parent()
 	if w == null or not "day_count" in w:
 		return
-	var now: float = w.day_count * 24.0 + w.hour
+	var now: float = w.clock()
 	var dt := clampf(now - _last_h, 0.0, 12.0) if _last_h >= 0.0 else 0.0
 	_last_h = now
 	if dt <= 0.0 or count("chicken") + count("sheep") == 0:

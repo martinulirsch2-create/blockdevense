@@ -237,6 +237,8 @@ func forecast(i: int, id: String) -> Array:
 	var out := ripple(i, gain(i, id))
 	if id == "war" and i != 3 and alive(3):   # der Jarl verachtet Vertragsbrecher
 		out[3] -= 20.0
+	if id == "strike" and common_foe(i) >= 0:
+		out[common_foe(i)] -= 15.0
 	if id == "sign" and d.pact[i] + 1 == ALLY:
 		for k in CROWN:
 			if REL[i][k] <= -0.3 and alive(k):
@@ -307,6 +309,7 @@ func act(i: int, id: String) -> void:
 			say = LINES[i].trade
 		"strike":
 			d.help[i] = day
+			_apply(forecast(i, id))
 			_strike(i, common_foe(i))
 			say = LINES[i].help
 		"help":
@@ -384,7 +387,6 @@ func _strike(i: int, foe: int) -> void:
 	var fell: int = ceili(c.army * 0.66)
 	c.army -= fell
 	c.next = maxi(c.next, w.day_count + 3)
-	d.rep[foe] = maxf(-100.0, d.rep[foe] - 15.0)
 	w.rivals._share(foe)
 	_note(i, tr("Raided the %s with you") % tr(who(foe)))
 	_note(foe, "Your ally raided his camp")

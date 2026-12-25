@@ -776,7 +776,7 @@ func _assigned_gun() -> Node3D:
 
 func _now_h() -> float:
 	var w := get_parent()
-	return w.day_count * 24.0 + w.hour if w and "day_count" in w else 0.0
+	return w.clock() + 30.0 if w and "day_count" in w else 0.0
 
 
 ## Geliehener Soldat des Königs (tax.gd): Tag, an dem er heimzieht; 0 = eigener Arbeiter. Er isst, wohnt und klagt nicht und nimmt nur Truppbefehle an.

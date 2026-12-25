@@ -3537,7 +3537,7 @@ func _make_heights() -> void:
 		_quarry_mark(q, floori(q.center.x), floori(q.center.y))   # Drehung festlegen, bevor mehrere Kerne sie lesen
 	var rows := []
 	rows.resize(SIZE)
-	_parallel(SIZE, func(i): rows[i] = _height_row(noise.duplicate(), i - HALF))
+	_parallel(SIZE, func(i): rows[i] = _height_row(noise.duplicate(), i - HALF), _sample_places().map(func(p): return p.y + HALF))
 	heights = PackedInt32Array()
 	for r in rows:
 		heights.append_array(r)
@@ -3545,9 +3545,51 @@ func _make_heights() -> void:
 
 ## Rechenarbeit beim Weltaufbau auf alle Prozessorkerne verteilen: job(0) ... job(n - 1), wartet bis alle fertig sind.
 ## Die Aufgaben dürfen gemeinsame Daten nur lesen und legen ihr Ergebnis an ihrem eigenen Platz ab.
-func _parallel(n: int, job: Callable) -> void:
+## Erst laufen Stichproben (gleichmäßig verteilt und die Aufgaben in first) auf einem Kern: Godot merkt sich beim ersten Durchlauf
+## einer Zeile ohne feste Datentypen die passende Rechenart, und tun das zwei Kerne gleichzeitig, stürzt das Spiel lautlos ab
+## (etwa jeder 80. Weltstart; tests/check_kerne).
+## shortcut: eine Zeile, die keine Stichprobe erreicht, bleibt ungeschützt; dann first ergänzen oder dort feste Datentypen setzen
+func _parallel(n: int, job: Callable, first := []) -> void:
+	var early := {}
+	var few := 5 if n > 20 else mini(n, 3)
+	for k in few:
+		early[(2 * k + 1) * n / (2 * few)] = true
+	for i: int in first:
+		if i >= 0 and i < n:
+			early[i] = true
+	for i: int in early:
+		job.call(i)
+	var rest := range(n).filter(func(i): return not early.has(i))
+	n = rest.size()
+	job = _nth.bind(job, rest)
 	if n > 0:   # nicht auf allen Kernen: Funktionsaufrufe teilen sich in Godot eine Sperre, mit 12 statt 7 Strängen dauerte es 60 % länger
 		WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(job, n, maxi(2, roundi(OS.get_processor_count() * 0.6)), true))
+
+
+func _nth(k: int, job: Callable, rest: Array) -> void:
+	job.call(rest[k])
+
+
+## Je Art von Ort zwei Beispiele (alle Gewölbe), dazu Bach, Fluss, Gegrabenes, Acker, Bauwerk: dort laufen die seltenen Zeilen (_parallel).
+func _sample_places() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for list: Array in [ruins, caves, camps, lakes, quarries, landmarks]:
+		for e in list.slice(0, 2):
+			out.append(Vector2i(Vector2(e.center)))
+	for d in dungeons:
+		out.append(d.origin)
+		out.append(Vector2i(Vector2(d.center)))
+	for m in mines.slice(0, 2):
+		out.append(m.start)
+	for cells: Dictionary in [stream_cells, bank_cells, dug, farmland]:
+		if not cells.is_empty():
+			out.append(cells.keys()[cells.size() / 2])
+	if not structures.is_empty():
+		var c: Vector3i = structures.keys()[0]
+		out.append(Vector2i(c.x, c.z))
+	if river:
+		out.append(Vector2i(0, roundi(river_z[HALF])))
+	return out
 
 
 ## Kopien der Orte, die den Abschnitt x .. x + seg der Zeile z überhaupt erreichen.
@@ -5688,7 +5730,8 @@ func _make_terrain() -> void:
 		var done := []
 		done.resize(todo.size())
 		_warp_on = cave
-		_parallel(todo.size(), func(i): done[i] = _chunk_arrays(todo[i].x, todo[i].y, cave))
+		_parallel(todo.size(), func(i): done[i] = _chunk_arrays(todo[i].x, todo[i].y, cave),
+			[] if cave else _sample_places().map(func(p): return todo.find(Vector2i(floori(float(p.x + HALF) / CHUNK), floori(float(p.y + HALF) / CHUNK)) * CHUNK - Vector2i(HALF, HALF))))
 		_warp_on = false
 		for i in todo.size():
 			_install_chunk(holder, todo[i].x, todo[i].y, _tri_mesh(done[i]), true, done[i][Mesh.ARRAY_VERTEX])
@@ -5811,12 +5854,12 @@ func _build_corner_cache() -> void:
 	var pt := PackedFloat32Array()
 	rows.clear()
 	rows.resize(S1)
-	_parallel(S1, func(i): rows[i] = _corner_pt_row(i, pin, rough, wet))
+	_parallel(S1, func(i): rows[i] = _corner_pt_row(i, pin, rough, wet), _sample_places().map(func(p): return p.y + HALF))
 	for r in rows:
 		pt.append_array(r)
 	rows.clear()
 	rows.resize(SIZE)
-	_parallel(SIZE, func(i): rows[i] = _corner_row(i - HALF, pin, pt))
+	_parallel(SIZE, func(i): rows[i] = _corner_row(i - HALF, pin, pt), _sample_places().map(func(p): return p.y + HALF))
 	_corner_cache = PackedFloat32Array()
 	for r in rows:
 		_corner_cache.append_array(r)
@@ -9569,7 +9612,7 @@ func _make_meadows() -> void:
 		for c in part.tcell:
 			bare[c.x + HALF - i % per * GC + (c.y + HALF - i / per * GC) * GC] = 0
 		part.bare = bare
-		parts[i] = part)
+		parts[i] = part, _sample_places().map(func(p): return (p.x + HALF) / GC + (p.y + HALF) / GC * per))
 	_gap_img = Image.create(SIZE, SIZE, false, Image.FORMAT_R8)
 	for i in parts.size():
 		_gap_img.blit_rect(Image.create_from_data(GC, GC, false, Image.FORMAT_R8, parts[i].bare), Rect2i(0, 0, GC, GC), Vector2i(i % per * GC, i / per * GC))

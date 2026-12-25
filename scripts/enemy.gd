@@ -2025,7 +2025,7 @@ func _cast(target: Node3D) -> void:
 		return
 	Sfx.play("magic", global_position + Vector3.UP * 1.5, -4.0)
 	await get_tree().create_timer(0.62, false).timeout   # der Stab stößt zum Ziel (motion.gd _wave)
-	if hp <= 0 or not is_instance_valid(target):
+	if hp <= 0 or stun > 0.0 or not is_instance_valid(target):
 		return
 	if randi() % 7 == 0:
 		_special_volley(target)
@@ -2146,7 +2146,7 @@ func _process(delta: float) -> void:
 func _shoot_rival(target: Node3D) -> void:
 	var xb: bool = STATS[kind].shooter == "crossbow"
 	await get_tree().create_timer(0.3 if xb else 0.6, false).timeout
-	if hp <= 0 or not is_instance_valid(target) or not is_inside_tree():
+	if hp <= 0 or stun > 0.0 or not is_instance_valid(target) or not is_inside_tree():
 		return
 	var fwd := global_transform.basis.z
 	var from := global_position + Vector3.UP * 1.35 + fwd * 0.6
@@ -2178,7 +2178,7 @@ func _flex_bow() -> void:
 func _shoot_arrow(target: Node3D) -> void:
 	_flex_bow()
 	await get_tree().create_timer(0.72, false).timeout
-	if hp <= 0 or not is_instance_valid(target):
+	if hp <= 0 or stun > 0.0 or not is_instance_valid(target):
 		return
 	Sfx.play("bow", global_position + Vector3.UP, -5.0)
 	var fwd := global_transform.basis.z

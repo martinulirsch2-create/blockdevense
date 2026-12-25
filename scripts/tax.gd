@@ -47,6 +47,9 @@ func save() -> Dictionary:
 
 func load_state(s: Dictionary) -> void:
 	d.merge(s, true)
+	if d.sent and d.debt.is_empty():   # sie hatten ihr Teil schon und waren auf dem Heimweg: nicht noch einmal
+		d.army = -1
+		d.sent = false
 	d.sent = false if d.army >= w.day_count else d.sent
 	Game.quest_changed.emit()
 
@@ -465,6 +468,7 @@ func _seize() -> void:
 	var got := {}
 	for k in d.debt:
 		got[k] = mini(d.debt[k], stock(k))
+	d.debt = {}
 	_take(got, false)
 	var full: Dictionary = {}
 	for k in got:

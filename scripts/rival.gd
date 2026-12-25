@@ -39,7 +39,7 @@ var _dirty := []              # je Lager: Warteschlange neu berechnen
 var _ready_once := []         # je Lager: steht alles, was stehen soll (erst dann kommen Leute)
 var _upto := []               # je Lager: so viele Stücke sind laut Bautag fertig (Änderung geht an die Mitspieler)
 var slow := {}                # Bauwerke, deren Aufstellen lange dauerte (ms, für Tests)
-var failed := []              # Stücke, die nicht passten (für Tests)
+var failed := []              # [Lager, Nummer] der Stücke, die nicht passten
 var _folk := []               # je Lager: Figuren am Platz
 var _party := []              # je Lager: Krieger und Kundschafter unterwegs
 var _roots := []
@@ -304,7 +304,7 @@ func _raise(i: int) -> void:
 		if not _close(_roots[i].position, BUILD):
 			return
 		_dirty[i] = false
-		_queue[i] = range(plans[i].size()).filter(func(k): return not _made[i].has(k) and not k in failed and _due(i, k))
+		_queue[i] = range(plans[i].size()).filter(func(k): return not _made[i].has(k) and not [i, k] in failed and _due(i, k))
 	if _queue[i].is_empty():
 		_ready_once[i] = true
 		return
@@ -352,21 +352,21 @@ func _make(i: int, k: int) -> void:
 		var b := Vector3i(p.to.x, w.h_at(p.to.x, p.to.y) + p.up, p.to.y)
 		var r: Dictionary = w.span_plan(p.id, c, b, Vector3(0, 900, 0))
 		if r.why != "":
-			_fail(k, p, r.why)
+			_fail(i, k, p, r.why)
 			return
 		c = r.cell
 		rot = r.rot
 	elif p.id == "stairs":
 		var e: Dictionary = w.high._stairs(c, rot)
 		if e.is_empty():
-			_fail(k, p, "no wall")
+			_fail(i, k, p, "no wall")
 			return
 		c = e.cell
 		rot = e.rot
 	elif p.id == "platform":
 		c += w.high.DECK
 	if w.structures.has(c):
-		_fail(k, p, "taken by " + str(w.structures[c].id))
+		_fail(i, k, p, "taken by " + str(w.structures[c].id))
 		return
 	var s: Node3D
 	if p.id in Plan.GUNS:
@@ -401,9 +401,9 @@ func _make(i: int, k: int) -> void:
 		w.upgrade_fx(s.global_position, clampf(sqrt(p.cells.size()), 0.6, 4.0), false)
 
 
-func _fail(k: int, p: Dictionary, why: String) -> void:
+func _fail(i: int, k: int, p: Dictionary, why: String) -> void:
 	building = false
-	failed.append(k)
+	failed.append([i, k])
 	print("rival: %s does not fit at %s: %s" % [p.id, p.c, why])
 
 
@@ -709,7 +709,7 @@ func band() -> int:
 
 ## Stunden seit Spielbeginn (für Fristen über Mitternacht hinweg).
 func _now() -> float:
-	return w.day_count * 24.0 + w.hour
+	return w.clock() + 30.0   # tags gleich day_count * 24 + hour (so stehen die Fristen im Spielstand)
 
 
 ## Ein Arbeiter wurde erschlagen: kurz darauf kommt ein Drohbrief, dann die Rachewelle.
