@@ -371,6 +371,8 @@ func state() -> String:
 		return "The wheel stands still: no flowing water"
 	if work().get("on", false):
 		return "At work"
+	if GOODS[s.id].keys().any(func(k): return s.inv.count(k) > 1 and s.inv.room(GOODS[s.id][k]) <= 0):
+		return "Everything is full – take the goods out"
 	if s.id == "smokehouse":
 		if s.inv.count("meat") + s.inv.count("fish") <= 0:
 			return "Needs raw meat or fish"
