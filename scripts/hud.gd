@@ -2556,6 +2556,8 @@ func show_end(title: String, ws: Dictionary, on_continue: Callable, button := "N
 	end_panel = PanelContainer.new()
 	end_panel.add_theme_stylebox_override("panel", UiStyle.frame(Color(0.17, 0.12, 0.08), 0.96, 18))
 	_place(end_panel, Control.PRESET_CENTER, -330, -260, 330, 260)
+	end_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH   # die Kette der Feuer ist breiter
+	end_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	add_child(end_panel)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 12)
@@ -2564,8 +2566,9 @@ func show_end(title: String, ws: Dictionary, on_continue: Callable, button := "N
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	t.add_theme_color_override("font_color", Color(1, 0.6, 0.45))
 	var g := GridContainer.new()
-	g.columns = 2
-	g.add_theme_constant_override("h_separation", 30)
+	g.columns = 6
+	g.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	g.add_theme_constant_override("h_separation", 26)
 	v.add_child(g)
 	for k in ws:
 		_label(k, 19, g)
@@ -2656,16 +2659,16 @@ func end_note(text: String, col: Color) -> void:
 
 ## Was dieses Spiel für künftige Welten gebracht hat.
 func end_echoes(fresh: Array) -> void:
-	var P := Game.Profile
-	var n := P.next()
-	var s := "Echoes: %d" % P.echoes() if n.is_empty() else "Echoes: %d  ·  next at %d: %s" % [P.echoes(), n[2], tr(n[3])]
-	for u in fresh:
-		s = tr("Unlocked for new worlds: %s") % tr(u[3]) + "\n" + tr(s)
 	var v := end_panel.get_child(0)
-	var l := _label(s, 18, v)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.add_theme_color_override("font_color", Color(0.6, 1.0, 0.65))
-	v.move_child(l, v.get_child_count() - 2)
+	if not fresh.is_empty():
+		var l := _label(tr("Unlocked for new worlds: %s") % ", ".join(fresh.map(func(u): return tr(u[3]))), 18, v)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.add_theme_color_override("font_color", Color(0.6, 1.0, 0.65))
+		v.move_child(l, 2)
+	var P := Game.Profile
+	var c: Control = preload("res://scripts/keeper_log.gd").chain(maxi(0, P.echoes() - P.world_echoes(get_tree().current_scene.world_seed)), P.echoes())
+	v.add_child(c)
+	v.move_child(c, 2)
 
 
 ## Die Wahl am Ende: füttern, zerbrechen oder wachen.

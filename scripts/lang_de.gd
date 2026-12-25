@@ -2,6 +2,20 @@ extends RefCounted
 ## Deutsche Texte: Original im Spiel (englisch) -> Deutsch. Platzhalter (%d, %s ...) behalten ihre Reihenfolge.
 
 const D := {
+	"Tower": "Turm",
+	"World": "Welt",
+	"Keeper's Log": "Wächterbuch",
+	"Chain of Fires": "Kette der Feuer",
+	"Life's Work": "Lebenswerk",
+	"Night held": "Nacht gehalten",
+	"Castle taken": "Burg erobert",
+	"Camp fallen": "Lager gefallen",
+	"Story ended": "Geschichte beendet",
+	"Your first fire": "Dein erstes Feuer",
+	"%d Echoes": "%d Echos",
+	"Next light:": "Nächstes Licht:",
+	"Starting gear": "Startausrüstung",
+	"%d of %d echoes": "%d von %d Echos",
 	"The brazier is full.": "Die Feuerschale ist voll.",
 	"sleeps outside": "schläft im Freien",
 	"The logs are being stacked again ...": "Die Stämme werden wieder aufgeschichtet ...",

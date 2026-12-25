@@ -99,29 +99,7 @@ static func give_kit(id: String) -> void:
 		Game.add_money(150)
 
 
-## Erfolge und Lebensstatistik als fertige Liste (Hauptmenü und Pausenmenü).
-static func fill(box: VBoxContainer) -> void:
-	var UI := preload("res://scripts/ui_style.gd")
-	var got: Dictionary = d().ach
-	var st := GridContainer.new()
-	st.columns = 4
-	st.add_theme_constant_override("h_separation", 22)
-	for s in STATS:
-		st.add_child(UI.label(s[1], 15, Color(0.85, 0.82, 0.75)))
-		st.add_child(UI.label(str(total(s[0])), 15, Color(1, 0.85, 0.45)))
-	st.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	box.add_child(st)
-	var n := next()
-	box.add_child(UI.label("Echoes: %d" % echoes() if n.is_empty() else "Echoes: %d  ·  next at %d: %s" % [echoes(), n[2], TranslationServer.translate(n[3])], 17, Color(0.6, 1.0, 0.65)))
-	box.add_child(UI.label("%d of %d done" % [got.size(), Game.ACHIEVEMENTS.size()], 18, Color(1, 0.85, 0.5)))
-	var g := GridContainer.new()
-	g.columns = 2
-	g.add_theme_constant_override("h_separation", 16)
-	g.add_theme_constant_override("v_separation", 2)
-	for a in Game.ACHIEVEMENTS:
-		var ok: bool = got.has(a[0])
-		g.add_child(UI.label(("🏆 " if ok else "·  ") + TranslationServer.translate(a[1]), 16, Color(1, 0.82, 0.35) if ok else Color(0.6, 0.58, 0.55)))
-		var l := UI.label(a[2], 15, Color(0.9, 0.88, 0.8) if ok else Color(0.55, 0.53, 0.5))
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		g.add_child(l)
-	box.add_child(g)
+## Was diese eine Welt bisher beigetragen hat (für das wandernde Licht am Spielende).
+static func world_echoes(world_seed: int) -> int:
+	var w: Dictionary = d().worlds.get(world_seed, {})
+	return int(w.get("nights", 0)) + 4 * int(w.get("castles", 0)) + 3 * int(w.get("lost", 0)) + 10 * int(w.get("ended", 0))

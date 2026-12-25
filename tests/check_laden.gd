@@ -92,6 +92,10 @@ func _ready() -> void:
 		w.carry = {"wood": 5, "iron": 2}
 		w.fights = 6
 		w.hunger = 80.0
+	m._make_plot(Vector2i(20, 3))   # gegossenes Beet
+	m.plant_crop("wheat", Vector3(20.5, m.h_at(20, 3), 3.5))
+	m.water_crops(Vector3(20.5, m.h_at(20, 3), 3.5))
+	print("TEST gegossen ", m.planted[Vector2i(20, 3)].wet)
 	Game.add_item("wood", 21)
 	Game.add_money(77)
 	Game.wear["axe"] = 5

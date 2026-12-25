@@ -258,6 +258,8 @@ func join(ip: String) -> void:
 
 func leave() -> void:
 	_late.clear()
+	_loading.clear()
+	_waiting = false
 	send_pstate()   # Mitspieler: letzter Stand an den Host (geht meist noch durch)
 	for r in remotes.values():
 		if is_instance_valid(r):
@@ -334,10 +336,44 @@ func _send_world(id: int) -> void:
 	if w == null:
 		return
 	var d: Dictionary = w.save_data()
+	_loading[id] = []   # ab hier sammeln, bis er fertig geladen hat
 	w.live_water.resend_all()
 	var bytes := var_to_bytes(d)
 	var packed := bytes.compress(FileAccess.COMPRESSION_ZSTD)
 	receive_world.rpc_id(id, packed, bytes.size())
+
+
+## Host: Peer -> Weltmeldungen, seit er die Welt bekam. Beim Laden antwortet er bis zu 40 s nicht; die Netzwerkschicht
+## schickt Unbestätigtes dann in immer größeren Abständen neu, und alles käme erst lange nach dem Laden an.
+var _loading := {}
+var _waiting := false   # Mitspieler: Gesammeltes noch nicht da
+
+
+## Mitspieler baut gerade die Welt auf (ein einziges langes Bild): zwischendurch dem Host antworten. Sonst hält die Leitung
+## ihn für 20 s entfernt und wartet danach bei jedem verlorenen Paket bis zu einer Minute. Verarbeitet wird erst nach dem Laden.
+func breathe(_n: Node = null) -> void:
+	if _waiting and active and Time.get_ticks_msec() > _breath:
+		_breath = Time.get_ticks_msec() + 100
+		multiplayer.multiplayer_peer.poll()
+
+
+var _breath := 0
+
+
+## Mitspieler an Host: Welt steht.
+@rpc("any_peer", "reliable")
+func loaded() -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if hosting and _loading.has(id):
+		missed.rpc_id(id, _loading[id])
+		_loading.erase(id)
+
+
+## Host an Mitspieler: alles aus der Ladezeit in der richtigen Reihenfolge (was andere Mitspieler direkt schickten, steckt mit drin).
+@rpc("authority", "reliable")
+func missed(list: Array) -> void:
+	_late = list
+	_waiting = false
 
 
 var team_research := {}   # Peer -> erforschte ids der Mitspieler (für gemeinsame Arbeiter, Game.team_has)
@@ -345,6 +381,7 @@ var team_research := {}   # Peer -> erforschte ids der Mitspieler (für gemeinsa
 
 func _on_peer_disconnected(id: int) -> void:
 	team_research.erase(id)
+	_loading.erase(id)
 	if names.has(id):
 		Game.notify("%s left the game." % names[id])
 		names.erase(id)
@@ -426,6 +463,8 @@ func _send_snaps(delta: float) -> void:
 	for n in get_tree().get_nodes_in_group("inhabitants"):
 		camp.append([n.name, n.hp])
 	for id in multiplayer.get_peers():
+		if _loading.has(id):
+			continue
 		var r = remotes.get(id)
 		var at: Vector3 = r.global_position if r and is_instance_valid(r) else Vector3.ZERO
 		var s: Array = w.snap_for(at)
@@ -631,8 +670,16 @@ func player_state(pos: Vector3, rot: float, held: String, swings: int, life: flo
 ## Ein Spieler hat die Welt verändert (gebaut, gefällt, gegraben ...): alle anderen machen es nach.
 ## Der Host leitet die Nachricht eines Mitspielers automatisch an die übrigen weiter.
 func world_event(kind: String, args: Array) -> void:
-	if active and not multiplayer.get_peers().is_empty():
+	if not active or multiplayer.get_peers().is_empty():
+		return
+	if _loading.is_empty():
 		ev.rpc(kind, args)
+		return
+	for id in multiplayer.get_peers():
+		if _loading.has(id):
+			_loading[id].append([kind, args.duplicate(true)])
+		else:
+			ev.rpc_id(id, kind, args)
 
 
 @rpc("any_peer", "reliable")
@@ -641,20 +688,30 @@ func ev(kind: String, args: Array) -> void:
 		_late.append([kind, args])
 		_catch_up()
 		return
+	for id in _loading:
+		if id != multiplayer.get_remote_sender_id():
+			_loading[id].append([kind, args.duplicate(true)])
 	var w := _world()
 	if w:
 		w.net_apply(kind, args)
 
 
+var _asked := false
 var _late := []   # Mitspieler: Weltmeldungen, die noch während des Ladens ankommen
 
 
 ## Meldungen der Reihe nach anwenden, sobald die Welt steht (sonst fehlte alles, was in der Ladezeit gebaut wurde).
 func _catch_up() -> void:
-	if _late.is_empty() or Game.load_pending:
+	if not _waiting and _late.is_empty() or Game.load_pending:
 		return
 	var w := _world()
 	if w == null or not w.is_node_ready():
+		return
+	if _waiting:
+		if not _asked:
+			_asked = true
+			get_tree().node_added.disconnect(breathe)
+			loaded.rpc_id(1)
 		return
 	var todo := _late
 	_late = []
@@ -712,6 +769,10 @@ func receive_world(packed: PackedByteArray, size: int) -> void:
 		leave()
 		return
 	_late.clear()   # steckt schon in der Welt, die gerade kam
+	_waiting = true
+	_asked = false
+	if not get_tree().node_added.is_connected(breathe):
+		get_tree().node_added.connect(breathe)
 	Game.reset()
 	Game.load_data = d
 	Game.load_pending = true

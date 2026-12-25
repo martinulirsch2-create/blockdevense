@@ -1143,7 +1143,8 @@ func _glide(step: Vector3) -> void:
 func _sp_dash(p: Node3D) -> void:
 	if not await _wait(0.35):
 		return
-	_face(p.global_position)   # bis hierher zielt er nach
+	if is_instance_valid(p):   # Mitspieler kann gerade gegangen sein
+		_face(p.global_position)   # bis hierher zielt er nach
 	if not await _wait(0.2):
 		return
 	var dir := global_basis.z.normalized()
@@ -1279,7 +1280,7 @@ static func slam_fx(at: Vector3) -> void:
 
 ## Ork bei halbem Leben: 30 % Chance auf Wut (+30 % Schaden und Tempo).
 func _check_rage() -> void:
-	if kind != "orc" or rage_checked or hp <= 0 or hp > STATS[kind].hp * 0.5:
+	if kind != "orc" or rage_checked or hp <= 0 or hp > float(get_meta("max_hp", STATS[kind].hp)) * 0.5:
 		return
 	rage_checked = true
 	if randf() >= 0.3:

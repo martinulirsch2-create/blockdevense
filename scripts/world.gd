@@ -1440,14 +1440,15 @@ func _find_near(group: String, p: Vector3, r := 0.6) -> Node:
 
 
 ## Bauwerk zu einer Zelle aus einer Netz-Nachricht. Die Höhe kann beim Mitspieler abweichen
-## (Boden unter Lagern/Häusern ist schon eingeebnet), darum zur Not dieselbe Säule absuchen.
+## (Boden unter Lagern/Häusern ist schon eingeebnet), darum zur Not dieselbe Säule absuchen –
+## nur nach großen Bauten: sonst träfe die zweite Meldung über ein Mauerstück das nächste darüber oder darunter.
 func net_struct(cell: Vector3i) -> Node:
 	var s = structures.get(cell)
 	if s != null and is_instance_valid(s):
 		return s
 	for dy in [1, -1, 2, -2, 3, -3]:
 		s = structures.get(cell + Vector3i(0, dy, 0))
-		if s != null and is_instance_valid(s) and not s.cells.is_empty() and s.cells[0] == cell + Vector3i(0, dy, 0):
+		if s != null and is_instance_valid(s) and s.cells.size() > 1 and not s.id in WALLS and s.cells[0] == cell + Vector3i(0, dy, 0):
 			return s
 	return null
 
@@ -1569,7 +1570,7 @@ func net_apply(kind: String, a: Array) -> void:
 			plant_crop(a[0], a[1], a[2] if a.size() > 2 else -1)
 		"sapling":
 			plant_sapling(a[0])
-		"water":   # Mitspieler hat Pflanzen gegossen
+		"water_crops":   # Mitspieler hat Pflanzen gegossen
 			water_crops(a[0])
 		"harvest":
 			var c := _find_near("crops", a[0])
@@ -2032,6 +2033,8 @@ func save_data() -> Dictionary:
 			e.ripe = p.ripe
 			e.left = p.grow_left
 			e.farm = p.farm_perk
+			if p.wet > 8.0:   # gegossen (bis 8 s: nur der Graben daneben)
+				e.wet = p.wet
 		crops.append(e)
 	d.farmland = crops
 	d.wild_picked = wild_picked
@@ -2415,6 +2418,9 @@ func _load_rest_inner(d: Dictionary) -> void:
 			if plant_crop(e.item, Vector3(e.cell.x + 0.5, h, e.cell.y + 0.5), (Game.PERK_BITS.farming if e.farm else 0) if e.has("farm") else -1):
 				var c = planted[e.cell]
 				c.grow_left = e.left
+				if e.has("wet"):
+					c.water()
+					c.wet = e.wet
 				if e.ripe:
 					c._regrow()
 	if d.has("trees"):
@@ -3566,11 +3572,13 @@ func _parallel(n: int, job: Callable, first := []) -> void:
 			early[i] = true
 	for i: int in early:
 		job.call(i)
+	Net.breathe()
 	var rest := range(n).filter(func(i): return not early.has(i))
 	n = rest.size()
 	job = _nth.bind(job, rest)
 	if n > 0:   # nicht auf allen Kernen: Funktionsaufrufe teilen sich in Godot eine Sperre, mit 12 statt 7 Strängen dauerte es 60 % länger
 		WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(job, n, maxi(2, roundi(OS.get_processor_count() * 0.6)), true))
+	Net.breathe()
 
 
 func _nth(k: int, job: Callable, rest: Array) -> void:

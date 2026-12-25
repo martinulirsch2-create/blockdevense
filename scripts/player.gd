@@ -3197,7 +3197,7 @@ func _use_bucket(item: String) -> bool:
 		if world.water_crops(at) == 0:
 			Game.notify("The plants are ripe – watering does nothing now.")
 			return true
-		Net.send("water", [at])
+		Net.send("water_crops", [at])
 		preload("res://scripts/fx.gd").burst(world, at + Vector3.UP * 0.5, Color(0.6, 0.8, 1.0), 14, 2.0, 0.05)
 		_bucket_done("water_bucket", "Fields watered – they grow faster for a while", "splash")
 		return true

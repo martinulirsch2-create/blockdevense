@@ -8,7 +8,7 @@ var slots_box: VBoxContainer   # Speicherplätze (zum Speichern oder Laden)
 var slots_mode := 0            # 0 = zu, 1 = speichern, 2 = laden
 var extras: VBoxContainer
 var mp_box: VBoxContainer      # Mehrspieler: Adresse zum Weitergeben (Klick kopiert)
-var ach_box: VBoxContainer     # Erfolge (aufklappbar)
+var log_box: Control   # Wächterbuch (keeper_log.gd)
 const ENEMY_NAMES := {"orc": "Orc", "orc_archer": "Orc Archer", "dwarf": "Dwarf", "cultist": "Cultist", "skeleton": "Skeleton", "witch": "Witch", "skeleton_small": "Bone Wight",
 	"troll": "Troll", "wolf": "Shadow Wolf", "wild_wolf": "Wolf", "bear": "Bear", "golem": "Crystal Golem", "ice_wolf": "Ice Wolf", "spider": "Spider", "scorpion": "Desert Scorpion", "wraith": "Ghost", "rat": "Rat", "ram": "Battering Ram", "ladder": "Ladder Carrier", "siege_catapult": "Orc Catapult", "chief": "Chieftain (boss)", "dark_knight": "Black Knight (boss)"}
 
@@ -66,10 +66,7 @@ func _ready() -> void:
 	slots_box = VBoxContainer.new()
 	slots_box.add_theme_constant_override("separation", 6)
 	col.add_child(slots_box)
-	col.add_child(UI.button("Achievements", _show_achievements))
-	ach_box = VBoxContainer.new()
-	ach_box.add_theme_constant_override("separation", 2)
-	col.add_child(ach_box)
+	col.add_child(UI.button("Keeper's Log", _show_achievements))
 	col.add_child(UI.button("Leave game", _leave))
 	extras = VBoxContainer.new()   # Lautstärke und Testhilfen (zu, solange Speicherplätze offen sind)
 	extras.add_theme_constant_override("separation", 14)
@@ -155,8 +152,6 @@ func _show_slots(saving: bool) -> void:
 		return
 	for c in slots_box.get_children():
 		c.queue_free()
-	for c in ach_box.get_children():
-		c.queue_free()
 	var mode := 1 if saving else 2
 	if slots_mode == mode:
 		slots_mode = 0
@@ -239,8 +234,7 @@ func close() -> void:
 	extras.visible = true
 	for c in slots_box.get_children():
 		c.queue_free()
-	for c in ach_box.get_children():
-		c.queue_free()
+	_close_log()
 	get_tree().paused = false
 	if not Game.ui_open:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -249,7 +243,9 @@ func close() -> void:
 func _unhandled_input(e: InputEvent) -> void:
 	if root.visible and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_ESCAPE:
 		get_viewport().set_input_as_handled()
-		if is_instance_valid(rules_box):
+		if is_instance_valid(log_box):
+			_close_log()
+		elif is_instance_valid(rules_box):
 			_close_rules()
 		else:
 			close()
@@ -351,15 +347,13 @@ static func cheat_items() -> void:
 		Game.level_up.emit(Game.level)
 
 
-## Erfolge aufklappen: geschaffte golden mit Häkchen, offene grau mit Aufgabe.
 func _show_achievements() -> void:
-	var was_open := ach_box.get_child_count() > 0
-	for c in ach_box.get_children():
-		c.queue_free()
-	extras.visible = was_open   # Einstellungen ausblenden, solange die Liste offen ist
-	if was_open:
-		return
-	slots_mode = 0
-	for c in slots_box.get_children():
-		c.queue_free()
-	Game.Profile.fill(ach_box)
+	_close_log()
+	log_box = preload("res://scripts/keeper_log.gd").window(root.size.y, _close_log)
+	root.add_child(log_box)
+
+
+func _close_log() -> void:
+	if is_instance_valid(log_box):
+		log_box.queue_free()
+	log_box = null

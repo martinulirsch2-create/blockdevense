@@ -84,7 +84,7 @@ func _ready() -> void:
 		load_b.add_child(shade)
 	_board_button(3, "Settings", _open_settings)
 	_board_button(4, "Quit", _quit)
-	var rec := _small(UI.button("Achievements", _open_records))
+	var rec := _small(UI.button("Keeper's Log", _open_records))
 	rec.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 20)
 	rec.grow_horizontal = Control.GROW_DIRECTION_BEGIN   # deutscher Text ist breiter
 	add_child(rec)
@@ -305,72 +305,15 @@ func _open_setup(host: bool, from := {}) -> void:
 
 ## Startausrüstung, Totem und Welt: was in früheren Spielen freigeschaltet wurde (profile.gd).
 func _unlock_row(v: VBoxContainer) -> void:
-	var P := Game.Profile
 	v.add_child(HSeparator.new())
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 14)
-	v.add_child(row)
-	var info := UI.label("", 15, Color(0.9, 0.85, 0.75, 0.9))
-	for kind in ["kit", "totem", "world"]:
-		var o := OptionButton.new()
-		o.custom_minimum_size = Vector2(270, 40)
-		o.focus_mode = Control.FOCUS_NONE
-		o.add_theme_font_size_override("font_size", 17)
-		o.add_item(P.NONE[kind][0])
-		var ids := [""]
-		var texts := [P.NONE[kind][1]]
-		for u in P.UNLOCKS:
-			if u[1] != kind:
-				continue
-			var ok: bool = P.echoes() >= u[2]
-			o.add_item(tr(u[3]) if ok else tr("%s – at %d echoes") % [tr(u[3]), u[2]])
-			o.set_item_disabled(ids.size(), not ok)
-			if ok and setup_rules.get(kind, "") == u[0]:
-				o.select(ids.size())
-			ids.append(u[0])
-			texts.append(u[4])
-		o.item_selected.connect(func(i):
-			setup_rules[kind] = ids[i]
-			info.text = texts[i])
-		row.add_child(o)
-	var n := P.next()
-	info.text = "Echoes: %d" % P.echoes() if n.is_empty() else tr("Echoes: %d  ·  next at %d: %s") % [P.echoes(), n[2], tr(n[3])]
-	info.tooltip_text = "Echoes stay with you when a world ends: 1 per night, 4 per castle, 3 for a lost camp, 10 per ending."
-	info.mouse_filter = Control.MOUSE_FILTER_PASS
-	v.add_child(info)
+	v.add_child(preload("res://scripts/keeper_log.gd").choices(setup_rules))
 
 
 ## Erfolge und Statistik über alle Welten.
 func _open_records() -> void:
 	_close_settings()
-	var dim := ColorRect.new()
-	dim.color = Color(0, 0, 0, 0.6)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(dim)
-	settings_panel = dim
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.add_child(center)
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", UI.frame(Color(0.17, 0.12, 0.08), 0.98, 22))
-	center.add_child(panel)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
-	panel.add_child(v)
-	v.add_child(UI.title("Achievements", 44))
-	var sc := ScrollContainer.new()
-	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	sc.custom_minimum_size = Vector2(760, minf(560.0, size.y - 240.0))
-	v.add_child(sc)
-	var box := VBoxContainer.new()
-	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_theme_constant_override("separation", 8)
-	sc.add_child(box)
-	Game.Profile.fill(box)
-	var back := UI.button("Back", _close_settings)
-	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	v.add_child(back)
+	settings_panel = preload("res://scripts/keeper_log.gd").window(size.y, _close_settings)
+	add_child(settings_panel)
 
 
 func _close_setup() -> void:
