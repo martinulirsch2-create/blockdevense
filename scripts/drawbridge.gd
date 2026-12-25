@@ -2,7 +2,7 @@ extends Node3D
 ## Klappbrücke am Torrahmen (Kind "Draw"): liegt über dem Graben oder steht hochgezogen im Tor. Merkmal "up" am Bauwerk.
 const LEN := 4.1       # von der Angel bis zur Spitze: überspannt bis zu drei Felder Graben
 const WIDE := 2.26
-const HINGE := Vector3(0, -0.06, 0.52)
+const HINGE := Vector3(0, 0.01, 0.52)
 const TOP := Vector3(1.0, 2.95, 0.45)   # hier laufen die Ketten in die Winden
 
 var deck: Node3D
@@ -10,6 +10,8 @@ var body: AnimatableBody3D
 var chains := []
 var k := 0.0           # 0 liegt, 1 steht
 var _up := false
+var _rest := 0.0       # Neigung, mit der sie unten aufliegt (ansteigender Boden)
+var _rev := -1
 
 
 static func make() -> Node3D:
@@ -154,6 +156,12 @@ func solid() -> void:
 	cs.shape = box
 	cs.position = Vector3(0, -0.06, LEN / 2)
 	body.add_child(cs)
+	var lip := CollisionShape3D.new()   # Auffahrt: an der Spitze bleibt sonst jeder an der Kante hängen
+	var wedge := ConvexPolygonShape3D.new()
+	var w := WIDE / 2.0
+	wedge.points = PackedVector3Array([Vector3(-w, 0.05, LEN), Vector3(w, 0.05, LEN), Vector3(-w, -0.45, LEN), Vector3(w, -0.45, LEN), Vector3(-w, -0.45, LEN + 0.8), Vector3(w, -0.45, LEN + 0.8)])
+	lip.shape = wedge
+	body.add_child(lip)
 	deck.add_child(body)
 
 
@@ -175,6 +183,13 @@ func _physics_process(delta: float) -> void:
 		w.nav_cache.clear()
 		w.enemy_nav.clear()
 		w.nav_rev += 1
+	var land := get_parent().get_parent()
+	if land and land.get("nav_rev") != null and land.nav_rev != _rev:   # gebaut oder gegraben: liegt sie noch richtig auf?
+		_rev = land.nav_rev
+		var r := _lie(land)
+		if absf(r - _rest) > 0.002:
+			_rest = r
+			_pose()
 	var want := 1.0 if up else 0.0
 	if k != want:
 		k = move_toward(k, want, delta * (0.3 if up else 0.42))   # schwer: gut drei Sekunden hinauf
@@ -183,8 +198,22 @@ func _physics_process(delta: float) -> void:
 			Sfx.play("draw_thud", global_position, -2.0 if not up else -8.0)
 
 
+## Auf ansteigendem Boden liegt das Blatt obenauf, statt in der Erde zu verschwinden; über dem Graben waagerecht.
+func _lie(land: Node) -> float:
+	var hinge := to_global(HINGE)
+	var best := 0.0
+	var tip := to_global(HINGE + Vector3(0, 0, LEN + 0.1))
+	var most := atan((land.ground_y(tip.x, tip.z) - hinge.y + 0.2) / LEN)   # an der Spitze höchstens eine kleine Stufe: man muss hinaufkommen
+	for x in [-1.0, 0.0, 1.0]:
+		for i in range(2, 9):
+			var z := LEN * i / 8.0
+			var p := to_global(HINGE + Vector3(x, 0, z))
+			best = maxf(best, atan((land.ground_y(p.x, p.z) - hinge.y) / z))
+	return clampf(minf(best, most), 0.0, 0.4)
+
+
 func _pose() -> void:
-	deck.rotation.x = -k * PI / 2
+	deck.rotation.x = -lerpf(_rest, PI / 2, k)
 	for i in 2:
 		var a := Vector3(TOP.x * (-1 if i == 0 else 1), TOP.y, TOP.z)
 		var b: Vector3 = deck.transform * Vector3(a.x, 0.14, LEN - 0.3)

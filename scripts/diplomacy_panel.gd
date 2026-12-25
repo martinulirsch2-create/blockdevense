@@ -381,6 +381,9 @@ func _draw_links() -> void:
 		var top := _slot(k) == 4   # senkrechte Linie: Wort daneben statt darunter
 		var at_ := o + (Vector2(26, 6) if top else Vector2(-70 + (14.0 * signf(dir.x) if absf(dir.y) < 0.4 else 0.0), 37))
 		var how := HORIZONTAL_ALIGNMENT_LEFT if top else HORIZONTAL_ALIGNMENT_CENTER
+		if not top and absf(dir.y) >= 0.4:   # schräge Linie: Wort außen daneben, sonst läuft die Ranke hindurch
+			at_ = o + (Vector2(26, 6) if dir.x > 0.0 else Vector2(-166, 6))
+			how = HORIZONTAL_ALIGNMENT_LEFT if dir.x > 0.0 else HORIZONTAL_ALIGNMENT_RIGHT
 		c.draw_string_outline(font, at_, tr(bond.text), how, 140, 16, 6, Color(0.07, 0.045, 0.03))
 		c.draw_string(font, at_, tr(bond.text), how, 140, 16, col.lightened(0.45))
 
@@ -1012,6 +1015,6 @@ static func glyph(c: Control, id: String, o: Vector2, k: float, col: Color) -> v
 				c.draw_line(o, o + d * 11.0, col, w2 * 0.8, true)
 				for s in [-0.7, 0.7]:
 					c.draw_line(o + d * 6.5, o + d * 6.5 + d.rotated(s) * 4.0, col, w2 * 0.7, true)
-		"fire":
+		"fire", "strike":
 			c.draw_colored_polygon(P.call([[0, -12], [5, -4], [7, 3], [4, 9], [-4, 9], [-7, 3], [-4, -3], [-2, 0]]), col)
 			c.draw_colored_polygon(P.call([[0, -2], [3, 4], [1.5, 8], [-1.5, 8], [-3, 4]]), Color(1, 0.9, 0.5))
