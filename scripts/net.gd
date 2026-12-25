@@ -410,7 +410,7 @@ func _process(delta: float) -> void:
 	_sync_t = 4.0
 	var w := _world()
 	if w and multiplayer.get_peers().size() > 0:
-		sync_time.rpc(w.hour, w.day_count, w.weather, Game.money, Game.waves_done)
+		sync_time.rpc(w.hour, w.day_count, w.weather, Game.money, Game.waves_done, w.wave)
 
 
 # ---------------------------------------------------------------- Gegner und Arbeiter (vom Host)
@@ -720,13 +720,14 @@ func receive_world(packed: PackedByteArray, size: int) -> void:
 
 
 @rpc("authority", "unreliable_ordered")
-func sync_time(hour: float, day: int, weather: String, money: int, waves: int) -> void:
+func sync_time(hour: float, day: int, weather: String, money: int, waves: int, wave: int) -> void:
 	var w := _world()
 	if w == null:
 		return
 	if absf(w.hour - hour) > 0.05:
 		w.hour = hour
 	w.day_count = day
+	w.wave = wave   # danach richten sich Boss- und Sondernächte (nights.gd)
 	if w.weather != weather:
 		w.set_weather(weather)
 	if Game.money != money:   # Gold gehört allen

@@ -72,6 +72,7 @@ func _ready() -> void:
 	set_body(1.65, HEIGHT)
 	add_child(cs)
 	set_label_height(HEIGHT + 0.5)
+	label.visible = false   # kein schwebender Name über dem Feuer: Leiste und Kompass sagen es schon
 	_make_pile()
 	var look := Look.new()
 	look.totem = self

@@ -127,7 +127,7 @@ func chop(tool := "axe", quiet := false, bag = null, strength := 1.0, luck := 0.
 	prog += (2.0 if tool.begins_with("iron") else (0.85 if tool == "hand_axe" else (0.45 if tool.begins_with("wood") else 1.0))) * strength * 1.3   # Faustkeil schwach, Holzwerkzeug sehr schwach
 	var power := floori(prog)
 	prog -= power
-	if power > 0 and not quiet:   # Mehrspieler: Mitspieler sehen den Treffer (Arbeiter folgen später)
+	if power > 0:   # Mehrspieler: alle sehen den Treffer, auch den eines Arbeiters
 		Net.send("hit", [item, global_position, power])
 	if power == 0:   # noch zu schwach für einen ganzen Treffer: nur Splitter
 		fx.mine_hit(self, get_meta("hit_at", global_position + Vector3.UP * chip_h), item, false, tool.begins_with("iron"))

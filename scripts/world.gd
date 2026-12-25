@@ -7016,11 +7016,16 @@ func _wear_tick(delta: float) -> void:
 		var walkers: Array = get_tree().get_nodes_in_group("workers")
 		if player:
 			walkers.append(player)
+		walkers.append_array(Net.remotes.values())
 		for wk in walkers:
-			if not is_instance_valid(wk) or not wk.is_on_floor():
+			if not is_instance_valid(wk) or not wk.is_inside_tree():
 				continue
-			var c := Vector2i(floori(wk.global_position.x), floori(wk.global_position.z))
-			if wk.velocity.length() < 0.5 or farmland.has(c):
+			# am Weg gemessen, nicht an velocity: im Mehrspieler sind die anderen nur Figuren ohne eigene Bewegung
+			var at: Vector3 = wk.global_position
+			var way: float = at.distance_to(wk.get_meta("trod", at))
+			wk.set_meta("trod", at)
+			var c := Vector2i(floori(at.x), floori(at.z))
+			if way < 0.25 or way > 8.0 or farmland.has(c) or absf(at.y - ground_y(at.x, at.z)) > 0.4:
 				continue
 			wear[c] = mini(255, wear.get(c, 0) + WEAR_STEP)
 			_wear_pixel(c)
