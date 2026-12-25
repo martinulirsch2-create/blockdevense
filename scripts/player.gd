@@ -325,7 +325,7 @@ func _hand_axe_stone(root: Node3D) -> void:
 	root.set_meta("strike", "stone")
 	var st: Node3D = load(P).instantiate()
 	# breite Seite in Fingerrichtung (wie ein Messerheft), der runde Rücken steckt in der Faust, Spitze ragt nach vorn heraus
-	st.transform = Transform3D(Basis(Vector3.UP, PI / 2) * Basis.from_scale(Vector3(0.62, 1.15, 1.12)), Vector3(0, 0.055, 0))   # der umwickelte Rücken füllt die geschlossene Faust, die Spitze steht darüber heraus
+	st.transform = Transform3D(Basis(Vector3.UP, PI / 2) * Basis.from_scale(Vector3(0.52, 1.15, 1.02)), Vector3(0, 0.055, 0))   # der umwickelte Rücken füllt die geschlossene Faust, die Spitze steht darüber heraus
 	root.get_node("GripR").set_meta("hand", ["wrap", 0.0205, 0.5])
 	root.add_child(st)
 
@@ -1422,9 +1422,9 @@ func _update_xbow(delta: float) -> void:
 	var pull := smoothstep(0.15, 0.55, q)
 	AnimUtil.bend(xbow, pull)
 	xbow_bolt.visible = q > 0.65
-	var way := [[0.0, XBOW_HOLD], [0.05, Transform3D(XBOW_HOLD.basis, Vector3(0.1, -0.07, 0.08))], [0.11, Transform3D(XBOW_STRING, Vector3(0.09, 0.08, -0.2))], [0.15, Transform3D(XBOW_STRING, Vector3(0.069, 0.078, -0.204))],
-		[0.55, Transform3D(XBOW_STRING, Vector3(0.06, 0.05, -0.1))], [0.58, Transform3D(XBOW_STRING, Vector3(0.09, 0.08, -0.12))], [0.581, Transform3D(XBOW_PINCH, Vector3(0.066, 0.051, -0.12))], [0.65, Transform3D(XBOW_PINCH, Vector3(0.17, -0.1, 0.02))],
-		[0.73, Transform3D(XBOW_PINCH, Vector3(0.02, 0.1, -0.13))], [0.79, Transform3D(XBOW_PINCH, Vector3(0, 0.062, -0.145))], [0.84, Transform3D(XBOW_PINCH, Vector3(0.03, 0.11, -0.12))],
+	var way := [[0.0, XBOW_HOLD], [0.05, Transform3D(XBOW_HOLD.basis, Vector3(0.1, -0.07, 0.08))], [0.11, Transform3D(XBOW_STRING, Vector3(0.1, 0.09, -0.17))], [0.15, Transform3D(XBOW_STRING, Vector3(0.074, 0.083, -0.19))],
+		[0.55, Transform3D(XBOW_STRING, Vector3(0.064, 0.054, -0.1))], [0.58, Transform3D(XBOW_STRING, Vector3(0.09, 0.08, -0.12))], [0.581, Transform3D(XBOW_PINCH, Vector3(0.066, 0.051, -0.12))], [0.65, Transform3D(XBOW_PINCH, Vector3(0.17, -0.1, 0.02))],
+		[0.73, Transform3D(XBOW_PINCH, Vector3(0.02, 0.1, -0.13))], [0.79, Transform3D(XBOW_PINCH, Vector3(0, 0.068, -0.145))], [0.84, Transform3D(XBOW_PINCH, Vector3(0.03, 0.11, -0.12))],
 		[0.93, Transform3D(XBOW_HOLD.basis, Vector3(0.1, -0.07, 0.08))], [1.0, XBOW_HOLD]]
 	var i := 0
 	while i < way.size() - 2 and q > way[i + 1][0]:

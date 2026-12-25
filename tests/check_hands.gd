@@ -167,6 +167,7 @@ func _ready() -> void:
 	p.global_position = Vector3(3, main.h_at(3, 7) + 0.2, 7)
 	p.cam.rotation.x = 0.0
 	p.set_physics_process(false)
+	p.attack_cd = 0.0 if OS.has_environment("LOCKER") else 1e9   # fester Griff wie im Schlag (LOCKER=1: wie im Stehen)
 	var dir := OS.get_environment("SHOT_DIR")
 	out = FileAccess.open(dir + "/haende.bin", FileAccess.WRITE)
 	if OS.has_environment("SPAET"):   # späteres Aussehen

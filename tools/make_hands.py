@@ -91,7 +91,7 @@ def rausch(P, f, okt=4):   # Werterauschen im Raum
         s += (r - .5) * a; a *= .5; f *= 2.1
     return s
 hand = lambda *c: np.array(c)
-C = np.ones((T, T, 3)) * hand(.74, .53, .42); C *= 1 + .16 * rausch(pos, 90)[..., None] + .10 * rausch(pos, 420, 3)[..., None]
+C = np.ones((T, T, 3)) * hand(.73, .53, .43); fl = rausch(pos, 70); C *= 1 + .24 * fl[..., None] * hand(.7, 1.1, 1.2) + .15 * rausch(pos, 420, 3)[..., None]   # Haut ist fleckig: mal mehr, mal weniger durchblutet
 rot = np.zeros((T, T)); innen = np.clip(-pos[..., 2] / .012, 0, 1)
 NG = np.zeros((T, T))
 for k in J:
@@ -102,9 +102,12 @@ for k in J:
     NG = np.maximum(NG, nah * np.clip((1.02 - n) / .06, 0, 1)); C *= 1 - (nah * .35 * np.exp(-((n - 1.08) / .06) ** 2))[..., None]
     for i in (1, 2): g_ = np.linalg.norm(p[i] - p[0]); C *= 1 - ((np.abs(x) < .012) & (np.abs(h) < .014))[..., None] * .22 * np.exp(-((s - g_) / .0011) ** 2)[..., None]
 C = C * (1 - innen[..., None] * .10 * hand(-.6, .5, .6)); C = C * (1 - rot[..., None] * hand(.02, .30, .32))
-ader = np.abs(rausch(pos * V(1.6, .5, .2), 60, 2)); C = C * (1 - ((pos[..., 2] > .006) & (pos[..., 1] < .085))[..., None] * .10 * np.clip(1 - ader / .035, 0, 1)[..., None] * hand(1., .55, .4))
+oben = np.clip((pos[..., 2] - .002) / .006, 0, 1)
+ader = np.abs(rausch(pos * V(1.5, .42, .2), 55, 2)) / .030; ader = np.clip(1 - ader, 0, 1) * oben * np.clip((.080 - pos[..., 1]) / .02, 0, 1); C = C * (1 - ader[..., None] * .20 * hand(1., .45, .25))   # Adern auf Handrücken und Unterarm, bläulich
+haar = np.clip(1 - np.abs(rausch(pos * V(1., .10, 1.) + V(.35, .02, 0) * pos[..., 1:2], 620, 1)) / .035, 0, 1) * (rausch(pos, 260, 2) > .02) * np.clip((-.035 - pos[..., 1]) / .05, 0, 1) * np.clip((pos[..., 2] + .004) / .012, 0, 1); C = C * (1 - .34 * haar[..., None])   # feine Härchen am Unterarm
+rille = np.clip(1 - np.abs(rausch(pos * V(1, 1.6, 1), 240, 2)) / .05, 0, 1) * (1 - innen * .4); C = C * (1 - .10 * rille[..., None] * hand(.7, 1., 1.1))   # Hautfelder
 C = C * (1 - NG[..., None]) + NG[..., None] * hand(.80, .60, .52) * (1 + .05 * rausch(pos * V(8, .6, 1), 200, 2))[..., None]
-C *= 1 - .13 * np.clip(rausch(pos, 45, 3) * 3 - .35, 0, 1)[..., None]   # etwas Schmutz: sie arbeiten draußen
+C *= 1 - (.10 + .12 * np.clip((pos[..., 1] + .02) / .04, 0, 1))[..., None] * np.clip(rausch(pos, 45, 3) * 3 - .25, 0, 1)[..., None] * hand(.8, 1., 1.15)   # etwas Schmutz: sie arbeiten draußen
 RM = np.zeros((T, T, 3)); RM[..., 1] = np.clip(.62 + .22 * rausch(pos, 300, 3) - .27 * NG - .05 * innen, .2, 1)
 ex = np.maximum(0, 1 - np.abs(rausch(pos, 1300, 2)) * 3); C *= (1 - .06 * ex)[..., None]
 def bild(a, name, ext="JPEG", q=90):

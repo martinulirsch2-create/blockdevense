@@ -52,6 +52,10 @@ def mat(name, dunkel, hell, rau, metall=0., art="holz"):
         kante = rampe(w, (0, g(0)), (.1, g(.85)), (.5, g(1)), (.9, g(.85)), (1, g(0))); h = rechne("ADD", rechne("MULTIPLY", kante, .7), rechne("MULTIPLY", rausch((420, 420), 5), .3)); hub = .0016
     elif art == "schnur":
         x = N.new("ShaderNodeSeparateXYZ"); L(uv.outputs[0], x.inputs[0]); w = rechne("FRACT", rechne("ADD", rechne("MULTIPLY", x.outputs[0], 1 / .0045), rechne("MULTIPLY", x.outputs[1], 1 / .014)), 0); h = rechne("ADD", rechne("MULTIPLY", rampe(w, (0, g(0)), (.5, g(1)), (1, g(0))), .75), rechne("MULTIPLY", rausch((900, 900), 3), .25)); hub = .0008
+    elif art == "gewebe":   # grobes Leinen: Kette und Schuss, ungleich dicke Fäden, ein paar Falten längs
+        x = N.new("ShaderNodeSeparateXYZ"); L(uv.outputs[0], x.inputs[0]); wob = rechne("MULTIPLY", rausch((130, 130), 3), .7); fd = lambda i, d: rechne("ABSOLUTE", rechne("SINE", rechne("ADD", rechne("MULTIPLY", x.outputs[i], pi / d), wob), 0), 0)
+        ueber = rechne("MULTIPLY", rechne("SINE", rechne("MULTIPLY", x.outputs[0], pi / .0011), 0), rechne("SINE", rechne("MULTIPLY", x.outputs[1], pi / .0011), 0)); fa = rechne("ADD", rechne("MULTIPLY", rechne("MAXIMUM", fd(0, .0011), fd(1, .0011)), .45), rechne("MULTIPLY", ueber, .14))
+        h = rechne("ADD", fa, rechne("ADD", rechne("MULTIPLY", rausch((24, 190), 4), .32), rechne("MULTIPLY", rausch((55, 60), 5, .7), .18))); hub = .0009
     else: h = rechne("ADD", rechne("MULTIPLY", rausch((25, 700), 6, .7), .5), rechne("MULTIPLY", rausch((60, 70), 7, .7), .5)); hub = .00012 if art == "stahl" else .0005   # Schleifspuren und Flecken
     ao = N.new("ShaderNodeAmbientOcclusion"); ao.inputs["Distance"].default_value = .02; ao.samples = 8; dunk = rampe(ao.outputs["AO"], (.25, g(.28)), (.95, g(1)))
     geo = N.new("ShaderNodeNewGeometry"); rand = rampe(geo.outputs["Pointiness"], (.5, g(0)), (.56, g(1)))   # abgegriffene Kanten heller
@@ -186,14 +190,20 @@ def aermel(n, m):   # Leinenärmel am Oberarm der Ich-Ansicht: Ellbogen im Urspr
     ring_ = lambda y, d: oval((.0012 * sin(y * 130), y, .0010 * cos(y * 115)), (1, 0, 0), (0, 0, 1), r(y) + d, r(y) * .98 + d, 36)
     T.rohr(m, [ring_(-.030, -.0045), ring_(-.0205, -.0035), ring_(-.0185, .0), ring_(-.0205, .0026)] + [ring_(y, .0020 + falte(y) * min(1, abs(y + .03) * 40)) for y in np.linspace(-.032, -.34, 34)], zu=False)
     fertig(n, T)
-def wickel(n, m):   # Riemen ums Handgelenk der Ich-Ansicht: Achse Y
-    T = Teil(); q = [(-.024, .0262), (-.0245, .0284)] + [(y, .0287 + .0007 * sin(y * 420) + .0003 * sin(y * 900)) for y in np.linspace(-.021, .021, 13)] + [(.0245, .0284), (.024, .0262)]
-    T.rohr(m, [oval((0, y, 0), (1, 0, 0), (0, 0, 1), r, r * .97, 28) for y, r in q], zu=False); T.rohr(m, [oval((0, y, 0), (1, 0, 0), (0, 0, 1), r, r * .97, 28) for y, r in ((.024, .0262), (0, .0245), (-.024, .0262))], zu=False); fertig(n, T)
+def wickel(n, m):   # Leinenbinde ums Handgelenk der Ich-Ansicht: Achse Y, drei Lagen schräg übereinander
+    T = Teil(); BR = .0205; ST = .0118; N_ = 118; UM = 3.15; R = []
+    for i in range(N_):
+        t = i / (N_ - 1) * UM; w = 2 * pi * t; mitte = -.0205 + ST * t + .0016 * sin(w + .6); br = BR * (1 + .07 * sin(w * 2.3 + 1)) * (min(1, .55 + 6 * min(t, UM - t))); aus, inn = [], []
+        for j in range(11):
+            u = j / 10 - .5; y = mitte + u * br; r_ = .0262 - .095 * y + .0009 + .0020 * ss(.30, -.45, u) + .00055 * sin(u * 19 + w * 1.7) * sin(w * 3.1 + 2) + .0004 * sin(u * 31 + 2.1 * w) - .0010 * (2 * abs(u)) ** 6 + .0003 * t
+            P = lambda q, yy=y: (cos(w) * q, yy, sin(w) * q); aus.append(P(r_)); inn.append(P(r_ - .0011))
+        R.append(aus + inn[::-1])
+    T.rohr(m, R); fertig(n, T)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 mat("eibe", (.085, .032, .011), (.34, .155, .055), .52); mat("nuss", (.040, .017, .008), (.17, .078, .032), .50); mat("eiche", (.16, .085, .036), (.42, .26, .125), .68)
-mat("hasel", (.050, .032, .020), (.235, .155, .090), .82); mat("leinen", (.17, .14, .10), (.44, .38, .29), .9, 0, "leder"); mat("leder", (.030, .013, .007), (.13, .058, .028), .66, 0, "leder"); mat("leder_alt", (.10, .065, .04), (.30, .21, .13), .85, 0, "leder"); mat("leder_blau", (.012, .018, .035), (.045, .07, .13), .6, 0, "leder")
+mat("hasel", (.050, .032, .020), (.235, .155, .090), .82); mat("leinen", (.17, .14, .10), (.44, .38, .29), .9, 0, "leder"); mat("binde", (.085, .06, .037), (.36, .285, .19), .93, 0, "gewebe"); mat("leder", (.030, .013, .007), (.13, .058, .028), .66, 0, "leder"); mat("hemd", (.115, .09, .06), (.40, .335, .245), .92, 0, "gewebe"); mat("leder_dunkel", (.013, .007, .0045), (.062, .033, .019), .6, 0, "leder"); mat("leder_alt", (.10, .065, .04), (.30, .21, .13), .85, 0, "leder"); mat("leder_blau", (.012, .018, .035), (.045, .07, .13), .6, 0, "leder")
 mat("zwirn", (.09, .055, .03), (.36, .26, .16), .85, 0, "schnur"); mat("sehne", (.30, .24, .16), (.62, .54, .40), .8, 0, "schnur"); mat("horn", (.055, .038, .026), (.42, .33, .22), .38, 0, "horn")
 mat("stahl", (.30, .30, .31), (.56, .565, .58), .36, .5, "stahl"); mat("eisen", (.075, .07, .066), (.21, .20, .19), .5, .45, "eisen"); mat("messing", (.42, .25, .07), (.72, .48, .17), .36, .6, "eisen"); mat("silber", (.58, .59, .61), (.88, .89, .91), .26, .55, "stahl")
-for n, f in (("sword_wood", lambda: schwert("sword_wood", True, "eiche", "leder_alt", "eiche")), ("sword_iron", lambda: schwert("sword_iron", False, "stahl", "leder", "eisen")), ("sword_silver", lambda: schwert("sword_silver", False, "silber", "leder_blau", "messing")), ("hand_bow", bogen), ("hand_crossbow", armbrust), ("rod_hazel", lambda: angel("rod_hazel", False)), ("rod_fine", lambda: angel("rod_fine", True)), ("wrist_rag", lambda: wickel("wrist_rag", "leder_alt")), ("arm_sleeve", lambda: aermel("arm_sleeve", "leinen")), ("wrist_wrap", lambda: schiene("wrist_wrap", "leder"))):
+for n, f in (("sword_wood", lambda: schwert("sword_wood", True, "eiche", "leder_alt", "eiche")), ("sword_iron", lambda: schwert("sword_iron", False, "stahl", "leder", "eisen")), ("sword_silver", lambda: schwert("sword_silver", False, "silber", "leder_blau", "messing")), ("hand_bow", bogen), ("hand_crossbow", armbrust), ("rod_hazel", lambda: angel("rod_hazel", False)), ("rod_fine", lambda: angel("rod_fine", True)), ("wrist_rag", lambda: wickel("wrist_rag", "binde")), ("arm_sleeve", lambda: aermel("arm_sleeve", "hemd")), ("wrist_wrap", lambda: schiene("wrist_wrap", "leder_dunkel"))):
     if not NUR or n in NUR: f()

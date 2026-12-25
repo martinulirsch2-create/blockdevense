@@ -32,5 +32,28 @@ func _ready() -> void:
 			await get_tree().create_timer(0.25).timeout
 			get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOT_DIR") + "/nah_%s_%s.png" % [id, "L" if h.left else "R"])
 			p.cam.projection = Camera3D.PROJECTION_PERSPECTIVE
+	if OS.has_environment("FILM"):   # Nachfassen und Schlag der rechten Hand als Bildfolge
+		var h = p.body_fig.fingers[0]
+		for i in 12:
+			h._life = 1.0
+			h._shift = i / 6.0 if i < 6 else -3.0
+			if i >= 6:
+				if i == 6:
+					p.attack_cd = 0.0
+					p._swing_view(p.tools[Game.selected_item()], Callable(), "", 0.9)
+				p.set_process(false)
+				p._view_tw.pause()
+				p._view_tw.custom_step(0.12)
+				h.firm = 1.0
+			await get_tree().process_frame
+			var at: Vector3 = p.cam.global_transform.affine_inverse() * (h.global_position + h.global_basis.y * 0.05)
+			if i < 6:
+				p.cam.set_frustum(0.05 * 0.5, Vector2(at.x, at.y) / -at.z * 0.05, 0.05, 500.0)
+			else:
+				p.cam.projection = Camera3D.PROJECTION_PERSPECTIVE
+			await RenderingServer.frame_post_draw
+			var im := get_viewport().get_texture().get_image()
+			im.resize(960, 540)
+			im.save_png(OS.get_environment("SHOT_DIR") + "/film_%02d.png" % i)
 	print("TEST DONE")
 	get_tree().quit()

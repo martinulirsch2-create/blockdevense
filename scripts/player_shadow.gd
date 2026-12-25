@@ -7,7 +7,7 @@ const NECK_BACK := 0.18    # Hals so weit hinter der Kamera, sonst ragt der Krag
 var player: CharacterBody3D
 var body: MeshInstance3D   # sichtbarer Körper ohne Kopf und Arme
 var fingers: Array[Node3D] = []
-const SKIN := {true: Color(0.83, 1.01, 1.11), false: Color(0.87, 0.95, 1.03)}   # Hautton wie am Unterarm der Figur (Anfang / später)
+const SKIN := {true: Color(0.83, 1.01, 1.11), false: Color(0.85, 0.98, 1.08)}   # Hautton wie am Unterarm der Figur (Anfang / später)
 var _sk: Skeleton3D
 var _neck := -1
 var _neck_y := 1.4   # Halshöhe im Stehen
@@ -93,6 +93,8 @@ func _process(delta: float) -> void:
 	body.visible = not down and player.cam.current   # am Boden liegt die Kamera im Körper
 	for f in fingers:
 		f.visible = body.visible
+		f.firm = move_toward(f.firm, 1.0 if player.attack_cd > 0.0 or player.busy != "" or player.draw_t >= 0.0 else 0.0, delta * (12.0 if player.attack_cd > 0.0 else 3.0))
+		f.skin.set_shader_parameter("skin_cold", clampf((36.0 - Game.body_temp) / 3.0, 0.0, 1.0))
 	var flat := Vector2(player.velocity.x, player.velocity.z).length() if player.is_on_floor() else 0.0
 	speed = lerpf(speed, flat, minf(1.0, delta * 8.0))
 	_walk_anim()

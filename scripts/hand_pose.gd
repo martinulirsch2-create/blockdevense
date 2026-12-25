@@ -78,6 +78,10 @@ var _last := ""
 var _grip: Node
 var _bones := PackedInt32Array()
 var _rest: Array[Quaternion] = []
+var skin: ShaderMaterial
+var firm := 0.0        # 1 = packt fest zu (Schlag, Bogen spannen), 0 = hält locker
+var _life := 0.0
+var _shift := -4.0     # Nachfassen: < 0 wartet, 0 bis 1 laufen die Finger durch
 
 
 func setup(is_left: bool, tint: Color, band: String) -> void:
@@ -112,10 +116,33 @@ func setup(is_left: bool, tint: Color, band: String) -> void:
 	cuff.find_children("*", "MeshInstance3D", true, false)[0].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mi: MeshInstance3D = m.find_children("*", "MeshInstance3D", true, false)[0]
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat: BaseMaterial3D = mi.get_active_material(0).duplicate()
-	mat.albedo_color = tint * Color(0.93, 0.83, 0.75)   # wettergegerbt statt blass
-	mat.cull_mode = BaseMaterial3D.CULL_BACK   # beidseitig dreht Godot an der gespiegelten linken Hand die Normalen um: sie war grau
-	mi.material_override = mat
+	var mat: BaseMaterial3D = mi.get_active_material(0)
+	skin = ShaderMaterial.new()
+	skin.shader = preload("res://shaders/hand_skin.gdshader")
+	skin.set_shader_parameter("skin_color_map", mat.albedo_texture)
+	skin.set_shader_parameter("skin_normal_map", mat.normal_texture)
+	skin.set_shader_parameter("skin_rough_map", mat.roughness_texture)
+	skin.set_shader_parameter("skin_pore_map", _pores())
+	var c := tint * Color(0.87, 0.83, 0.75)   # wettergegerbt statt blass
+	skin.set_shader_parameter("skin_tint", Vector3(c.r, c.g, c.b))
+	mi.material_override = skin
+
+
+static var _pore: NoiseTexture2D
+
+
+static func _pores() -> NoiseTexture2D:
+	if _pore == null:
+		var n := FastNoiseLite.new()
+		n.noise_type = FastNoiseLite.TYPE_CELLULAR
+		n.frequency = 0.09
+		_pore = NoiseTexture2D.new()
+		_pore.noise = n
+		_pore.seamless = true
+		_pore.generate_mipmaps = true
+		_pore.as_normal_map = true
+		_pore.bump_strength = 4.0
+	return _pore
 
 
 ## Biegt Handgelenk und Ellbogen: der Unterarm zeigt zum Ellbogen, der Oberarm zur Schulter (Stellen in der Welt). Gleich nach dem Setzen der Hand aufrufen.
@@ -168,7 +195,7 @@ func pose_frame(what: String) -> Transform3D:
 	return _side(POSES[what][0], POSES[what][1], POSES[what][2])
 
 
-## Stellt die Finger ein; beim Wechsel der Haltung gehen sie in einer Sechstelsekunde über.
+## Stellt die Finger ein; beim Wechsel der Haltung gehen sie nacheinander in einer Viertelsekunde über.
 func take(what: String, r: float, tilt: float, delta: float, grip: Node) -> void:
 	var goal: Array = []
 	if what == "wrap":
@@ -186,16 +213,39 @@ func take(what: String, r: float, tilt: float, delta: float, grip: Node) -> void
 		_last = id
 		_from = _cur
 	_grip = grip
-	_mix = minf(1.0, _mix + delta * 6.0)
+	_mix = minf(1.0, _mix + delta * 4.5)
 	_cur = goal.duplicate(true)
 	if _mix < 1.0:
 		for f in 5:
+			var k := smoothstep(0.0, 1.0, clampf(_mix * 1.6 - [0.45, 0.3, 0.15, 0.0, 0.6][f], 0.0, 1.0))   # vom kleinen Finger zum Daumen
 			for j in goal[f].size():
-				_cur[f][j] = lerpf(_from[f][j], goal[f][j], smoothstep(0.0, 1.0, _mix))
+				_cur[f][j] = lerpf(_from[f][j], goal[f][j], k)
+	var loose := _loose(what, delta)
 	for f in 4:
 		for j in 3:
-			sk.set_bone_pose_rotation(_bones[f * 3 + j], _rest[f * 3 + j] * Quaternion(Vector3.RIGHT, -_cur[f][j]))
-	var d: Array = _cur[4]
+			sk.set_bone_pose_rotation(_bones[f * 3 + j], _rest[f * 3 + j] * Quaternion(Vector3.RIGHT, -_cur[f][j] + loose[f] * [1.0, 0.7, 0.4][j]))
+	var d: Array = _cur[4].duplicate()
+	d[3] -= loose[4]
+	d[4] -= loose[4] * 0.6
 	sk.set_bone_pose_rotation(_bones[12], _rest[12] * Quaternion(Vector3.BACK, d[1]) * Quaternion(Vector3.RIGHT, -d[0]) * Quaternion(Vector3.UP, d[2]))
 	sk.set_bone_pose_rotation(_bones[13], _rest[13] * Quaternion(Vector3.RIGHT, -d[3]))
 	sk.set_bone_pose_rotation(_bones[14], _rest[14] * Quaternion(Vector3.RIGHT, -d[4]))
+
+
+## Um wie viel jeder Finger gerade offener steht als der feste Griff (nie enger, sonst steckt er im Stiel): lockeres Spiel und ab und zu Nachfassen.
+func _loose(what: String, delta: float) -> Array:
+	var amount: float = {"wrap": 1.0, "rest": 1.0, "tray": 0.35}.get(what, 0.0) * (1.0 - firm)
+	_life += delta
+	if firm > 0.3 or what != "wrap":
+		_shift = minf(_shift, -2.0)
+	_shift += delta * (1.0 if _shift < 0.0 else 0.85)
+	if _shift > 1.0:
+		_shift = -randf_range(6.0, 15.0)
+	var out := []
+	for f in 5:
+		var a := 0.035 + 0.03 * sin(_life * 0.9 + f * 1.1 + (2.0 if left else 0.0)) + 0.015 * sin(_life * 2.3 + f * 2.0)
+		if _shift > 0.0:   # vom Zeigefinger zum kleinen, der Daumen zuletzt
+			a += 0.34 * sin(PI * clampf((_shift - f * 0.13) / 0.45, 0.0, 1.0))
+		out.append(maxf(a, 0.0) * amount)
+	out[4] *= 0.6
+	return out
